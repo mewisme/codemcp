@@ -1,1 +1,1 @@
-Saves the session's cookies and localStorage to a file in the user's browser exports folder and returns only its name and counts. The content is a credential and is never shown to you. Subject to the permission mode.
+Saves the session's cookies, and the localStorage of sites open in a tab, to a file in the user's browser exports folder and returns only its name and counts. The content is a credential and is never shown to you. Subject to the permission mode.

@@ -52,7 +52,7 @@ Only `completed` is success, and it means "reported", not "verified". A run wait
 
 ## Limits
 
-A few runs work at once (`maxRunning`), the others wait; you may have 8 unfinished runs. `budget` limits requests, tool calls, tokens and time of a run. Runs are kept in memory: after a restart of CodeMCP their ids are unknown.
+A few runs work at once (`maxRunning`), the others wait; you may have 8 unfinished runs. `budget` limits requests, tool calls, tokens and time of a run. Runs are kept in memory: at most 64 ended ones for all clients together (a new run removes those that ended longest ago), and after a restart of CodeMCP every id is unknown. Collect a result soon after the run ended.
 
 ## Splitting a large job
 

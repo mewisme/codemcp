@@ -32,7 +32,7 @@ Each entry has: `id`, `scope` (`session`, `workspace` default, `user`), `kind` (
 
 ## Writing
 - `memory_save`, `memory_update`, `memory_delete` are subject to the permission mode. Give a short `intent` so the user can see why.
-- `memory_update` and `memory_delete` require `expectedRevision` from your last read; a changed entry fails with `Conflict` and nothing is changed. Re-read, then retry if still wanted.
+- Pass `expectedRevision` from your last read to `memory_update` and `memory_delete`: an entry that changed since then fails with `Conflict` and nothing is changed. Re-read, then retry if still wanted. Without it nothing is compared and the entry is changed as it is.
 - Optional `idempotencyKey` makes a repeated call refused instead of running twice.
 - **Never store secrets**: API keys, tokens, private keys, JWTs, `password=...` and similar are refused (`InvalidRequest`). Do not try to disguise them.
 - Save durable, reusable facts (build commands, conventions, decisions), one idea per entry. Do not save transcripts, large text, or guesses presented as facts; lower `confidence` for guesses.

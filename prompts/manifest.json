@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "f6aced325a30dc27bb9d766426100910b62a9990ee2fe9053eb72e48aa0425c0",
+  "digest": "1a1d2c7133147c0c79fae1ad4995063d4c7e1d8a49a008da78eb27e1939bb8da",
   "tools": [
     {
       "name": "artifact_read",
@@ -99,8 +99,8 @@
     },
     {
       "name": "browser_export_storage_state",
-      "revision": "2418b7e6fa317a1026ac723f27bf2aa096b121ea2c5e2ca2867523d52a236dc0",
-      "bytes": 216
+      "revision": "f79bc86b8d42ccff4d1f0d566fda3e3ed487a5cbd620726d4f0847be051b52d2",
+      "bytes": 245
     },
     {
       "name": "browser_extract",
@@ -379,8 +379,8 @@
     },
     {
       "name": "git_commit_apply",
-      "revision": "c9f757e283239b08c50ba5cf70004e766fc017e0fca08b80ee2c7eeb4208d63d",
-      "bytes": 452
+      "revision": "f5765c221021dcdc01287a844d09c93b3689184e225eed2cc63fc4194ccc6a34",
+      "bytes": 486
     },
     {
       "name": "git_commit_plan",
@@ -529,8 +529,8 @@
     },
     {
       "name": "plan_mode_enter",
-      "revision": "712e496180842ffb9e9cf8089cf08568777a84ba40191091bfb4dcf4fcd20a02",
-      "bytes": 546
+      "revision": "c0747631a27135ae643d5a7c4c2644e4aeb7c3bad747a1c65964d79fa192ee94",
+      "bytes": 519
     },
     {
       "name": "plan_patch",
@@ -604,8 +604,8 @@
     },
     {
       "name": "project_context",
-      "revision": "9590d80b368a3050c34330a69394a8e003465b02564a22c7fe424c2250bebba5",
-      "bytes": 429
+      "revision": "4723e0de39d9783491bc2c6640f77d9a2ce0dc8db693d9a3813a84ddd60653c2",
+      "bytes": 427
     },
     {
       "name": "read_file",
@@ -821,8 +821,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "4177ef0d8ba1c62bf7765780608cdf40121a40af46cf744188b82dbb90ecc455",
-      "bytes": 6845
+      "revision": "a87d3048c289bcc967c71deb09bf5d0e42d7341d68b39c6b3fff94195854a891",
+      "bytes": 6970
     },
     {
       "id": "code/navigation",
@@ -903,8 +903,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "0f81270908e3fc770f4d08027268fc843be620f64f1760fd61a9870bdda89dce",
-      "bytes": 3054
+      "revision": "23c4738299c8907873bc0940893ac197ce64a2e8cb23b4593acc56b975841fcf",
+      "bytes": 3188
     },
     {
       "id": "debug/overview",
@@ -927,8 +927,8 @@
         "processes/commands"
       ],
       "template": false,
-      "revision": "35103beb64e343fcd769c6caa7f29eb3fdf9041c6c24c066d096bd2b64e9596a",
-      "bytes": 5566
+      "revision": "2ad2b0f68ae6c6382312e7a9efcf02bc4fe5e2776a6f205b21b50f0b40a41605",
+      "bytes": 5636
     },
     {
       "id": "execute/bun",
@@ -1036,8 +1036,8 @@
       ],
       "guides": [],
       "template": false,
-      "revision": "1646f91050f1fd43dbdb78441a877c1177d088b0c6097c2520364c49f930869a",
-      "bytes": 4280
+      "revision": "31f335b21a54ce8d57b11f0fd44d971497c159ca6183fdec2f06715098a4b4c5",
+      "bytes": 4278
     },
     {
       "id": "files/editing",
@@ -1096,8 +1096,8 @@
         "git/selective-commit"
       ],
       "template": false,
-      "revision": "929bbde4e8378f1854161bc71de6b50a7de71bbebad59d2184d0be6e431d8072",
-      "bytes": 5128
+      "revision": "aa95a0aa0e919d58e9fd6b87ea799e5786bad48f028a24b74795c89a93bffae7",
+      "bytes": 5192
     },
     {
       "id": "git/selective-commit",
@@ -1154,8 +1154,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "1cd240abf7f169bdb62d5fef9e49d99a45b6273cb74d27e1f01a425a93a36a44",
-      "bytes": 3890
+      "revision": "348b7778718e7e29a7f9e2120dc1e7caf9bbbca2652490dece6bafe9d04a5e6e",
+      "bytes": 3973
     },
     {
       "id": "operations/lifecycle",
@@ -1216,8 +1216,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "025174efe1d5193adfd0bfb9286e8fc57f8a84c67ac4fd2870b5dabe54919366",
-      "bytes": 3867
+      "revision": "633c82321dbb50fdd6b97849949bac459d591bf810c9abc4d9d81b048bdbc4af",
+      "bytes": 3884
     },
     {
       "id": "processes/commands",
@@ -1331,8 +1331,8 @@
         "execute/tools"
       ],
       "template": false,
-      "revision": "4bc72f764ca0f48acbfe6641983cf95de3b34b6afb21b5d0f0492369606afb2d",
-      "bytes": 3970
+      "revision": "612bda6b1ddc82877086996745a94991c2c61943e90193a538cd9fde19966843",
+      "bytes": 4112
     }
   ],
   "workflows": [

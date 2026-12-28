@@ -30,8 +30,8 @@ Each hunk of the diff against HEAD (and each untracked file, taken whole) gets o
 
 - `own`: every added line is a verified edit of exactly this caller (and attempt), and no neighbouring deletion was made by someone else.
 - `other`: written for another caller. Can never be selected.
-- `review`: mixed authors, another attempt of the same caller, or a foreign deletion next to it. Needs a human decision.
-- `unattributed`: some line has no known author (user or command edits, earlier session).
+- `review`: mixed authors, some lines without a known author, another attempt of the same caller, or a foreign deletion next to it. Needs a human decision.
+- `unattributed`: no line has a known author (user or command edits, earlier session), or the hunk only removes lines.
 
 A file's class is the common class of its hunks, or `review` when they differ. Hunks carry `reason` when blocked or unclear.
 

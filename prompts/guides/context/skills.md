@@ -15,7 +15,9 @@ A skill is a directory with a `SKILL.md` (YAML front matter plus Markdown instru
 ## Where they are found
 Searched in this order; within one workspace root the first skill with a given name wins:
 1. Project, per workspace root: `.cm/skills`, `.github/skills`, `.claude/skills`, `.agents/skills`.
-2. Personal, in the home of the workspace host: `~/.copilot/skills`, `~/.claude/skills`, `~/.agents/skills`.
+2. Personal, in the home of the workspace host: `~/.copilot/skills`, `~/.claude/skills`, `~/.agents/skills`, then `~/.cm/skills`.
+
+The owner can turn the CodeMCP directories `.cm/skills` and `~/.cm/skills` off with the other capability files.
 
 Project skills therefore override personal ones. Different roots are different projects and never hide each other's skills: each is listed with its `root` (and in a multi-root workspace `rootId`, `rootName`). A personal skill stays listed while some root has no project skill of its name. Each listed skill has `shadows`, the locations of same-named skills it hides. `problems` lists skills that were not loaded and why (bad name, name differs from directory, missing description, too large, link leaving the skills directory). Skills on virtual (non-`file`) roots are not discovered.
 

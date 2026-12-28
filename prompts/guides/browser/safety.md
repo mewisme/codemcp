@@ -50,7 +50,7 @@ guides:
 ## Browser and sessions
 - The tools drive **Camoufox**, a privacy-hardened Firefox, in a window on the user's computer. There is no fallback to another browser: if it is missing, every `browser_*` tool returns `UnsupportedCapability` with the reason and nothing else is affected. `browser_list` tells you whether it is available.
 - `browser_open` returns a `sessionId` and the first `tabId`. A **session** is one browser process; a **tab** is a page inside it (`browser_new_tab`, `browser_list_tabs`, `browser_activate`, `browser_close_tab`); a **profile** is where cookies and storage live. Pass `sessionId` to every tool and `tabId` to act on a tab other than the active one.
-- A session belongs to the caller that opened it and to the workspace activation that created it; when the workspace changes it is closed. Limits: a few sessions at once (`Capacity`), 10 tabs per session. Close what you are done with: `browser_close` ends the session, `browser_close_tab` one tab (the last tab stays).
+- A session belongs to the caller that opened it and to the workspace activation that created it; when the workspace changes it is closed. Limits: a few sessions at once (`RateLimited`), 10 tabs per session. Close what you are done with: `browser_close` ends the session, `browser_close_tab` one tab (the last tab stays).
 - If the browser crashes or exits the session is removed and the call reports it.
 
 ## Profiles
@@ -83,7 +83,7 @@ Everything from a page (visible text, element names, titles, links, console line
 
 ## Scripts and credentials (privileged)
 - `browser_evaluate` and `browser_init_script` run your JavaScript. By default they run in an isolated world that sees the DOM but not variables the page defined; `mainWorld` (only for a session opened with it) runs where the page can observe and tamper with the script. The permission mode decides whether the user is asked; a prompt shows the complete script and covers that one call only.
-- `browser_export_storage_state` writes cookies and localStorage to a file in the user's exports folder and returns counts only. `browser_import_cookies` and `browser_upload` read plain file names from the user's cookies and uploads folders, never paths. `browser_import_local_storage` takes values from you and fails, writing nothing there, for an origin that redirects to another one. None of these ever returns a cookie or storage value.
+- `browser_export_storage_state` writes all cookies of the session, and the localStorage of the sites that are open in a tab, to a file in the user's exports folder and returns counts only. Open a site in a tab first when its localStorage matters. `browser_import_cookies` and `browser_upload` read plain file names from the user's cookies and uploads folders, never paths. `browser_import_local_storage` takes values from you and fails, writing nothing there, for an origin that redirects to another one. None of these ever returns a cookie or storage value.
 
 ## Login
 The user signs in themselves in a visible window. Typing into a password field is refused and password values are never read. There is no MFA, CAPTCHA, passkey or bot-check automation. If a page needs a login, ask the user to sign in (or to grant a profile that already is), then `browser_snapshot` again.
@@ -99,5 +99,5 @@ The user signs in themselves in a visible window. Typing into a password field i
 - "no such browser session": wrong id, another caller's session, or it ended. "no such browser profile": not granted to you.
 - Stale session error: the workspace activation changed; open a new session.
 - Stale ref / element not found: the page changed; take a new snapshot.
-- `Capacity` / "already open in another session": close an old session, or wait for the profile's owner.
+- `RateLimited` / "already open in another session": close an old session, or wait for the profile's owner.
 - Refused URL, password field, path or script too long to show: by policy; do not retry with variations.
