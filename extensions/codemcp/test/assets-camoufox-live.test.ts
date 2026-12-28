@@ -2,8 +2,8 @@
 //  1. every mapped asset exists in the latest release, has a SHA-256 and fits the download limit;
 //  2. the central directory of every platform's archive passes the extraction rules of the definition (only the directory is fetched,
 //     with HTTP range requests, into a sparse file: no 2 GB of downloads);
-//  3. this host's archive is downloaded, verified, unpacked and health-checked by the Asset Manager, and the installed browser is
-//     launched headless by the Rust runtime (`cargo test -p codemcp-camoufox --test live`).
+//  3. this host's archive is downloaded, verified, unpacked and health-checked by the Asset Manager, and every Rust test that needs a
+//     real browser runs on the installed one: the runtime, the browser tools and the gateway around them. None may skip.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, openSync, closeSync, writeSync, ftruncateSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +19,8 @@ import { inspectZip } from "../src/workspace/assets/zip.js";
 
 const net = process.env.CODEMCP_NET_TESTS === "1";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+/** The Rust test files that print SKIPPED without `CODEMCP_CAMOUFOX_EXE`. */
+const BROWSER_TESTS = ["live", "live_ops", "live_screencast", "camoufox_net_policy", "camoufox_profiles", "camoufox_session", "camoufox_tools", "camoufox_viewer", "browsing"];
 
 /** The anonymous API limit (60 requests an hour per address) is easily used up on a shared address: with GITHUB_TOKEN set, the API host (and only it) gets the token. */
 const transport: Transport = (req) => {
@@ -96,7 +98,7 @@ describe.skipIf(!net)("Camoufox from the real mewisme/camoucat-mirror release", 
     }
   }, 120_000);
 
-  it("installs the real browser for this host, verifies and health-checks it, and the Rust runtime launches it headless", async (ctx) => {
+  it("installs the real browser for this host, verifies and health-checks it, and every Rust browser test passes on it", async (ctx) => {
     try {
       variantsFor(CAMOUFOX, detectHost());
     } catch {
@@ -138,7 +140,7 @@ describe.skipIf(!net)("Camoufox from the real mewisme/camoucat-mirror release", 
       again.dispose();
 
       const t1 = Date.now();
-      const cargo = spawnSync("cargo", ["test", "-p", "codemcp-camoufox", "--test", "live", "--", "--nocapture", "--test-threads=1"], { cwd: repoRoot, env: { ...process.env, CODEMCP_CAMOUFOX_EXE: h.path }, encoding: "utf8", timeout: 600_000 });
+      const cargo = spawnSync("cargo", ["test", "--locked", "--no-fail-fast", "-p", "codemcp-camoufox", "-p", "codemcp-browser", "-p", "codemcp-gateway", ...BROWSER_TESTS.flatMap((name) => ["--test", name]), "--", "--nocapture", "--test-threads=1"], { cwd: repoRoot, env: { ...process.env, CODEMCP_CAMOUFOX_EXE: h.path }, encoding: "utf8", timeout: 2_400_000, maxBuffer: 64 * 1024 * 1024 });
       process.stderr.write(`launch: cargo exit ${cargo.status} in ${Date.now() - t1} ms\n${(cargo.stdout + cargo.stderr).split("\n").filter((l) => /test |SKIPPED|ok\.|FAILED|error/.test(l)).slice(-12).join("\n")}\n`);
       expect(cargo.status).toBe(0);
       expect(cargo.stdout + cargo.stderr).not.toContain("SKIPPED");
@@ -146,5 +148,5 @@ describe.skipIf(!net)("Camoufox from the real mewisme/camoucat-mirror release", 
       m.dispose();
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 900_000);
+  }, 2_700_000);
 });
