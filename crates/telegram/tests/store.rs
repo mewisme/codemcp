@@ -3,6 +3,7 @@
 use std::sync::{Arc, Barrier};
 use std::thread;
 
+use codemcp_telegram::poller::Position;
 use codemcp_telegram::store::{
     AccountStatus, CodeFailure, DecideOutcome, Identity, NotificationPrefs, NotifyLevel,
     NotifyMode, OutboxStatus, RequestState, Role, SessionState, Store, StoreError, SubmitOutcome,
@@ -455,14 +456,25 @@ fn pairing_switch_and_pending_cap() {
 fn cursor_is_monotonic_and_per_bot() {
     let (_d, s) = open();
     assert_eq!(s.cursor(BOT).unwrap(), None);
-    assert!(s.commit_cursor(BOT, 10).unwrap());
-    assert!(!s.commit_cursor(BOT, 9).unwrap());
-    assert!(!s.commit_cursor(BOT, 10).unwrap());
-    assert!(s.commit_cursor(BOT, 11).unwrap());
-    assert_eq!(s.cursor(BOT).unwrap(), Some(11));
+    assert!(s.commit_cursor(BOT, 10, T0).unwrap());
+    assert!(!s.commit_cursor(BOT, 9, T0 + 1).unwrap());
+    assert!(!s.commit_cursor(BOT, 10, T0 + 1).unwrap());
+    let at = |update_id, committed_at_ms| {
+        Some(Position {
+            update_id,
+            committed_at_ms,
+        })
+    };
+    assert_eq!(s.cursor(BOT).unwrap(), at(10, T0));
+    assert!(s.commit_cursor(BOT, 11, T0 + 2).unwrap());
+    assert_eq!(s.cursor(BOT).unwrap(), at(11, T0 + 2));
     assert_eq!(s.cursor(BOT + 1).unwrap(), None);
-    assert!(s.commit_cursor(BOT + 1, 3).unwrap());
-    assert_eq!(s.cursor(BOT).unwrap(), Some(11));
+    assert!(s.commit_cursor(BOT + 1, 3, T0).unwrap());
+    // A new sequence may start lower.
+    s.restart_cursor(BOT, 4, T0 + 3).unwrap();
+    assert_eq!(s.cursor(BOT).unwrap(), at(4, T0 + 3));
+    assert!(s.commit_cursor(BOT, 5, T0 + 4).unwrap());
+    assert_eq!(s.cursor(BOT + 1).unwrap(), at(3, T0));
 }
 
 #[test]
@@ -623,12 +635,12 @@ fn migration_sets_version_and_reopen_is_a_noop() {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap()
     };
-    assert_eq!(version(&path), 3);
+    assert_eq!(version(&path), 4);
     let s = Store::open(&path).unwrap();
     let st = s.settings().unwrap();
     assert!(st.enabled);
     assert_eq!(st.revision, 1);
-    assert_eq!(version(&path), 3);
+    assert_eq!(version(&path), 4);
     drop(s);
     let c = rusqlite::Connection::open(&path).unwrap();
     c.pragma_update(None, "user_version", 99).unwrap();
@@ -660,16 +672,23 @@ fn a_version_1_database_upgrades_in_place() {
     let path = dir.path().join("telegram.db");
     let s = Store::open(&path).unwrap();
     s.set_enabled(true).unwrap();
+    s.commit_cursor(BOT, 10, T0).unwrap();
     drop(s);
     let c = rusqlite::Connection::open(&path).unwrap();
-    c.execute_batch("ALTER TABLE settings DROP COLUMN language;")
-        .unwrap();
+    c.execute_batch(
+        "ALTER TABLE settings DROP COLUMN language; ALTER TABLE cursors DROP COLUMN committed_at_ms;",
+    )
+    .unwrap();
     c.pragma_update(None, "user_version", 1).unwrap();
     drop(c);
     let s = Store::open(&path).unwrap();
     let st = s.settings().unwrap();
     assert!(st.enabled);
     assert_eq!(st.language, None);
+    // The position is kept and counts as new, not as expired.
+    let at = s.cursor(BOT).unwrap().unwrap();
+    assert_eq!(at.update_id, 10);
+    assert!(at.committed_at_ms > T0);
 }
 
 #[test]

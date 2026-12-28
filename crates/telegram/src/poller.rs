@@ -13,18 +13,33 @@ use tokio_util::sync::CancellationToken;
 use crate::api::{ApiError, Client, MAX_UPDATES_LIMIT, Update};
 use crate::ingress::{Inbound, Ingress, classify};
 
+/// Where a bot's update sequence was left off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    /// The last fully processed `update_id`.
+    pub update_id: i64,
+    /// Unix ms of when it was recorded.
+    pub committed_at_ms: i64,
+}
+
 /// Durable poll cursor (the last fully processed `update_id`), implemented over the store.
 pub trait Cursor: Send + Sync {
-    /// Last committed update id, if any.
+    /// Last committed position, if any.
     ///
     /// # Errors
     /// [`CursorError`] when storage is unavailable.
-    fn load(&self) -> Result<Option<i64>, CursorError>;
+    fn load(&self) -> Result<Option<Position>, CursorError>;
     /// Durably records that `update_id` (and everything below) has been processed.
     ///
     /// # Errors
     /// [`CursorError`] when the write failed; the poller retries the update later.
     fn commit(&self, update_id: i64) -> Result<(), CursorError>;
+    /// Durably records `update_id` as the first processed one of a new sequence, replacing whatever was
+    /// recorded, also when that was higher.
+    ///
+    /// # Errors
+    /// [`CursorError`] when the write failed; the poller retries the update later.
+    fn restart(&self, update_id: i64) -> Result<(), CursorError>;
 }
 
 /// Storage failure of a [`Cursor`].
@@ -108,6 +123,11 @@ impl PollerConfig {
     }
 }
 
+/// A position older than this says nothing about the ids that come next. Telegram continues with a random id once
+/// a bot had no updates for a week, and it keeps an undelivered update for one day only, so nothing older than the
+/// position can still be waiting.
+const SEQUENCE_TTL_MS: i64 = 6 * 24 * 3_600_000;
+
 /// Largest `retry_after` honoured.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
@@ -115,6 +135,10 @@ fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn unix_ms() -> i64 {
+    i64::try_from(now_ms()).unwrap_or(i64::MAX)
 }
 
 /// Exponential backoff with equal jitter: `[d/2, d]` where `d = min * 2^(failures-1)` capped at `max`.
@@ -146,6 +170,13 @@ enum Step {
     Stop,
 }
 
+/// Why a batch was left early.
+enum Halt {
+    Cancelled,
+    /// Back off and ask again; the code says why.
+    Failed(&'static str),
+}
+
 impl Poller {
     /// Creates a poller.
     #[must_use]
@@ -171,7 +202,7 @@ impl Poller {
     ) {
         state_tx.send_replace(PollerState::Starting);
         let mut failures: u32 = 0;
-        let mut last: Option<i64> = loop {
+        let mut last: Option<Position> = loop {
             match cursor.load() {
                 Ok(v) => break v,
                 Err(_) => {
@@ -188,30 +219,45 @@ impl Poller {
             }
         };
         failures = 0;
+        let full = self.config.batch_limit.clamp(1, MAX_UPDATES_LIMIT);
+        let mut limit = full;
         loop {
             if cancel.is_cancelled() {
                 return;
             }
-            let offset = last.map_or(0, |c| c.saturating_add(1));
+            let known = last
+                .filter(|p| unix_ms().saturating_sub(p.committed_at_ms) < SEQUENCE_TTL_MS)
+                .map(|p| p.update_id);
+            let offset = known.map_or(0, |c| c.saturating_add(1));
+            let asked = tokio::time::Instant::now();
             let polled = tokio::select! {
                 () = cancel.cancelled() => return,
-                r = client.get_updates(offset, self.config.long_poll_secs, self.config.batch_limit) => r,
+                r = client.get_updates(offset, self.config.long_poll_secs, limit) => r,
             };
+            let early = asked.elapsed() < Duration::from_secs(self.config.long_poll_secs) / 2;
             let step = match polled {
                 Ok(updates) => {
+                    // Grown back step by step: the rest of a large backlog is likely as large.
+                    limit = limit.saturating_mul(2).min(full);
                     state_tx.send_replace(PollerState::Connected {
                         last_ok_ms: now_ms(),
                     });
                     match self
-                        .process(updates, &mut last, cursor, handler, &cancel)
+                        .process(updates, known, &mut last, cursor, handler, &cancel)
                         .await
                     {
-                        Ok(()) => {
+                        Ok(progress) => {
                             failures = 0;
-                            Step::Continue
+                            // An idle poll lasts as long as the long poll. An early answer with nothing to do
+                            // would come again at once.
+                            if !progress && early {
+                                Step::Wait(backoff(&self.config, 1))
+                            } else {
+                                Step::Continue
+                            }
                         }
-                        Err(None) => return,
-                        Err(Some(code)) => {
+                        Err(Halt::Cancelled) => return,
+                        Err(Halt::Failed(code)) => {
                             failures += 1;
                             let d = backoff(&self.config, failures);
                             state_tx.send_replace(PollerState::Reconnecting {
@@ -221,6 +267,11 @@ impl Poller {
                             Step::Wait(d)
                         }
                     }
+                }
+                // Bounded: the limit reaches one after a few halvings.
+                Err(ApiError::TooLarge) if limit > 1 => {
+                    limit /= 2;
+                    Step::Continue
                 }
                 Err(e) => {
                     failures += 1;
@@ -264,37 +315,55 @@ impl Poller {
         }
     }
 
-    /// Processes one batch. `Err(None)` means cancelled; `Err(Some(code))` means back off.
+    /// Processes one batch that was asked for from `known` on (`None`: from the start of whatever sequence the
+    /// server has). Returns whether anything was committed.
     async fn process<C: Cursor, H: Handler>(
         &self,
         mut updates: Vec<Update>,
-        last: &mut Option<i64>,
+        mut known: Option<i64>,
+        last: &mut Option<Position>,
         cursor: &C,
         handler: &H,
         cancel: &CancellationToken,
-    ) -> Result<(), Option<&'static str>> {
+    ) -> Result<bool, Halt> {
         updates.sort_by_key(|u| u.update_id);
+        // The server drops everything below the offset it was given, so a batch that lies wholly below the
+        // position belongs to a new sequence. One that ends exactly at it is the last update sent again.
+        if let (Some(c), Some(newest)) = (known, updates.last())
+            && newest.update_id < c
+        {
+            known = None;
+        }
+        let mut progress = false;
         for update in updates {
-            if last.is_some_and(|c| update.update_id <= c) {
+            if known.is_some_and(|c| update.update_id <= c) {
                 continue;
             }
             if let Ingress::Accepted(inbound) =
                 classify(&update, self.config.bot_id, &self.config.bot_username)
             {
                 let outcome = tokio::select! {
-                    () = cancel.cancelled() => return Err(None),
+                    () = cancel.cancelled() => return Err(Halt::Cancelled),
                     o = handler.handle(inbound) => o,
                 };
                 if outcome == HandlerOutcome::Retry {
-                    return Err(Some("handler_retry"));
+                    return Err(Halt::Failed("handler_retry"));
                 }
             }
-            cursor
-                .commit(update.update_id)
-                .map_err(|_| Some("storage"))?;
-            *last = Some(update.update_id);
+            if known.is_some() {
+                cursor.commit(update.update_id)
+            } else {
+                cursor.restart(update.update_id)
+            }
+            .map_err(|_| Halt::Failed("storage"))?;
+            known = Some(update.update_id);
+            *last = Some(Position {
+                update_id: update.update_id,
+                committed_at_ms: unix_ms(),
+            });
+            progress = true;
         }
-        Ok(())
+        Ok(progress)
     }
 }
 

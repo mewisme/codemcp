@@ -27,6 +27,7 @@ use codemcp_telegram::format;
 use codemcp_telegram::ingress::{Command, Identity as TgIdentity, Inbound};
 use codemcp_telegram::poller::{
     Cursor, CursorError, Handler, HandlerOutcome, Poller, PollerConfig, PollerHandle, PollerState,
+    Position,
 };
 use codemcp_telegram::store::{AccountStatus, DecisionMessage, Identity, Store, SubmitOutcome};
 use serde_json::{Value, json};
@@ -232,13 +233,18 @@ struct StoreCursor {
 }
 
 impl Cursor for StoreCursor {
-    fn load(&self) -> Result<Option<i64>, CursorError> {
+    fn load(&self) -> Result<Option<Position>, CursorError> {
         self.store.cursor(self.bot_id).map_err(|_| CursorError)
     }
     fn commit(&self, update_id: i64) -> Result<(), CursorError> {
         self.store
-            .commit_cursor(self.bot_id, update_id)
+            .commit_cursor(self.bot_id, update_id, now_ms())
             .map(drop)
+            .map_err(|_| CursorError)
+    }
+    fn restart(&self, update_id: i64) -> Result<(), CursorError> {
+        self.store
+            .restart_cursor(self.bot_id, update_id, now_ms())
             .map_err(|_| CursorError)
     }
 }

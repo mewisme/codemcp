@@ -17,6 +17,8 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
+use crate::poller::Position;
+
 pub use pairing::{
     CodeFailure, DecideOutcome, Identity, NewSession, PairingRequest, PairingSession, RequestState,
     SessionState, SubmitOutcome,
@@ -357,7 +359,11 @@ const SCHEMA_V3: &str = "CREATE TABLE IF NOT EXISTS decision_messages (
   PRIMARY KEY (bot_id, chat_id, message_id)
 );";
 
-const SCHEMA_VERSION: i64 = 3;
+// When the cursor was last written. A cursor from before this column counts as written at the upgrade.
+const SCHEMA_V4: &str = "ALTER TABLE cursors ADD COLUMN committed_at_ms INTEGER NOT NULL DEFAULT 0;
+UPDATE cursors SET committed_at_ms = CAST(strftime('%s', 'now') AS INTEGER) * 1000;";
+
+const SCHEMA_VERSION: i64 = 4;
 
 /// A message with decision buttons that nobody has settled yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -595,16 +601,21 @@ impl Store {
 
     // ---- update cursor ----
 
-    /// Last committed update id for `bot_id`.
+    /// Last committed update id for `bot_id`, and when it was committed.
     ///
     /// # Errors
     /// Database failure.
-    pub fn cursor(&self, bot_id: i64) -> Result<Option<i64>> {
+    pub fn cursor(&self, bot_id: i64) -> Result<Option<Position>> {
         self.read(|c| {
             Ok(c.query_row(
-                "SELECT last_update_id FROM cursors WHERE bot_id = ?1",
+                "SELECT last_update_id, committed_at_ms FROM cursors WHERE bot_id = ?1",
                 [bot_id],
-                |r| r.get(0),
+                |r| {
+                    Ok(Position {
+                        update_id: r.get(0)?,
+                        committed_at_ms: r.get(1)?,
+                    })
+                },
             )
             .optional()?)
         })
@@ -614,14 +625,30 @@ impl Store {
     ///
     /// # Errors
     /// Database failure.
-    pub fn commit_cursor(&self, bot_id: i64, update_id: i64) -> Result<bool> {
+    pub fn commit_cursor(&self, bot_id: i64, update_id: i64, now_ms: i64) -> Result<bool> {
         self.write(|tx| {
             Ok(tx.execute(
-                "INSERT INTO cursors (bot_id, last_update_id) VALUES (?1, ?2) \
-                 ON CONFLICT(bot_id) DO UPDATE SET last_update_id = excluded.last_update_id \
+                "INSERT INTO cursors (bot_id, last_update_id, committed_at_ms) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(bot_id) DO UPDATE SET last_update_id = excluded.last_update_id, \
+                 committed_at_ms = excluded.committed_at_ms \
                  WHERE excluded.last_update_id > cursors.last_update_id",
-                params![bot_id, update_id],
+                params![bot_id, update_id, now_ms],
             )? > 0)
+        })
+    }
+
+    /// Set the cursor to the first update of a new sequence, also when that lowers it.
+    ///
+    /// # Errors
+    /// Database failure.
+    pub fn restart_cursor(&self, bot_id: i64, update_id: i64, now_ms: i64) -> Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO cursors (bot_id, last_update_id, committed_at_ms) \
+                 VALUES (?1, ?2, ?3)",
+                params![bot_id, update_id, now_ms],
+            )?;
+            Ok(())
         })
     }
 
@@ -973,6 +1000,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     }
     if v < 3 {
         tx.execute_batch(SCHEMA_V3)?;
+    }
+    if v < 4 {
+        tx.execute_batch(SCHEMA_V4)?;
     }
     if v < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

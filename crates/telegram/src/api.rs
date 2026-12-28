@@ -17,6 +17,9 @@ use crate::format;
 const DEFAULT_BASE: &str = "https://api.telegram.org";
 /// Default cap for a response body, enforced while streaming.
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+/// How many times the response cap a `getUpdates` for a single update may take: there is no smaller batch to ask
+/// for, and refusing it would block every update behind it.
+const SINGLE_UPDATE_FACTOR: usize = 8;
 /// Default timeout for ordinary (non long-poll) requests.
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Extra time granted on top of the long-poll timeout.
@@ -505,6 +508,21 @@ impl Client {
         T: DeserializeOwned,
         B: Serialize + ?Sized,
     {
+        self.call_within(method, body, timeout, self.max_response_bytes)
+            .await
+    }
+
+    async fn call_within<T, B>(
+        &self,
+        method: &str,
+        body: &B,
+        timeout: Duration,
+        cap: usize,
+    ) -> Result<T, ApiError>
+    where
+        T: DeserializeOwned,
+        B: Serialize + ?Sized,
+    {
         let url = format!("{}/bot{}/{}", self.base, self.token, method);
         let mut resp = self
             .http
@@ -515,7 +533,6 @@ impl Client {
             .await
             .map_err(|e| map_transport(&e))?;
         let status = resp.status();
-        let cap = self.max_response_bytes;
         if resp.content_length().is_some_and(|l| l > cap as u64) {
             return Err(ApiError::TooLarge);
         }
@@ -561,21 +578,28 @@ impl Client {
     /// decoded keep their id but carry no payload; updates without an id are dropped.
     ///
     /// # Errors
-    /// [`ApiError`].
+    /// [`ApiError`]; [`ApiError::TooLarge`] when the batch exceeds the size cap (ask for fewer updates; a
+    /// request for a single update has a larger cap).
     pub async fn get_updates(
         &self,
         offset: i64,
         timeout_secs: u64,
         limit: u8,
     ) -> Result<Vec<Update>, ApiError> {
+        let limit = limit.clamp(1, MAX_UPDATES_LIMIT);
         let body = json!({
             "offset": offset,
             "timeout": timeout_secs,
-            "limit": limit.clamp(1, MAX_UPDATES_LIMIT),
+            "limit": limit,
             "allowed_updates": ["message", "callback_query"],
         });
         let timeout = Duration::from_secs(timeout_secs).saturating_add(POLL_SLACK);
-        let raw: Vec<Value> = self.call("getUpdates", &body, timeout).await?;
+        let cap = if limit == 1 {
+            self.max_response_bytes.saturating_mul(SINGLE_UPDATE_FACTOR)
+        } else {
+            self.max_response_bytes
+        };
+        let raw: Vec<Value> = self.call_within("getUpdates", &body, timeout, cap).await?;
         Ok(raw.into_iter().filter_map(Update::from_value).collect())
     }
 

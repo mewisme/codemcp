@@ -68,16 +68,21 @@ struct Book {
     failures: HashMap<String, VecDeque<(u16, Value)>>,
     /// `sendMessage` calls whose text contains one of these fail with a 500 every time.
     failing_texts: Vec<String>,
+    /// The next `sendMessage` whose text contains the first part answers 429 with this `retry_after`.
+    limited_texts: Vec<(String, u64)>,
+    /// `sendMessage` to these chats does not answer.
+    stalled: HashSet<i64>,
     webhook_url: String,
     blocked: HashSet<i64>,
     calls: HashMap<String, usize>,
     offsets: Vec<i64>,
-}
-
-struct Inner {
+    limits: Vec<u64>,
     token: String,
     bot_id: i64,
     username: String,
+}
+
+struct Inner {
     state: Mutex<Book>,
     notify: Notify,
     inflight_polls: AtomicUsize,
@@ -143,7 +148,7 @@ async fn handle(
     Path((bot, method)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
-    if bot.strip_prefix("bot") != Some(inner.token.as_str()) {
+    if bot.strip_prefix("bot") != Some(inner.lock().token.as_str()) {
         return respond(envelope_error(401, "Unauthorized", None));
     }
     let args: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
@@ -160,9 +165,27 @@ async fn handle(
         }
         if method == "sendMessage" {
             let text = args["text"].as_str().unwrap_or_default();
+            if let Some(i) = st
+                .limited_texts
+                .iter()
+                .position(|(n, _)| text.contains(n.as_str()))
+            {
+                let (_, secs) = st.limited_texts.remove(i);
+                return respond(envelope_error(429, "Too Many Requests", Some(secs)));
+            }
             if st.failing_texts.iter().any(|n| text.contains(n.as_str())) {
                 return respond(envelope_error(500, "Internal Server Error: injected", None));
             }
+        }
+    }
+    if method == "sendMessage" {
+        let chat = args["chat_id"].as_i64().unwrap_or_default();
+        loop {
+            let changed = inner.notify.notified();
+            if !inner.lock().stalled.contains(&chat) {
+                break;
+            }
+            changed.await;
         }
     }
     respond(dispatch(&inner, &method, &args).await)
@@ -171,9 +194,12 @@ async fn handle(
 async fn dispatch(inner: &Inner, method: &str, args: &Value) -> (u16, Value) {
     let ok = |result: Value| (200, json!({"ok": true, "result": result}));
     match method {
-        "getMe" => ok(json!({
-            "id": inner.bot_id, "is_bot": true, "first_name": "FakeBot", "username": inner.username
-        })),
+        "getMe" => {
+            let st = inner.lock();
+            ok(json!({
+                "id": st.bot_id, "is_bot": true, "first_name": "FakeBot", "username": st.username
+            }))
+        }
         "getUpdates" => get_updates(inner, args).await,
         "sendMessage" => {
             let chat_id = args["chat_id"].as_i64().unwrap_or_default();
@@ -391,10 +417,15 @@ async fn get_updates(inner: &Inner, args: &Value) -> (u16, Value) {
     }
     let _guard = InflightGuard(&inner.inflight_polls);
     let offset = args["offset"].as_i64().unwrap_or(0);
-    let limit = args["limit"].as_u64().unwrap_or(100).clamp(1, 100) as usize;
+    let asked = args["limit"].as_u64().unwrap_or(100);
+    let limit = asked.clamp(1, 100) as usize;
     let timeout = Duration::from_secs(args["timeout"].as_u64().unwrap_or(0).min(60));
     let deadline = tokio::time::Instant::now() + timeout;
-    inner.lock().offsets.push(offset);
+    {
+        let mut st = inner.lock();
+        st.offsets.push(offset);
+        st.limits.push(asked);
+    }
     loop {
         let notified = inner.notify.notified();
         tokio::pin!(notified);
@@ -426,10 +457,12 @@ impl FakeTelegram {
     /// When the loopback listener cannot be bound.
     pub async fn start(token: &str, bot_id: i64, username: &str) -> Self {
         let inner = Arc::new(Inner {
-            token: token.to_owned(),
-            bot_id,
-            username: username.to_owned(),
-            state: Mutex::new(Book::default()),
+            state: Mutex::new(Book {
+                token: token.to_owned(),
+                bot_id,
+                username: username.to_owned(),
+                ..Book::default()
+            }),
             notify: Notify::new(),
             inflight_polls: AtomicUsize::new(0),
             next_update_id: AtomicI64::new(1),
@@ -468,7 +501,16 @@ impl FakeTelegram {
     /// Never for a well-formed token.
     #[must_use]
     pub fn client(&self) -> crate::api::Client {
-        crate::api::Client::with_base_url(&self.base_url(), &self.inner.token).expect("fake client")
+        let token = self.inner.lock().token.clone();
+        crate::api::Client::with_base_url(&self.base_url(), &token).expect("fake client")
+    }
+
+    /// From now on the server knows only this other bot. Messages already sent stay.
+    pub fn become_bot(&self, token: &str, bot_id: i64, username: &str) {
+        let mut st = self.inner.lock();
+        st.token = token.to_owned();
+        st.bot_id = bot_id;
+        st.username = username.to_owned();
     }
 
     /// Queues a raw update; assigns `update_id` when absent. Returns the id.
@@ -554,6 +596,12 @@ impl FakeTelegram {
         self.inner.lock().offsets.clone()
     }
 
+    /// The `limit` of each `getUpdates`, in order.
+    #[must_use]
+    pub fn requested_limits(&self) -> Vec<u64> {
+        self.inner.lock().limits.clone()
+    }
+
     /// Number of calls received for `method` (Bot API spelling, e.g. `getUpdates`).
     #[must_use]
     pub fn call_count(&self, method: &str) -> usize {
@@ -579,6 +627,25 @@ impl FakeTelegram {
     /// Makes every `sendMessage` whose text contains `needle` answer 500 (nothing is recorded as sent).
     pub fn fail_sends_containing(&self, needle: &str) {
         self.inner.lock().failing_texts.push(needle.to_owned());
+    }
+
+    /// Makes the next `sendMessage` whose text contains `needle` answer 429 with `retry_after`, once.
+    pub fn rate_limit_send_containing(&self, needle: &str, retry_after: u64) {
+        self.inner
+            .lock()
+            .limited_texts
+            .push((needle.to_owned(), retry_after));
+    }
+
+    /// Leaves every `sendMessage` to `chat_id` without an answer until [`Self::release_chat`].
+    pub fn stall_chat(&self, chat_id: i64) {
+        self.inner.lock().stalled.insert(chat_id);
+    }
+
+    /// Lets the messages held back by [`Self::stall_chat`] through.
+    pub fn release_chat(&self, chat_id: i64) {
+        self.inner.lock().stalled.remove(&chat_id);
+        self.inner.notify.notify_waiters();
     }
 
     /// Makes the next call of any method answer 429 with `retry_after`.

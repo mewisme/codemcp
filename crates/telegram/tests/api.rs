@@ -64,6 +64,17 @@ async fn updates_honour_offset_and_limit() {
 }
 
 #[tokio::test]
+async fn a_batch_above_the_cap_is_refused_and_a_single_update_gets_more_room() {
+    let (f, c) = fake().await;
+    let c = c.with_max_response_bytes(1000);
+    f.push_private_message(42, &"x".repeat(2000));
+    f.push_private_message(42, "/help");
+    assert_eq!(c.get_updates(0, 0, 2).await, Err(ApiError::TooLarge));
+    assert_eq!(c.get_updates(0, 0, 1).await.unwrap()[0].update_id, 1);
+    assert_eq!(c.get_updates(2, 0, 2).await.unwrap()[0].update_id, 2);
+}
+
+#[tokio::test]
 async fn long_poll_wakes_on_new_update() {
     let (f, c) = fake().await;
     let poll = tokio::spawn(async move { c.get_updates(0, 20, 100).await });
