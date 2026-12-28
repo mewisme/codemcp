@@ -80,7 +80,7 @@ fn call_lifecycle_keeps_exact_result_and_masks_secrets() {
             ..Mark::default()
         },
     );
-    let result = json!({"content": [{"type": "text", "text": "hello Authorization: Bearer abcdefghijklmnop é"}], "structuredContent": {"exitCode": 0}});
+    let result = json!({"content": [{"type": "text", "text": "hello é Authorization: Bearer abcdefghijklmnop"}], "structuredContent": {"exitCode": 0}});
     s.finish(&span, fin("completed"), Ok(&result));
     s.flush();
     let got = s.get(&span).unwrap().unwrap();

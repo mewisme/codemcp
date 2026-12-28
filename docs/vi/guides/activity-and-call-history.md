@@ -23,7 +23,7 @@ Input/output có **capture state** riêng: *Captured*, *Captured, secrets masked
 
 ## Những gì không ghi / không thể biết
 
-- **Credentials:** các key `password`, `token`, `secret`, `authorization`, `cookie`, `api_key`; bearer/JWT/private key/URL password/`name=value` được che **trước** khi ghi. Input/output khi request chỉ tới credential file (`.env*`, `.npmrc`, SSH key, `*.pem`, `.git/config`…) bị giữ lại toàn bộ. Không lưu image/binary. Quy tắc cũng áp dụng với debug capture. **Pattern masking không đảm bảo phát hiện mọi secret trong free text**: luôn đọc export trước khi chia sẻ.
+- **Credentials:** các key `password`, `token`, `secret`, `authorization`, `cookie`, `api_key`; bearer/JWT/private key/URL password/`name=value` và toàn bộ header `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` (mọi scheme, tham số và cookie, đến hết header) được che **trước** khi ghi, kể cả trong văn bản vốn là JSON. Input/output khi request chỉ tới credential file (`.env*`, `.npmrc`, SSH key, `*.pem`, `.git/config`…) bị giữ lại toàn bộ. Không lưu image/binary. Quy tắc cũng áp dụng với debug capture. **Pattern masking không đảm bảo phát hiện mọi secret trong free text**: luôn đọc export trước khi chia sẻ.
 - **Delivery:** gateway chỉ biết đã trả response, **không thể biết client có nhận không**; hiển thị `not observable`.
 - **Output liên tục của process:** stdout/stderr masked ở execution log trong Operations, trace chỉ liên kết log, không copy output đó.
 - **Side effects ngoài editor:** chương trình có thể sửa file bên ngoài VS Code; CodeMCP chỉ liệt kê thay đổi đã quan sát được qua editor và nêu rõ trường hợp không quan sát hết.
