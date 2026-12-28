@@ -829,18 +829,24 @@ impl Coordinator {
         Ok(())
     }
 
-    /// Operator reconciliation: `blocked` → `none`. Operations left `unknown` are marked reconciled (they stay in the
-    /// history but no longer block anything).
+    /// Operator reconciliation. A blocked lease becomes `none` and what it left open is marked reconciled (it stays in the
+    /// history but no longer blocks anything). A held lease stays: only its operations of unknown outcome are marked, never
+    /// one that still runs. Returns whether there was anything to reconcile.
     pub fn reconcile(&mut self) -> Result<bool, CoordError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let lease = Self::read_lease(&tx)?;
         if lease.state != State::Blocked {
-            return Ok(false);
+            let marked = tx.execute(
+                "UPDATE operations SET state='reconciled', updated_ms=?1 WHERE state IN ('unknown','uncertain')",
+                params![now_ms()],
+            )?;
+            tx.commit()?;
+            return Ok(marked > 0);
         }
         tx.execute(
-            "UPDATE operations SET state='reconciled' WHERE state IN ('dispatched','unknown')",
+            "UPDATE operations SET state='reconciled' WHERE state IN ('dispatched','unknown','uncertain')",
             [],
         )?;
         tx.execute(

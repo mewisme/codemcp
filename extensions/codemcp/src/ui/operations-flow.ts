@@ -25,6 +25,8 @@ export interface FlowCoordination {
   deactivate(opts?: { stopEligible?: boolean }): Promise<Record<string, unknown>>;
   /** `acknowledged` must be true: the person has checked for themselves that nothing the unknown operations did is still going on. */
   reconcile(acknowledged: boolean): Promise<Record<string, unknown>>;
+  /** Only a blocked workspace is given up by reconciling; an active one stays, with the calls that still run. */
+  view(): { state: string };
 }
 
 export interface FlowDeps {
@@ -163,11 +165,32 @@ export async function stopEligibleAndDeactivate(d: FlowDeps, c: FlowCoordination
   return deactivate(d, c, true);
 }
 
+// ------------------------------------------------------------------------------------------------ switch windows
+
+/**
+ * What taking the workspace from the window that has it would end, as lines for the question. Empty when nothing runs there. Subagent
+ * runs count too: they never hold a workspace back, but they do not survive the switch.
+ */
+export async function workEndedBySwitch(d: Pick<FlowDeps, "gateway" | "now">): Promise<string[]> {
+  let r: Record<string, unknown>;
+  try {
+    r = await d.gateway("operations.list", { limit: 200 });
+  } catch {
+    return [t("ui.operations_flow.running_work_is_not_known")];
+  }
+  const items = Array.isArray(r["items"]) ? r["items"] as OperationView[] : [];
+  const rows = items.filter((o) => o.owner !== "user" && (o.blocking || o.kind === "subagent")).map((o) => operationRow(o, d.now()));
+  return [
+    ...(rows.length > 0 ? [t("ui.operations_flow.switching_ends_work", { count: rows.length, kinds: byKind(rows) }), ...rows.map(line)] : []),
+    ...(r["hostAnswered"] === false ? [t("ui.operations_flow.running_work_is_not_known")] : []),
+  ];
+}
+
 // ------------------------------------------------------------------------------------------------ reconcile
 
-export type ReconcileOutcome = "reconciled" | "cancelled";
+export type ReconcileOutcome = "reconciled" | "cancelled" | "nothing";
 
-/** Reconciles a blocked workspace only after the person confirmed, with the unknown operations in front of them, that they checked. */
+/** Reconciles a blocked workspace, or the unknown outcomes of an active one, only after the person confirmed, with the unknown operations in front of them, that they checked. */
 export async function reconcileFlow(d: FlowDeps, c: FlowCoordination): Promise<ReconcileOutcome> {
   const list = async (filter: Record<string, unknown>): Promise<OperationView[]> => {
     try {
@@ -179,23 +202,30 @@ export async function reconcileFlow(d: FlowDeps, c: FlowCoordination): Promise<R
   };
   const row = (o: OperationView): ReturnType<typeof operationRow> => operationRow(o, d.now());
   const rows = (await list({ state: "unknown" })).map(row);
+  const blocked = c.view().state === "blocked";
   // A handoff that stopped waiting left its calls running; reconciling ends the lease they run under.
-  const running = (await list({ blockingOnly: true })).filter((o) => o.state !== "unknown").map(row);
+  const running = !blocked ? [] : (await list({ blockingOnly: true })).filter((o) => o.state !== "unknown").map(row);
   const ok = await d.ui.confirm(
     t("ui.operations_flow.reconcile_this_workspace"),
     [
       t("ui.operations_flow.only_continue_after_you_checked_for"),
       ...(running.length > 0 ? [t("ui.operations_flow.calls_still_run_and_will_be_stopped", { count: running.length }), ...running.map(line)] : []),
       ...(rows.length > 0 ? [t("ui.operations_flow.unknown_outcomes_will_be_marked_reconciled", { count: rows.length })] : running.length > 0 ? [] : [t("ui.operations_flow.no_unknown_operation_is_listed_the")]),
+      ...(blocked ? [] : [t("ui.operations_flow.running_calls_go_on")]),
       t("ui.operations_flow.make_sure_no_command_or_process"),
       ...(rows.length > 0 ? [t("ui.operations_flow.operations_with_an_unknown_outcome"), ...rows.map(line)] : []),
     ].join("\n"),
     t("ui.operations_flow.i_checked_reconcile_workspace"),
   );
   if (!ok) return "cancelled";
-  await c.reconcile(true);
+  const r = await c.reconcile(true);
   await d.refresh();
-  d.ui.info(t("ui.operations_flow.workspace_reconciled_the_unknown_outcomes_are"));
+  // The gateway also drops host resources of unknown state, which it counts apart.
+  if (r["reconciled"] !== true && !(Number(r["hostReconciled"]) > 0)) {
+    d.ui.warn(t("ui.operations_flow.nothing_was_reconciled"));
+    return "nothing";
+  }
+  d.ui.info(blocked ? t("ui.operations_flow.workspace_reconciled_the_unknown_outcomes_are") : t("ui.operations_flow.outcomes_reconciled_workspace_active"));
   return "reconciled";
 }
 

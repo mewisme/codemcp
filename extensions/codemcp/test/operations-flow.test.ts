@@ -1,20 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import type { OperationView } from "../src/ui/models.js";
-import { chooseMode, deactivateFlow, reconcileFlow, setMode, stopEligibleAndDeactivate, stopOperation, type Choice, type FlowCoordination, type FlowDeps } from "../src/ui/operations-flow.js";
+import { chooseMode, deactivateFlow, reconcileFlow, setMode, stopEligibleAndDeactivate, stopOperation, workEndedBySwitch, type Choice, type FlowCoordination, type FlowDeps } from "../src/ui/operations-flow.js";
 import { Coordination } from "../src/ui/coordination.js";
 import { NOW, operation } from "./support/ui-state.js";
 
 type Script = (title: string, items: Choice<unknown>[]) => unknown;
 
 /** A UI whose answers come from a script; it records every choice and every confirmation it was asked. A confirmation is refused unless `yes`. */
-function harness(over: { gateway?: (m: string, p: Record<string, unknown>) => Promise<Record<string, unknown>>; pick?: Script; yes?: boolean } = {}) {
+function harness(over: { gateway?: (m: string, p: Record<string, unknown>) => Promise<Record<string, unknown>>; pick?: Script; yes?: boolean; lease?: string } = {}) {
   const asked: { title: string; detail: string; button: string }[] = [];
   const picks: { title: string; items: Choice<unknown>[] }[] = [];
   const infos: string[] = [];
   const warns: string[] = [];
   const gateway = vi.fn(over.gateway ?? (async () => ({})));
-  const coord: FlowCoordination & { deactivate: ReturnType<typeof vi.fn>; reconcile: ReturnType<typeof vi.fn> } = { deactivate: vi.fn(async () => ({})), reconcile: vi.fn(async () => ({})) };
+  const coord: FlowCoordination & { deactivate: ReturnType<typeof vi.fn>; reconcile: ReturnType<typeof vi.fn> } = { deactivate: vi.fn(async () => ({})), reconcile: vi.fn(async () => ({ reconciled: true })), view: () => ({ state: over.lease ?? "blocked" }) };
   const openOperations = vi.fn();
   const d: FlowDeps = {
     gateway,
@@ -164,6 +164,29 @@ describe("Stop eligible & Deactivate (the explicit command)", () => {
   });
 });
 
+describe("What a switch to another window ends", () => {
+  it("counts and names the running work, subagent runs included, and leaves out what survives", async () => {
+    const items = [
+      operation({ id: "p1", summary: "npm run dev" }),
+      operation({ id: "s1", kind: "subagent", blocking: false, summary: "refactor the parser" }),
+      operation({ id: "d1", kind: "debug", owner: "user", summary: "my session" }),
+      operation({ id: "old", state: "completed", blocking: false, summary: "finished long ago" }),
+    ];
+    const text = (await workEndedBySwitch(harness({ gateway: async () => ({ items, hostAnswered: true }) }).d)).join("\n");
+    expect(text).toContain("2 operations are still running there");
+    expect(text).toContain("npm run dev");
+    expect(text).toContain("refactor the parser");
+    expect(text).not.toContain("my session");
+    expect(text).not.toContain("finished long ago");
+  });
+  it("is empty when nothing runs, and admits when it could not be checked", async () => {
+    expect(await workEndedBySwitch(harness({ gateway: async () => ({ items: [], hostAnswered: true }) }).d)).toEqual([]);
+    for (const gateway of [async () => ({ items: [], hostAnswered: false }), async () => { throw new Error("down"); }]) {
+      expect((await workEndedBySwitch(harness({ gateway }).d)).join()).toContain("could not check");
+    }
+  });
+});
+
 describe("Reconcile", () => {
   const unknownOps = [operation({ id: "u1", state: "unknown", blocking: false, outcome: "unknown", tool: "run_command", summary: "make release" })];
   it("lists the unknown operations in the confirmation and reconciles only after the person says they checked", async () => {
@@ -184,6 +207,24 @@ describe("Reconcile", () => {
     expect(h.asked[0]!.detail).toContain("1 call is still running; reconciling stops it");
     expect(h.asked[0]!.detail).toContain("make all");
     expect(h.asked[0]!.detail).not.toContain("No unknown operation is listed");
+  });
+  it("in an active workspace names no running call as stopped, and says that the workspace stays", async () => {
+    const running = [operation({ id: "r1", state: "running", blocking: true, summary: "make all" })];
+    const h = harness({ yes: true, lease: "active", gateway: async (_m, p) => ({ items: p["state"] === "unknown" ? unknownOps : running }) });
+    expect(await reconcileFlow(h.d, h.coord)).toBe("reconciled");
+    expect(h.asked[0]!.detail).toContain("make release");
+    expect(h.asked[0]!.detail).not.toContain("make all");
+    expect(h.asked[0]!.detail).toContain("Calls that still run are not touched");
+    expect(h.infos[0]).toContain("stays active");
+  });
+  it("claims nothing when the gateway reconciled nothing", async () => {
+    const h = harness({ yes: true, lease: "active" });
+    h.coord.reconcile.mockResolvedValueOnce({ reconciled: false, hostReconciled: 0 });
+    expect(await reconcileFlow(h.d, h.coord)).toBe("nothing");
+    expect(h.infos).toEqual([]);
+    expect(h.warns[0]).toContain("nothing to reconcile");
+    h.coord.reconcile.mockResolvedValueOnce({ reconciled: false, hostReconciled: 1 });
+    expect(await reconcileFlow(h.d, h.coord)).toBe("reconciled");
   });
   it("a refused confirmation never calls reconcile", async () => {
     const h = harness({ gateway: async () => ({ items: unknownOps }) });

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
 import { askInput, confirmPick, pickItem } from "./flow-vscode.js";
-import { mayActivateHere } from "./switch-confirm.js";
+import { mayActivateHere, type SwitchQuestion } from "./switch-confirm.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
@@ -23,7 +23,7 @@ import { PairingFeed } from "./telegram-pairing.js";
 import { TelegramReview } from "./telegram-review.js";
 import { vscodeReviewUi } from "./telegram-vscode.js";
 import { vscodeConsentUi, vscodeRebindUi } from "./oauth-vscode.js";
-import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./operations-flow.js";
+import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate, workEndedBySwitch } from "./operations-flow.js";
 import { BridgeClient } from "./bridge.js";
 import { aboutFacts, IDENTITY } from "./build.js";
 import { Coordination } from "./coordination.js";
@@ -532,16 +532,18 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   if (process.env["CODEMCP_WEBVIEW_DEV"] !== undefined) log(devOrigin !== undefined ? `webview dev server: pages load from ${devOrigin}` : "webview dev server ignored: a Production build, or not a plain http loopback origin with a port");
   if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));
   const bar = new StatusBar();
+  /** Reconcile has something to do: the workspace is blocked, or the active one has calls whose outcome is unknown. */
+  const noteReconcile = (): void => void vscode.commands.executeCommand("setContext", "codemcp.canReconcile", coordination.view().state === "blocked" || panels.unknownOutcomes() > 0);
   const refresh = (): void => {
     panels.refresh();
     bar.update(snapshot(), panels.statusLines());
     // Nothing may stay open on screen for a host or a lease that is gone: the queue answers every pending request Deny.
     if (rt.snapshot().companion.state !== "connected" || !coordination.heldLease()) { approvals.current?.cancelAll(); oauth.consent?.cancelAll("host or lease lost"); oauth.rebind?.cancelAll("host or lease lost"); }
     void vscode.commands.executeCommand("setContext", "codemcp.holdsLease", coordination.view().role === "holder");
-    void vscode.commands.executeCommand("setContext", "codemcp.blocked", coordination.view().state === "blocked");
+    noteReconcile();
     void vscode.commands.executeCommand("setContext", "codemcp.localHttpOn", localHttp.view().enabled);
   };
-  hooks.facts = () => bar.update(snapshot(), panels.statusLines());
+  hooks.facts = () => { bar.update(snapshot(), panels.statusLines()); noteReconcile(); };
   refresh();
 
   const run = async (what: string, fn: () => Promise<Record<string, unknown>>): Promise<void> => {
@@ -573,8 +575,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   };
   const flowDeps = panels.ops;
   const activateHere = async (request?: unknown): Promise<void> => {
-    const confirm = (holder: string | null): Promise<boolean> => confirmPick(t("ui.activate.switch_from_window", { window: holder ?? t("presentation.selectors.another_window") }), t("ui.activate.switch_from_window_detail"), t("ui.activate.activate_here"));
-    if (!(await mayActivateHere(coordination.view(), request, confirm))) return;
+    const confirm = ({ holder, work }: SwitchQuestion): Promise<boolean> => confirmPick(
+      t("ui.activate.switch_from_window", { window: holder ?? t("presentation.selectors.another_window") }),
+      [t("ui.activate.switch_from_window_detail"), ...work].join("\n"),
+      work.length > 0 ? t("ui.activate.end_them_and_activate_here") : t("ui.activate.activate_here"),
+    );
+    if (!(await mayActivateHere(coordination.view(), request, () => workEndedBySwitch(flowDeps), confirm))) return;
     await run(t("ui.activate.activate_this_window"), () => coordination.activate());
   };
 

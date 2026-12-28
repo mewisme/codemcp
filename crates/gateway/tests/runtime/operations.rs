@@ -538,6 +538,57 @@ async fn a_blocker_that_cannot_be_stopped_keeps_the_workspace_active_even_when_s
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn slow_owners_are_stopped_side_by_side_so_their_times_do_not_add_up() {
+    let work = (1..=3).map(|n| process(&format!("proc-{n}"), "alice", "op-x"));
+    let (g, _dir, w, h) = rig("ops-slow-stops", work.collect()).await;
+    *h.stop_delay_ms.lock().unwrap() = 500;
+    let lease = w.request("coordinator.getState", json!({})).await.payload;
+    let mut p = deactivate_params(&lease);
+    p["stopEligible"] = json!(true);
+    let r = w.request("coordinator.deactivate", p).await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert_eq!(h.stops.lock().unwrap().len(), 3);
+    assert_eq!(h.stopping_most.load(SeqCst), 3);
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_active_workspace_is_released_once_its_unknown_call_is_reconciled() {
+    let (g, _dir, w, _h) = rig("ops-reconcile-active", vec![]).await;
+    let lease = g.hub.lease().unwrap();
+    let mut env = exec_env(
+        "wa",
+        lease.workspace_identity.as_deref().unwrap(),
+        lease.generation as u64,
+        "op-lost",
+        codemcp_protocol::Category::Execute,
+    );
+    // The host never answers this one: its outcome is unknown while the window stays connected.
+    env.tool = "run_command".into();
+    env.args = json!({"command": "sleep-forever"});
+    env.deadline_unix_ms -= 19_700;
+    assert!(g.hub.execute(env).await.is_err());
+    let release = json!({"generation": lease.generation});
+    let busy = w.request("coordinator.deactivate", release.clone()).await;
+    assert!(busy.error.is_some(), "{busy:?}");
+    let done = w
+        .request("coordinator.reconcile", json!({"acknowledged": true}))
+        .await;
+    assert_eq!(done.payload["reconciled"], true, "{done:?}");
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::Active
+    );
+    let again = w
+        .request("coordinator.reconcile", json!({"acknowledged": true}))
+        .await;
+    assert_eq!(again.payload["reconciled"], false, "{again:?}");
+    let r = w.request("coordinator.deactivate", release).await;
+    assert!(r.error.is_none(), "{r:?}");
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unknown_resource_is_a_blocker_and_is_never_called_confirmed() {
     let mut lost = process("proc-lost", "alice", "op-x");
     lost["state"] = json!("unknown");

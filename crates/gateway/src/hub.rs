@@ -936,7 +936,8 @@ impl Hub {
         Ok(json!({}))
     }
 
-    /// `coordinator.reconcile`: forgets operations of unknown outcome and frees a blocked workspace. It is only done on
+    /// `coordinator.reconcile`: forgets operations of unknown outcome, of the active workspace too, and frees a blocked one.
+    /// It is only done on
     /// the person's explicit say-so, after they checked for themselves what those operations did.
     async fn reconcile(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
         if p.get("acknowledged").and_then(Value::as_bool) != Some(true) {
@@ -949,6 +950,8 @@ impl Hub {
         // stopped). Best effort: with no active workspace there is no host list to drop from.
         let host_dropped = self.reconcile_host().await;
         let did = self.lock().coord.reconcile().map_err(perr)?;
+        // A handoff may have waited for nothing but those operations.
+        self.maybe_settle();
         self.broadcast();
         Ok(json!({"reconciled": did, "hostReconciled": host_dropped}))
     }

@@ -2474,6 +2474,7 @@ export interface Messages {
   "ui.activate.delete_token": undefined;
   "ui.activate.enable_named_tunnel": undefined;
   "ui.activate.enable_the_cloudflare_named_tunnel": undefined;
+  "ui.activate.end_them_and_activate_here": undefined;
   "ui.activate.no_folder": undefined;
   "ui.activate.no_workspace_is_active_mcp_tools": undefined;
   "ui.activate.not_running": { blocker: Arg };
@@ -3267,14 +3268,18 @@ export interface Messages {
   "ui.operations_flow.none_of_them_can_be_stopped": undefined;
   "ui.operations_flow.nothing_has_been_stopped_choose_what": undefined;
   "ui.operations_flow.nothing_to_stop_deactivate_this_workspace": undefined;
+  "ui.operations_flow.nothing_was_reconciled": undefined;
   "ui.operations_flow.nothing_will_ask_you_before_it": undefined;
   "ui.operations_flow.of_can_be_stopped_by_codemcp": { count2: Arg; count: Arg; value: Arg };
   "ui.operations_flow.only_continue_after_you_checked_for": undefined;
   "ui.operations_flow.open_operations": undefined;
   "ui.operations_flow.operations_with_an_unknown_outcome": undefined;
+  "ui.operations_flow.outcomes_reconciled_workspace_active": undefined;
   "ui.operations_flow.permission_mode": { label: Arg };
   "ui.operations_flow.reconcile_this_workspace": undefined;
+  "ui.operations_flow.running_calls_go_on": undefined;
   "ui.operations_flow.running_duration": { duration: Arg };
+  "ui.operations_flow.running_work_is_not_known": undefined;
   "ui.operations_flow.stop_eligible_deactivate": undefined;
   "ui.operations_flow.stop_eligible_operations_and_deactivate": undefined;
   "ui.operations_flow.stop_operation": undefined;
@@ -3283,6 +3288,7 @@ export interface Messages {
   "ui.operations_flow.stop_then_deactivate": { count: Arg; value: Arg };
   "ui.operations_flow.stopped_title": { title: Arg };
   "ui.operations_flow.stopped_what_codemcp_could_stop_and": undefined;
+  "ui.operations_flow.switching_ends_work": { count: number; kinds: Arg };
   "ui.operations_flow.turn_on_full_control": undefined;
   "ui.operations_flow.unknown_outcomes_are_never_cleared_by": undefined;
   "ui.operations_flow.unknown_outcomes_will_be_marked_reconciled": { count: number };

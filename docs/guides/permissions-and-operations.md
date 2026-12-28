@@ -73,7 +73,7 @@ lease is released only when that look finds no blocker and the host answered.
    still work), stops every blocker that can be stopped, waits up to 10 s for the owners to confirm, and releases the lease
    only if the fresh look then finds nothing left (any open call however old, any host resource that is running, of unknown
    state, or ended without proof that it is gone). Otherwise it refuses and the rest stays listed.
-3. Unknown outcomes are never cleared by stopping others. `coordinator.reconcile` frees a blocked workspace only with
+3. Unknown outcomes are never cleared by stopping others. `coordinator.reconcile` frees a blocked workspace, or clears the unknown calls of an active one (never a running one), only with
    `acknowledged: true`, which the UI sends after listing the unknown operations and asking the person to check them first.
 
 Races: admission, stop, deactivate and a new activation all go through the coordinator's transactions; a call admitted
@@ -89,7 +89,7 @@ for an older generation fails with `NotActive`/`WorkspaceChanged`; a new activat
 | `host.cancel` for an id that finished or belongs to an older activation | no effect (`cancelRequested: false`), no error that names other callers' ids |
 | process ignores the kill | `cancel: unknown`, stays a blocker |
 | debug adapter refuses to stop | `terminating`, unconfirmed, stays a blocker |
-| gateway restarts with calls open | they become `unknown` (never replayed); the workspace blocks until reconciled |
+| gateway restarts with calls open | they become `unknown` (never replayed); the workspace cannot be released until reconciled |
 | the host cannot stop everything when the workspace changes | the lease is refused (`Conflict`) until a bounded drain of the previous activation shows nothing of it is left or unproven; the leftovers are listed as blockers |
 | a process that ended without a result you can trust | `unknown`: it is never confirmed, forgotten by cleanup or aged out of the list; a further stop looks at it again (only processes identified earlier are stopped), and reconcile with `acknowledged: true` is the only way to drop it unproven |
 | holder window or its remote host disconnects with effectful calls open | lease `blocked` (`holderLost` / `remoteDisconnected`) |

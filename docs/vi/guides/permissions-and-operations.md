@@ -58,7 +58,7 @@ Stop do **người dùng trong cửa sổ local** thực hiện qua authenticate
 
 1. **Không có `stopEligible`:** từ chối nếu còn MCP-owned resource hoặc effectful call. Không âm thầm kill; trả danh sách blocker từ `operations.blockers`: loại, caller, tuổi, state, có dừng được không.
 2. **Có `stopEligible` — Stop eligible & Deactivate:** gateway quiesce (không cho effectful call mới; read vẫn được), yêu cầu stop mọi blocker có thể stop, đợi tối đa **10 giây** để owner xác nhận. Chỉ release lease sau khi đọc lại và không còn call/resource hoạt động hoặc kết quả chưa rõ. Nếu còn, từ chối và giữ danh sách.
-3. **Outcome unknown** không tự mất khi stop resource khác. `coordinator.reconcile` chỉ mở blocked workspace khi nhận `acknowledged:true` sau khi UI liệt kê các operation unknown và người dùng xác nhận đã kiểm tra.
+3. **Outcome unknown** không tự mất khi stop resource khác. `coordinator.reconcile` chỉ mở blocked workspace, hoặc xóa các call unknown của workspace đang active (không bao giờ xóa call đang chạy), khi nhận `acknowledged:true` sau khi UI liệt kê các operation unknown và người dùng xác nhận đã kiểm tra.
 
 Admission, Stop, Deactivate và activation mới được đồng bộ bằng transaction của coordinator. Request generation cũ trả `NotActive`/`WorkspaceChanged`; activation mới chờ effectful call như quy tắc cũ.
 
@@ -72,7 +72,7 @@ Admission, Stop, Deactivate và activation mới được đồng bộ bằng tr
 | `host.cancel` ID đã xong/activation cũ | `cancelRequested:false`, không leak ID người khác |
 | Process không chịu kill | `cancel:unknown`, tiếp tục block |
 | Debug adapter không stop | `terminating`, chưa confirmed |
-| Gateway restart khi còn call | Những call thành `unknown`, không replay; workspace block đến reconcile |
+| Gateway restart khi còn call | Những call thành `unknown`, không replay; workspace không thể được giải phóng đến khi reconcile |
 | Host không stop hết khi đổi workspace | Lease từ chối `Conflict` đến khi drain bounded không còn survivor/unknown; leftovers hiển thị blocker |
 | Process hết nhưng không có kết quả đáng tin | `unknown`, không auto-clean/age-out; stop tiếp chỉ xử lý process đã nhận dạng; reconcile có xác nhận mới drop được |
 | Holder window hoặc remote host disconnect khi effectful call mở | Lease `blocked` với `holderLost`/`remoteDisconnected` |

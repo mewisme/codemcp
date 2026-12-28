@@ -25,6 +25,7 @@ lease. At most one window holds it; `none` is a valid resting state and nothing 
 | active/transferring | holder's connection drops or its workspace host disconnects with an effectful call open | blocked |
 | active | holder changes its workspace folders | none (or blocked with an open effectful call) |
 | blocked | reconcile | none |
+| active | reconcile | active; its operations of unknown outcome no longer block |
 
 Read-only calls in flight are cancelled during a handoff; effectful calls (write, execute, network, control) are waited for.
 While the lease is `transferring`, the holding window keeps its generation: MCP server connections, browser sessions and
@@ -40,6 +41,22 @@ deadline after the restart.
 the workspace (terminal, running processes), then run **CodeMCP: Reconcile Blocked Workspace**: it lists the operations whose
 outcome is unknown and asks you to confirm that you checked them (the gateway refuses without `acknowledged: true`). A corrupt
 coordination database is renamed `coordinator.db.corrupt-<time>` and a new one starts with higher generations.
+
+An active workspace can have operations of unknown outcome too: a call that outlived its deadline, or one that ran while the
+gateway was replaced. They keep the workspace from being released. The same command clears them after the same confirmation; the
+workspace stays active and calls that still run are not touched.
+
+When the gateway ends (the window that started it closed or reloaded, a crash, **Restart Gateway**), the other windows start a new
+one and the active workspace keeps its lease. Processes, debug sessions and kernels it started keep running meanwhile; no new call
+runs until the window is connected again. They are stopped when the lease is gone by then, or when no gateway is back after 20
+seconds. The answer of a call that was in flight is lost, so its outcome is unknown.
+
+**Restart Gateway** works from every window. A window that did not start the gateway asks it to end and keeps its connection until
+it does. Windows that run different versions of CodeMCP cannot share a gateway: the one that does not match says so, looks every 15
+seconds whether the other gateway is gone, and connects by itself once the windows of the other version are reloaded or closed.
+
+Switching to another window asks first and names what still runs in the active one. Tool calls are waited for as described above;
+processes, debug sessions, kernels, browser sessions and subagent runs end with the switch.
 
 ## Deactivation and stopping work
 

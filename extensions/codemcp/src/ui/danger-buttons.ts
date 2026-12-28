@@ -9,6 +9,7 @@ const dangerous = (): Set<string> => new Set([
   t("common.turn_off"),
   t("ui.activate.delete_key"),
   t("ui.activate.delete_token"),
+  t("ui.activate.end_them_and_activate_here"),
   t("presentation.activity_page.clear_history"),
   t("presentation.telegram_page.remove_webhook"),
   t("ui.model_api_flow.remove_account"),

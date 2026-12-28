@@ -95,7 +95,7 @@ function idOf(arg: unknown): string | undefined {
 }
 
 /** Registers the sidebar view, the Control Center and the commands behind both. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; endpointSecretsChanged(): void; capabilitiesChanged(): void; refreshPlans(): Promise<void> } {
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; unknownOutcomes(): number; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; endpointSecretsChanged(): void; capabilitiesChanged(): void; refreshPlans(): Promise<void> } {
   let pageHold: { dispose(): void } | undefined;
   const store = new PresentationStore({
     snapshot: d.snapshot,
@@ -369,6 +369,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     refreshPlans: () => store.fetch(["plans", "planDetail", "planSessions"]),
     force: (patch) => store.force(patch),
     ops,
+    /** Operations whose outcome is unknown, as far as the gateway was last asked. */
+    unknownOutcomes: () => { const v = operationsView(store.state()); return v.state === "ready" ? v.unknown : 0; },
     statusLines: () => {
       const s = store.state();
       const pv = policyView(s);

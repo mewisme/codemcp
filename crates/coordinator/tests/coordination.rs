@@ -134,6 +134,31 @@ fn effectful_operation_in_flight_prevents_silent_handoff() {
 }
 
 #[test]
+fn reconciling_clears_unknown_outcomes_of_the_active_workspace_and_never_a_running_call() {
+    let mut c = two_windows("reconcile-active");
+    let g = grant(c.activate("A").unwrap());
+    assert!(!c.reconcile().unwrap(), "there is nothing to reconcile");
+    for op in ["lost", "running"] {
+        c.begin_operation(&adm("A", "ws-a", g), op, Category::Execute, "t")
+            .unwrap();
+    }
+    c.finish_operation("lost", Outcome::Unknown).unwrap();
+    assert!(c.reconcile().unwrap());
+    assert_eq!(c.lease().unwrap().state, State::Active);
+    assert_eq!(
+        c.get_operation("lost").unwrap().unwrap().state,
+        "reconciled"
+    );
+    assert_eq!(
+        c.get_operation("running").unwrap().unwrap().state,
+        "dispatched"
+    );
+    assert_eq!(denied(c.deactivate("A", g)), Denied::Busy(1));
+    c.finish_operation("running", Outcome::Completed).unwrap();
+    c.deactivate("A", g).unwrap();
+}
+
+#[test]
 fn finishing_the_operation_lets_the_handoff_complete() {
     let mut c = two_windows("finish");
     let g1 = grant(c.activate("A").unwrap());
