@@ -61,10 +61,15 @@ export function secretValues(env: NodeJS.ProcessEnv): string[] {
   return [...vals].sort((a, b) => b.length - a.length);
 }
 
-/** Masks known secret values and common token shapes in command output. */
-export function maskSecrets(text: string, secrets: string[]): string {
+function maskKnown(text: string, secrets: readonly string[]): string {
   let out = text;
   for (const s of secrets) if (out.includes(s)) out = out.split(s).join("***");
+  return out;
+}
+
+/** Masks known secret values and common token shapes in command output. */
+export function maskSecrets(text: string, secrets: string[]): string {
+  let out = maskKnown(text, secrets);
   for (const p of TOKEN_PATTERNS) out = out.replace(p, (_m, g1: string | undefined) => (typeof g1 === "string" ? `${g1}***` : "***"));
   return out;
 }
@@ -124,8 +129,10 @@ export class StreamMasker {
     // A name whose value has not arrived, or has only begun: `Bearer` at the end of a line, `token=` before a line break.
     let tail = data.length;
     while (tail > 0 && !VALUE_END.test(data.charAt(tail - 1))) tail--;
-    const name = AWAITS_VALUE.exec(data.slice(0, tail));
-    if (name !== null && (name[1] !== undefined || /^bearer/i.test(name[0]) || tail === data.length || /[=:]/.test(data.charAt(tail)))) add(name.index, Infinity);
+    const head = data.slice(0, tail);
+    const name = AWAITS_VALUE.exec(head);
+    // A name that is the end of a known secret goes with it (known secrets are masked first), so no value can follow it.
+    if (name !== null && AWAITS_VALUE.test(maskKnown(head, this.secrets)) && (name[1] !== undefined || /^bearer/i.test(name[0]) || tail === data.length || /[=:]/.test(data.charAt(tail)))) add(name.index, Infinity);
     return first;
   }
 

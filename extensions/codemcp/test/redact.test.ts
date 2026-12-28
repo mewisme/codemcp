@@ -79,6 +79,16 @@ describe("StreamMasker", () => {
     expect(m.flush()).toBe("prompt> ");
   });
 
+  it("releases a line at once when it ends in a known secret whose own end reads like a name", () => {
+    for (const secret of ["tok-9f8e7d6c5b4a-secret", "abcdefgh Bearer"]) {
+      const m = new StreamMasker([secret]);
+      expect(m.push(`b ${secret}\n`)).toBe("b ***\n");
+      expect(m.push("c\n")).toBe("c\n");
+    }
+    const held = new StreamMasker(["unrelated-value"]);
+    expect(held.push("a secret:\n") + held.push("hunter2-hunter2\n") + held.flush()).not.toContain("hunter2");
+  });
+
   it("does not hold an endless line forever, and never lets a token straddle the release point", () => {
     const token = "sk-abcdefghijklmnopqrstuvwx";
     const filler = "word ".repeat(3000);
