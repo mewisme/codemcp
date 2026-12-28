@@ -2,6 +2,7 @@
 //! built here, so a caller can only reach what the server listed (or filled into one of its listed templates). Getting
 //! or reading one is a governed call like any tool call: its synthetic definition has a route of its own.
 
+use super::ipc::MAX_PAGE_BYTES;
 use super::route::{self, Route, Target, Upstream};
 use super::{
     Capabilities, Health, Inner, MAX_DESCRIPTION, category, clip, find, printable, scope_label,
@@ -266,6 +267,11 @@ fn definition(
     }
 }
 
+/// An item's key without the template variables a server chose, which are not needed to tell items apart.
+fn page_key(key: &str) -> &str {
+    key.split_once("/{").map_or(key, |(k, _)| k)
+}
+
 /// Fills a template with the segments of a requested URI.
 fn expand(item: &Item, uri: &str) -> Option<String> {
     let prefix = item.exposed.split_once("/{")?.0;
@@ -334,33 +340,48 @@ impl Capabilities {
         })
     }
 
-    /// `capabilities.items`: what the holder's servers list, as the editor shows it.
-    pub(super) fn items_view(&self, window: &str, alias: Option<&str>) -> Value {
+    /// `capabilities.items`: what the holder's servers list, as the editor shows it. One page of it, after the item
+    /// `after` names; `nextCursor` says that there is more.
+    pub(super) fn items_view(
+        &self,
+        window: &str,
+        alias: Option<&str>,
+        after: Option<&str>,
+    ) -> Value {
         let inner = self.lock();
         let holder = inner.active.as_ref().is_some_and(|a| a.window == window);
-        let of = |kind: Kind| -> Vec<Value> {
-            inner
-                .items
-                .values()
-                .filter(|i| holder && i.kind == kind && alias.is_none_or(|a| a == i.alias))
-                .map(|i| {
-                    let mut v = i.listed();
-                    v["alias"] = json!(i.alias);
-                    v["original"] = json!(i.original);
-                    v["category"] = json!(Category::as_str(i.def.category));
-                    if kind == Kind::Prompt {
-                        v["exposed"] = json!(i.exposed);
-                        v["name"] = json!(i.name);
-                    }
-                    v
-                })
-                .collect()
-        };
-        json!({
-            "prompts": of(Kind::Prompt),
-            "resources": of(Kind::Resource),
-            "templates": of(Kind::Template),
-        })
+        let (mut prompts, mut resources, mut templates) = (Vec::new(), Vec::new(), Vec::new());
+        let mut used = 0;
+        let mut last = "";
+        let mut next = None;
+        for (key, i) in inner.items.iter().filter(|(key, i)| {
+            holder && alias.is_none_or(|a| a == i.alias) && after.is_none_or(|a| page_key(key) > a)
+        }) {
+            let mut v = i.listed();
+            v["alias"] = json!(i.alias);
+            v["original"] = json!(i.original);
+            v["category"] = json!(Category::as_str(i.def.category));
+            if i.kind == Kind::Prompt {
+                v["exposed"] = json!(i.exposed);
+                v["name"] = json!(i.name);
+            }
+            used += serde_json::to_vec(&v).map_or(0, |v| v.len());
+            if used > MAX_PAGE_BYTES && !last.is_empty() {
+                next = Some(last);
+                break;
+            }
+            last = page_key(key);
+            match i.kind {
+                Kind::Prompt => prompts.push(v),
+                Kind::Resource => resources.push(v),
+                Kind::Template => templates.push(v),
+            }
+        }
+        let mut out = json!({"prompts": prompts, "resources": resources, "templates": templates});
+        if let Some(next) = next {
+            out["nextCursor"] = json!(next);
+        }
+        out
     }
 }
 

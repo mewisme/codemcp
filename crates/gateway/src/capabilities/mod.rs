@@ -23,8 +23,8 @@ pub(crate) use route::{Failure, Route};
 
 use crate::hub::Hub;
 use codemcp_capability_config::{
-    Auth, LockStatus, Lockfile, Resolution, ResolvedServer, Scope, ServerState, Severity,
-    SourceFile, ToolCategory, Transport, Unread, canonical_json, exposed_tool_name, sha256_digest,
+    Auth, LockStatus, Lockfile, Resolution, ResolvedServer, Scope, ServerState, SourceFile,
+    ToolCategory, Transport, Unread, canonical_json, exposed_tool_name, sha256_digest,
 };
 use codemcp_mcp::{RegistryHandle, ToolDef};
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
@@ -34,6 +34,7 @@ use connect::Server;
 use selection::Selections;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -101,6 +102,8 @@ struct WindowSnapshot {
     folders: Vec<String>,
     roots: Vec<Root>,
     resolution: Resolution,
+    /// Where the workspace's stdio servers run, looked up when the sources arrived: never while the state is locked.
+    directories: Directories,
     /// Lockfiles by root (`None` for global); `None` as a value is a file that could not be read.
     locks: Vec<(Option<u32>, Option<Lockfile>)>,
     problems: Vec<Problem>,
@@ -109,6 +112,12 @@ struct WindowSnapshot {
     /// A settings file is, so the default profiles are unknown.
     settings_broken: bool,
 }
+
+/// The folder index and `cwd` of a project's stdio server.
+type Place = (u32, Option<String>);
+
+/// The canonical directory of each place, or why nothing can run there.
+type Directories = BTreeMap<Place, Result<PathBuf, String>>;
 
 /// The lease the runtime serves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,9 +143,47 @@ struct Identity {
     cwd: Option<PathBuf>,
 }
 
+/// The directory a stdio server starts in, made ready by the task that starts it.
+#[derive(Clone)]
+enum Directory {
+    /// A global server's own, created when it is missing.
+    Own(PathBuf),
+    /// One inside a workspace folder. It must still be the directory it was when the server was looked at.
+    Project {
+        folder: String,
+        cwd: Option<String>,
+        expected: PathBuf,
+    },
+}
+
+impl Directory {
+    /// Uses the file system, which may take long: neither under the state lock nor on an async thread.
+    fn prepare(&self) -> Result<(), String> {
+        match self {
+            Directory::Own(dir) => std::fs::create_dir_all(dir)
+                .map_err(|_| "the server's directory could not be created".to_owned()),
+            Directory::Project {
+                folder,
+                cwd,
+                expected,
+            } => {
+                let now =
+                    canonical_folder(folder).and_then(|f| working_directory(&f, cwd.as_deref()))?;
+                if now == *expected {
+                    Ok(())
+                } else {
+                    Err("the working directory changed; connect the server again".into())
+                }
+            }
+        }
+    }
+}
+
 /// Everything needed to open a connection.
 struct Launch {
     spec: TransportSpec,
+    /// Of a stdio server.
+    directory: Option<Directory>,
     /// Stored tokens of an OAuth server and how they are renewed.
     oauth: Option<(Tokens, OAuthConfig)>,
     identity: Identity,
@@ -299,12 +346,15 @@ fn category(server: &ResolvedServer, tool: &str) -> Category {
     }
 }
 
-/// The canonical directory `cwd` of a stdio server, which may not leave `root`.
-fn working_directory(root: &str, cwd: Option<&str>) -> Result<PathBuf, String> {
-    let root = std::fs::canonicalize(root).map_err(|_| "the workspace folder is not readable")?;
-    let dir = std::fs::canonicalize(root.join(cwd.unwrap_or(".")))
+fn canonical_folder(path: &str) -> Result<PathBuf, String> {
+    std::fs::canonicalize(path).map_err(|_| "the workspace folder is not readable".to_owned())
+}
+
+/// The canonical directory `cwd` of a stdio server, which may not leave the canonical `folder`.
+fn working_directory(folder: &Path, cwd: Option<&str>) -> Result<PathBuf, String> {
+    let dir = std::fs::canonicalize(folder.join(cwd.unwrap_or(".")))
         .map_err(|_| "the working directory does not exist")?;
-    if !dir.starts_with(&root) {
+    if !dir.starts_with(folder) {
         return Err("the working directory is outside the workspace folder".into());
     }
     // Some programs (cmd.exe among them) cannot start in a verbatim `\\?\C:\` path.
@@ -313,6 +363,43 @@ fn working_directory(root: &str, cwd: Option<&str>) -> Result<PathBuf, String> {
         Some(plain) if !plain.starts_with("UNC\\") => PathBuf::from(plain),
         _ => dir,
     })
+}
+
+/// Where a project's stdio server runs; `None` for every other server.
+fn place(server: &ResolvedServer) -> Option<Place> {
+    if matches!(server.source.scope, Scope::Global | Scope::Builtin) {
+        return None;
+    }
+    match &server.spec.as_ref()?.transport {
+        Transport::Stdio { cwd, .. } => Some((server.root.unwrap_or(0), cwd.clone())),
+        Transport::StreamableHttp { .. } => None,
+    }
+}
+
+/// Looks up the directories of every project server that may run. A session overlay only switches servers off, so these
+/// are enough with and without it.
+fn directories(roots: &[Root], resolution: &Resolution) -> Directories {
+    let mut folders: HashMap<u32, Result<PathBuf, String>> = HashMap::new();
+    let mut found = Directories::new();
+    for server in &resolution.servers {
+        let Some(at) = place(server).filter(|_| server.state == ServerState::Effective) else {
+            continue;
+        };
+        let Some(path) = root_path(roots, at.0) else {
+            continue;
+        };
+        if let Entry::Vacant(slot) = found.entry(at) {
+            let folder = folders
+                .entry(slot.key().0)
+                .or_insert_with(|| canonical_folder(path));
+            let dir = match folder {
+                Ok(folder) => working_directory(folder, slot.key().1.as_deref()),
+                Err(e) => Err(e.clone()),
+            };
+            slot.insert(dir);
+        }
+    }
+    found
 }
 
 /// Whether a name or URI from a server or a definition shows as what it is: no control, hidden, line breaking or
@@ -399,7 +486,7 @@ fn credential<'a>(
     (held.kind == kind && Some(&held.origin) == origin_of(server).as_ref()).then_some(held)
 }
 
-/// Whether `server` may be launched now, and how.
+/// Whether `server` may be launched now, and how. Runs under the state lock, so it never touches the file system.
 fn launch(
     inner: &Inner,
     trust: &TrustStore,
@@ -449,29 +536,34 @@ fn launch(
         (Auth::Oauth { .. }, Some(s)) => oauth::secrets_of(s),
         (_, s) => s.iter().cloned().collect(),
     };
-    let (transport, cwd) = match &spec.transport {
+    let (transport, directory) = match &spec.transport {
         Transport::Stdio {
             command,
             args,
             env,
             cwd,
         } => {
-            let dir = if matches!(server.source.scope, Scope::Global | Scope::Builtin) {
+            let (dir, directory) = if let Some(at) = place(server) {
+                let folder = root_path(&snap.roots, at.0)
+                    .ok_or_else(|| no("the server needs a local workspace folder"))?;
+                let dir = snap
+                    .directories
+                    .get(&at)
+                    .ok_or_else(|| no("the working directory was not looked up yet"))?
+                    .clone()
+                    .map_err(|m| (Health::Failed, m))?;
+                let directory = Directory::Project {
+                    folder: folder.to_owned(),
+                    cwd: cwd.clone(),
+                    expected: dir.clone(),
+                };
+                (dir, directory)
+            } else {
                 if let Some(problem) = global_problem(server) {
                     return Err((Health::Failed, problem.to_owned()));
                 }
                 let dir = inner.neutral.join(&server.alias);
-                std::fs::create_dir_all(&dir).map_err(|_| {
-                    (
-                        Health::Failed,
-                        "the server's directory could not be created".to_owned(),
-                    )
-                })?;
-                dir
-            } else {
-                let root = root_path(&snap.roots, server.root.unwrap_or(0))
-                    .ok_or_else(|| no("the server needs a local workspace folder"))?;
-                working_directory(root, cwd.as_deref()).map_err(|m| (Health::Failed, m))?
+                (dir.clone(), Directory::Own(dir))
             };
             let mut env: Vec<(String, Secretish)> = env
                 .iter()
@@ -486,9 +578,9 @@ fn launch(
                     command: command.clone(),
                     args: args.clone(),
                     env,
-                    cwd: dir.clone(),
+                    cwd: dir,
                 },
-                Some(dir),
+                Some(directory),
             )
         }
         Transport::StreamableHttp { url } => {
@@ -529,8 +621,13 @@ fn launch(
             )
         }
     };
+    let cwd = match &transport {
+        TransportSpec::Stdio { cwd, .. } => Some(cwd.clone()),
+        TransportSpec::Http { .. } => None,
+    };
     Ok(Launch {
         spec: transport,
+        directory,
         oauth: oauth_tokens,
         identity: Identity {
             definition: server.digest.clone(),
@@ -958,10 +1055,13 @@ fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
     let settings_broken = p.problems.iter().any(|p| {
         whole_directory(p)
             || Path::new(&p.path).file_name().and_then(|n| n.to_str()) == Some("capabilities.json")
-    }) || resolution
-        .diagnostics
-        .iter()
-        .any(|d| d.severity == Severity::Error && d.path.ends_with("capabilities.json"));
+    }) || resolution.settings_broken;
+    // Nothing of an untrusted workspace is launched.
+    let directories = if p.trusted {
+        directories(&p.roots, &resolution)
+    } else {
+        Directories::new()
+    };
     let broken = settings_broken || p.problems.iter().any(|p| decides_upstream(&p.path));
     WindowSnapshot {
         workspace: String::new(),
@@ -971,6 +1071,7 @@ fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
         files: p.files,
         folders,
         roots: p.roots,
+        directories,
         resolution,
         locks,
         problems: p.problems,

@@ -113,7 +113,8 @@ Công cụ upstream được hiển thị là `mcp__<server>_<tool>`, tối đa 
 Khi tên phải đổi, rút ngắn hoặc bị trùng, nó kết thúc bằng sáu chữ số hex của hàm băm tên gốc.
 
 Công cụ tùy chỉnh và workflow được hiển thị là `custom__<tên>` và `workflow__<tên>`. Khi nhiều nơi định nghĩa cùng một tên,
-mỗi định nghĩa của dự án có thêm `-r<thẻ>`.
+mỗi định nghĩa của dự án có thêm `-r<thẻ>`. Nếu kết quả dài hơn 64 ký tự, tên được rút ngắn và có
+thêm sáu chữ số hex của hàm băm trước `-r<thẻ>`.
 
 ## `capabilities.lock.json`
 

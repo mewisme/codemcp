@@ -178,6 +178,52 @@ async fn cancelling_an_execute_request_ends_the_workflow_its_code_called() {
     tokio::join!(eval, from_code);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_long_name_that_two_folders_define_is_offered_for_both() {
+    let r = rig("wf-long").await;
+    let other = temp_state_dir("wf-long-other");
+    let steps = json!([step("look", "read_file", &[])]);
+    let names = ["a".repeat(46), "b".repeat(47), "c".repeat(48)];
+    let mut files = Vec::new();
+    for name in &names {
+        let mut second = workflow(name, steps.clone());
+        second["root"] = json!(1);
+        files.extend([workflow(name, steps.clone()), second]);
+    }
+    ok(
+        &r.w,
+        "capabilities.sync",
+        json!({"seq": 1000, "trusted": true, "files": files, "problems": [],
+            "roots": [{"index": 0, "name": "a", "path": r.root}, {"index": 1, "name": "b", "path": other}]}),
+    )
+    .await;
+    let snap = r.snapshot().await;
+    let exposed: std::collections::BTreeSet<&str> = snap["definitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["exposed"].as_str())
+        .collect();
+    assert_eq!(exposed.len(), 6, "{exposed:?}");
+    assert!(exposed.iter().all(|n| n.len() <= 64), "{exposed:?}");
+    // A name that fits keeps its form: the owner's trust is recorded under it.
+    let whole = format!("workflow__{}-r", names[0]);
+    assert_eq!(exposed.iter().filter(|n| n.starts_with(&whole)).count(), 2);
+
+    let all: Vec<&str> = exposed.into_iter().collect();
+    r.trust(&all).await;
+    let listed = r.rpc(None, "tools/list", None, json!({})).await.1;
+    let listed: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    for name in all {
+        assert!(listed.contains(&name), "{name} is missing: {listed:?}");
+    }
+}
+
 fn file(path: &str, content: &Value) -> Value {
     json!({"scope": "project", "root": 0, "path": format!(".agents/{path}"),
         "content": content.to_string(), "digest": "sha256:0"})

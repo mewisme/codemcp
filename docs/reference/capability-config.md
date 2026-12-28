@@ -115,7 +115,8 @@ When the name must be changed, shortened or would collide, it ends in six hex di
 the original name.
 
 Custom tools and workflows are exposed as `custom__<name>` and `workflow__<name>`. When several places define the same name,
-each project definition also gets `-r<tag>`.
+each project definition also gets `-r<tag>`. If the result is longer than 64 characters, the name is
+shortened and gets six hex digits of its hash before `-r<tag>`.
 
 ## `capabilities.lock.json`
 

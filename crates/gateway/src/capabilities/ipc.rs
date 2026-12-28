@@ -25,8 +25,8 @@ use std::sync::Arc;
 const MAX_SECRET: usize = 32 * 1024;
 const MAX_DEFINITIONS: usize = 1024;
 const MAX_DIAGNOSTICS: usize = 200;
-/// Room a page of `capabilities.tools` may use of an IPC frame.
-const MAX_PAGE_BYTES: usize = 600 * 1024;
+/// Room a page of `capabilities.tools` or `capabilities.items` may use of an IPC frame.
+pub(super) const MAX_PAGE_BYTES: usize = 600 * 1024;
 
 fn text<'a>(p: &'a Value, key: &str) -> Result<&'a str, ProtocolError> {
     p.get(key)
@@ -477,6 +477,7 @@ impl Capabilities {
                 || o.broken != next.broken
                 || o.problems.len() != next.problems.len()
                 || o.locks != next.locks
+                || o.directories != next.directories
                 || o.roots.len() != next.roots.len()
                 || o.roots
                     .iter()
@@ -932,7 +933,8 @@ impl Hub {
             "capabilities.profile.set" => caps.set_profile(self, window, p),
             "capabilities.session.set" => caps.set_session(self, window, p),
             "capabilities.items" => {
-                Ok(caps.items_view(window, p.get("alias").and_then(Value::as_str)))
+                let named = |key: &str| p.get(key).and_then(Value::as_str);
+                Ok(caps.items_view(window, named("alias"), named("cursor")))
             }
             "capabilities.effective" => Ok(caps.effective(window)),
             "capabilities.oauth.begin" => {

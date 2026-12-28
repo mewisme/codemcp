@@ -12,8 +12,11 @@ use crate::nested::{LiveEval, is_bridge_refused};
 use crate::pending::Ticket;
 use codemcp_capability_config::{
     CustomTool, MAX_TIMEOUT_MS, Resolved, Scope, ServerState, Template, Workflow, render_arguments,
+    sha256_digest,
 };
-use codemcp_mcp::{BoxFuture, CallCtx, Publication, RegistryHandle, ToolDef, is_dynamic_name};
+use codemcp_mcp::{
+    BoxFuture, CallCtx, MAX_TOOL_NAME_BYTES, Publication, RegistryHandle, ToolDef, is_dynamic_name,
+};
 use codemcp_protocol::{Category, ErrorCode, ExecutionEnvelope, ProtocolError};
 use codemcp_upstream::CancellationToken;
 use serde_json::{Map, Value, json};
@@ -53,7 +56,8 @@ pub(crate) struct Composite {
 }
 
 /// The name a definition is published under. A folder's definition of a name that several definitions
-/// carry is suffixed with that folder, so the name keeps meaning the same project after a reorder.
+/// carry is suffixed with that folder, so the name keeps meaning the same project after a reorder. When that
+/// is too long, the definition's name is cut and six hex digits of its hash follow it.
 pub(super) fn exposed_name<T>(
     prefix: &str,
     r: &Resolved<T>,
@@ -66,7 +70,14 @@ pub(super) fn exposed_name<T>(
             let folder = folders
                 .get(root as usize)
                 .map_or_else(|| root.to_string(), Clone::clone);
-            format!("{exposed}-r{folder}")
+            let whole = format!("{exposed}-r{folder}");
+            if whole.len() <= MAX_TOOL_NAME_BYTES {
+                return whole;
+            }
+            // Definition names are ASCII and hold no `_`, so a cut name is never another definition's.
+            let hash = &sha256_digest(r.name.as_bytes())["sha256:".len()..][..6];
+            let room = MAX_TOOL_NAME_BYTES - prefix.len() - "_-r".len() - hash.len() - folder.len();
+            format!("{prefix}{}_{hash}-r{folder}", &r.name[..room])
         }
         _ => exposed,
     }

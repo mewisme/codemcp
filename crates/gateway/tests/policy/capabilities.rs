@@ -274,11 +274,17 @@ async fn listing(tools: Value) -> String {
 
 /// A server listing whatever `tools` holds when asked. Its tool `patient` answers after a while.
 async fn serving(tools: Arc<Mutex<Value>>) -> String {
+    offering(tools, json!([])).await
+}
+
+/// Like [`serving`], with resources as well.
+async fn offering(tools: Arc<Mutex<Value>>, resources: Value) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let tools = tools.lock().unwrap().clone();
+            let resources = resources.clone();
             tokio::spawn(async move {
                 let mut stream = BufReader::new(stream);
                 let mut length = 0;
@@ -305,9 +311,13 @@ async fn serving(tools: Arc<Mutex<Value>>) -> String {
                 let result = match message["method"].as_str() {
                     Some("server/discover") => json!({"resultType": "complete", "ttlMs": 0,
                         "cacheScope": "private", "supportedVersions": ["2026-07-28"],
-                        "capabilities": {"tools": {}}}),
+                        "capabilities": {"tools": {}, "resources": {}}}),
                     Some("tools/list") => json!({"resultType": "complete", "ttlMs": 1,
                         "cacheScope": "private", "tools": tools}),
+                    Some("resources/list") => json!({"resultType": "complete", "ttlMs": 1,
+                        "cacheScope": "private", "resources": resources}),
+                    Some("resources/templates/list") => json!({"resultType": "complete",
+                        "ttlMs": 1, "cacheScope": "private", "resourceTemplates": []}),
                     _ => json!({"resultType": "complete",
                         "content": [{"type": "text", "text": "button, card"}]}),
                 };
@@ -389,6 +399,106 @@ async fn a_global_server_never_runs_in_a_workspace_folder() {
     )
     .await;
     assert!(!r.root.join("started").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn looking_at_a_server_that_was_never_started_creates_nothing() {
+    let r = rig("cap-look").await;
+    let command = if cfg!(windows) { "cmd" } else { "sh" };
+    r.sync(vec![servers(
+        json!({"idle": {"transport": "stdio", "command": command}}),
+    )])
+    .await;
+    // Disconnected by the owner before it is trusted, so it is ready to start and is not started.
+    ok(&r.w, "capabilities.disconnect", json!({"alias": "idle"})).await;
+    r.trust("idle").await;
+    let view = r.server("idle").await;
+    assert_eq!(view["trust"], "trusted", "{view}");
+    assert_eq!(view["health"], "stopped", "{view}");
+    assert!(!r.dir.join("capability-servers").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_server_starts_in_a_directory_created_after_the_sync() {
+    let r = rig("cap-later").await;
+    let (command, args) = if cfg!(windows) {
+        ("cmd", ["/c", "echo x> started"])
+    } else {
+        ("sh", ["-c", "echo x > started"])
+    };
+    r.sync(vec![file(
+        "project",
+        ".agents/mcp.json",
+        &json!({"schemaVersion": 1, "servers": {"late": {
+            "transport": "stdio", "command": command, "args": args, "cwd": "later"}}}),
+    )])
+    .await;
+    r.trust("late").await;
+    let view = r.server("late").await;
+    assert_eq!(view["health"], "failed", "{view}");
+    assert_eq!(view["reason"], "the working directory does not exist");
+    let refused =
+        r.w.request("capabilities.connect", json!({"alias": "late"}))
+            .await;
+    assert_eq!(code(&refused), "InvalidRequest");
+
+    std::fs::create_dir(r.root.join("later")).unwrap();
+    r.connect("late").await;
+    let marker = r.root.join("later").join("started");
+    eventually(|| marker.exists(), "the server to start in its directory").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_long_list_of_resources_is_read_page_by_page() {
+    let r = rig("cap-pages").await;
+    let resources: Vec<Value> = (0..512)
+        .map(|i| {
+            json!({"uri": format!("file:///{i}"), "name": format!("r{i}"),
+                "description": "d".repeat(2000)})
+        })
+        .collect();
+    let url = offering(Arc::new(Mutex::new(json!([]))), json!(resources)).await;
+    r.ready("many", http(&url)).await;
+    let mut found = std::collections::BTreeSet::new();
+    let (mut pages, mut payload) = (0, json!({}));
+    loop {
+        let page = ok(&r.w, "capabilities.items", payload).await;
+        pages += 1;
+        assert!(page.to_string().len() < codemcp_protocol::MAX_FRAME_BYTES);
+        for item in page["resources"].as_array().unwrap() {
+            assert!(
+                found.insert(item["original"].as_str().unwrap().to_owned()),
+                "{item}"
+            );
+        }
+        let Some(cursor) = page["nextCursor"].as_str() else {
+            break;
+        };
+        payload = json!({"cursor": cursor});
+    }
+    assert_eq!(found.len(), 512);
+    assert!(pages > 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn broken_settings_hide_tools_however_many_other_mistakes_there_are() {
+    let r = rig("cap-noise").await;
+    let mut noisy = json!({"transport": "stdio", "command": "x"});
+    for i in 0..2000 {
+        noisy[format!("x{i}")] = json!(1);
+    }
+    r.sync(vec![
+        file(
+            "project",
+            ".agents/mcp.json",
+            &json!({"schemaVersion": 1, "servers": {"a": noisy}}),
+        ),
+        text_file("capabilities.json", "{"),
+    ])
+    .await;
+    let listed = r.listed().await;
+    assert!(!listed.iter().any(|t| t == "read_file"), "{listed:?}");
+    assert!(listed.iter().any(|t| t == "workspace_info"), "{listed:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -703,6 +813,18 @@ async fn a_call_is_asked_about_in_full_and_carried_out_unchanged() {
     let failed = r.call("mcp__fake_fail", json!({})).await;
     assert_eq!(failed["isError"], true, "{failed}");
     assert_eq!(text_of(&failed), "nope");
+    let audit =
+        r.w.request("audit.list", json!({"limit": 100}))
+            .await
+            .payload;
+    assert!(
+        audit["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| { e["tool"] == "mcp__fake_fail" && e["outcome"] == "ToolError" }),
+        "the failure is not counted as done: {audit}"
+    );
 
     // What cannot be shown completely is not asked about and not sent.
     let before = calls(&fake);

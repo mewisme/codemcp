@@ -3,7 +3,10 @@
 //! that stopped or that the owner disconnected is not started again by itself.
 
 use super::route::{Doubt, Upstream};
-use super::{Capabilities, Health, Identity, Inner, Launch, clip, find, invalid, launch};
+use super::{
+    Capabilities, Directory, Health, Identity, Inner, Launch, canonical_folder, clip, find,
+    invalid, launch, place, root_path, working_directory,
+};
 use crate::hub::{Hub, now_ms};
 use codemcp_capability_config::ServerState;
 use codemcp_protocol::{ErrorCode, ProtocolError};
@@ -78,6 +81,7 @@ impl Drop for Server {
 
 struct Attempt {
     spec: TransportSpec,
+    directory: Option<Directory>,
     session: Option<OAuthSession>,
     limits: Limits,
 }
@@ -99,6 +103,12 @@ async fn open(a: &Attempt) -> Opened {
 }
 
 async fn open_once(a: &Attempt) -> Opened {
+    if let Some(directory) = a.directory.clone() {
+        tokio::task::spawn_blocking(move || directory.prepare())
+            .await
+            .unwrap_or_else(|_| Err("the server's directory could not be checked".into()))
+            .map_err(UpstreamError::Blocked)?;
+    }
     let conn = match &a.session {
         Some(s) => {
             Connection::connect_with_tokens(a.spec.clone(), a.limits, Arc::new(s.clone())).await?
@@ -317,6 +327,7 @@ impl Capabilities {
         }
         let attempt = Attempt {
             spec: launch.spec,
+            directory: launch.directory,
             session: session.clone(),
             limits,
         };
@@ -380,6 +391,41 @@ impl Capabilities {
         started
     }
 
+    /// Looks up a project server's directory again: it may have been created or moved since the sources arrived.
+    async fn look_up_directory(&self, window: &str, alias: &str) -> Result<(), ProtocolError> {
+        let (at, folder) = {
+            let inner = self.lock();
+            Self::require_holder(&inner, window)?;
+            let Some(found) = inner.active_snapshot().and_then(|snap| {
+                let at = place(find(&snap.resolution, alias)?)?;
+                let folder = root_path(&snap.roots, at.0)?.to_owned();
+                snap.directories.contains_key(&at).then_some((at, folder))
+            }) else {
+                return Ok(());
+            };
+            found
+        };
+        let (path, cwd) = (folder.clone(), at.1.clone());
+        let dir = tokio::task::spawn_blocking(move || {
+            canonical_folder(&path).and_then(|f| working_directory(&f, cwd.as_deref()))
+        })
+        .await
+        .map_err(|_| {
+            ProtocolError::new(
+                ErrorCode::Internal,
+                "the working directory could not be checked",
+            )
+        })?;
+        let mut inner = self.lock();
+        if let Some(snap) = inner.windows.get_mut(window)
+            && root_path(&snap.roots, at.0) == Some(&*folder)
+            && let Some(known) = snap.directories.get_mut(&at)
+        {
+            *known = dir;
+        }
+        Ok(())
+    }
+
     /// The owner's `connect`: one attempt (or the one already running), awaited.
     pub(super) async fn connect(
         &self,
@@ -387,6 +433,7 @@ impl Capabilities {
         window: &str,
         alias: &str,
     ) -> Result<(), ProtocolError> {
+        self.look_up_directory(window, alias).await?;
         let mut settled = {
             let mut inner = self.lock();
             let active = Self::require_holder(&inner, window)?;
