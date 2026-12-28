@@ -1,6 +1,6 @@
 // The viewer controller: what it forwards, what it never forwards, and when the stream is closed. Gateway and page are doubles.
 import { ProtocolError } from "@codemcp/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeViewerMessage, MAX_QUEUE, ViewerController, type PageInput, type ViewerState } from "../src/ui/browser-viewer.js";
 import { viewerHtml } from "../src/ui/browser-viewer-page.js";
 
@@ -119,7 +119,6 @@ describe("frames and backpressure", () => {
 });
 
 describe("control and input", () => {
-  const move = (x: number): PageInput => ({ type: "move", x, y: 1 });
   it("sends no input until the person holds control, then one request at a time", async () => {
     const r = rig();
     await r.c.start();
@@ -262,7 +261,7 @@ describe("what the page may send", () => {
     for (const bad of [
       { type: "ready", streamId: "vw-1" }, { type: "ack", seq: -1 }, { type: "ack", seq: "1" }, { type: "control", on: "yes" },
       { type: "input", input: { type: "move", x: 1e9, y: 1 } }, { type: "input", input: { type: "move", x: 1, y: NaN } },
-      { type: "input", input: { type: "down", x: 1, y: 1, button: 9 } }, { type: "input", input: { type: "text", text: "x".repeat(257) } },
+      { type: "input", input: { type: "down", x: 1, y: 1, button: 9 } }, { type: "input", input: { type: "text", text: "x".repeat(1_000_001) } },
       { type: "input", input: { type: "key", down: true, key: "k".repeat(33), code: "x", keyCode: 1 } },
       { type: "input", input: { type: "move", x: 1, y: 1, extra: 1 } }, { type: "input", input: { type: "evaluate", x: 1 } },
       { type: "tab", tab: "../x" }, { type: "viewer.close", streamId: "vw-1" }, { type: "request", method: "browser.closeAll" }, null, "ready", [],
@@ -288,5 +287,108 @@ describe("the viewer shell", () => {
     const html = viewerHtml(ctx, `br-1"><script>alert(1)</script>`);
     expect(html).not.toContain("<script>alert");
     expect(html).toContain("&lt;script&gt;");
+  });
+});
+
+const move = (x: number): PageInput => ({ type: "move", x, y: 1 });
+
+describe("an open that is still pending", () => {
+  it("is replaced by the next start after a stop, and its late stream is closed", async () => {
+    const r = rig();
+    const first = r.c.start();
+    // The page says "ready" again (shown after being hidden) while the first open waits.
+    await r.c.stop();
+    await r.c.start();
+    await first;
+    expect(r.c.state().phase).toBe("streaming");
+  });
+  it("is given up when the panel is hidden meanwhile, and nothing stays open", async () => {
+    const r = rig();
+    const asked = new Promise<void>((done) => { r.gate.open = done; });
+    const starting = r.c.start();
+    await asked;
+    await r.c.suspend();
+    await starting;
+    expect(r.c.state().phase).toBe("starting");
+    expect(r.sent("viewer.close")).toEqual([{ streamId: "vw-1" }]);
+  });
+});
+
+describe("notices and retries", () => {
+  it("names the other view that holds control", async () => {
+    const r = rig({ failControl: new ProtocolError("Conflict", "another viewer already controls this browser") });
+    await r.c.start();
+    await r.c.control(true);
+    expect(r.c.state()).toMatchObject({ controlling: false, notice: "other_viewer" });
+  });
+  it("drops the too-large warning with the next picture, and the refusal with the next input", async () => {
+    const r = rig();
+    await r.c.start();
+    await r.c.control(true);
+    r.c.handleEvent("viewer.state", { streamId: "vw-1", controlling: true, notice: "frame_too_large" });
+    r.frame(1);
+    expect(r.c.state().notice).toBeUndefined();
+    r.c.handleEvent("viewer.state", { streamId: "vw-1", controlling: true, notice: "denied" });
+    r.c.input(move(1));
+    expect(r.c.state().notice).toBe("input_refused");
+    r.c.input({ type: "down", x: 1, y: 1, button: 0 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.c.state().notice).toBeUndefined();
+  });
+  it("starts an ended view again when asked, and leaves a running one alone", async () => {
+    const r = rig();
+    await r.c.start();
+    await r.c.restart();
+    expect(r.sent("viewer.open")).toHaveLength(1);
+    r.c.handleEvent("viewer.ended", { streamId: "vw-1", reason: "stalled" });
+    await r.c.restart();
+    expect(r.sent("viewer.open")).toHaveLength(2);
+    expect(r.c.state()).toMatchObject({ phase: "streaming", reason: undefined });
+    expect(decodeViewerMessage({ type: "retry" })).toEqual({ type: "retry" });
+  });
+  it("learns of a tab opened while watching, until the view is closed", async () => {
+    vi.useFakeTimers();
+    try {
+      const tabs = ["t1"];
+      const r = rig({ tabs });
+      await r.c.start();
+      tabs.push("t2");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(r.c.state().tabs).toEqual(["t1", "t2"]);
+      await r.c.stop();
+      const asked = r.sent("viewer.info").length;
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(r.sent("viewer.info")).toHaveLength(asked);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("long text and modifier keys", () => {
+  it("sends a long paste whole, in parts that keep surrogate pairs together", async () => {
+    const r = rig();
+    await r.c.start();
+    await r.c.control(true);
+    const text = `${"a".repeat(255)}😀${"b".repeat(300)}`;
+    r.c.input({ type: "text", text });
+    await vi.waitFor(() => { expect(r.sent("viewer.input")).toHaveLength(3); });
+    const parts = r.sent("viewer.input").map((p) => (p["input"] as { text: string }).text);
+    expect(parts.join("")).toBe(text);
+    expect(parts.every((p) => p.length <= 256 && !/[\uD800-\uDBFF]$/.test(p))).toBe(true);
+  });
+  it("refuses a paste that does not fit, whole and with a notice", async () => {
+    const r = rig();
+    await r.c.start();
+    await r.c.control(true);
+    r.c.input({ type: "text", text: "x".repeat(256 * MAX_QUEUE + 1) });
+    expect(r.sent("viewer.input")).toEqual([]);
+    expect(r.c.state().notice).toBe("input_refused");
+  });
+  it("carries modifier keys of a pointer event and refuses unknown bits", () => {
+    const click = (modifiers: number) => decodeViewerMessage({ type: "input", input: { type: "down", x: 1, y: 2, button: 0, modifiers } });
+    expect(click(2)).toEqual({ type: "input", input: { type: "down", x: 1, y: 2, button: 0, modifiers: 2 } });
+    expect(click(16)).toBeUndefined();
   });
 });

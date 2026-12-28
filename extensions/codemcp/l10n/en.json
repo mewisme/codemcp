@@ -4430,6 +4430,7 @@
   "web.viewer.the_picture_can_show_anything_on_the_page_including_secrets_it_is_shown_only_in_this_tab_and_never_stored": "The picture can show anything on the page, including secrets. It is shown only in this tab and never stored.",
   "web.viewer.this_session_cannot_be_watched": "This session cannot be watched. It may have ended, or it does not run on Camoufox.",
   "web.viewer.this_session_has_a_window_of_its_own": "This session has a window of its own",
+  "web.viewer.try_again": "Try again",
   "web.viewer.unknown": "Unknown",
   "web.viewer.you_are_watching": "You are watching",
   "web.viewer.you_have_control": "You have control"

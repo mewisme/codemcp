@@ -4367,6 +4367,7 @@
   "web.viewer.the_picture_can_show_anything_on_the_page_including_secrets_it_is_shown_only_in_this_tab_and_never_stored": "Hình ảnh có thể hiển thị mọi thứ trên trang, kể cả thông tin bí mật. Nó chỉ được hiển thị trong tab này và không bao giờ được lưu.",
   "web.viewer.this_session_cannot_be_watched": "Không xem được phiên này. Có thể phiên đã kết thúc, hoặc nó không chạy trên Camoufox.",
   "web.viewer.this_session_has_a_window_of_its_own": "Phiên này có cửa sổ riêng",
+  "web.viewer.try_again": "Thử lại",
   "web.viewer.unknown": "Không rõ",
   "web.viewer.you_are_watching": "Bạn đang xem",
   "web.viewer.you_have_control": "Bạn đang điều khiển"

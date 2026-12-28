@@ -2,7 +2,7 @@
 // the picture loses the keyboard (Alt+Tab never sends the key up) and when only one of two pressed buttons goes up.
 import type { PageInput } from "@/ui/browser-viewer";
 
-type Point = { x: number; y: number };
+type Point = { x: number; y: number; modifiers?: number };
 type KeyInfo = { key: string; code: string; keyCode: number };
 
 /** Bits of `PointerEvent.buttons` and the button each stands for. */

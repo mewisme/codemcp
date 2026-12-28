@@ -34,7 +34,12 @@ export class BrowserViewers implements vscode.Disposable {
     if (!SESSION_ID.test(sessionId)) return;
     const existing = this.open.get(sessionId);
     if (existing) {
-      try { existing.panel.reveal(undefined, false); return; } catch { this.forget(sessionId, existing); }
+      try {
+        existing.panel.reveal(undefined, false);
+        // Asked for again: a view that ended or could not start is tried once more.
+        void existing.controller.restart();
+        return;
+      } catch { this.forget(sessionId, existing); }
     }
     const panel = vscode.window.createWebviewPanel(VIEWER_TYPE, viewerTitle(sessionId), { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, {
       enableScripts: true,
@@ -88,6 +93,7 @@ export class BrowserViewers implements vscode.Disposable {
       case "input": c.input(m.input); return;
       case "tab": await c.switchTab(m.tab); return;
       case "focus": await c.focusWindow(); return;
+      case "retry": await c.restart(); return;
       case "close": entry.panel.dispose(); return;
     }
   }

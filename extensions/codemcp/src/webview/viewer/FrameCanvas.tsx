@@ -34,13 +34,14 @@ export function FrameCanvas({ controlling }: { controlling: boolean }) {
     return onFrame(draw);
   }, []);
 
-  /** A point of the pointer in frame pixels (the canvas is scaled by CSS). */
-  const point = (e: { clientX: number; clientY: number }): { x: number; y: number } | undefined => {
+  /** A point of the pointer in frame pixels (the canvas is scaled by CSS), with the modifier keys held there. */
+  const point = (e: { clientX: number; clientY: number; altKey: boolean; ctrlKey: boolean; shiftKey: boolean; metaKey: boolean }): { x: number; y: number; modifiers?: number } | undefined => {
     const c = canvas.current;
     if (!c) return undefined;
     const r = c.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) return undefined;
-    return { x: Math.round(((e.clientX - r.left) * c.width) / r.width), y: Math.round(((e.clientY - r.top) * c.height) / r.height) };
+    const modifiers = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+    return { x: Math.round(((e.clientX - r.left) * c.width) / r.width), y: Math.round(((e.clientY - r.top) * c.height) / r.height), ...(modifiers !== 0 ? { modifiers } : {}) };
   };
   const emit = (inputs: PageInput[]): void => { for (const input of inputs) send({ type: "input", input }); };
   const keyOf = (e: { key: string; code: string; keyCode: number }) => ({ key: e.key.slice(0, 32), code: e.code.slice(0, 32), keyCode: e.keyCode });
@@ -68,7 +69,7 @@ export function FrameCanvas({ controlling }: { controlling: boolean }) {
         emit(held.keyDown(keyOf(e), e.key.length === 1 && !e.ctrlKey && !e.metaKey ? e.key : undefined));
       }}
       onKeyUp={(e) => { if (!controlling) return; e.preventDefault(); emit(held.keyUp(keyOf(e))); }}
-      onPaste={(e) => { if (!controlling) return; e.preventDefault(); const text = e.clipboardData.getData("text").slice(0, 256); if (text !== "") emit([{ type: "text", text }]); }}
+      onPaste={(e) => { if (!controlling) return; e.preventDefault(); const text = e.clipboardData.getData("text"); if (text !== "") emit([{ type: "text", text }]); }}
     />
   );
 }

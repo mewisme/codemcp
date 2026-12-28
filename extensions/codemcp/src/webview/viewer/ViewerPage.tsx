@@ -45,6 +45,10 @@ function Card({ icon, title, text, children }: { icon: string; title: string; te
   );
 }
 
+function Retry() {
+  return <Button onClick={() => { send({ type: "retry" }); }}><Icon name="sync" />{t("web.viewer.try_again")}</Button>;
+}
+
 /** The session and, when it has more than one, the tab being watched. */
 function Toolbar({ s }: { s: ViewerState }) {
   const tabLabel = (id: string): string => t("web.viewer.tab_of", { index: s.tabs.indexOf(id) + 1, total: s.tabs.length });
@@ -81,8 +85,8 @@ export function ViewerPage() {
           </Card>
         </div>
       );
-    case "unavailable": return <Card icon="warning" title={t("web.viewer.the_live_view_is_not_available")} text={s.notice !== undefined ? noticeText(s.notice) : t("web.viewer.this_session_cannot_be_watched")} />;
-    case "ended": return <Card icon="debug-disconnect" title={t("web.viewer.the_live_view_ended")} text={reasonText(s.reason)} />;
+    case "unavailable": return <Card icon="warning" title={t("web.viewer.the_live_view_is_not_available")} text={s.notice !== undefined ? noticeText(s.notice) : t("web.viewer.this_session_cannot_be_watched")}><Retry /></Card>;
+    case "ended": return <Card icon="debug-disconnect" title={t("web.viewer.the_live_view_ended")} text={reasonText(s.reason)}><Retry /></Card>;
     case "streaming":
       return (
         <div className="@container/viewer flex h-screen min-h-0 flex-col">

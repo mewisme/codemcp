@@ -4370,6 +4370,7 @@ export interface Messages {
   "web.viewer.the_picture_can_show_anything_on_the_page_including_secrets_it_is_shown_only_in_this_tab_and_never_stored": undefined;
   "web.viewer.this_session_cannot_be_watched": undefined;
   "web.viewer.this_session_has_a_window_of_its_own": undefined;
+  "web.viewer.try_again": undefined;
   "web.viewer.unknown": undefined;
   "web.viewer.you_are_watching": undefined;
   "web.viewer.you_have_control": undefined;
