@@ -227,8 +227,9 @@ risk register are in [Capability infrastructure](../development/capability-infra
   patched `rsa` 0.10 through `jsonwebtoken` and only verifies public-key signatures.
 - `pnpm audit --prod` reports nothing. `pnpm audit` reports two moderate `minimatch` advisories inside `@vscode/vsce`
   (packaging tool, not shipped).
-- Shipped JavaScript is bundled from first-party sources only (no third-party runtime npm packages). The SBOM
-  (`dist-vsix/SBOM.cdx.json`) lists the Rust crates in the shipped binaries with versions and licences.
+- The Webview pages bundle third-party npm packages (React, Radix UI, Recharts and others); the extension host script and the Bun
+  eval worker bundle none. The SBOM (`dist-vsix/SBOM.cdx.json`) lists every npm package the bundlers read and every Rust crate
+  in the shipped binaries with versions and licences. Their licence texts are in `THIRD_PARTY_LICENSES.txt` inside the VSIX.
 - Bun is the one program CodeMCP downloads, and only on the host that runs it: official `oven-sh/bun` release, GitHub's published SHA-256 checked against the streamed archive, private storage, never in the VSIX. It can be turned off (`codemcp.assets.autoDownload`, `codemcp.eval.bun.enabled`).
 - The browser is never bundled or downloaded: the user installs one. There is no `cloudflared`: the Cloudflare connector is
   built into the gateway and no executable is installed, downloaded or spawned for it. Platform binaries are covered by SHA-256 checksums of the VSIX files; **packages are not signed**.

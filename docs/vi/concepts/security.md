@@ -188,7 +188,7 @@ bảng rủi ro nằm ở [Hạ tầng capability](../development/capability-inf
 
 - `cargo deny check` pass với một ngoại lệ **dev-dependency** RUSTSEC-2023-0071 (`rsa` 0.9, Marvin timing side-channel) dùng tạo key tạm cho tests; verifier shipping dùng patched `rsa` 0.10 qua `jsonwebtoken` và chỉ verify public signature.
 - `pnpm audit --prod` sạch; `pnpm audit` báo hai advisory mức moderate của `minimatch` trong `@vscode/vsce` (tool packaging, không ship).
-- JavaScript shipping bundle từ first-party, không kèm third-party runtime npm package. SBOM `dist-vsix/SBOM.cdx.json` liệt kê Rust crates, version/license.
+- Các trang Webview bundle package npm bên thứ ba (React, Radix UI, Recharts và các package khác); script của extension host và Bun eval worker không bundle package nào. SBOM `dist-vsix/SBOM.cdx.json` liệt kê mọi package npm mà bundler đã đọc và mọi Rust crate trong binary được ship, kèm version và giấy phép. Nội dung giấy phép nằm trong `THIRD_PARTY_LICENSES.txt` bên trong VSIX.
 - Bun là chương trình duy nhất tự tải: `oven-sh/bun` GitHub release, SHA-256 theo GitHub được so byte stream; private storage, không trong VSIX, có setting tắt (`codemcp.assets.autoDownload`, `codemcp.eval.bun.enabled`).
 - Browser do người dùng cài, không bundle/download. Cloudflare connector nhúng, không tải/spawn `cloudflared`. VSIX có SHA-256 checksum, **chưa ký mã**.
 

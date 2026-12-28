@@ -7,9 +7,12 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { readComponents, sbomComponents } from "./components.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "dist-vsix");
+const JSZip = createRequire(join(root, "package.json"))("jszip");
 const sh = (cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 // The VSC suffix is ONLY for the Git tag/Release; it never changes the VSIX version.
@@ -22,30 +25,19 @@ const vsix = readdirSync(out).filter((f) => f.endsWith(".vsix")).sort();
 const files = vsix.map((f) => ({ file: f, sha256: createHash("sha256").update(readFileSync(join(out, f))).digest("hex"), bytes: statSync(join(out, f)).size }));
 writeFileSync(join(out, "SHA256SUMS.txt"), files.map((f) => `${f.sha256}  ${f.file}\n`).join(""));
 
-// SBOM: Rust crates that end up in the shipped binaries (normal dependency closure of the gateway and the native module)
-const meta = JSON.parse(sh("cargo", ["metadata", "--format-version", "1", "--locked"]));
-const byId = new Map(meta.packages.map((p) => [p.id, p]));
-const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));
-const seen = new Set();
-const stack = meta.packages.filter((p) => ["codemcp-gateway", "codemcp-native-workspace"].includes(p.name)).map((p) => p.id);
-while (stack.length) {
-  const id = stack.pop();
-  if (seen.has(id)) continue;
-  seen.add(id);
-  for (const d of nodes.get(id)?.deps ?? []) if (d.dep_kinds.some((k) => k.kind === null)) stack.push(d.pkg);
+// SBOM: the npm packages and crates each package says its bundles and binaries were made from (scripts/components.mjs).
+const lists = [];
+for (const f of vsix) {
+  const list = await readComponents(await JSZip.loadAsync(readFileSync(join(out, f))));
+  if (!list) throw new Error(`${f} lists no components; package it again`);
+  lists.push(list);
 }
-const rust = [...seen].map((id) => byId.get(id)).sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
-const components = rust.map((p) => ({
-  type: "library", name: p.name, version: p.version, purl: `pkg:cargo/${p.name}@${p.version}`,
-  ...(p.license ? { licenses: [{ expression: p.license }] } : {}),
-  ...(p.source ? { scope: "required" } : { scope: "required", properties: [{ name: "codemcp:first-party", value: "true" }] }),
-}));
-for (const f of files) components.push({ type: "file", name: f.file, hashes: [{ alg: "SHA-256", content: f.sha256 }] });
+const libraries = sbomComponents(lists);
+const count = (type) => libraries.filter((c) => c.purl.startsWith(`pkg:${type}/`)).length;
 writeFileSync(join(out, "SBOM.cdx.json"), JSON.stringify({
   bomFormat: "CycloneDX", specVersion: "1.5", version: 1,
   metadata: { component: { type: "application", name: "codemcp", version: pkg.version }, tools: [{ name: "scripts/release.mjs" }] },
-  components,
-  notes: "JavaScript is bundled with esbuild from first-party sources only (no third-party runtime npm packages). No external tunnel binary or browser is bundled: the gateway connects to Cloudflare itself.",
+  components: [...libraries, ...files.map((f) => ({ type: "file", name: f.file, hashes: [{ alg: "SHA-256", content: f.sha256 }] }))],
 }, null, 2));
 
 writeFileSync(join(out, "release-manifest.json"), JSON.stringify({
@@ -53,6 +45,6 @@ writeFileSync(join(out, "release-manifest.json"), JSON.stringify({
   // This file is built BEFORE uploading anywhere. Never claim publication based on a CI intention.
   publicationState: "pre-publish", dirtyWorktree: dirty, publishedTo: [], signed: false,
   engines: JSON.parse(readFileSync(join(root, "extensions/codemcp/package.json"), "utf8")).engines,
-  artifacts: files, rustCrates: rust.length,
+  artifacts: files, rustCrates: count("cargo"), npmPackages: count("npm"),
 }, null, 2));
-console.log(`wrote SHA256SUMS.txt, SBOM.cdx.json (${rust.length} Rust crates) and release-manifest.json for ${files.length} files; dirty worktree: ${dirty}`);
+console.log(`wrote SHA256SUMS.txt, SBOM.cdx.json (${count("cargo")} Rust crates, ${count("npm")} npm packages) and release-manifest.json for ${files.length} files; dirty worktree: ${dirty}`);

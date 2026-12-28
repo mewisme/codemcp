@@ -31,21 +31,23 @@
 pnpm install --frozen-lockfile
 pnpm build                      # release Rust (build paths remapped) + TypeScript bundles
 node scripts/build-native.mjs --debug   # faster Rust build; stages the gateway and native module into the extension
+node scripts/build-native.mjs --container   # release Rust as shipped; on Linux it compiles in a glibc 2.17 image (needs Docker)
 pnpm build:ts                   # tsc -b + esbuild bundle
 pnpm lint                       # eslint, rustfmt check, clippy -D warnings
-pnpm typecheck                  # tsc -b
+pnpm typecheck                  # tsc -b, and no Node API newer than 18.15 in the extension host
 pnpm test                       # vitest + cargo test --workspace
 pnpm test:host                  # real VS Code: 1.82.0 (oldest supported), Stable, Insiders
 node integration-tests/smoke.mjs        # clean install of dist-vsix/*.vsix, no Rust on PATH
 node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]   # Remote - WSL with the linux-x64 VSIX
 pnpm package                    # per-platform VSIX into dist-vsix/
-pnpm verify:vsix                # scan packages for developer paths, credentials, private references
+pnpm verify:vsix                # scan packages for developer paths, credentials, missing licences, binaries that need too new a system
 pnpm audit                      # pnpm audit --prod + cargo deny check
 ```
 
 After any Rust change rebuild the native pieces before running vitest or the host suites; after TypeScript changes run
 `pnpm build:ts`. A stale gateway shows up as "unknown method". On Linux build in a directory outside a Windows mount
-(`CARGO_TARGET_DIR`).
+(`CARGO_TARGET_DIR`). A plain `pnpm build` on Linux makes binaries for machines with the same or a newer glibc, which
+`verify:vsix` refuses to pass as a release.
 
 ## Test layers
 

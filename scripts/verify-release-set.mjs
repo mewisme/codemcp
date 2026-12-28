@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { readComponents, sbomProblems } from "./components.mjs";
 
 const require = createRequire(import.meta.url);
 const JSZip = require("jszip");
@@ -31,6 +32,7 @@ if (existsSync(sumsPath)) {
   }
   if (sums.size !== expected.length) throw new Error("Aggregate checksum inventory does not match release targets");
 }
+const lists = [];
 for (const target of targets) {
   const filename = `codemcp-${version}-${target}.vsix`;
   const buf = readFileSync(join(dir, filename));
@@ -53,6 +55,9 @@ for (const target of targets) {
   if (attr("Id") !== "codemcp" || attr("Publisher") !== "mewisme" || attr("Version") !== version || attr("TargetPlatform") !== target) {
     throw new Error(`${filename}: VSIX metadata disagrees with filename or package.json`);
   }
+  const list = await readComponents(zip);
+  if (!list) throw new Error(`${filename}: no component list`);
+  lists.push(list);
   const [platform, arch] = target.split("-");
   const executable = `extension/bin/codemcp-gateway${platform === "win32" ? ".exe" : ""}`;
   const native = `extension/native/${platform}-${arch}.node`;
@@ -64,5 +69,10 @@ for (const target of targets) {
     throw new Error(`${filename}: required gateway or native integrity record absent`);
   }
   console.log(`OK ${filename} (${buf.byteLength} bytes, ${names.length} entries)`);
+}
+const sbomPath = join(dir, "SBOM.cdx.json");
+if (existsSync(sbomPath)) {
+  const missing = sbomProblems(JSON.parse(readFileSync(sbomPath, "utf8")), lists);
+  if (missing.length) throw new Error(missing.join("; "));
 }
 console.log(`release set verified: ${targets.join(", ")}`);

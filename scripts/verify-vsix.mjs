@@ -2,6 +2,8 @@
 //  - manifest sanity (publisher, version match, engines, license, no pnpm workspace specifiers, no scripts)
 //  - no source maps, env files, keys, or plan/local documents inside
 //  - only expected files, so no downloaded runtime programs or asset caches (scripts/vsix-policy.mjs)
+//  - a licence notice for every npm package and crate the bundles and binaries are made from (scripts/components.mjs)
+//  - native binaries that load on the oldest supported Windows and Linux machines (scripts/native-binaries.mjs)
 //  - no developer paths (this checkout, home directory, user name) and no credential-looking strings in ANY file,
 //    including the native binaries.
 // usage: node scripts/verify-vsix.mjs [dir]
@@ -10,6 +12,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { componentProblems } from "./components.mjs";
+import { nativeProblems } from "./native-binaries.mjs";
 import { forbiddenRuntimeAsset, isExpectedFile, isRuntimeBinary } from "./vsix-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -98,6 +102,8 @@ for (const f of files) {
   }
   if (!names.some((n) => /^extension\/LICENSE/i.test(n))) fail(f, "no LICENSE");
   if (!names.includes("extension/THIRD_PARTY_NOTICES.md")) fail(f, "no THIRD_PARTY_NOTICES.md");
+  for (const p of await componentProblems(zip)) fail(f, p);
+  for (const n of names.filter((x) => /^extension\/(bin\/|native\/.+\.node$)/.test(x))) for (const p of nativeProblems(await zip.files[n].async("nodebuffer"), /-(win32|linux|darwin)-[^-]+\.vsix$/.exec(f)?.[1])) fail(f, `${n} ${p}`);
   // every native module ships with an integrity record that matches it (the extension refuses to load it otherwise)
   for (const n of names.filter((x) => /^extension\/native\/.+\.node$/.test(x))) {
     const rec = zip.file(`${n}.sha256`);

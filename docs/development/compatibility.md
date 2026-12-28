@@ -27,9 +27,14 @@ their own.
 
 | Package | Verification |
 | --- | --- |
-| `codemcp-<version>-win32-x64.vsix` | `verify-vsix` (single extension, integrity record, notices, no developer paths or credentials, no excluded backend), clean-install smoke without a Rust toolchain on `PATH`, host suites |
+| `codemcp-<version>-win32-x64.vsix` | `verify-vsix` (single extension, integrity record, licence notices, system requirements, no developer paths or credentials, no excluded backend), clean-install smoke without a Rust toolchain on `PATH`, host suites |
 | `codemcp-<version>-linux-x64.vsix` | `verify-vsix`; installed into the VS Code server in WSL |
 | `codemcp-<version>-darwin-arm64.vsix` | `verify-vsix`; clean-install smoke and host tests on a macOS arm64 runner |
+
+What the binaries need from the machine (checked by `verify-vsix` on the binaries themselves):
+
+- **Windows x64:** nothing beyond Windows. The C runtime is linked in, so the Visual C++ Redistributable is not required.
+- **Linux x64:** glibc 2.17 or newer. musl distributions such as Alpine are not supported.
 
 Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the CycloneDX SBOM next to them ([releasing](releasing.md)).
 

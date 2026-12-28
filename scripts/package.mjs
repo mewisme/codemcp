@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundledComponents, cargoPackages, digest, licenceNotices, publicPackage } from "./components.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (k) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : undefined);
@@ -40,6 +41,12 @@ for (const s of specs) {
     mkdirSync(join(stage, dir), { recursive: true });
     cpSync(from, join(stage, dir, file));
   }
+  // What the package is made of, and the licences that come with it (scripts/components.mjs).
+  const crates = cargoPackages(target);
+  const components = bundledComponents(src);
+  for (const [file, packages] of [[`bin/codemcp-gateway${exe}`, crates.gateway], [`native/${plat}-${arch}.node`, crates.native]]) components[`extension/${file}`] = { sha256: digest(readFileSync(join(stage, file))), packages };
+  writeFileSync(join(stage, "THIRD_PARTY_LICENSES.txt"), licenceNotices(Object.values(components).flatMap((c) => c.packages)));
+  writeFileSync(join(stage, "dist", "components.json"), JSON.stringify(Object.fromEntries(Object.entries(components).map(([file, c]) => [file, { sha256: c.sha256, packages: c.packages.map(publicPackage) }]))));
   // pnpm "workspace:*" specifiers must not leak into the published manifest (bundled, so no runtime deps)
   const pkg = JSON.parse(readFileSync(join(stage, "package.json"), "utf8"));
   delete pkg.dependencies; delete pkg.scripts; delete pkg.private;

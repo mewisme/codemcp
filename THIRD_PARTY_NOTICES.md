@@ -94,8 +94,71 @@ SOFTWARE.
 
 ## Dependencies
 
-Rust crate and npm dependency licences are checked by `cargo deny check` and `pnpm audit`; the full dependency list with
-versions is in the SBOM produced with each build (`dist-vsix/SBOM.cdx.json`).
+The Rust crates compiled into the gateway and the native module, and the npm packages bundled into the Webview pages, are listed
+with their licence texts in `THIRD_PARTY_LICENSES.txt` inside each VSIX. It is generated when the package is built. The SBOM
+published with each release (`SBOM.cdx.json`) lists the same packages. `cargo deny check` checks the licences of the crates.
+
+## PCRE2 and SLJIT, BSD
+
+The crate `pcre2-sys` compiles PCRE2 and its SLJIT compiler into the gateway but ships no copy of their licences.
+
+```text
+Written by Philip Hazel
+     Original API code Copyright (c) 1997-2012 University of Cambridge
+          New API code Copyright (c) 2016-2024 University of Cambridge
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+
+    * Neither the name of the University of Cambridge nor the names of its
+      contributors may be used to endorse or promote products derived from
+      this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
+```text
+Stack-less Just-In-Time compiler
+
+   Copyright Zoltan Herczeg (hzmester@freemail.hu). All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are
+permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice, this list of
+     conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright notice, this list
+     of conditions and the following disclaimer in the documentation and/or other materials
+     provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDER(S) AND CONTRIBUTORS ``AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+SHALL THE COPYRIGHT HOLDER(S) OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## cloudflared (`cloudflare/cloudflared`), Apache-2.0
 
@@ -145,4 +208,4 @@ and in the inventory. The copyright holders are:
 - EvilCharts (legions-developer/evilcharts): Copyright (c) 2026 Gurbinder (`extensions/codemcp/src/components/registry/evilcharts/LICENSE`)
 - Dice UI (sadmann7/diceui): Copyright (c) 2024 Sadman Sakib (`extensions/codemcp/src/components/registry/diceui/LICENSE`)
 
-The npm package `morphicons` (MIT, Copyright (c) 2026 Guillermo, https://github.com/guillermolg00/morphicons) is a normal dependency of the Webview bundle; its licence text ships in the package and in the SBOM.
+The npm package `morphicons` (MIT, Copyright (c) 2026 Guillermo, https://github.com/guillermolg00/morphicons) is a normal dependency of the Webview bundle; its licence text is in `THIRD_PARTY_LICENSES.txt`.

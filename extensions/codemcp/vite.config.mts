@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -24,6 +24,17 @@ export function webCatalog(): Plugin {
   };
 }
 
+/** Writes the path of every module of the build to `out` for scripts/bundle.mjs. */
+function moduleList(out: string): Plugin {
+  return {
+    name: "codemcp-module-list",
+    generateBundle() {
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, JSON.stringify([...this.getModuleIds()]));
+    },
+  };
+}
+
 // The Webview pages are static, offline and loaded through webview.asWebviewUri (relative base, no dev server at runtime).
 // One build per entry (CODEMCP_ENTRY): each page is a single script with no shared chunks, so the strict CSP
 // (script-src with the page nonce only) covers everything it runs, and a page ships only the code it uses.
@@ -36,12 +47,13 @@ export const ENTRIES: Record<string, string> = {
 };
 const entry = process.env["CODEMCP_ENTRY"] ?? "control-center";
 const input = ENTRIES[entry];
+const modules = process.env["CODEMCP_MODULES"];
 if (input === undefined) throw new Error(`unknown CODEMCP_ENTRY ${entry}`);
 
 export default defineConfig({
   root: import.meta.dirname,
   base: "./",
-  plugins: [webCatalog(), react(), tailwindcss()],
+  plugins: [webCatalog(), react(), tailwindcss(), ...(modules === undefined ? [] : [moduleList(modules)])],
   resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
   build: {
     outDir: resolve(import.meta.dirname, "dist", "app"),

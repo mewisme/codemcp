@@ -20,10 +20,10 @@ const RULES = [
 
 const ALLOWED = [
   /^(extension\.vsixmanifest|\[Content_Types\]\.xml)$/,
-  /^extension\/(package(\.nls(\.[a-z-]+)?)?\.json|readme\.md|changelog\.md|LICENSE\.txt|THIRD_PARTY_NOTICES\.md)$/,
+  /^extension\/(package(\.nls(\.[a-z-]+)?)?\.json|readme\.md|changelog\.md|LICENSE\.txt|THIRD_PARTY_(NOTICES\.md|LICENSES\.txt))$/,
   /^extension\/bin\/codemcp-gateway(\.exe)?$/,
   /^extension\/native\/(win32|linux|darwin)-(x64|arm64)\.node(\.sha256)?$/,
-  /^extension\/dist\/extension\.js$/,
+  /^extension\/dist\/(extension\.js|components\.json)$/,
   /^extension\/dist\/app\/[a-z-]+\.js$/,
   /^extension\/dist\/app\/assets\/[a-z-]+\.css$/,
   /^extension\/dist\/eval\/(bun-worker\.js|python\/runner\.py)$/,

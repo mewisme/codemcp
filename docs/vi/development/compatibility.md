@@ -21,9 +21,14 @@ CodeMCP hỗ trợ **Microsoft Visual Studio Code** Stable/Insiders; chưa kiể
 
 | Gói | Cách kiểm tra |
 | --- | --- |
-| `codemcp-<version>-win32-x64.vsix` | `verify-vsix` (single extension, integrity, notices, không developer paths/credentials), smoke cài sạch không Rust trên PATH, host suites |
+| `codemcp-<version>-win32-x64.vsix` | `verify-vsix` (single extension, integrity, thông báo giấy phép, yêu cầu hệ thống, không developer paths/credentials), smoke cài sạch không Rust trên PATH, host suites |
 | `codemcp-<version>-linux-x64.vsix` | `verify-vsix`; cài lên VS Code Server trong WSL |
 | `codemcp-<version>-darwin-arm64.vsix` | `verify-vsix`; smoke và host test trên runner macOS arm64 |
+
+Binary cần gì từ máy (`verify-vsix` kiểm tra trên chính binary):
+
+- **Windows x64:** không cần gì ngoài Windows. C runtime được link tĩnh nên không cần Visual C++ Redistributable.
+- **Linux x64:** glibc 2.17 trở lên. Không hỗ trợ bản phân phối dùng musl như Alpine.
 
 VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và CycloneDX SBOM đặt bên cạnh ([phát hành](releasing.md)). Trang cài đặt công khai: [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp), [Open VSX](https://open-vsx.org/extension/mewisme/codemcp).
 

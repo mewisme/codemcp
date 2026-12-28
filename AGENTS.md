@@ -159,7 +159,7 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 - Entry points: `crates/gateway/src/{main,run}.rs`, `crates/native-workspace/src/lib.rs`, `extensions/codemcp/src/extension.ts` → `workspace/activate.ts`, `ui/activate.ts`.
 - Core: `gateway/src/{backend,hub,conn,governance,tools,config}.rs`, `coordinator/src/{store,lock}.rs`, `mcp/src/{server,facade}.rs`, `extensions/codemcp/src/workspace/{host,catalog,fsguard,files,git,runner,native}.ts`, `extensions/codemcp/src/ui/{bridge,coordination,approvals,models,panels,gateway}.ts`.
 - Config: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `tsconfig.base.json`, `eslint.config.mjs`, `vitest.config.mts`, `deny.toml`, `pnpm-workspace.yaml`, `.github/workflows/{vscode-ci,release}.yml`, `extensions/codemcp/package.json`.
-- Scripts: `scripts/{build-native,bundle,package,verify-vsix,verify-release-set,vsix-policy,release,release-notes,prompts,sync-versions,check-l10n,verify-notices,dev-ctl}.mjs`; `live-oauth.mjs` needs a running editor, never in CI.
+- Scripts: `scripts/{build-native,bundle,package,verify-vsix,verify-release-set,vsix-policy,release,release-notes,prompts,sync-versions,check-l10n,verify-notices,components,native-binaries,check-node-floor,workflow-policy,dev-ctl}.mjs`; `live-oauth.mjs` needs a running editor, never in CI.
 
 ## Runtime/Tooling Preferences
 - Node ≥ 22, **pnpm 12.23** (workspaces `packages/*`, `extensions/*`, `integration-tests`), TypeScript ~6.0, Rust **1.101.0**, esbuild (cjs, node20, `vscode` external). Install scripts are allow-listed.

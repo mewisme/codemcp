@@ -31,19 +31,20 @@
 pnpm install --frozen-lockfile
 pnpm build                      # Rust release + TypeScript bundles
 node scripts/build-native.mjs --debug   # Rust debug nhanh, stage gateway và native module
+node scripts/build-native.mjs --container   # Rust release như bản phát hành; trên Linux biên dịch trong image glibc 2.17 (cần Docker)
 pnpm build:ts                   # tsc -b + esbuild bundle
 pnpm lint                       # ESLint, rustfmt check, clippy -D warnings
-pnpm typecheck                  # tsc -b
+pnpm typecheck                  # tsc -b, và extension host không dùng Node API mới hơn 18.15
 pnpm test                       # vitest + cargo test --workspace
 pnpm test:host                  # VS Code thật: 1.82.0, Stable, Insiders
 node integration-tests/smoke.mjs        # Cài VSIX sạch, không cần Rust trên PATH
 node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]  # Remote WSL
 pnpm package                    # VSIX từng nền tảng trong dist-vsix/
-pnpm verify:vsix                # Kiểm tra developer paths, secrets, private refs
+pnpm verify:vsix                # Kiểm tra developer paths, secrets, giấy phép còn thiếu, binary đòi hệ thống quá mới
 pnpm audit                      # pnpm audit --prod + cargo deny check
 ```
 
-Sau **mọi sửa đổi Rust** phải rebuild native trước Vitest/host suites; sau thay đổi TypeScript chạy `pnpm build:ts`. Gateway cũ thường báo `unknown method`. Trên Linux nên đặt `CARGO_TARGET_DIR` ngoài Windows mount.
+Sau **mọi sửa đổi Rust** phải rebuild native trước Vitest/host suites; sau thay đổi TypeScript chạy `pnpm build:ts`. Gateway cũ thường báo `unknown method`. Trên Linux nên đặt `CARGO_TARGET_DIR` ngoài Windows mount. `pnpm build` thường trên Linux tạo binary cho máy có glibc bằng hoặc mới hơn; `verify:vsix` không chấp nhận binary đó làm bản phát hành.
 
 ## Các lớp test
 
