@@ -294,7 +294,8 @@ function ChooseDialog({ d }: { d: Choose }) {
 
 /** Values shown once (a client secret): each has a Copy button that asks the host to copy it; the page never touches the clipboard. */
 function RevealDialog({ d }: { d: Reveal }) {
-  const [copied, setCopied] = React.useState<number | undefined>();
+  // Only the host knows whether the clipboard took the value: nothing says Copied before its answer.
+  const copied = d.copied?.ok === true ? d.copied.index : undefined;
   const { reply, onCloseAutoFocus } = useDialogReply(d.id, d.kind);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) reply.close("escape"); }}>
@@ -312,11 +313,12 @@ function RevealDialog({ d }: { d: Reveal }) {
               <span className="text-sm font-medium">{item.label}</span>
               <div className="flex items-stretch gap-2">
                 <code className="min-w-0 flex-1 rounded-md border border-border bg-muted px-3 py-2 font-mono text-sm leading-relaxed [overflow-wrap:anywhere] select-all">{item.text}</code>
-                <Button type="button" variant="outline" className="h-auto self-stretch" onClick={() => { send({ type: "dialog.copy", id: d.id, index: i }); setCopied(i); }}>
+                <Button type="button" variant="outline" className="h-auto self-stretch" onClick={() => send({ type: "dialog.copy", id: d.id, index: i })}>
                   {copied === i ? <Check /> : <Copy />}
                   {copied === i ? t("web.control_center.dialog.copied") : t("web.control_center.dialog.copy")}
                 </Button>
               </div>
+              {d.copied?.ok === false && d.copied.index === i ? <p role="alert" className="m-0 text-sm text-destructive">{t("web.legacy.control_center.could_not_copy_select_the_text")}</p> : null}
             </li>
           ))}
         </ul>

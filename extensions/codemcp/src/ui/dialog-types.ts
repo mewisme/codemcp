@@ -15,6 +15,8 @@ export type DialogOpen =
   | { type: "dialog.open"; id: string; kind: "reveal"; title: string; note: string; items: { label: string; text: string }[] };
 /** The host rejected a typed value; the dialog stays open and shows `text`. */
 export interface DialogInvalid { type: "dialog.invalid"; id: string; text: string }
+/** How the copy of one value of a `reveal` dialog ended; the value itself is never in the message. */
+export interface DialogCopied { type: "dialog.copied"; id: string; index: number; ok: boolean }
 /** The host settled the dialog (answered, cancelled, page hidden): the page removes it. */
 export interface DialogClose { type: "dialog.close"; id: string }
 
@@ -30,7 +32,7 @@ export interface DialogPick { type: "dialog.pick"; id: string; index: number | n
 /** Copy one value of a `reveal` dialog; the host writes the clipboard, the page never does. */
 export interface DialogCopy { type: "dialog.copy"; id: string; index: number }
 
-export type DialogHostMessage = DialogOpen | DialogInvalid | DialogClose;
+export type DialogHostMessage = DialogOpen | DialogInvalid | DialogCopied | DialogClose;
 export type DialogAnswer = DialogConfirm | DialogInput | DialogFields | DialogEdit | DialogPick | DialogCopy;
 
 /** The longest text of a one-line input dialog. */

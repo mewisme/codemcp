@@ -78,7 +78,7 @@ interface Pending {
   fallback?: () => Promise<Value>;
   /** Ordinary text being typed: it outlives a hidden page and is asked again with what was typed so far. */
   kept?: Extract<Open, { kind: "input" | "fields" }>;
-  copy?: (index: number) => void;
+  copy?: (index: number) => Promise<void>;
 }
 
 export interface PageDialogDeps {
@@ -87,7 +87,7 @@ export interface PageDialogDeps {
   visible(): boolean;
   /** Used when the page cannot show the question. */
   native: DialogSurface;
-  /** Writes the clipboard for a `reveal` dialog. */
+  /** Writes the clipboard for a `reveal` dialog; a rejection is shown on the page. */
   copy(text: string): Promise<void>;
   /** The page can report what is typed (`dialog.edit`), so a non-secret input survives the page being hidden. */
   keepText?: boolean;
@@ -116,7 +116,7 @@ export class PageDialogs {
       return typeof at === "number" ? items[at]?.value : undefined;
     },
     reveal: async (title, note, copies) => {
-      await this.ask({ kind: "reveal", size: copies.length, copy: (i) => { const c = copies[i]; if (c) void this.d.copy(c.text).catch(() => undefined); } }, (id): Open => ({ type: "dialog.open", id, kind: "reveal", title, note, items: copies }), () => this.d.native.reveal(title, note, copies).then(() => undefined));
+      await this.ask({ kind: "reveal", size: copies.length, copy: async (i) => { await this.d.copy(copies[i]!.text); } }, (id): Open => ({ type: "dialog.open", id, kind: "reveal", title, note, items: copies }), () => this.d.native.reveal(title, note, copies).then(() => undefined));
     },
   };
 
@@ -174,7 +174,10 @@ export class PageDialogs {
         else if (p.kind === "reveal" && m.index === null) this.finish(m.id, undefined);
         return;
       case "dialog.copy":
-        if (p.kind === "reveal" && m.index < p.size) p.copy?.(m.index);
+        if (p.kind === "reveal" && p.copy && m.index < p.size) {
+          const told = (ok: boolean): void => { if (this.pending.has(m.id)) this.d.post({ type: "dialog.copied", id: m.id, index: m.index, ok }); };
+          void p.copy(m.index).then(() => told(true), () => told(false));
+        }
         return;
     }
   }

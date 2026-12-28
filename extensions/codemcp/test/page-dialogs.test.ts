@@ -129,6 +129,27 @@ describe("page dialogs", () => {
     await expect(shown).resolves.toBeUndefined();
   });
 
+  it("tells the page how a copy ended, without the value, and nothing once the dialog is closed", async () => {
+    const posted: DialogHostMessage[] = [];
+    let refuse = true;
+    const dialogs = new PageDialogs({ post: (m) => { posted.push(m); }, visible: () => true, native, copy: async () => { if (refuse) throw new Error("no clipboard"); } });
+    const shown = dialogs.surface.reveal("Created", "once", [{ label: "Secret", text: "s3" }]);
+    await tick();
+    const { id } = posted[0]!;
+    dialogs.answer({ type: "dialog.copy", id, index: 0 });
+    await tick();
+    expect(posted.at(-1)).toEqual({ type: "dialog.copied", id, index: 0, ok: false });
+    refuse = false;
+    dialogs.answer({ type: "dialog.copy", id, index: 0 });
+    await tick();
+    expect(posted.at(-1)).toEqual({ type: "dialog.copied", id, index: 0, ok: true });
+    dialogs.answer({ type: "dialog.copy", id, index: 0 });
+    dialogs.answer({ type: "dialog.pick", id, index: null });
+    await shown;
+    await tick();
+    expect(posted.at(-1)).toEqual({ type: "dialog.close", id });
+  });
+
   it("uses the editor's own dialogs when the page is not visible", async () => {
     nativeCalls.length = 0;
     const { dialogs, opened } = rig(false);

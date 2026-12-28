@@ -7,8 +7,11 @@ import type { DialogOpen } from "@/ui/dialog-types";
 
 export interface Snapshot { shell: Shell; page: Page }
 export interface Notice { id: number; level: "info" | "error"; text: string }
-/** The dialog the host asked for, shown over the page until the host (or the person) settles it. `invalid` is the host's refusal of a typed value. */
-export type OpenDialog = DialogOpen & { invalid?: string };
+/**
+ * The dialog the host asked for, shown over the page until the host (or the person) settles it. `invalid` is the host's refusal of
+ * a typed value, `copied` how the last copy of a revealed value ended.
+ */
+export type OpenDialog = DialogOpen & { invalid?: string; copied?: { index: number; ok: boolean } };
 
 let dialog: OpenDialog | undefined;
 
@@ -56,6 +59,8 @@ export function receive(data: unknown): void {
     emit();
   } else if (m.type === "dialog.invalid") {
     if (dialog?.id === m.id && (dialog.kind === "input" || dialog.kind === "fields") && typeof m.text === "string") { dialog = { ...dialog, invalid: m.text }; emit(); }
+  } else if (m.type === "dialog.copied") {
+    if (dialog?.id === m.id && dialog.kind === "reveal") { dialog = { ...dialog, copied: { index: m.index, ok: m.ok } }; emit(); }
   } else if (m.type === "dialog.close") dismissDialog(m.id);
   else if (m.type === "form.result") for (const l of [...formListeners]) l(m);
   else if (m.type === "form.picked" && typeof m.value === "string" && m.value.length <= 4096) for (const l of [...pickListeners]) l(m);
