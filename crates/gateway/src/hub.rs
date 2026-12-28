@@ -17,6 +17,8 @@ use tokio::sync::{mpsc, oneshot};
 struct Conn {
     id: u64,
     tx: mpsc::Sender<String>,
+    /// Dropped with this entry, which tells the connection's task to close the socket.
+    _open: oneshot::Sender<()>,
 }
 
 struct Pending {
@@ -28,6 +30,27 @@ pub(crate) struct Inner {
     pub(crate) coord: Coordinator,
     conns: HashMap<String, Conn>,
     pending: HashMap<String, Pending>,
+}
+
+impl Inner {
+    /// Ends the connection of `window`: its socket is closed and what it was asked for fails now.
+    fn drop_conn(&mut self, window: &str) {
+        self.conns.remove(window);
+        let failed: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.window == window)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in failed {
+            if let Some(p) = self.pending.remove(&k) {
+                let _ = p.tx.send(Err(ProtocolError::new(
+                    ErrorCode::RemoteDisconnected,
+                    "window disconnected",
+                )));
+            }
+        }
+    }
 }
 
 /// Connected windows, oldest connection first.
@@ -75,7 +98,7 @@ impl Hub {
             .map(|(w, _)| w.clone())
             .collect();
         for w in dead {
-            g.conns.remove(&w);
+            g.drop_conn(&w);
         }
     }
 }
@@ -260,39 +283,39 @@ impl Hub {
     /// Registers the connection of an authenticated window. A window that is still connected cannot be taken over by a
     /// second connection that merely knows its id (ids are broadcast to every window): `None` means refused. A window
     /// whose previous connection is gone reconnects normally.
-    pub fn attach(&self, window: &str, tx: mpsc::Sender<String>) -> Option<u64> {
+    ///
+    /// The receiver resolves when the hub gives the connection up (a reader too slow to keep): its owner then closes the
+    /// socket and calls [`Self::detach`] as for any other end.
+    pub fn attach(
+        &self,
+        window: &str,
+        tx: mpsc::Sender<String>,
+    ) -> Option<(u64, oneshot::Receiver<()>)> {
         let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         let mut g = self.lock();
         if g.conns.get(window).is_some_and(|c| !c.tx.is_closed()) {
             return None;
         }
-        g.conns.insert(window.to_owned(), Conn { id, tx });
-        Some(id)
+        let (open, dropped) = oneshot::channel();
+        g.conns.insert(
+            window.to_owned(),
+            Conn {
+                id,
+                tx,
+                _open: open,
+            },
+        );
+        Some((id, dropped))
     }
 
     /// Connection closed: the window is gone (holder released or blocked), pending requests to it fail.
     pub fn detach(self: &Arc<Self>, window: &str, conn_id: u64) {
         {
             let mut g = self.lock();
-            match g.conns.get(window) {
-                Some(c) if c.id == conn_id => {}
-                _ => return, // superseded by a newer connection of the same window
+            if g.conns.get(window).is_some_and(|c| c.id != conn_id) {
+                return; // superseded by a newer connection of the same window
             }
-            g.conns.remove(window);
-            let failed: Vec<String> = g
-                .pending
-                .iter()
-                .filter(|(_, p)| p.window == window)
-                .map(|(k, _)| k.clone())
-                .collect();
-            for k in failed {
-                if let Some(p) = g.pending.remove(&k) {
-                    let _ = p.tx.send(Err(ProtocolError::new(
-                        ErrorCode::RemoteDisconnected,
-                        "window disconnected",
-                    )));
-                }
-            }
+            g.drop_conn(window);
             let _ = g.coord.window_gone(window);
         }
         self.capabilities.forget_window(self, window);
@@ -311,7 +334,7 @@ impl Hub {
             .get(window)
             .is_some_and(|c| c.tx.try_send(line).is_ok());
         if !ok {
-            g.conns.remove(window);
+            g.drop_conn(window);
         }
         ok
     }
@@ -331,7 +354,7 @@ impl Hub {
             }
         }
         for w in dead {
-            g.conns.remove(&w);
+            g.drop_conn(&w);
         }
         drop(g);
         // Every lease change is broadcast: upstream connections and tools of the previous activation end here.
@@ -1058,7 +1081,7 @@ impl Hub {
                 },
             );
             if conn_tx.try_send(line).is_err() {
-                g.pending.remove(&id);
+                g.drop_conn(window);
                 return Err(ProtocolError::new(
                     ErrorCode::TransportUnavailable,
                     "window connection is saturated",

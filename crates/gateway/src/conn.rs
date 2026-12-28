@@ -180,7 +180,7 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
         );
         return finish(writer, tx).await;
     }
-    let Some(conn_id) = hub.attach(&window, tx.clone()) else {
+    let Some((conn_id, mut dropped)) = hub.attach(&window, tx.clone()) else {
         reply(
             &tx,
             &reject(
@@ -196,9 +196,12 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
     // --- request loop
     let inflight = Arc::new(Semaphore::new(MAX_INFLIGHT));
     loop {
-        let line = match read_bounded_line(&mut reader).await {
-            Ok(Some(l)) => l,
-            _ => break,
+        let line = tokio::select! {
+            _ = &mut dropped => break,
+            line = read_bounded_line(&mut reader) => match line {
+                Ok(Some(l)) => l,
+                _ => break,
+            },
         };
         let env = match line {
             Err(()) => {
@@ -276,7 +279,12 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
     finish(writer, tx).await;
 }
 
-async fn finish(writer: tokio::task::JoinHandle<()>, tx: mpsc::Sender<String>) {
+async fn finish(mut writer: tokio::task::JoinHandle<()>, tx: mpsc::Sender<String>) {
     drop(tx);
-    let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+    if tokio::time::timeout(Duration::from_secs(2), &mut writer)
+        .await
+        .is_err()
+    {
+        writer.abort(); // a peer that does not read would keep its half of the socket open for good
+    }
 }

@@ -76,7 +76,7 @@ pub fn endpoint(dir: &std::path::Path) -> EndpointFile {
     serde_json::from_slice(&std::fs::read(dir.join("endpoint.json")).unwrap()).unwrap()
 }
 
-async fn connect_raw(ep: &str) -> Stream {
+pub async fn connect_raw(ep: &str) -> Stream {
     #[cfg(windows)]
     let name = {
         use interprocess::local_socket::GenericNamespaced;

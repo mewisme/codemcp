@@ -482,6 +482,65 @@ async fn a_clean_close_by_an_idle_holder_frees_the_slot() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_that_stops_reading_is_disconnected_and_its_lease_is_released() {
+    use tokio::io::AsyncWriteExt;
+    let (g, dir) = gateway("slow-reader").await;
+    let ep = endpoint(&dir);
+    let (r, mut w) = tokio::io::split(connect_raw(&ep.endpoint).await);
+    let mut r = tokio::io::BufReader::new(r);
+    for (method, payload) in [
+        (
+            "auth",
+            json!({"token": ep.token, "componentVersion": ep.version, "protocolVersion": 1, "editor": "test"}),
+        ),
+        (
+            "workspace.update",
+            json!({"label": "wa", "environment": "local", "editor": "test", "folders": [{"scheme": "file", "authority": "", "path": "/proj/a"}]}),
+        ),
+        ("coordinator.activate", json!({})),
+    ] {
+        let mut e = codemcp_protocol::Envelope::request(method, method, payload);
+        e.window_instance_id = Some("wa".into());
+        w.write_all(format!("{}\n", e.encode().unwrap()).as_bytes())
+            .await
+            .unwrap();
+        loop {
+            let line = codemcp_gateway::frames::read_bounded_line(&mut r).await;
+            let line = line.unwrap().expect("open").unwrap();
+            let e = codemcp_protocol::parse_envelope(&line).unwrap();
+            if e.kind == codemcp_protocol::Kind::Response {
+                assert!(e.error.is_none(), "{e:?}");
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::Active
+    );
+    // From here on the window reads nothing, while events keep coming.
+    for _ in 0..400 {
+        if g.hub.lease().unwrap().state == codemcp_coordinator::State::None {
+            break;
+        }
+        for _ in 0..64 {
+            g.hub.broadcast();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::None
+    );
+    // When it wakes up it reads what was sent before, and then learns that it is disconnected.
+    let end = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Ok(Some(_)) = codemcp_gateway::frames::read_bounded_line(&mut r).await {}
+    });
+    assert!(end.await.is_ok(), "the socket was left open");
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_one_gateway_can_own_a_state_directory_and_restart_preserves_generations() {
     let dir = temp_state_dir("owner");
     let first = start(cfg(&dir)).await.expect("first owner");
