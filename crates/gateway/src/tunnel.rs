@@ -111,8 +111,9 @@ impl TunnelManager {
         }
     }
 
-    /// Replaces any running tunnel with one for `tunnel_id` using `api_key`.
-    pub fn configure(&self, tunnel_id: &str, api_key: &str) -> Result<Value, ProtocolError> {
+    /// Replaces any running tunnel with one for `tunnel_id` using `api_key`. Returns whether that ended a tunnel with
+    /// another id, which has then stopped serving.
+    pub async fn configure(&self, tunnel_id: &str, api_key: &str) -> Result<bool, ProtocolError> {
         let cfg = TunnelConfig::new(
             self.base_url.clone(),
             tunnel_id,
@@ -135,38 +136,36 @@ impl TunnelManager {
             restarts: 0,
             retry_at: None,
         });
-        if let Some(old) = previous {
-            tokio::spawn(old.handle.stop());
-        }
         tokio::spawn(watch(Arc::downgrade(&self.shared), generation, self.redial));
-        Ok(self.status())
-    }
-
-    /// Like [`Self::configure`], but keeps a tunnel that already runs with this id and key: every window pushes its
-    /// settings when it attaches, and the first push is enough.
-    pub fn configure_if_changed(
-        &self,
-        tunnel_id: &str,
-        api_key: &str,
-    ) -> Result<Value, ProtocolError> {
-        let key_digest: [u8; 32] = Sha256::digest(api_key.as_bytes()).into();
-        let same = lock(&self.shared.active)
-            .as_ref()
-            .is_some_and(|a| a.tunnel_id == tunnel_id && a.key_digest == key_digest);
-        if same {
-            Ok(self.status())
+        let Some(old) = previous else {
+            return Ok(false);
+        };
+        let other = old.tunnel_id != tunnel_id;
+        if other {
+            old.handle.stop().await;
         } else {
-            self.configure(tunnel_id, api_key)
-        }
-    }
-
-    /// Stops the tunnel and forgets the key.
-    pub fn clear(&self) -> Value {
-        let previous = lock(&self.shared.active).take();
-        if let Some(old) = previous {
             tokio::spawn(old.handle.stop());
         }
-        self.status()
+        Ok(other)
+    }
+
+    /// Whether a tunnel with this id and key is configured: every window pushes its settings when it attaches, and the
+    /// first push is enough.
+    pub fn runs(&self, tunnel_id: &str, api_key: &str) -> bool {
+        let key_digest: [u8; 32] = Sha256::digest(api_key.as_bytes()).into();
+        lock(&self.shared.active)
+            .as_ref()
+            .is_some_and(|a| a.tunnel_id == tunnel_id && a.key_digest == key_digest)
+    }
+
+    /// Stops the tunnel and forgets the key. Returns whether there was one; it has then stopped serving.
+    pub async fn clear(&self) -> bool {
+        let previous = lock(&self.shared.active).take();
+        let Some(old) = previous else {
+            return false;
+        };
+        old.handle.stop().await;
+        true
     }
 
     /// Sanitized status: no key, no URL, no payloads.

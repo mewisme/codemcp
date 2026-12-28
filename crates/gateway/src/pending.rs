@@ -79,6 +79,7 @@ struct St {
 pub(crate) struct Ticket {
     pub id: String,
     pub owner: Owner,
+    transport: String,
     pub kind: Kind,
     pub tool: String,
     key: Option<Key>,
@@ -326,6 +327,8 @@ impl Ticket {
 /// A new ticket's call.
 pub(crate) struct NewTicket<'a> {
     pub owner: Owner,
+    /// How the call came in.
+    pub transport: String,
     pub kind: Kind,
     pub tool: &'a str,
     pub key: Option<Key>,
@@ -357,6 +360,7 @@ impl Tickets {
         let t = Arc::new(Ticket {
             id: id.clone(),
             owner: n.owner,
+            transport: n.transport,
             kind: n.kind,
             tool: n.tool.to_owned(),
             key: n.key,
@@ -438,13 +442,16 @@ impl Tickets {
         }
     }
 
-    /// The credential of these principals ended: nothing they asked for may still be approved.
-    pub fn revoke(&self, prefix: &str) {
-        for t in self.map().values() {
-            if t.owner.principal.starts_with(prefix) && t.open() {
+    /// The access of these callers ended: nothing they asked for may still be approved, and nobody who connects later
+    /// under the same principal finds their calls or collects their results.
+    pub fn revoke(&self, who: &crate::calls::Worker) {
+        self.map().retain(|_, t| {
+            let ended = who.owns(&t.owner.principal, &t.transport, None);
+            if ended && t.open() {
                 t.cancel.cancel();
             }
-        }
+            !ended
+        });
     }
 
     /// Drops what nobody can collect any more, then the oldest results over the memory limit.
@@ -547,6 +554,7 @@ mod tests {
     fn ticket(t: &Tickets, p: &str) -> Arc<Ticket> {
         t.create(NewTicket {
             owner: owner(p),
+            transport: "local-http".into(),
             kind: Kind::Tool,
             tool: "run_command",
             key: Some(key()),

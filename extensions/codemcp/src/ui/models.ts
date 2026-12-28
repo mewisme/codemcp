@@ -369,6 +369,7 @@ export function nativeHealth(s: Snapshot): { health: Health; detail: string } {
 }
 
 export function openaiHealth(nonNullable: NonNullable<Snapshot["openai"]>): { health: Health; detail: string } {
+  if (!nonNullable.enabled && nonNullable.state !== undefined) return { health: nonNullable.state === "connected" ? "connected" : "degraded", detail: t("ui.models.set_up_by_another_editor") };
   if (!nonNullable.enabled) return nonNullable.hasCredential && nonNullable.tunnelId ? { health: "inactive", detail: t("ui.models.configured_but_disabled") } : { health: "notConfigured", detail: t("ui.models.no_tunnel_id_or_api_key") };
   if (nonNullable.blocker) return { health: "blocked", detail: nonNullable.blocker };
   switch (nonNullable.state) {
@@ -384,6 +385,7 @@ const staleNote = (): string => t("ui.models.last_known_the_gateway_did_not");
 const why = (n: { lastError?: string | undefined }): string => (n.lastError ? `: ${n.lastError}` : "");
 
 export function cloudflareNamedHealth(c: NonNullable<Snapshot["cloudflare"]>): { health: Health; detail: string } {
+  if (!c.namedEnabled && c.named.configured) return { health: c.named.state === "ready" ? "connected" : "degraded", detail: t("ui.models.set_up_by_another_editor") };
   if (!c.namedEnabled) return c.hasNamedToken ? { health: "inactive", detail: t("ui.models.configured_but_disabled") } : { health: "notConfigured", detail: t("ui.models.no_tunnel_token") };
   if (c.blocker) return { health: "blocked", detail: c.blocker };
   const n = c.named;

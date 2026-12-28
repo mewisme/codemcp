@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  assetEvent, backgroundEvent, bootstrapEvent, channelOf, configurePayload, installEvent, modeOf, parseBuiltReport, platformFeature, reportFileName, reviewText,
+  assetEvent, backgroundEvent, bootstrapEvent, channelOf, configurePayload, installEvent, modeOf, parseBuiltReport, platformFeature, reportFileName, reviewText, telemetryRequest,
 } from "../src/ui/telemetry.js";
 import type { CompanionState } from "../src/ui/status.js";
 
@@ -28,6 +28,13 @@ describe("telemetry window logic", () => {
     const off = configurePayload({ ...base, enabled: false });
     expect(off["enabled"]).toBe(false);
     expect("anonymousId" in off).toBe(false);
+  });
+
+  it("only asks while nothing was chosen, and sends a refusal of the editor itself", () => {
+    const base = { enabled: false, anonymousId: "", version: "1.90.0", remoteName: undefined, osRelease: "10" };
+    expect(telemetryRequest({ ...base, chosen: false, editorAllows: true }, "attach")).toEqual({ method: "telemetry.status", payload: {} });
+    expect(telemetryRequest({ ...base, chosen: false, editorAllows: false }, "attach")).toMatchObject({ method: "telemetry.configure", payload: { enabled: false, onAttach: true } });
+    expect(telemetryRequest({ ...base, chosen: true, editorAllows: true }, "change").payload).not.toHaveProperty("onAttach");
   });
 
   it("counts an install once per version and names only the platform", () => {

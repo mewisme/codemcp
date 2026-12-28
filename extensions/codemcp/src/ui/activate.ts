@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { BRIDGE_COMMANDS } from "@codemcp/protocol";
 import { chmodSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -48,7 +48,9 @@ import { projectStoreHost } from "./project-stores.js";
 import { registerProblems } from "./problems-vscode.js";
 import { registerTelemetry } from "./telemetry-vscode.js";
 import { assetEvent } from "./telemetry.js";
+import { heldElsewhere, onAttach, OwnSettings, type Push } from "./own-settings.js";
 import { OpenAiTunnel, setupOpenAi } from "./tunnel.js";
+import { tunnelCommands } from "./tunnel-commands.js";
 import { CAMOUFOX, createAssetManager } from "../workspace/assets/index.js";
 import { CamoufoxAssets } from "./camoufox-assets.js";
 import { BrowserViewers } from "./browser-viewer-vscode.js";
@@ -132,6 +134,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     identity: IDENTITY,
     windowInstanceId,
     editor: vscode.env.appName,
+    // The storage folder is one per installation and profile, exactly like the user settings.
+    editorId: createHash("sha256").update(context.globalStorageUri.toString()).digest("hex").slice(0, 32),
     log,
     env: () => {
       // Only the window that starts the gateway decides: it keeps these values until it ends, whatever other windows have set.
@@ -268,13 +272,15 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   runtime = rt;
 
   const cfg = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration("codemcp");
+  /** What the owner set in this editor; undefined while a setting only has its default. */
+  const own = (key: string): unknown => cfg().inspect(key)?.globalValue;
   const tunnel = new OpenAiTunnel({
     secrets: {
       get: async () => context.secrets.get(OPENAI_KEY_SECRET),
       store: async (v) => context.secrets.store(OPENAI_KEY_SECRET, v),
       delete: async () => context.secrets.delete(OPENAI_KEY_SECRET),
     },
-    settings: { tunnelId: () => cfg().get<string>("openai.tunnelId", ""), enabled: () => cfg().get<boolean>("openai.enabled", false) },
+    settings: { tunnelId: () => cfg().get<string>("openai.tunnelId", ""), enabled: () => cfg().get<boolean>("openai.enabled", false), off: () => own("openai.enabled") === false },
     request: (method, payload) => coordination.request(method, payload),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log,
@@ -298,6 +304,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       delete: async () => context.secrets.delete(CF_TOKEN_SECRET),
     },
     settings: namedSettings,
+    namedOff: () => own("cloudflare.named.enabled") === false,
     attachment,
     request: (method, payload) => coordination.request(method, payload),
     log,
@@ -313,6 +320,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   };
   const localHttp = new LocalHttp({
     setting: () => cfg().get<boolean>("localHttp.enabled", false),
+    chosen: () => own("localHttp.enabled") !== undefined,
     update: async (enabled) => cfg().update("localHttp.enabled", enabled, vscode.ConfigurationTarget.Global),
     attachment,
     request: (method, payload) => coordination.request(method, payload),
@@ -322,34 +330,31 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const mcpModeSetting = (): McpModeName => (cfg().get<string>("mcp.mode", "code") === "direct" ? "direct" : "code");
   const mcpMode = new McpMode({
     requested: mcpModeSetting,
-    explicit: () => cfg().inspect<string>("mcp.mode")?.globalValue !== undefined,
+    explicit: () => own("mcp.mode") !== undefined,
     attachment,
     request: (method, payload) => coordination.request(method, payload),
     log,
   });
   const syncMcpMode = (): void => { void mcpMode.sync().catch((err: unknown) => log(`MCP tool mode sync failed: ${problem(err)}`)); };
-  const syncLocalHttp = (force = false): void => { void localHttp.sync(force).catch((err: unknown) => log(`local MCP HTTP sync failed: ${problem(err)}`)); };
+  const syncLocalHttp = (push: Push = "attach"): void => { void localHttp.sync(push).catch((err: unknown) => log(`local MCP HTTP sync failed: ${problem(err)}`)); };
   const manifest = context.extension.packageJSON as { version: string; repository: { url: string } };
   const whatsNew = new WhatsNew({ store: context.globalState, version: manifest.version, hadStorage, releases: RELEASES });
   const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), localHttp: localHttp.view(), mcp: mcpMode.view(), whatsNew: whatsNew.view(), pendingApprovals: approvals.current?.pending ?? 0 });
   const answered = (what: string, sync: Promise<boolean>): Promise<boolean> => sync.catch((err: unknown) => { log(`${what} failed: ${problem(err)}`); return true; });
-  const tunnelFollowers = [
-    new GatewayFollower(attachment, () => answered("tunnel sync", tunnel.sync())),
-    new GatewayFollower(attachment, async () => {
-      if (!(await answered("cloudflare sync", cloudflare.sync()))) return false;
-      // OAuth waits for the Named Tunnel settings: it uses the Named Tunnel when one is set up in OAuth mode and starts a Quick Tunnel
-      // only otherwise, so it is asked to start (idempotent) after the Named Tunnel sync, never before.
-      await coordination.request("oauth.ensure", {}).catch((err: unknown) => log(`oauth start failed: ${problem(err)}`));
-      void run(t("ui.activate.start_the_quick_tunnel"), async () => {
-        const started = await cloudflare.resumeQuick();
-        if (started) void announceQuick(started);
-        return {};
-      });
-      return true;
-    }),
-  ];
-  const syncTunnel = (): void => { for (const f of tunnelFollowers) void f.sync(); };
-  const followTunnel = (): void => { for (const f of tunnelFollowers) void f.follow(); };
+  const openaiFollower = new GatewayFollower(attachment, (why) => answered("tunnel sync", tunnel.sync(why)));
+  const cloudflareFollower = new GatewayFollower(attachment, async (why) => {
+    if (!(await answered("cloudflare sync", cloudflare.sync(why)))) return false;
+    // OAuth waits for the Named Tunnel settings: it uses the Named Tunnel when one is set up in OAuth mode and starts a Quick Tunnel
+    // only otherwise, so it is asked to start (idempotent) after the Named Tunnel sync, never before.
+    await coordination.request("oauth.ensure", {}).catch((err: unknown) => log(`oauth start failed: ${problem(err)}`));
+    void run(t("ui.activate.start_the_quick_tunnel"), async () => {
+      const started = await cloudflare.resumeQuick();
+      if (started) void announceQuick(started);
+      return {};
+    });
+    return true;
+  });
+  const followTunnel = (): void => { for (const f of [openaiFollower, cloudflareFollower]) void f.follow(); };
 
   const browserSettings: BrowserSettingsDeps = {
     gateway: (method, payload) => coordination.request(method, payload),
@@ -361,32 +366,38 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
 
   /** Tells the gateway how private Camoufox sessions start and whether they may reach private networks. */
   let browserSyncedFor = "";
-  const syncBrowser = (force = false): void => {
+  const ownBrowser = new OwnSettings();
+  const syncBrowser = (push: Push = "attach"): void => {
     const link = rt.snapshot().link;
     if (link.state !== "attached") { browserSyncedFor = ""; return; }
     const c = cfg();
-    const payload = {
-      privateHeadless: c.get<string>("browser.privateMode", "headless") !== "headed",
-      allowPrivateNetwork: c.get<boolean>("browser.allowPrivateNetwork", false),
-    };
+    const payload = ownBrowser.pick({
+      privateHeadless: { value: c.get<string>("browser.privateMode", "headless") !== "headed", chosen: own("browser.privateMode") !== undefined },
+      allowPrivateNetwork: { value: c.get<boolean>("browser.allowPrivateNetwork", false), chosen: own("browser.allowPrivateNetwork") !== undefined },
+    });
     const key = `${link.pid}:${JSON.stringify(payload)}`;
-    if (!force && key === browserSyncedFor) return;
+    if (key === browserSyncedFor) return;
     browserSyncedFor = key;
-    void coordination.request("browser.configure", payload).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
+    if (Object.keys(payload).length === 0) return;
+    void coordination.request("browser.configure", { ...payload, ...onAttach(push) }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
   const telemetry = registerTelemetry({ context, request: (method, payload) => coordination.request(method, payload), snapshot: () => rt.snapshot(), log });
 
   /** Tells the gateway whether this window has the focus and whether the owner wants a system notification for a waiting prompt. */
   let attentionSyncedFor = "";
-  const syncAttention = (): void => {
+  const ownAttention = new OwnSettings();
+  const syncAttention = (push: Push = "attach"): void => {
     const link = rt.snapshot().link;
     if (link.state !== "attached") { attentionSyncedFor = ""; return; }
-    const payload = { enabled: cfg().get<boolean>("approvals.notifyWhenUnfocused", true), focused: vscode.window.state.focused };
+    const payload = {
+      ...ownAttention.pick({ enabled: { value: cfg().get<boolean>("approvals.notifyWhenUnfocused", true), chosen: own("approvals.notifyWhenUnfocused") !== undefined } }),
+      focused: vscode.window.state.focused,
+    };
     const key = `${link.pid}:${JSON.stringify(payload)}`;
     if (key === attentionSyncedFor) return;
     attentionSyncedFor = key;
-    void coordination.request("attention.set", payload).catch((err: unknown) => { attentionSyncedFor = ""; log(`notification settings were not applied: ${problem(err)}`); });
+    void coordination.request("attention.set", { ...payload, ...onAttach(push) }).catch((err: unknown) => { attentionSyncedFor = ""; log(`notification settings were not applied: ${problem(err)}`); });
   };
 
   // The browser program (Camoufox) is provisioned here, in the half that owns the gateway: its own manager and storage, separate from
@@ -403,9 +414,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const camoufox = new CamoufoxAssets({
     manager: browserAssets,
     gatewayLink: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
-    configureGateway: async (executable) => {
-      await coordination.request("browser.configure", { camoufoxExecutable: executable });
-    },
+    configureGateway: async (executable, push) => !heldElsewhere(await coordination.request("browser.configure", { camoufoxExecutable: executable, ...onAttach(push) })),
     log,
   });
   context.subscriptions.push(browserAssetEvents, { dispose: () => camoufox.dispose() }, rt.onDidChange(() => { void camoufox.sync(); }));
@@ -620,7 +629,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.reconcile", () => attempt(t("ui.activate.reconcile"), () => reconcileFlow(flowDeps, coordination))),
     vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
     ...telemetry.commands,
-    vscode.env.onDidChangeTelemetryEnabled(() => telemetry.sync()),
+    vscode.env.onDidChangeTelemetryEnabled(() => telemetry.sync("change")),
     vscode.commands.registerCommand("codemcp.restartGateway", async () => {
       // Restarting is an explicit verb with its own confirmation: it is never reachable by selecting a status row.
       const ok = await confirmPick(t("ui.activate.restart_the_codemcp_gateway"), t("ui.activate.requests_that_are_running_are_interrupted"), t("common.restart_gateway"));
@@ -635,23 +644,26 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     ...registerWhatsNew({ whatsNew, version: manifest.version, repository: manifest.repository.url, dismissClient: (principal) => mcpMode.dismissClient(principal), log }),
     // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
     ((): { dispose(): void } => {
-      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; followTunnel(); if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); void cloudflare.refresh(); void localHttp.refresh(); void mcpMode.refresh(); }, 2000);
+      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; followTunnel(); if (tunnel.view().enabled || tunnel.view().state !== undefined) void tunnel.refresh().catch(() => undefined); void cloudflare.refresh(); void localHttp.refresh(); void mcpMode.refresh(); }, 2000);
       return { dispose: () => clearInterval(h) };
     })(),
     context.secrets.onDidChange((ev) => {
       if (ev.key.startsWith("codemcp.endpoint.")) void endpointCredentials.sync(false, ev.key).catch((err: unknown) => log(`model endpoint secrets sync failed: ${problem(err)}`));
       if (ev.key === TELEGRAM_TOKEN_SECRET) { void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); panels.formsChanged(); }
-      if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) { syncTunnel(); panels.formsChanged(); }
+      // Profiles share the secret storage but not the settings: the window that stored or deleted a secret has applied it already.
+      if (ev.key === OPENAI_KEY_SECRET) { void openaiFollower.sync("attach"); panels.formsChanged(); }
+      if (ev.key === CF_TOKEN_SECRET) { void cloudflareFollower.sync("attach"); panels.formsChanged(); }
     }),
     vscode.workspace.onDidChangeConfiguration((ev) => {
       if (ev.affectsConfiguration("codemcp.language")) applyLanguage();
       if (ev.affectsConfiguration("codemcp")) panels.formsChanged();
-      if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel();
-      if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp();
+      if (ev.affectsConfiguration("codemcp.openai")) void openaiFollower.sync();
+      if (ev.affectsConfiguration("codemcp.cloudflare")) void cloudflareFollower.sync();
+      if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp("change");
       if (ev.affectsConfiguration("codemcp.mcp.mode")) void mcpMode.apply().catch((err: unknown) => log(`MCP tool mode sync failed: ${problem(err)}`));
-      if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser();
-      if (ev.affectsConfiguration("codemcp.approvals.notifyWhenUnfocused")) syncAttention();
-      if (ev.affectsConfiguration("codemcp.telemetry")) telemetry.sync();
+      if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser("change");
+      if (ev.affectsConfiguration("codemcp.approvals.notifyWhenUnfocused")) syncAttention("change");
+      if (ev.affectsConfiguration("codemcp.telemetry")) telemetry.sync("change");
     }),
     vscode.window.onDidChangeWindowState(() => syncAttention()),
     rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); syncMcpMode(); syncAttention(); telemetry.sync(); telemetry.observe(); }),
@@ -715,11 +727,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     }),
     vscode.commands.registerCommand("codemcp.localHttp.enable", () => run(t("ui.activate.turn_on_local_mcp_http"), async () => { await localHttp.setEnabled(true); return {}; })),
     vscode.commands.registerCommand("codemcp.localHttp.disable", () => run(t("ui.activate.turn_off_local_mcp_http"), async () => { await localHttp.setEnabled(false); return {}; })),
-    vscode.commands.registerCommand("codemcp.openai.reconnect", () => run(t("ui.activate.reconnect_the_openai_tunnel"), async () => { await tunnel.sync(true); return {}; })),
-    vscode.commands.registerCommand("codemcp.cloudflare.named.disable", async () => { await cfg().update("cloudflare.named.enabled", false, vscode.ConfigurationTarget.Global); }),
-    vscode.commands.registerCommand("codemcp.cloudflare.named.reconnect", () => run(t("ui.activate.reconnect_the_named_tunnel"), async () => { await cloudflare.sync(); return {}; })),
-    vscode.commands.registerCommand("codemcp.openai.enable", async () => { await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global); }),
-    vscode.commands.registerCommand("codemcp.openai.disable", async () => { await cfg().update("openai.enabled", false, vscode.ConfigurationTarget.Global); }),
+    ...Object.entries(tunnelCommands({
+      openai: tunnel,
+      cloudflare,
+      update: (key, value) => cfg().update(key, value, vscode.ConfigurationTarget.Global),
+      run: (what, fn) => run(what, async () => { await fn(); return {}; }),
+    })).map(([id, fn]) => vscode.commands.registerCommand(id, fn)),
     vscode.commands.registerCommand("codemcp.openai.test", async () => {
       const v = await tunnel.test();
       const msg = v.blocker ? t("ui.activate.not_running", { blocker: v.blocker }) : v.state === "connected" ? t("ui.activate.connected_to_the_openai_tunnel") : v.state === "authFailed" ? t("ui.activate.credentials_rejected_http", { http: v.rejectedStatus ?? "?" }) : `${t("ui.activate.state_state", { state: v.state ?? t("common.unknown") })}${v.lastError ? ` (${v.lastError})` : ""}`;
@@ -737,7 +750,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       vscode.commands.registerCommand("_codemcp.testApprovalDecision", (d?: "allowOnce" | "deny") => { testDecision = d; }),
       vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
       vscode.commands.registerCommand("_codemcp.openaiRemoveKey", () => tunnel.removeCredential()),
-      vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
+      vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync("force")),
       vscode.commands.registerCommand("_codemcp.cloudflareQuick", () => cloudflare.startQuick()),
       vscode.commands.registerCommand("_codemcp.bridgeCall", (method: string, payload?: Record<string, unknown>) => bridge.call(method, payload ?? {})),
       vscode.commands.registerCommand("_codemcp.activate", () => coordination.activate()),
@@ -754,7 +767,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     syncLocalHttp();
     syncMcpMode();
     // Attaching already pushed the tunnels; without a gateway the sync makes the views say so.
-    if (attachment() === undefined) syncTunnel();
+    if (attachment() === undefined) { void openaiFollower.sync("attach"); void cloudflareFollower.sync("attach"); }
   });
 }
 

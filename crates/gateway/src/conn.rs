@@ -180,7 +180,14 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
         );
         return finish(writer, tx).await;
     }
-    let Some((conn_id, mut dropped)) = hub.attach(&window, tx.clone()) else {
+    // The installation and profile the window belongs to: the one gateway serves several, with settings of their own.
+    let editor = auth
+        .payload
+        .get("editorId")
+        .and_then(|v| v.as_str())
+        .filter(|e| !e.is_empty() && e.len() <= 128)
+        .map(str::to_owned);
+    let Some((conn_id, mut dropped)) = hub.attach(&window, editor, tx.clone()) else {
         reply(
             &tx,
             &reject(

@@ -56,7 +56,9 @@ describe("health words are never healthier than reality", () => {
     expect(cloudflareNamedHealth(cf({ named: { configured: true, state: "stopped" } })).health).toBe("inactive");
     expect(cloudflareNamedHealth(cf({ stale: true })).detail).toContain("last known");
     expect(cloudflareQuickHealth({ namedEnabled: false, hasNamedToken: false, named: { configured: false }, quick: { configured: true, state: "ready", routesReady: true, url: "https://x.trycloudflare.com" } }).health).toBe("connected");
-    expect(cloudflareNamedHealth(cf({ namedEnabled: false, hasNamedToken: false })).health).toBe("notConfigured");
+    expect(cloudflareNamedHealth(cf({ namedEnabled: false, hasNamedToken: false, named: { configured: false } })).health).toBe("notConfigured");
+    // Off here, on for another editor that shares the gateway: the machine is reachable, so it must not read as off.
+    expect(cloudflareNamedHealth(cf({ namedEnabled: false, hasNamedToken: false }))).toMatchObject({ health: "connected", detail: expect.stringContaining("another editor") });
   });
 });
 describe("Local MCP HTTP health", () => {

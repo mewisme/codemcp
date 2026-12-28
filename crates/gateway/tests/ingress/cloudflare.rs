@@ -187,9 +187,17 @@ async fn named_tunnel(
     dir: &std::path::Path,
     scopes: Vec<Category>,
 ) -> (codemcp_gateway::run::Running, MockEdge, Client) {
+    named_tunnel_with(dir, scopes, echo()).await
+}
+
+async fn named_tunnel_with(
+    dir: &std::path::Path,
+    scopes: Vec<Category>,
+    responder: Responder,
+) -> (codemcp_gateway::run::Running, MockEdge, Client) {
     let edge = MockEdge::start(edge_options()).await;
     let g = start_gateway(dir, &edge, None).await;
-    let w = Client::connect(dir, "wa", echo()).await;
+    let w = Client::connect(dir, "wa", responder).await;
     w.register("/proj/a").await;
     w.activate().await;
     let scopes: Vec<&str> = scopes.iter().map(|c| c.as_str()).collect();
@@ -318,6 +326,47 @@ async fn named_tunnel_requires_a_valid_authorized_access_assertion() {
     );
     g.shutdown().await;
     edge.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_a_named_tunnel_or_changing_its_rules_ends_session_approvals() {
+    let allow: Responder = Arc::new(|e| {
+        Some(Ok(match e.method.as_deref() {
+            Some("ui.approve") => {
+                json!({"approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": "allowSession"})
+            }
+            _ => json!({"content": [], "structuredContent": {}}),
+        }))
+    });
+    let dir = temp_state_dir("cf-access-end");
+    let (g, edge, w) = named_tunnel_with(&dir, vec![Category::Write], allow).await;
+    let headers = [("cf-access-jwt-assertion", token(json!({})))];
+    let configure = |over: Value| w.request("tunnel.cloudflare.configure", named_params(over));
+    let write = || async {
+        let args = json!({"name": "write_file", "arguments": {"path": "a.txt", "content": "x"}});
+        let mut h = headers.to_vec();
+        h.push(("mcp-name", "write_file".to_owned()));
+        let r = rpc(&edge, HOST, &h, "tools/call", args).await;
+        assert_eq!(r.status(), 200);
+        assert_eq!(g.hub.grants.len(), 1);
+    };
+    write().await;
+    // The same rules again: a reconnect.
+    let r = configure(json!({"scopes": ["write"]})).await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert_eq!(g.hub.grants.len(), 1);
+    let r = configure(json!({"scopes": ["write"], "allowed": ["bob@example.com"]})).await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert_eq!(g.hub.grants.len(), 0, "other rules");
+
+    let r = configure(json!({"scopes": ["write"]})).await;
+    assert!(r.error.is_none(), "{r:?}");
+    wait_named_ready(&w).await;
+    write().await;
+    w.request("tunnel.cloudflare.stop", json!({"mode": "named"}))
+        .await;
+    assert_eq!(g.hub.grants.len(), 0, "stopped");
+    g.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

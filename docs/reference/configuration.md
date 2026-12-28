@@ -13,6 +13,12 @@ editor's secret storage ([storage.md](storage.md)).
 
 Machine scope means the value is read from user (machine) settings and is not taken from a workspace's `.vscode/settings.json`.
 
+VS Code Stable, Insiders and each VS Code profile have settings of their own but share one gateway. A window that connects sends
+only what you set in that editor, never a default: it does not turn off a connection, the browser program or telemetry that another
+editor set up. If two open editors set the same thing differently, the first one stays in force until you change it in the other.
+Turning telemetry or `codemcp.browser.allowPrivateNetwork` off always applies, and either ends when the last window of the editors
+that allowed it closes while another editor stays connected.
+
 | Setting | Type | Default | Scope | Purpose |
 | --- | --- | --- | --- | --- |
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Language of CodeMCP's own pages and messages. `auto` follows the VS Code display language. Command and setting names always follow VS Code; open pages change when reopened |
@@ -20,7 +26,7 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.timeouts.waitSeconds` | integer | `120` | application | Seconds CodeMCP waits (10 to 600): for an approval of a client that cannot use `wait` (then it counts as a denial), and for running calls in a workspace handoff (then the workspace is blocked and the calls go on). Applies when the gateway next starts, with the value of the window that starts it. It replaces `codemcp.approvals.timeoutSeconds`; a value set there is moved |
 | `codemcp.mcp.mode` | `code` \| `direct` | `code` | machine | Public MCP tool surface: `code` offers `search` and `execute`, `direct` every native tool. Clients must reconnect to refresh tools and instructions ([MCP modes](mcp-modes.md)) |
 | `codemcp.localHttp.enabled` | boolean | `false` | machine | Loopback, bearer-protected MCP endpoint. Off means no listening socket, no token and no `mcp-endpoint.json` ([mcp.md](../connections/local-http.md)) |
-| `codemcp.openai.enabled` | boolean | `false` | window | Connect to your OpenAI Secure MCP Tunnel ([openai-tunnel.md](../connections/openai-tunnel.md)) |
+| `codemcp.openai.enabled` | boolean | `false` | machine | Connect to your OpenAI Secure MCP Tunnel ([openai-tunnel.md](../connections/openai-tunnel.md)) |
 | `codemcp.openai.tunnelId` | string | `""` | machine | Tunnel ID (not secret) |
 | `codemcp.cloudflare.named.enabled` | boolean | `false` | machine | Connect as your Named Tunnel ([cloudflare.md](../connections/cloudflare.md)) |
 | `codemcp.cloudflare.named.hostname` | string | `""` | machine | Public hostname of the Named Tunnel route |

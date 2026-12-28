@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
+import { heldElsewhere, onAttach, type Push } from "./own-settings.js";
 
 /** States of an embedded Cloudflare tunnel as the gateway reports them. Only `ready` means requests can arrive. */
 export type CfState = "connecting" | "waiting_for_remote_config" | "ready" | "retrying" | "auth_failed" | "failed" | "stopping" | "stopped";
@@ -52,6 +53,8 @@ export interface NamedSettings {
 export interface CloudflareDeps {
   secrets: { get(): Promise<string | undefined>; store(v: string): Promise<void>; delete(): Promise<void> };
   settings: () => NamedSettings;
+  /** True only when the owner turned the Named Tunnel off here, not when the setting merely has its default. */
+  namedOff: () => boolean;
   /** Identifies the gateway this window is attached to (its pid), or undefined while not attached. */
   attachment: () => string | undefined;
   request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -151,6 +154,8 @@ export class CloudflareTunnels {
   /** The gateway in which this window last saw the Quick Tunnel on; cleared when the owner stops it. */
   private quickOn: string | undefined;
   private quickBlocker: string | undefined;
+  /** This window's settings asked for the Named Tunnel at the last look, so it ends when they no longer do. */
+  private wanted = false;
 
   constructor(private readonly d: CloudflareDeps) {}
 
@@ -175,8 +180,17 @@ export class CloudflareTunnels {
   }
 
   /** Brings the gateway in line with the settings; resolves with whether the gateway answered. `force` configures anyway. */
-  sync(force = false): Promise<boolean> {
-    return this.serial(async () => (await this.doSync(force)).reached);
+  sync(push: Push = "change"): Promise<boolean> {
+    return this.serial(async () => (await this.doSync(push)).reached);
+  }
+
+  /** Connects the Named Tunnel again although nothing changed: it is waiting to retry, was refused or has no route yet. */
+  reconnect(): Promise<void> {
+    return this.serial(async () => {
+      const { reached, refused } = await this.doSync("force");
+      if (!reached) throw new Error(this.current.blocker ?? t("common.not_attached_to_the_gateway"));
+      if (refused !== undefined) throw new Error(refused);
+    });
   }
 
   /** Sends one tunnel request. Every answer is a status, so each also tells whether the Quick Tunnel is on in this gateway. */
@@ -198,7 +212,7 @@ export class CloudflareTunnels {
   }
 
   /** The gateway did not answer `configure` in time: its status says whether the tunnel is there. */
-  private async unansweredConfigure(wanted: string, push: string, last: Obj): Promise<SyncResult> {
+  private async unansweredConfigure(wanted: string, pushing: string, last: Obj): Promise<SyncResult> {
     let status = last;
     try {
       status = await this.ask("status", {});
@@ -207,14 +221,14 @@ export class CloudflareTunnels {
     }
     const named = asSlot(status["named"]);
     const runs = named["configured"] === true && asSlot(named["detail"])["configDigest"] === wanted;
-    if (runs) this.pushed = push;
+    if (runs) this.pushed = pushing;
     this.blocked = runs ? undefined : wanted;
     this.set({ namedEnabled: true, hasNamedToken: true, ...this.slots(status), ...(runs ? {} : { blocker: t("ui.cloudflare.the_gateway_has_not_answered_yet") }) });
     // Not reached: whoever follows the gateway asks again.
     return { reached: runs };
   }
 
-  private async doSync(force: boolean): Promise<SyncResult> {
+  private async doSync(push: Push): Promise<SyncResult> {
     const s = this.d.settings();
     this.blocked = undefined;
     const token = await this.d.secrets.get();
@@ -229,17 +243,20 @@ export class CloudflareTunnels {
     }
     const named = asSlot(status["named"]);
     const blocker = s.enabled ? namedBlocker(s, hasNamedToken) : undefined;
-    if (!s.enabled || blocker) {
-      if (named["configured"] === true) status = await this.ask("stop", { mode: "named" });
+    const before = this.wanted;
+    this.wanted = s.enabled && blocker === undefined;
+    if (!this.wanted) {
+      // Another editor may have set the tunnel up: settings that were never made here do not end it.
+      if (named["configured"] === true && (push === "stop" || before || this.d.namedOff())) status = await this.ask("stop", { mode: "named", ...onAttach(push) });
       this.set({ namedEnabled: s.enabled, hasNamedToken, ...this.slots(status), ...(blocker !== undefined ? { blocker } : {}) });
       return { reached: true };
     }
     const running = asSlot(named["detail"])["configDigest"];
     const oauth = s.authMode === "oauth";
     const wanted = namedDigest(s);
-    const push = `${this.d.attachment() ?? ""}:${wanted}`;
-    const same = named["configured"] === true && (typeof running === "string" ? running === wanted : this.pushed === push);
-    if (force || !same) {
+    const pushing = `${this.d.attachment() ?? ""}:${wanted}`;
+    const same = named["configured"] === true && (typeof running === "string" ? running === wanted : this.pushed === pushing);
+    if (push === "force" || !same) {
       try {
         status = await this.ask("configure", {
           token,
@@ -251,13 +268,18 @@ export class CloudflareTunnels {
           scopes: oauth ? [] : s.scopes,
           allowedOrigins: s.allowedOrigins,
           // Other windows push the same settings at the same moment: the gateway keeps a connector that already runs them.
-          ...(force ? {} : { onlyIfChanged: true }),
+          ...(push === "force" ? {} : { onlyIfChanged: true }),
+          ...onAttach(push),
         });
-        this.pushed = push;
+        if (heldElsewhere(status)) {
+          this.set({ namedEnabled: true, hasNamedToken, ...this.slots(status), blocker: t("ui.tunnel.another_editor_chose_otherwise") });
+          return { reached: true };
+        }
+        this.pushed = pushing;
       } catch (e) {
         if (unanswered(e)) {
           this.d.log("cloudflare configure was not answered in time");
-          return this.unansweredConfigure(wanted, push, status);
+          return this.unansweredConfigure(wanted, pushing, status);
         }
         const message = e instanceof Error ? e.message : "error";
         const why = sanitizeDiagnostic(token ? message.replaceAll(token, "[redacted]") : message);
@@ -315,11 +337,11 @@ export class CloudflareTunnels {
     return this.serial(async () => {
       const previous = await this.d.secrets.get();
       await this.d.secrets.store(token.trim());
-      const { refused } = await this.doSync(true);
+      const { refused } = await this.doSync("force");
       if (refused !== undefined) {
         if (previous) await this.d.secrets.store(previous);
         else await this.d.secrets.delete();
-        await this.doSync(false);
+        await this.doSync("change");
         throw new Error(t("ui.cloudflare.the_token_was_not_accepted_nothing", { why: refused }));
       }
       // The gateway has already retired the old connector for a slow one, so going back means configuring again.
@@ -327,14 +349,14 @@ export class CloudflareTunnels {
       const why = await this.neverReady();
       if (why === undefined) return;
       await this.d.secrets.store(previous);
-      await this.doSync(true);
+      await this.doSync("force");
       throw new Error(t("ui.cloudflare.the_new_token_never_connected_restored", { why }));
     });
   }
 
   async removeNamedToken(): Promise<void> {
     await this.d.secrets.delete();
-    await this.sync(true);
+    await this.sync("stop");
   }
 
   /** Starts a Quick Tunnel. The caller must have shown the "anyone with the URL" warning; the token is returned once. */

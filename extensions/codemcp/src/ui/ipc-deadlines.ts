@@ -36,6 +36,7 @@ const SLOW: Readonly<Partial<Record<string, number>>> = {
   "tunnel.cloudflare.stop": TUNNEL_MS,
   "tunnel.cloudflare.status": TUNNEL_STATUS_MS,
   "tunnel.openai.configure": TUNNEL_MS,
+  "tunnel.openai.clear": TUNNEL_MS,
   "oauth.configure": TUNNEL_MS,
   "oauth.ensure": TUNNEL_MS,
   "auth.apply": TUNNEL_MS,

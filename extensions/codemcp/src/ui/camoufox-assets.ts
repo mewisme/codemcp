@@ -5,6 +5,7 @@
 import { CAMOUFOX, startBackgroundProvisioning, type AssetManager } from "../workspace/assets/index.js";
 import { actOnAsset, assetFactOf, eligibilityOf, pendingFactsOf, type AssetAction } from "../workspace/runtimes-asset.js";
 import type { AssetFact, PendingFact, RuntimeActResult } from "../workspace/runtimes-facts.js";
+import type { Push } from "./own-settings.js";
 
 export const CAMOUFOX_ASSET = CAMOUFOX.id;
 
@@ -14,8 +15,11 @@ export interface CamoufoxAssetsDeps {
   manager: CamoufoxManager;
   /** Which gateway this window is attached to (its process id as text), or undefined while it is not attached. A new value means the gateway restarted and forgot the path. */
   gatewayLink(): string | undefined;
-  /** Tells the attached gateway where the browser program is; `null` when there is none. */
-  configureGateway(executable: string | null): Promise<void>;
+  /**
+   * Tells the attached gateway where the browser program is; `null` when the one it was told about is gone. Resolves with false when the
+   * gateway keeps the program of another open editor.
+   */
+  configureGateway(executable: string | null, push: Push): Promise<boolean>;
   log(line: string): void;
 }
 
@@ -30,6 +34,8 @@ export class CamoufoxAssets {
   private readonly subscription: { dispose(): void };
   /** The gateway link and executable the gateway was last told about; a change of either needs a new message. */
   private told: { link: string; executable: string | null } | undefined;
+  /** The gateway uses a program this window announced: only then is its end announced too, another editor may have its own. */
+  private announced = false;
   /** The install may have changed since the gateway was last told; set by every state change and button. */
   private changed = true;
   private busy = false;
@@ -73,9 +79,8 @@ export class CamoufoxAssets {
   }
 
   /**
-   * Makes the gateway's idea of the browser program match the installed one: the path of the active install, or `null` when there is
-   * none (never installed, removed, or its file is gone). Calls overlap safely: one push runs at a time and a call that arrives
-   * meanwhile makes it look again.
+   * Makes the gateway's idea of the browser program match the installed one: the path of the active install, or `null` when the one
+   * announced earlier is gone. Calls overlap safely: one push runs at a time and a call that arrives meanwhile makes it look again.
    */
   async sync(): Promise<void> {
     if (this.busy) {
@@ -105,8 +110,13 @@ export class CamoufoxAssets {
     const executable = await this.installed();
     if (this.stop.signal.aborted) return;
     if (this.told !== undefined && this.told.link === link && this.told.executable === executable) return;
+    if (executable === null && !this.announced) {
+      this.told = { link, executable };
+      return;
+    }
     try {
-      await this.d.configureGateway(executable);
+      const attach = this.told === undefined || this.told.link !== link;
+      this.announced = (await this.d.configureGateway(executable, attach ? "attach" : "change")) && executable !== null;
       this.told = { link, executable };
     } catch (e) {
       this.told = undefined;

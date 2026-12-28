@@ -1,4 +1,5 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { onAttach, type Push } from "./own-settings.js";
 
 export type McpModeName = "code" | "direct";
 
@@ -107,7 +108,7 @@ export class McpMode {
       const attachment = this.d.attachment();
       if (attachment === undefined) return this.detach();
       if (attachment === this.attached) return;
-      await this.ask(attachment, this.d.explicit());
+      await this.ask(attachment, this.d.explicit() ? "attach" : undefined);
     });
   }
 
@@ -117,7 +118,7 @@ export class McpMode {
       this.set({ ...this.current, requested: this.d.requested(), changed: true });
       const attachment = this.d.attachment();
       if (attachment === undefined) return this.detach();
-      await this.ask(attachment, true);
+      await this.ask(attachment, "change");
     });
   }
 
@@ -127,7 +128,7 @@ export class McpMode {
       const attachment = this.d.attachment();
       if (attachment === undefined) return this.detach();
       // A push that failed on attach is retried here.
-      await this.ask(attachment, attachment !== this.attached && this.d.explicit());
+      await this.ask(attachment, attachment !== this.attached && this.d.explicit() ? "attach" : undefined);
     });
   }
 
@@ -147,10 +148,10 @@ export class McpMode {
     this.set({ ...this.current, requested: this.d.requested(), stale: true });
   }
 
-  private async ask(attachment: string, push: boolean): Promise<void> {
+  private async ask(attachment: string, push: Push | undefined): Promise<void> {
     const requested = this.d.requested();
     try {
-      const actual = parseActual(push ? await this.d.request("mcp.configure", { mode: requested }) : (await this.d.request("gateway.info", {}))["mcp"]);
+      const actual = parseActual(push ? await this.d.request("mcp.configure", { mode: requested, ...onAttach(push) }) : (await this.d.request("gateway.info", {}))["mcp"]);
       this.attached = attachment;
       this.set({ requested, actual, ...(this.current.changed ? { changed: true } : {}) });
     } catch (e) {

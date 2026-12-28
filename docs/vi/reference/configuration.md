@@ -10,6 +10,8 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 
 **Machine scope** nghĩa là setting lấy từ user settings trên máy, không lấy từ `.vscode/settings.json` của workspace.
 
+VS Code Stable, Insiders và mỗi profile VS Code có settings riêng nhưng dùng chung một gateway. Khi kết nối, một cửa sổ chỉ gửi những gì bạn đã đặt trong editor đó, không bao giờ gửi giá trị mặc định: nó không tắt kết nối, chương trình trình duyệt hay telemetry mà editor khác đã thiết lập. Nếu hai editor đang mở đặt cùng một mục khác nhau, giá trị đặt trước vẫn có hiệu lực cho đến khi bạn đổi nó trong editor kia. Việc tắt telemetry hoặc `codemcp.browser.allowPrivateNetwork` luôn được áp dụng; mỗi quyền này cũng kết thúc khi cửa sổ cuối cùng của những editor đã cho phép nó đóng lại mà editor khác vẫn còn kết nối.
+
 | Setting | Kiểu | Mặc định | Phạm vi | Ý nghĩa |
 | --- | --- | --- | --- | --- |
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Ngôn ngữ trang và thông báo của extension. `auto` theo ngôn ngữ VS Code; tên command/setting vẫn theo editor và trang đã mở đổi khi mở lại. |
@@ -17,7 +19,7 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 | `codemcp.timeouts.waitSeconds` | integer | `120` | application | Số giây CodeMCP chờ (10 đến 600): chờ phê duyệt của client không dùng được `wait` (hết giờ là từ chối), và chờ lời gọi đang chạy khi chuyển workspace (hết giờ thì workspace bị chặn, lời gọi vẫn chạy). Áp dụng khi gateway khởi động lần tới, theo giá trị của cửa sổ khởi động nó. Thay cho `codemcp.approvals.timeoutSeconds`; giá trị đã đặt ở đó được chuyển sang. |
 | `codemcp.mcp.mode` | `code` \| `direct` | `code` | machine | Bề mặt công cụ MCP: `code` chỉ có `search` và `execute`, `direct` có mọi công cụ gốc. Client phải kết nối lại để làm mới ([Chế độ MCP](mcp-modes.md)) |
 | `codemcp.localHttp.enabled` | boolean | `false` | machine | MCP HTTP loopback được bảo vệ bằng bearer; tắt thì không socket, không token, không `mcp-endpoint.json`. |
-| `codemcp.openai.enabled` | boolean | `false` | window | Kết nối OpenAI Secure MCP Tunnel. |
+| `codemcp.openai.enabled` | boolean | `false` | machine | Kết nối OpenAI Secure MCP Tunnel. |
 | `codemcp.openai.tunnelId` | string | `""` | machine | Tunnel ID của OpenAI, không phải secret. |
 | `codemcp.cloudflare.named.enabled` | boolean | `false` | machine | Bật Cloudflare Named Tunnel. |
 | `codemcp.cloudflare.named.hostname` | string | `""` | machine | Public hostname của route Named Tunnel. |

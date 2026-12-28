@@ -4,9 +4,10 @@ import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import { askInput, choosePick, confirmPick } from "./flow-vscode.js";
+import type { Push } from "./own-settings.js";
 import type { Snapshot } from "./status.js";
 import {
-  backgroundEvent, bootstrapEvent, configurePayload, installEvent, parseBuiltReport, reportFileName, reviewText,
+  backgroundEvent, bootstrapEvent, configurePayload, installEvent, parseBuiltReport, reportFileName, reviewText, telemetryRequest,
   type BuiltReport, type WindowEvent,
 } from "./telemetry.js";
 
@@ -23,8 +24,8 @@ export interface TelemetryDeps {
 }
 
 export interface TelemetryHandle {
-  /** Tells the gateway the owner's choice; call after a setting, a window or a link change. */
-  sync(): void;
+  /** Tells the gateway the owner's choice; call after a window or a link change, and with "change" after a setting changed. */
+  sync(push?: Push): void;
   /** Looks at the snapshot for events only this window can know about. */
   observe(): void;
   /** Counts an event only this window knows about (it is queued until the gateway has the owner's choice). */
@@ -59,6 +60,8 @@ export function registerTelemetry(deps: TelemetryDeps): TelemetryHandle & { comm
       if (queue.length < QUEUE_MAX) queue.push(e);
       return;
     }
+    // The gateway may record for another editor whose owner agreed; what this window sees needs the agreement given here.
+    if (!allowed()) return;
     void deps.request("telemetry.record", { ...e }).catch((err: unknown) => deps.log(`telemetry event was not recorded: ${problem(err)}`));
   };
   let configured = false;
@@ -86,7 +89,9 @@ export function registerTelemetry(deps: TelemetryDeps): TelemetryHandle & { comm
     void ask().catch((err: unknown) => deps.log(`telemetry question failed: ${problem(err)}`));
   };
 
-  const sync = (): void => {
+  /** The owner chose in this editor, possibly earlier in this window and reset since. */
+  let chosen = false;
+  const sync = (push: Push = "attach"): void => {
     const link = deps.snapshot().link;
     if (link.state !== "attached") {
       syncedFor = "";
@@ -94,11 +99,13 @@ export function registerTelemetry(deps: TelemetryDeps): TelemetryHandle & { comm
       return;
     }
     const enabled = allowed();
-    const payload = configurePayload({ enabled, anonymousId: enabled ? anonymousId() : "", version: vscode.version, remoteName: vscode.env.remoteName, osRelease: os.release() });
-    const key = `${link.pid}:${JSON.stringify(payload)}`;
+    chosen ||= config().inspect<boolean>("telemetry.enabled")?.globalValue !== undefined;
+    const input = { enabled, anonymousId: enabled ? anonymousId() : "", version: vscode.version, remoteName: vscode.env.remoteName, osRelease: os.release(), chosen, editorAllows: editorAllows() };
+    const { method, payload } = telemetryRequest(input, push);
+    const key = `${link.pid}:${method}:${JSON.stringify(configurePayload(input))}`;
     if (key === syncedFor) return;
     syncedFor = key;
-    void deps.request("telemetry.configure", payload).then((r) => {
+    void deps.request(method, payload).then((r) => {
       eventsAvailable = r["eventsAvailable"] === true;
       afterConfigure();
     }).catch((err: unknown) => {

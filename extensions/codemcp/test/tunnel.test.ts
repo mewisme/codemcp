@@ -4,16 +4,17 @@ import { OpenAiTunnel, setupOpenAi, validateKey, validateTunnelId, type TunnelDe
 
 // The gateway is replaced by a recording fake whose answers follow the real tunnel.openai.* contract.
 function harness(opts: { enabled?: boolean; tunnelId?: string; key?: string | undefined } = {}) {
-  const state = { enabled: opts.enabled ?? true, tunnelId: opts.tunnelId ?? "tun_1", key: opts.key as string | undefined, gw: { configured: false } as Record<string, unknown>, calls: [] as { method: string; payload: Record<string, unknown> }[], logs: [] as string[], attached: true, refuse: undefined as string | undefined };
+  const state = { off: false, enabled: opts.enabled ?? true, tunnelId: opts.tunnelId ?? "tun_1", key: opts.key as string | undefined, gw: { configured: false } as Record<string, unknown>, calls: [] as { method: string; payload: Record<string, unknown> }[], logs: [] as string[], attached: true, refuse: undefined as string | undefined, held: false };
   const deps: TunnelDeps = {
     secrets: { get: async () => state.key, store: async (v) => void (state.key = v), delete: async () => void (state.key = undefined) },
-    settings: { tunnelId: () => state.tunnelId, enabled: () => state.enabled },
+    settings: { tunnelId: () => state.tunnelId, enabled: () => state.enabled, off: () => state.off },
     request: async (method, payload) => {
       state.calls.push({ method, payload });
       if (!state.attached) throw new Error("not attached");
       if (method === "tunnel.openai.status") return state.gw;
       if (method === "tunnel.openai.clear") return (state.gw = { configured: false });
       if (method === "tunnel.openai.configure" && state.refuse !== undefined) throw new Error(state.refuse);
+      if (state.held) return { configured: true, tunnelId: "theirs", state: "connected", heldByAnotherEditor: true };
       if (method === "tunnel.openai.configure") return (state.gw = { configured: true, tunnelId: payload["tunnelId"], state: "connected", failures: 0, inFlight: 0, completed: 0 });
       throw new Error("unexpected");
     },
@@ -80,6 +81,49 @@ describe("OpenAiTunnel", () => {
     await h.tunnel.removeCredential();
     expect(h.state.gw).toEqual({ configured: false });
     expect(h.state.key).toBeUndefined();
+  });
+
+  it("keeps saying what is missing when the status is refreshed, and a test ends there", async () => {
+    const h = harness({ key: undefined });
+    await h.tunnel.sync();
+    await h.tunnel.refresh();
+    expect(h.tunnel.view().blocker).toBe("store the tunnel API key");
+    const started = Date.now();
+    expect((await h.tunnel.test(5000)).blocker).toBe("store the tunnel API key");
+    expect(Date.now() - started).toBeLessThan(2000);
+    // What is missing now, not what was missing at the last sync.
+    h.state.key = "sk-verysecretkey-123";
+    h.state.tunnelId = "";
+    await h.tunnel.refresh();
+    expect(h.tunnel.view().blocker).toBe("set the tunnel ID");
+  });
+
+  it("ends the tunnel when its settings are reset here, turned off, or its key is deleted", async () => {
+    const running = { configured: true, tunnelId: "tun_1", state: "connected" };
+    const reset = harness({ key: "sk-verysecretkey-123" });
+    await reset.tunnel.sync("attach");
+    reset.state.enabled = false;
+    await reset.tunnel.sync("change");
+    expect(reset.state.gw).toEqual({ configured: false });
+
+    const off = harness({ enabled: false });
+    off.state.gw = running;
+    off.state.off = true;
+    await off.tunnel.sync("attach");
+    expect(off.state.calls.at(-1)).toEqual({ method: "tunnel.openai.clear", payload: { onAttach: true } });
+
+    const deleted = harness({ key: "sk-verysecretkey-123" });
+    deleted.state.gw = running;
+    await deleted.tunnel.removeCredential();
+    expect(deleted.state.gw).toEqual({ configured: false });
+  });
+
+  it("says so when another open editor keeps its own tunnel", async () => {
+    const h = harness({ key: "sk-verysecretkey-123" });
+    h.state.held = true;
+    await h.tunnel.sync("attach");
+    await h.tunnel.refresh();
+    expect(h.tunnel.view().blocker).toContain("another open editor");
   });
 
   it("reports a missing gateway attachment instead of throwing", async () => {

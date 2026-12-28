@@ -112,16 +112,10 @@ impl Hub {
         self.tokens.authorize(&ctx.caller, &ctx.transport, category)
     }
 
-    /// Ends what a principal of the bearer ingresses holds open: MCP sessions, its calls and what they left running, its
-    /// tool-list record and the agents it controls.
+    /// A credential of the bearer ingresses ended: its principal loses its access and its tool-list record.
     pub(crate) fn end_token_access(self: &Arc<Self>, principal: &str) {
-        if let Ok(mcp) = self.mcp_server() {
-            mcp.end_sessions_for(principal);
-        }
-        self.tickets.revoke(principal);
+        self.end_access(Worker::Principal(principal.to_owned()));
         self.catalogs.forget(principal);
-        self.subagents.end_access(principal);
-        self.end_work(Worker::Principal(principal.to_owned()));
     }
 
     /// The permission mode of the active workspace with the scopes it denies and asks for.
@@ -199,7 +193,7 @@ impl Hub {
                 // Scopes are read on every call; what a cut back token had delegated ends too.
                 if narrowed {
                     self.subagents
-                        .end_access(&format!("{PRINCIPAL_PREFIX}{id}"));
+                        .end_access(&Worker::Principal(format!("{PRINCIPAL_PREFIX}{id}")));
                 }
                 audit(id);
                 Ok(json!({"token": token}))

@@ -1,5 +1,6 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
+import { heldElsewhere, onAttach, type Push } from "./own-settings.js";
 
 /** What the gateway says about the loopback MCP endpoint (never carries the token). */
 export interface LocalHttpActual {
@@ -13,6 +14,8 @@ export interface LocalHttpView {
   enabled: boolean;
   /** What the gateway last reported; absent until it has answered. */
   actual?: LocalHttpActual | undefined;
+  /** The endpoint is on although this editor has it off: another open editor turned it on. */
+  elsewhere?: boolean | undefined;
   /** The private descriptor file the gateway publishes while the endpoint is on exists. */
   descriptorPresent?: boolean | undefined;
   /** The gateway could not be asked: `actual` is the last known answer. */
@@ -28,6 +31,8 @@ export interface LocalDescriptor {
 export interface LocalHttpDeps {
   /** The machine-scoped `codemcp.localHttp.enabled` setting. */
   setting: () => boolean;
+  /** Whether the owner set it here; a default is never pushed. */
+  chosen: () => boolean;
   /** Writes the setting at the Global target. */
   update: (enabled: boolean) => Promise<void>;
   /** Identifies the gateway this window is attached to (its pid), or undefined while not attached. */
@@ -47,16 +52,21 @@ function parseActual(v: Record<string, unknown>): LocalHttpActual {
 }
 
 /**
- * Applies the Local MCP HTTP setting to the gateway that owns the socket. The gateway starts with it off, so the setting is pushed
- * every time this window attaches to a gateway and whenever it changes; the pushes are idempotent, so several windows agree.
+ * Applies the Local MCP HTTP setting to the gateway that owns the socket. The gateway starts with it off, so the owner's choice is
+ * pushed every time this window attaches to a gateway and whenever it changes; the pushes are idempotent, so several windows agree. A
+ * window where nothing was chosen only asks, because another editor may have turned the endpoint on.
  * It never touches OpenAI, Cloudflare or OAuth state.
  */
 export class LocalHttp {
   private current: LocalHttpView = { enabled: false };
   private listeners = new Set<() => void>();
   private chain: Promise<unknown> = Promise.resolve();
-  /** `<attachment>:<enabled>` of the last push the gateway accepted. */
+  /** `<attachment>:<enabled>` of the last push the gateway answered. */
   private pushed: string | undefined;
+  /** The last push changed nothing: another open editor chose otherwise. */
+  private held = false;
+  /** This window turned the endpoint on, so a reset of the setting turns it off again. */
+  private wanted = false;
 
   constructor(private readonly d: LocalHttpDeps) {}
 
@@ -80,12 +90,19 @@ export class LocalHttp {
     return run;
   }
 
-  /** Pushes the setting unless the attached gateway already has it. `force` pushes anyway. */
-  sync(force = false): Promise<void> {
-    return this.serial(() => this.doSync(force));
+  /** Pushes the setting unless the attached gateway already has it. */
+  sync(push: Push = "change"): Promise<void> {
+    return this.serial(() => this.doSync(push));
   }
 
-  private async doSync(force: boolean): Promise<void> {
+  /** The view of an answer of the gateway. */
+  private async answered(enabled: boolean, answer: Record<string, unknown>): Promise<void> {
+    const actual = parseActual(answer);
+    if (this.held && enabled && !actual.enabled) actual.error = t("ui.tunnel.another_editor_chose_otherwise");
+    this.set({ enabled, actual, ...(actual.enabled && !enabled ? { elsewhere: true } : {}), descriptorPresent: actual.enabled ? (await this.d.descriptor()) !== undefined : false });
+  }
+
+  private async doSync(push: Push): Promise<void> {
     const enabled = this.d.setting();
     const attachment = this.d.attachment();
     if (attachment === undefined) {
@@ -94,14 +111,17 @@ export class LocalHttp {
       return;
     }
     const key = `${attachment}:${enabled}`;
-    if (!force && key === this.pushed && this.current.stale !== true) {
+    if (key === this.pushed && this.current.stale !== true && (push === "attach" || !this.held)) {
       if (this.current.enabled !== enabled) this.set({ ...this.current, enabled });
       return;
     }
     try {
-      const actual = parseActual(await this.d.request("localhttp.configure", { enabled }));
+      const own = enabled || this.wanted || this.d.chosen();
+      const answer = own ? await this.d.request("localhttp.configure", { enabled, ...onAttach(push) }) : await this.d.request("localhttp.status", {});
       this.pushed = key;
-      this.set({ enabled, actual, descriptorPresent: actual.enabled ? (await this.d.descriptor()) !== undefined : false });
+      this.held = heldElsewhere(answer);
+      this.wanted = enabled;
+      await this.answered(enabled, answer);
     } catch (e) {
       this.pushed = undefined;
       this.d.log(`local MCP HTTP was not applied: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
@@ -114,8 +134,7 @@ export class LocalHttp {
     return this.serial(async () => {
       if (this.d.attachment() === undefined) return;
       try {
-        const actual = parseActual(await this.d.request("localhttp.status", {}));
-        this.set({ enabled: this.d.setting(), actual, descriptorPresent: actual.enabled ? (await this.d.descriptor()) !== undefined : false });
+        await this.answered(this.d.setting(), await this.d.request("localhttp.status", {}));
       } catch {
         if (this.current.stale !== true) this.set({ ...this.current, stale: true });
       }

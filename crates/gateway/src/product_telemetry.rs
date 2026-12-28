@@ -176,7 +176,8 @@ impl ProductTelemetry {
         }
     }
 
-    fn availability(&self) -> Value {
+    /// Whether telemetry is on and what this build can send.
+    pub(crate) fn availability(&self) -> Value {
         json!({
             "enabled": self.events.settings().enabled,
             "eventsAvailable": codemcp_telemetry::EVENTS_URL.is_some(),

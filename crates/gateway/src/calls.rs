@@ -7,6 +7,7 @@
 //!
 //! What a call started and left running (a process, a kernel, a browser session) is ended by [`Hub::end_work`].
 
+use crate::access::Ingress;
 use crate::backend::sanitize_id;
 use crate::hub::Hub;
 use codemcp_coordinator::State;
@@ -32,6 +33,8 @@ pub(crate) enum Worker {
     Principal(String),
     /// Every principal whose id starts with this.
     Prefix(String),
+    /// Whoever came in this way.
+    Ingress(Ingress),
     /// One subagent run of a principal.
     Run {
         principal: String,
@@ -43,15 +46,27 @@ pub(crate) enum Worker {
 }
 
 impl Worker {
-    fn owns(&self, principal: &str, run: Option<&str>) -> bool {
-        // Browser sessions and the host know a principal by its cleaned id.
-        let id = |s: &str| sanitize_id(s, "caller");
+    /// Whether what `principal` did over `transport` (in subagent run `run`) is this one's.
+    pub(crate) fn owns(&self, principal: &str, transport: &str, run: Option<&str>) -> bool {
         match self {
-            Self::Principal(p) => id(p) == id(principal),
-            Self::Prefix(p) => id(principal).starts_with(&id(p)),
+            Self::Principal(p) => p == principal,
+            Self::Prefix(p) => principal.starts_with(p.as_str()),
+            Self::Ingress(i) => transport == i.transport(),
             Self::Run {
                 principal: p, id, ..
             } => p == principal && run == Some(id),
+        }
+    }
+
+    /// The same for what is recorded under its owner's id alone: an MCP session, or a browser session, which knows it by
+    /// its cleaned id. Never one of a run, which is its principal's.
+    pub(crate) fn owns_id(&self, owner: &str) -> bool {
+        let id = |s: &str| sanitize_id(s, "caller");
+        match self {
+            Self::Principal(p) => id(p) == id(owner),
+            Self::Prefix(p) => id(owner).starts_with(&id(p)),
+            Self::Ingress(i) => i.principals().owns_id(owner),
+            Self::Run { .. } => false,
         }
     }
 
@@ -60,6 +75,7 @@ impl Worker {
         match self {
             Self::Principal(p) => json!({"caller": id(p)}),
             Self::Prefix(p) => json!({"callerPrefix": id(p)}),
+            Self::Ingress(i) => i.principals().host_args(),
             Self::Run {
                 principal,
                 id: run,
@@ -73,10 +89,17 @@ impl Worker {
 struct Call {
     seq: u64,
     principal: String,
+    transport: String,
     session: Option<String>,
     request_id: String,
     run: Option<String>,
     stop: CancellationToken,
+}
+
+impl Call {
+    fn of(&self, who: &Worker) -> bool {
+        who.owns(&self.principal, &self.transport, self.run.as_deref())
+    }
 }
 
 #[derive(Default)]
@@ -123,6 +146,7 @@ impl Calls {
         t.open.push(Call {
             seq,
             principal: ctx.caller.clone(),
+            transport: ctx.transport.clone(),
             session: ctx.session.clone(),
             request_id: ctx.request_id.clone(),
             run: run.map(str::to_owned),
@@ -163,11 +187,7 @@ impl Calls {
         let _ = tokio::time::timeout(limit, async {
             loop {
                 left.borrow_and_update();
-                let busy = self
-                    .table()
-                    .open
-                    .iter()
-                    .any(|c| who.owns(&c.principal, c.run.as_deref()));
+                let busy = self.table().open.iter().any(|c| c.of(who));
                 if !busy || left.changed().await.is_err() {
                     return;
                 }
@@ -239,8 +259,7 @@ impl Hub {
 
     /// Ends everything `who` has running: calls now, and what they left running as soon as they have ended.
     pub(crate) fn end_work(self: &Arc<Self>, who: Worker) {
-        self.calls
-            .stop_where(|c| who.owns(&c.principal, c.run.as_deref()));
+        self.calls.stop_where(|c| c.of(&who));
         let hub = Arc::clone(self);
         tokio::spawn(async move { hub.end_resources(&who).await });
     }
@@ -253,7 +272,7 @@ impl Hub {
         };
         self.calls.ended(who, CALLS_END).await;
         for b in self.browser.summaries() {
-            if who.owns(&b.owner, None) {
+            if who.owns_id(&b.owner) {
                 self.browser.close(&b.owner, &b.id).await;
             }
         }
@@ -293,19 +312,31 @@ mod tests {
     #[test]
     fn work_belongs_to_its_principal_and_a_run_only_to_itself() {
         let all = Worker::Principal("access:a@b.c".into());
-        assert!(all.owns("access:a@b.c", None) && all.owns("access:a_b.c", Some("sub-1")));
-        assert!(!all.owns("access:a@b.cd", None));
+        assert!(all.owns("access:a@b.c", "", None) && all.owns("access:a@b.c", "", Some("sub-1")));
+        assert!(!all.owns("access:a@b.cd", "", None) && !all.owns("access:a_b.c", "", None));
+        // A browser session has the cleaned id.
+        assert!(all.owns_id("access:a_b.c") && !all.owns_id("access:a_b.cd"));
         let grants = Worker::Prefix("oauth:".into());
-        assert!(grants.owns("oauth:x", None) && !grants.owns("token:x", None));
+        assert!(grants.owns("oauth:x", "", None) && !grants.owns("token:x", "", None));
         let run = Worker::Run {
             principal: "p".into(),
             id: "sub-1".into(),
             generation: 1,
             completed: false,
         };
-        assert!(run.owns("p", Some("sub-1")));
-        assert!(
-            !run.owns("p", None) && !run.owns("p", Some("sub-2")) && !run.owns("q", Some("sub-1"))
-        );
+        assert!(run.owns("p", "", Some("sub-1")) && !run.owns_id("p"));
+        assert!(!run.owns("p", "", None) && !run.owns("p", "", Some("sub-2")));
+        assert!(!run.owns("q", "", Some("sub-1")));
+    }
+
+    #[test]
+    fn an_ingress_owns_every_call_that_came_in_and_the_ids_only_it_gives() {
+        let local = Worker::Ingress(Ingress::Local);
+        assert!(local.owns("local-token", "local-http", None));
+        assert!(local.owns("token:x", "local-http", Some("sub-1")));
+        assert!(!local.owns("token:x", "cloudflare-named", None));
+        assert!(local.owns_id("local-token") && local.owns_id("local-none"));
+        assert!(!local.owns_id("token:x"));
+        assert_eq!(local.host_args(), json!({"callerPrefix": "local-"}));
     }
 }

@@ -1064,10 +1064,16 @@ pub fn parse_answer(
 /// also covers only the exact same arguments (no standing shell permission).
 #[derive(Default)]
 pub struct Grants {
-    map: Mutex<HashMap<String, Instant>>,
-    /// Counts the times every grant was ended. A prompt remembers the value it started under; an answer that arrives
-    /// after the permission mode changed carries an older value and records nothing.
+    map: Mutex<HashMap<String, Grant>>,
+    /// Counts the times grants were ended. A prompt remembers the value it started under; an answer that arrives
+    /// after the permission mode changed or a client lost its access carries an older value and records nothing.
     epoch: std::sync::atomic::AtomicU64,
+}
+
+struct Grant {
+    at: Instant,
+    caller: String,
+    transport: String,
 }
 
 impl Grants {
@@ -1104,13 +1110,14 @@ impl Grants {
             .map
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        m.retain(|_, t| t.elapsed() < GRANT_TTL);
+        m.retain(|_, g| g.at.elapsed() < GRANT_TTL);
         m.contains_key(&Self::key(env))
     }
 
     /// Records a session grant.
-    pub fn grant(&self, env: &ExecutionEnvelope) {
-        self.grant_at(env, self.epoch());
+    #[cfg(test)]
+    fn grant(&self, env: &ExecutionEnvelope) {
+        self.grant_at(env, "", self.epoch());
     }
 
     /// The value to pass to `grant_at` for a prompt that starts now.
@@ -1118,9 +1125,9 @@ impl Grants {
         self.epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Records a session grant decided under `epoch`; ignored when every grant was ended since (a prompt answered after
-    /// the permission mode changed). Returns whether it was recorded.
-    pub fn grant_at(&self, env: &ExecutionEnvelope, epoch: u64) -> bool {
+    /// Records a session grant decided under `epoch`; ignored when grants were ended since (a prompt answered after
+    /// the permission mode changed). Returns whether it was recorded. `transport` is how the caller came in.
+    pub fn grant_at(&self, env: &ExecutionEnvelope, transport: &str, epoch: u64) -> bool {
         let mut m = self
             .map
             .lock()
@@ -1128,8 +1135,25 @@ impl Grants {
         if self.epoch() != epoch {
             return false;
         }
-        m.insert(Self::key(env), Instant::now());
+        m.insert(
+            Self::key(env),
+            Grant {
+                at: Instant::now(),
+                caller: env.caller_id.clone(),
+                transport: transport.to_owned(),
+            },
+        );
         true
+    }
+
+    /// Ends the grants of callers whose access ended.
+    pub(crate) fn forget(&self, who: &crate::calls::Worker) {
+        let mut m = self
+            .map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        m.retain(|_, g| !who.owns(&g.caller, &g.transport, None));
     }
 
     /// Ends every grant (the permission mode changed, so earlier decisions no longer apply).

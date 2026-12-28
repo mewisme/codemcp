@@ -1,5 +1,6 @@
 //! The hub: coordinator state, authenticated window connections, and gateway→window request routing.
 
+use crate::access::Ingress;
 use crate::config::Config;
 use codemcp_coordinator::{
     Admission, CoordError, Coordinator, FolderUri, Lease, OpMeta, Outcome, State, Transfer,
@@ -16,6 +17,8 @@ use tokio::sync::{mpsc, oneshot};
 
 struct Conn {
     id: u64,
+    /// The editor installation and profile the window belongs to, as it named it.
+    editor: Option<String>,
     tx: mpsc::Sender<String>,
     /// Dropped with this entry, which tells the connection's task to close the socket.
     _open: oneshot::Sender<()>,
@@ -124,8 +127,10 @@ pub struct Hub {
     pub policy: crate::policy::PolicyStore,
     /// Managed bearer tokens and whether the system token is still accepted.
     pub tokens: Arc<crate::tokens::TokenStore>,
-    /// "Allow for this session" grants (ended by a change of permission mode).
+    /// "Allow for this session" grants (ended by a change of permission mode and with the caller's access).
     pub grants: crate::governance::Grants,
+    /// Which editor chose which shared setting.
+    choices: crate::shared_settings::Choices,
     /// Sessions in plan mode (one main MCP session each; never a workspace-wide state).
     pub plan_sessions: crate::plan_mode::PlanSessions,
     /// Operation registry state: quiescing, stop signals, pending approvals.
@@ -240,6 +245,7 @@ impl Hub {
             },
             policy: crate::policy::PolicyStore::open(policy_store),
             grants: crate::governance::Grants::default(),
+            choices: crate::shared_settings::Choices::default(),
             plan_sessions: crate::plan_mode::PlanSessions::open(plan_sessions_store),
             ops: crate::operations::Operations::default(),
             capabilities: crate::capabilities::Capabilities::open(&capability_state),
@@ -308,23 +314,52 @@ impl Hub {
     pub fn attach(
         &self,
         window: &str,
+        editor: Option<String>,
         tx: mpsc::Sender<String>,
     ) -> Option<(u64, oneshot::Receiver<()>)> {
         let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let mut g = self.lock();
-        if g.conns.get(window).is_some_and(|c| !c.tx.is_closed()) {
-            return None;
-        }
         let (open, dropped) = oneshot::channel();
-        g.conns.insert(
-            window.to_owned(),
-            Conn {
-                id,
-                tx,
-                _open: open,
-            },
-        );
+        {
+            let mut g = self.lock();
+            if g.conns.get(window).is_some_and(|c| !c.tx.is_closed()) {
+                return None;
+            }
+            g.conns.insert(
+                window.to_owned(),
+                Conn {
+                    id,
+                    editor,
+                    tx,
+                    _open: open,
+                },
+            );
+        }
+        self.take_back_choices();
         Some((id, dropped))
+    }
+
+    /// The editors that have a connected window.
+    fn open_editors(&self) -> std::collections::HashSet<String> {
+        self.lock()
+            .conns
+            .values()
+            .filter_map(|c| c.editor.clone())
+            .collect()
+    }
+
+    /// Takes back what only editors without a window had allowed. While no window is connected nothing is: it may be
+    /// the only one, reloading.
+    fn take_back_choices(&self) {
+        let open = self.open_editors();
+        if open.is_empty() {
+            return;
+        }
+        for (method, payload) in self.choices.take_back(&open) {
+            let _ = match method {
+                "telemetry.configure" => self.telemetry.configure(&payload),
+                _ => self.browser_configure(&payload),
+            };
+        }
     }
 
     /// Connection closed: the window is gone (holder released or blocked), pending requests to it fail.
@@ -337,6 +372,7 @@ impl Hub {
             g.drop_conn(window);
             let _ = g.coord.window_gone(window);
         }
+        self.take_back_choices();
         self.capabilities.forget_window(self, window);
         self.trace_forget(window);
         self.viewer_forget(window);
@@ -403,8 +439,15 @@ impl Hub {
     /// Handles one authenticated request from `window`.
     pub async fn handle(self: &Arc<Self>, window: &str, req: &Envelope) -> Envelope {
         let id = self.next_id("g");
-        let method = req.method.as_deref().unwrap_or("");
-        let out = match method {
+        let editor = self.lock().conns.get(window).and_then(|c| c.editor.clone());
+        let taken = self.choices.take(
+            editor.as_deref(),
+            || self.open_editors(),
+            req.method.as_deref().unwrap_or(""),
+            &req.payload,
+        );
+        let (method, payload) = (taken.method, &*taken.payload);
+        let mut out = match method {
             "workspace.update" => {
                 let r = self.workspace_update(window, &req.payload);
                 self.viewer_recheck(window);
@@ -445,9 +488,10 @@ impl Hub {
                 self.browser.shutdown().await;
                 Ok(json!({}))
             }
-            "browser.configure" => self.browser_configure(&req.payload),
-            "attention.set" => self.attention_set(window, &req.payload),
-            "telemetry.configure" => self.telemetry.configure(&req.payload),
+            "browser.configure" => self.browser_configure(payload),
+            "attention.set" => self.attention_set(window, payload),
+            "telemetry.configure" => self.telemetry.configure(payload),
+            "telemetry.status" => Ok(self.telemetry.availability()),
             "telemetry.record" => self.telemetry.record_from_window(&req.payload),
             "telemetry.report.build" => self.telemetry.build_report(
                 &req.payload,
@@ -463,15 +507,19 @@ impl Hub {
             m if m.starts_with("viewer.") => self.viewer_call(window, m, &req.payload).await,
             "tunnel.openai.configure" => {
                 let _gate = self.auth_gate.lock().await;
-                self.tunnel_configure(&req.payload)
+                self.tunnel_configure(payload).await
             }
-            "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
+            "tunnel.openai.clear" => {
+                let _gate = self.auth_gate.lock().await;
+                self.tunnel_clear().await
+            }
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
-            "mcp.configure" => self.mcp_configure(&req.payload),
+            "mcp.configure" => self.mcp_configure(payload),
+            "mcp.status" => Ok(self.mcp_status().unwrap_or_default()),
             "mcp.client.dismiss" => self.mcp_client_dismiss(&req.payload),
-            "localhttp.configure" => self.local_http_configure(&req.payload).await,
+            "localhttp.configure" => self.local_http_configure(payload).await,
             "localhttp.status" => self.local_http().map(|l| l.status()),
-            m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
+            m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, payload).await,
             m if m.starts_with("oauth.") => self.oauth_call(m, &req.payload).await,
             m if m.starts_with("auth.") => self.auth_call(window, m, &req.payload).await,
             m if m.starts_with("tokens.") => self.tokens_call(window, m, &req.payload).await,
@@ -488,6 +536,14 @@ impl Hub {
                 "unknown method",
             )),
         };
+        if let Ok(answer) = &mut out {
+            self.choices.settle(editor.as_deref(), method, payload);
+            if taken.held
+                && let Some(o) = answer.as_object_mut()
+            {
+                o.insert("heldByAnotherEditor".to_owned(), json!(true));
+            }
+        }
         match out {
             Ok(p) => Envelope::ok_response(req, &id, p),
             Err(e) => Envelope::error_response(Some(&req.id), &id, e),
@@ -724,14 +780,19 @@ impl Hub {
         })
     }
 
-    async fn local_http_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
+    async fn local_http_configure(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
         let enabled = p
             .get("enabled")
             .and_then(Value::as_bool)
             .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "enabled is required"))?;
-        let status = self.local_http()?.set_enabled(enabled).await?;
+        let local = self.local_http()?;
+        let was_on = local.is_enabled();
+        let status = local.set_enabled(enabled).await?;
         if !enabled {
-            // Disabling revokes the local token.
+            // Disabling revokes the local token, and with it what its clients were allowed and still wait for.
+            if was_on {
+                self.end_ingress(Ingress::Local);
+            }
             self.catalogs.forget("local-");
         }
         Ok(status)
@@ -809,7 +870,15 @@ impl Hub {
         })
     }
 
-    fn tunnel_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
+    async fn tunnel_clear(self: &Arc<Self>) -> Result<Value, ProtocolError> {
+        let tunnels = self.tunnels()?;
+        if tunnels.clear().await {
+            self.end_ingress(Ingress::OpenAi);
+        }
+        Ok(tunnels.status())
+    }
+
+    async fn tunnel_configure(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
         self.refuse_while_local_none("the OpenAI tunnel")?;
         let s = |k: &str| {
             p.get(k)
@@ -823,11 +892,12 @@ impl Hub {
             ));
         };
         let tunnels = self.tunnels()?;
-        if p.get("onlyIfChanged").and_then(Value::as_bool) == Some(true) {
-            tunnels.configure_if_changed(id, key)
-        } else {
-            tunnels.configure(id, key)
+        let only_if_changed = p.get("onlyIfChanged").and_then(Value::as_bool) == Some(true);
+        if !(only_if_changed && tunnels.runs(id, key)) && tunnels.configure(id, key).await? {
+            // Another tunnel means other clients under the same principal.
+            self.end_ingress(Ingress::OpenAi);
         }
+        Ok(tunnels.status())
     }
 
     fn workspace_update(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {

@@ -28,7 +28,7 @@ const build = (over: Partial<CamoufoxAssetsDeps> = {}, allowNetwork = () => true
   return new CamoufoxAssets({
     manager,
     gatewayLink: () => link,
-    configureGateway: async (exe) => { if (failTell) throw new Error("gateway said no"); sink.push(exe); },
+    configureGateway: async (exe) => { if (failTell) throw new Error("gateway said no"); sink.push(exe); return true; },
     log: () => undefined,
     ...over,
   });
@@ -39,26 +39,26 @@ beforeEach(() => { env = setupEnv(); link = "4242"; told = []; failTell = false;
 afterEach(() => { owner.dispose(); env.cleanup(); });
 
 describe("telling the gateway where the browser program is", () => {
-  it("sends null while nothing is installed and the path once an install finishes", async () => {
+  it("sends nothing while nothing is installed, another editor may have its own, and the path once an install finishes", async () => {
     await owner.sync();
-    expect(told).toEqual([null]);
+    expect(told).toEqual([]);
     await owner.act("retry", CAMOUFOX_ASSET);
-    await until(() => told.length === 2);
-    expect(told[1]).toMatch(/camoufox[\\/]159\.0-beta\.48[\\/]win-x64[\\/][0-9a-f]{64}[\\/]camoucat\.exe$/);
+    await until(() => told.length === 1);
+    expect(told[0]).toMatch(/camoufox[\\/]159\.0-beta\.48[\\/]win-x64[\\/][0-9a-f]{64}[\\/]camoucat\.exe$/);
     const st = await owner.facts();
     expect(st.assets[0]).toMatchObject({ id: "camoufox", state: "ready", channel: "latest", target: "win-x64" });
   });
 
   it("does not repeat itself while nothing changed, and says it again when the gateway restarted", async () => {
     await owner.act("retry", CAMOUFOX_ASSET);
-    await until(() => told.length === 2);
+    await until(() => told.length === 1);
     await owner.sync();
     await owner.sync();
-    expect(told).toHaveLength(2);
+    expect(told).toHaveLength(1);
     link = "5555";
     await owner.sync();
-    expect(told).toHaveLength(3);
-    expect(told[2]).toBe(told[1]);
+    expect(told).toHaveLength(2);
+    expect(told[1]).toBe(told[0]);
   });
 
   it("says nothing while the gateway is not attached, and everything once it is", async () => {
@@ -77,22 +77,22 @@ describe("telling the gateway where the browser program is", () => {
 
   it("retries after the gateway refused the path", async () => {
     await owner.act("retry", CAMOUFOX_ASSET);
-    await until(() => told.length === 2);
+    await until(() => told.length === 1);
     link = "9999";
     failTell = true;
     await owner.sync();
-    expect(told).toHaveLength(2);
+    expect(told).toHaveLength(1);
     failTell = false;
     await owner.sync();
-    expect(told).toHaveLength(3);
+    expect(told).toHaveLength(2);
   });
 
   it("follows an update", async () => {
     const second = "v159.0.1-beta.49";
     env.gh.add(release(second, Buffer.from("second")), false);
     await owner.act("retry", CAMOUFOX_ASSET);
-    await until(() => told.length === 2);
-    const first = told[1]!;
+    await until(() => told.length === 1);
+    const first = told[0]!;
     mgr.configure(CAMOUFOX_ASSET, { channel: "pinned", releaseTag: second });
     // an install that is still finishing (cleanup, lock release) would be joined by the next ensure, which keeps its choice
     await until(() => mgr.operations().length === 0, "the first install to finish");
@@ -102,9 +102,9 @@ describe("telling the gateway where the browser program is", () => {
 
   it("goes back to null when the installed program disappears", async () => {
     await owner.act("retry", CAMOUFOX_ASSET);
-    await until(() => told.length === 2);
+    await until(() => told.length === 1);
     const { rmSync } = await import("node:fs");
-    rmSync(told[1]!);
+    rmSync(told[0]!);
     link = "7777";
     await owner.sync();
     await until(() => told.at(-1) === null);
@@ -139,7 +139,7 @@ describe("what the page shows and what its buttons do", () => {
     expect(await owner.act("cancelInstall", CAMOUFOX_ASSET)).toMatchObject({ ok: false, code: "noInstall" });
 
     const e = setupEnv();
-    const u = new CamoufoxAssets({ manager: e.make({ definitions: [CAMOUFOX], host: () => ({ platform: "linux", arch: "x64", glibc: false }) }), gatewayLink: () => undefined, configureGateway: async () => undefined, log: () => undefined });
+    const u = new CamoufoxAssets({ manager: e.make({ definitions: [CAMOUFOX], host: () => ({ platform: "linux", arch: "x64", glibc: false }) }), gatewayLink: () => undefined, configureGateway: async () => true, log: () => undefined });
     expect((await u.act("retry", CAMOUFOX_ASSET))).toMatchObject({ ok: false, code: "refused", reason: "unsupported" });
     expect((await u.facts()).assets[0]).toMatchObject({ state: "unsupported", can: { retry: "unsupported", reinstall: "unsupported", cleanup: "unsupported" } });
     expect(e.gh.hits).toEqual([]);

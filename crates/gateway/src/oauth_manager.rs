@@ -387,6 +387,7 @@ impl OAuthManager {
                 principal: principal.to_owned(),
                 agent: None,
             },
+            transport: "oauth".to_owned(),
             kind: crate::pending::Kind::Rebind,
             tool: crate::operations::MOVE_CONNECTION,
             key: None,

@@ -199,6 +199,51 @@ async fn enabling_binds_loopback_with_a_bearer_and_disabling_revokes_everything(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connecting_from_a_second_editor_does_not_replace_what_the_first_one_chose() {
+    let dir = temp_state_dir("lh-editors");
+    let g = start(off(&dir)).await.unwrap();
+    let stable = Client::connect_of(&dir, "wa", "stable").await;
+    let insiders = Client::connect_of(&dir, "wb", "insiders").await;
+    async fn on(w: &Client) -> bool {
+        w.request("localhttp.status", json!({})).await.payload["enabled"] == true
+    }
+    let push = json!({"enabled": true, "onAttach": true});
+    stable.request("localhttp.configure", push).await;
+    let private = json!({"allowPrivateNetwork": true});
+    stable.request("browser.configure", private).await;
+
+    let push = json!({"enabled": false, "onAttach": true});
+    let r = insiders.request("localhttp.configure", push).await.payload;
+    assert_eq!(
+        (&r["enabled"], &r["heldByAnotherEditor"]),
+        (&json!(true), &json!(true)),
+        "{r}"
+    );
+    assert!(on(&insiders).await);
+    // What the owner does now applies, whichever editor it is done in.
+    let r = insiders
+        .request("localhttp.configure", json!({"enabled": false}))
+        .await
+        .payload;
+    assert!(r["heldByAnotherEditor"].is_null(), "{r}");
+    assert!(!on(&stable).await);
+
+    // Private networks were allowed for the editor that is gone.
+    let allowed = |v: Value| v["allowPrivateNetwork"] == true;
+    let status = || insiders.request("browser.status", json!({}));
+    assert!(allowed(status().await.payload));
+    stable.close();
+    for _ in 0..200 {
+        if !allowed(status().await.payload) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(!allowed(status().await.payload));
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unavailable_port_leaves_no_listener_and_no_descriptor() {
     let dir = temp_state_dir("lh-busy");
     let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

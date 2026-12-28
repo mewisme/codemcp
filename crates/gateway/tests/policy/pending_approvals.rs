@@ -241,6 +241,50 @@ async fn a_denial_and_an_expiry_are_told_apart_and_run_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn turning_the_local_endpoint_off_ends_what_its_client_was_allowed_and_waits_for() {
+    let h = Rig::new("pend-off").await;
+    let m = h.listed().await;
+    h.person.decide("allowSession");
+    m.call("write_file", write("a.txt")).await;
+    m.call("write_file", write("b.txt")).await;
+    assert_eq!(h.person.prompts(), 1, "allowed for the session");
+    // One call waits as a ticket, one inside the request of a client that does not know `wait`.
+    *h.person.answer.lock().unwrap() = None;
+    let command = json!({"command": "echo hi"});
+    let r = m.call("run_command", command).await;
+    let id = structured(&r)["approvalId"].clone();
+    assert!(id.is_string(), "{r}");
+    let old = axum_ingress(&h, "without-wait").await;
+    let inline =
+        tokio::spawn(async move { old.call("delete_path", json!({"path": "c.txt"})).await });
+    eventually(|| h.person.prompts() == 3, "both prompts").await;
+
+    for enabled in [false, true] {
+        let r = h
+            .win
+            .request("localhttp.configure", json!({"enabled": enabled}))
+            .await;
+        assert!(r.error.is_none(), "{r:?}");
+    }
+    assert!(h.running.hub.grants.is_empty());
+    h.person.decide("allowOnce");
+    let r = inline.await.unwrap();
+    assert!(is_error(&r), "{r}");
+
+    // The next client has the same principal and none of it.
+    let next = h.listed().await;
+    let list = next.call("wait", json!({"action": "approval"})).await;
+    assert_eq!(structured(&list)["approvals"], json!([]));
+    assert!(is_error(&wait(&next, &id, 10).await));
+    let asked = h.person.prompts();
+    next.call("write_file", write("d.txt")).await;
+    assert_eq!(h.person.prompts(), asked + 1, "the owner is asked again");
+    assert_eq!(h.person.runs("run_command"), 0);
+    assert_eq!(h.person.runs("delete_path"), 0);
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn another_principal_cannot_see_a_ticket() {
     let h = Rig::new("pend-owner").await;
     let m = h.listed().await;

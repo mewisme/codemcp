@@ -4,6 +4,7 @@ import { LocalHttp, type LocalDescriptor } from "../src/ui/local-http.js";
 function harness(initial = false) {
   const st = {
     setting: initial,
+    chosen: initial,
     attachment: "100" as string | undefined,
     calls: [] as { method: string; payload: Record<string, unknown> }[],
     down: false,
@@ -13,7 +14,8 @@ function harness(initial = false) {
   };
   const t = new LocalHttp({
     setting: () => st.setting,
-    update: async (v) => void (st.setting = v),
+    chosen: () => st.chosen,
+    update: async (v) => { st.setting = v; st.chosen = true; },
     attachment: () => st.attachment,
     request: async (method, payload) => {
       st.calls.push({ method, payload });
@@ -32,11 +34,16 @@ function harness(initial = false) {
 const methods = (st: { calls: { method: string }[] }) => st.calls.map((c) => c.method);
 
 describe("LocalHttp", () => {
-  it("pushes enabled:false by default, and only once per gateway", async () => {
+  it("pushes an off the owner chose only once per gateway, and only asks while nothing was chosen", async () => {
     const h = harness();
-    await h.t.sync();
-    await h.t.sync();
-    expect(h.st.calls).toEqual([{ method: "localhttp.configure", payload: { enabled: false } }]);
+    await h.t.sync("attach");
+    await h.t.sync("attach");
+    expect(h.st.calls).toEqual([{ method: "localhttp.status", payload: {} }]);
+    h.st.chosen = true;
+    h.st.attachment = "200";
+    await h.t.sync("attach");
+    await h.t.sync("attach");
+    expect(h.st.calls.slice(1)).toEqual([{ method: "localhttp.configure", payload: { enabled: false, onAttach: true } }]);
     expect(h.t.view()).toMatchObject({ enabled: false, actual: { enabled: false, url: null, error: null }, descriptorPresent: false });
   });
 
@@ -45,7 +52,7 @@ describe("LocalHttp", () => {
     await h.t.sync();
     await h.t.setEnabled(true);
     await h.t.sync();
-    expect(h.st.calls.map((c) => c.payload["enabled"])).toEqual([false, true]);
+    expect(h.st.calls.map((c) => c.payload["enabled"])).toEqual([undefined, true]);
     expect(h.t.view()).toMatchObject({ enabled: true, actual: { enabled: true, url: "http://127.0.0.1:5000/mcp" }, descriptorPresent: true });
     expect(JSON.stringify(h.t.view())).not.toContain("LOCAL-BEARER-TOKEN");
   });
@@ -84,6 +91,20 @@ describe("LocalHttp", () => {
     h.st.down = false;
     await h.t.sync();
     expect(h.t.view().stale).toBeUndefined();
+  });
+
+  it("turns off what another open editor turned on only when the owner asks here", async () => {
+    const h = harness();
+    h.st.chosen = true;
+    h.st.reply = { enabled: true, url: "http://127.0.0.1:5000/mcp", error: null, heldByAnotherEditor: true };
+    await h.t.sync("attach");
+    await h.t.sync("attach");
+    expect(h.st.calls).toHaveLength(1);
+    expect(h.t.view().elsewhere).toBe(true);
+    h.st.reply = undefined;
+    await h.t.setEnabled(false);
+    expect(h.st.calls.at(-1)).toEqual({ method: "localhttp.configure", payload: { enabled: false } });
+    expect(h.t.view().elsewhere).toBeUndefined();
   });
 
   it("never issues tunnel or OAuth requests", async () => {

@@ -40,7 +40,7 @@ export class IpcClient {
   }
 
   /** Connects and authenticates. Rejects with a typed error (ProtocolMismatch, InvalidRequest, TransportUnavailable). */
-  static async connect(ep: EndpointInfo, identity: BuildIdentity, windowInstanceId: string, editor: string, timeoutMs = 5000): Promise<{ client: IpcClient; hello: Record<string, unknown> }> {
+  static async connect(ep: EndpointInfo, identity: BuildIdentity, windowInstanceId: string, editor: string, editorId?: string, timeoutMs = 5000): Promise<{ client: IpcClient; hello: Record<string, unknown> }> {
     const socket = await new Promise<net.Socket>((resolve, reject) => {
       // Windows pipes are addressed as \\\\.\\pipe\\<name>; the gateway publishes the bare name. Unix publishes the socket path.
       const s = net.createConnection(process.platform === "win32" ? `\\\\.\\pipe\\${ep.endpoint}` : ep.endpoint);
@@ -50,7 +50,7 @@ export class IpcClient {
     });
     const client = new IpcClient(socket, windowInstanceId);
     try {
-      const hello = await client.requestRaw("auth", { token: ep.token, componentVersion: identity.componentVersion, protocolVersion: identity.protocolVersion, editor }, timeoutMs);
+      const hello = await client.requestRaw("auth", { token: ep.token, componentVersion: identity.componentVersion, protocolVersion: identity.protocolVersion, editor, ...(editorId === undefined ? {} : { editorId }) }, timeoutMs);
       return { client, hello };
     } catch (e) {
       client.close();

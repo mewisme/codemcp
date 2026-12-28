@@ -143,6 +143,13 @@ impl Client {
             .expect("auth should succeed")
     }
 
+    /// A window of the editor installation or profile `editor`.
+    pub async fn connect_of(dir: &std::path::Path, window: &str, editor: &str) -> Client {
+        Self::connect_from(dir, window, ok_responder(), None, None, Some(editor))
+            .await
+            .expect("auth should succeed")
+    }
+
     /// Connects and authenticates; `token`/`version` can be overridden to test rejection. Returns the error code on refusal.
     pub async fn connect_with(
         dir: &std::path::Path,
@@ -150,6 +157,17 @@ impl Client {
         responder: Responder,
         token: Option<&str>,
         version: Option<&str>,
+    ) -> Result<Client, codemcp_protocol::ErrorCode> {
+        Self::connect_from(dir, window, responder, token, version, None).await
+    }
+
+    async fn connect_from(
+        dir: &std::path::Path,
+        window: &str,
+        responder: Responder,
+        token: Option<&str>,
+        version: Option<&str>,
+        editor: Option<&str>,
     ) -> Result<Client, codemcp_protocol::ErrorCode> {
         let ep = endpoint(dir);
         let (tx, mut orx, mut tasks) = Self::raw(dir).await;
@@ -159,7 +177,7 @@ impl Client {
                 "auth",
                 json!({
                     "token": token.unwrap_or(&ep.token), "componentVersion": version.unwrap_or(&ep.version),
-                    "protocolVersion": PROTOCOL_VERSION, "editor": "test"
+                    "protocolVersion": PROTOCOL_VERSION, "editor": "test", "editorId": editor
                 }),
             );
             e.window_instance_id = Some(window.to_owned());

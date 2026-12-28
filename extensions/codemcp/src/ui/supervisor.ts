@@ -18,6 +18,8 @@ export interface SupervisorOptions {
   identity: BuildIdentity;
   windowInstanceId: string;
   editor: string;
+  /** Tells this editor installation and profile from the others that share the gateway. */
+  editorId?: string;
   /** Environment of the gateway child; a function is evaluated at each start so settings changes apply to the next gateway. */
   env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
   log?: (line: string) => void;
@@ -151,7 +153,7 @@ export class GatewaySupervisor {
   }
 
   private async connectTo(ep: EndpointInfo): Promise<IpcClient> {
-    const { client, hello } = await IpcClient.connect(ep, this.o.identity, this.o.windowInstanceId, this.o.editor);
+    const { client, hello } = await IpcClient.connect(ep, this.o.identity, this.o.windowInstanceId, this.o.editor, this.o.editorId);
     client.helloInfo = {
       gatewayVersion: typeof hello["gatewayVersion"] === "string" ? hello["gatewayVersion"] : "unknown",
       pid: typeof hello["pid"] === "number" ? hello["pid"] : -1,

@@ -2027,6 +2027,7 @@ export interface Messages {
   "presentation.selectors.not_confirmed_check_it_yourself": undefined;
   "presentation.selectors.not_needed": undefined;
   "presentation.selectors.not_verified_yet": undefined;
+  "presentation.selectors.on_in_another_editor": undefined;
   "presentation.selectors.on_this_machine_only": undefined;
   "presentation.selectors.openai_secure_tunnel": undefined;
   "presentation.selectors.ready_but_another_window_is_active": undefined;
@@ -3040,6 +3041,7 @@ export interface Messages {
   "ui.models.retry_in_s": { value2: Arg; value: Arg };
   "ui.models.retrying": undefined;
   "ui.models.running_answered": { value2: Arg; value: Arg };
+  "ui.models.set_up_by_another_editor": undefined;
   "ui.models.started_by_this_window": undefined;
   "ui.models.starting": undefined;
   "ui.models.stopped": undefined;
@@ -3918,6 +3920,7 @@ export interface Messages {
   "ui.trace_vscode.what_goes_into_the_file_nothing": undefined;
   "ui.trace_vscode.when_the_history_is_larger_the": undefined;
   "ui.trace_vscode.who_called_which_tool_when_the": undefined;
+  "ui.tunnel.another_editor_chose_otherwise": undefined;
   "ui.tunnel.set_the_tunnel_id": undefined;
   "ui.tunnel.store_the_tunnel_api_key": undefined;
   "ui.tunnel.that_does_not_look_like_an": undefined;

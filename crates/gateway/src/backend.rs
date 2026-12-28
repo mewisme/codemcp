@@ -479,7 +479,7 @@ impl HubBackend {
             Decision::AllowSession if grant_label(&env.tool, &env.args).is_some() => {
                 // Decided under the mode that was in force when the prompt opened: after a change this records
                 // nothing, and the call (already allowed once by the owner) runs without leaving a standing grant.
-                self.hub.grants.grant_at(env, grant_epoch);
+                self.hub.grants.grant_at(env, &ctx.transport, grant_epoch);
                 Ok("session")
             }
             // A session grant was not on offer for this call (or the answer is forged): it counts as "once" only.
@@ -605,6 +605,7 @@ impl HubBackend {
         }
         let ticket = tickets.create(NewTicket {
             owner,
+            transport: ctx.transport.clone(),
             kind: Kind::Tool,
             tool: &tool.name,
             key: Some(key),
@@ -1019,12 +1020,9 @@ impl HubBackend {
                     "the workspace is being released; no new work is accepted",
                 ));
             }
-            // The same for the token or grant the caller authenticated with: an approval never outlives it.
-            self.hub.authorize(ctx, tool.category)?;
-            if ctx.transport == "oauth" {
-                self.hub
-                    .recheck_oauth_grant(&ctx.caller, &env.workspace_identity)?;
-            }
+            // The same for the credential and the connection of the caller, and for what the call belongs to.
+            self.hub
+                .admitted(ctx, tool.category, &env.workspace_identity, &stop)?;
             // Nor a profile chosen while it waited.
             self.in_profile(ctx, &tool.name, run.as_deref())?;
             // Nor the binding it was given for: trust, definition, connection and credential are still the ones shown.
@@ -1037,10 +1035,6 @@ impl HubBackend {
             // Nor the run that made it.
             if let Some(r) = &run {
                 self.hub.subagents.call_dispatched(r, tool.category)?;
-            }
-            // Nor a request that was cancelled, or a cell that ended.
-            if stop.is_cancelled() {
-                return Err(cancelled_before_it_ran());
             }
             // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the

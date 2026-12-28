@@ -179,10 +179,8 @@ impl Hub {
     /// Called after OAuth grants were revoked: everything owned by principals starting with `principal_prefix`
     /// (`oauth:` for all grants, the full id for one) must not outlive them.
     pub fn on_principal_revoked(self: &Arc<Self>, principal_prefix: &str) {
-        self.subagents.end_access_prefix(principal_prefix);
+        self.end_access(Worker::Prefix(principal_prefix.to_owned()));
         self.catalogs.forget(principal_prefix);
-        self.tickets.revoke(principal_prefix);
-        self.end_work(Worker::Prefix(principal_prefix.to_owned()));
     }
 
     /// The same check for a call that waited after it was bound: the owner may have revoked the grant, or moved it to

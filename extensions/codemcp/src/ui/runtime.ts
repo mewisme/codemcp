@@ -30,21 +30,21 @@ export class GatewayFollower {
   constructor(
     /** Identifies the attached gateway (its pid), or undefined while not attached. */
     private readonly attachment: () => string | undefined,
-    private readonly push: () => Promise<boolean>,
+    private readonly push: (why: "attach" | "change") => Promise<boolean>,
   ) {}
 
   /** Pushes now, for a changed setting. */
-  async sync(): Promise<void> {
+  async sync(why: "attach" | "change" = "change"): Promise<void> {
     const to = this.attachment();
     this.pushedTo = to;
-    if (!(await this.push()) && this.pushedTo === to) this.pushedTo = undefined;
+    if (!(await this.push(why)) && this.pushedTo === to) this.pushedTo = undefined;
   }
 
   /** Pushes when the attached gateway has not been given the settings by this window. */
   async follow(): Promise<void> {
     const to = this.attachment();
     if (to === undefined) this.pushedTo = undefined;
-    else if (to !== this.pushedTo) await this.sync();
+    else if (to !== this.pushedTo) await this.sync("attach");
   }
 }
 

@@ -475,6 +475,81 @@ async fn malformed_configuration_is_refused_and_clear_stops_polling() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_tunnel_or_none_ends_what_the_clients_of_the_last_one_hold_and_a_reconnect_does_not()
+ {
+    let (url, plane) = serve().await;
+    let (g, dir) = running("oai-access", &url).await;
+    // The owner allows writes for the session and does not answer anything else.
+    let answers: Responder = Arc::new(|e| {
+        match e.method.as_deref() {
+        Some("ui.approve") => (e.payload["tool"] == "write_file").then(|| {
+            Ok(json!({"approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": "allowSession"}))
+        }),
+        _ => Some(Ok(json!({"content": [], "structuredContent": {}}))),
+    }
+    });
+    let a = Client::connect(&dir, "wa", answers).await;
+    a.register("/proj/a").await;
+    a.activate().await;
+    let configure = |id: &str| {
+        a.request(
+            "tunnel.openai.configure",
+            json!({"tunnelId": id, "apiKey": KEY}),
+        )
+    };
+    let send = |c: Value| plane.lock().unwrap().commands.push_back(c);
+    let list = |id: &str| json!({"request_id": id, "shard_token": "s", "command_type": "jsonrpc", "headers": {}, "jsonrpc": {"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}});
+
+    for (round, end) in ["another", "clear"].into_iter().enumerate() {
+        assert!(configure("tun_1").await.error.is_none());
+        wait_state(&a, "connected").await;
+        let id = |what: &str| format!("{what}{round}");
+        // A client that knows the tool list gets a ticket for what waits.
+        send(list(&id("list")));
+        posted(&plane, &id("list")).await;
+        let write = json!({"path": "a.txt", "content": "x"});
+        send(call(&id("write"), "write_file", write));
+        posted(&plane, &id("write")).await;
+        send(call(
+            &id("run"),
+            "run_command",
+            json!({"command": "echo hi"}),
+        ));
+        let r = posted(&plane, &id("run")).await;
+        assert_eq!(
+            r["resp_json"]["result"]["structuredContent"]["status"], "pending_approval",
+            "{r}"
+        );
+        let held = || async {
+            let p = a.request("approvals.pending", json!({})).await.payload;
+            (
+                g.hub.grants.len(),
+                p.to_string().matches("run_command").count(),
+            )
+        };
+        assert_eq!(held().await, (1, 1));
+
+        assert!(configure("tun_1").await.error.is_none());
+        wait_state(&a, "connected").await;
+        assert_eq!(held().await, (1, 1), "the same tunnel, connected again");
+
+        if end == "another" {
+            assert!(configure("tun_2").await.error.is_none());
+        } else {
+            a.request("tunnel.openai.clear", json!({})).await;
+        }
+        for _ in 0..100 {
+            if held().await == (0, 0) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(held().await, (0, 0), "{end}");
+    }
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unchanged_push_from_another_window_keeps_the_running_tunnel() {
     let (url, _plane) = serve().await;
     let (g, dir) = running("oai-same", &url).await;

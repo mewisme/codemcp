@@ -1,3 +1,4 @@
+import { onAttach, type Push } from "./own-settings.js";
 import type { CompanionState } from "./status.js";
 import type { Link } from "./supervisor.js";
 
@@ -43,6 +44,16 @@ export function configurePayload(i: ConfigureInput): Record<string, unknown> {
     osVersion: i.osRelease,
     mode: modeOf(i.remoteName),
   };
+}
+
+/**
+ * The request that tells the gateway about telemetry. A setting nobody touched is not a choice, and the gateway may be sending with the
+ * agreement given in another editor, so it is only asked then. Telemetry turned off in the editor itself is a choice.
+ */
+export function telemetryRequest(i: ConfigureInput & { chosen: boolean; editorAllows: boolean }, push: Push): { method: string; payload: Record<string, unknown> } {
+  return i.chosen || !i.editorAllows
+    ? { method: "telemetry.configure", payload: { ...configurePayload(i), ...onAttach(push) } }
+    : { method: "telemetry.status", payload: {} };
 }
 
 /** The platform package this install runs, e.g. `win32-x64`. */

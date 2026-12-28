@@ -6,6 +6,7 @@
 //! token only authenticates the connector to Cloudflare and never authorizes an MCP caller. Credentials live in
 //! memory only; status never contains them.
 
+use crate::access::Ingress;
 use crate::hub::Hub;
 use crate::origin::{OriginAuth, OriginConfig, router};
 use crate::redial::{Attempts, Redial};
@@ -271,6 +272,13 @@ impl CloudflareManager {
         }
     }
 
+    /// The owner stopped a tunnel, or another one took its place: nothing its callers hold outlives it.
+    fn ended(&self, ingress: Ingress) {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.end_ingress(ingress);
+        }
+    }
+
     fn ready_wait(&self, default: Duration) -> Duration {
         self.seams.ready_wait.unwrap_or(default)
     }
@@ -401,6 +409,7 @@ impl CloudflareManager {
         // tunnel), so a reconfiguration is not an outage. A failed replacement leaves the old one running.
         let new = start_and_wait(config, handler, self.ready_wait(DEFAULT_READY_WAIT)).await?;
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        let (digest, tunnel) = (detail["configDigest"].clone(), new.tunnel_id());
         let old = self.named.lock().await.replace(Slot {
             handle: new,
             detail,
@@ -413,7 +422,12 @@ impl CloudflareManager {
             }),
         });
         if let Some(old) = old {
+            // The same tunnel with the same rules is a reconnect; its callers keep what they hold.
+            let same = old.detail["configDigest"] == digest && old.handle.tunnel_id() == tunnel;
             old.handle.shutdown().await;
+            if !same {
+                self.ended(Ingress::Named);
+            }
         }
         tokio::spawn(watch_named(
             Arc::downgrade(&self.named),
@@ -475,6 +489,7 @@ impl CloudflareManager {
         }
         if let Some(old) = slot.take() {
             old.handle.shutdown().await;
+            self.ended(Ingress::Quick);
         }
         let handle = TunnelClient::connect(config, handler)
             .await
@@ -558,18 +573,19 @@ impl CloudflareManager {
 
     /// Stops one tunnel (`named` or `quick`).
     pub async fn stop(&self, which: &str) -> Result<Value, ProtocolError> {
-        let slot = match which {
-            "named" => &*self.named,
+        let (slot, ingress) = match which {
+            "named" => (&*self.named, Ingress::Named),
             "quick" => {
                 // Before the lock: a resume that is waiting for it, or comes later, must not undo this stop.
                 self.quick_settled.store(true, Ordering::Relaxed);
-                &self.quick
+                (&self.quick, Ingress::Quick)
             }
             _ => return Err(bad("mode must be named or quick")),
         };
         let old = slot.lock().await.take();
         if let Some(old) = old {
             old.handle.shutdown().await;
+            self.ended(ingress);
         }
         Ok(self.status().await)
     }

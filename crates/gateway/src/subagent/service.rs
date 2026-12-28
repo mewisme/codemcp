@@ -597,17 +597,10 @@ impl SubagentService {
         self.changed();
     }
 
-    /// Ends the runs of a caller whose credential was revoked, expired or cut back.
-    pub fn end_access(self: &Arc<Self>, principal: &str) {
+    /// Ends the runs of the callers whose access ended or was cut back.
+    pub(crate) fn end_access(self: &Arc<Self>, who: &Worker) {
         self.stop_where(State::Cancelled, "access_ended", |r| {
-            r.ctx.caller == principal
-        });
-    }
-
-    /// Ends the runs of every caller whose principal starts with `prefix` (`oauth:` for all OAuth grants).
-    pub fn end_access_prefix(self: &Arc<Self>, prefix: &str) {
-        self.stop_where(State::Cancelled, "access_ended", |r| {
-            r.ctx.caller.starts_with(prefix)
+            who.owns(&r.ctx.caller, &r.ctx.transport, Some(&r.id))
         });
     }
 

@@ -25,6 +25,7 @@ function harness(over: Partial<NamedSettings> = {}, token: string | undefined = 
   const t = new CloudflareTunnels({
     secrets: { get: async () => st.token, store: async (v) => void (st.token = v), delete: async () => void (st.token = undefined) },
     settings: () => st.settings,
+    namedOff: () => false,
     attachment: () => st.pid,
     request: async (method, payload) => {
       st.calls.push({ method, payload });

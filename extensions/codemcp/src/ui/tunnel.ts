@@ -1,12 +1,13 @@
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
+import { heldElsewhere, onAttach, type Push } from "./own-settings.js";
 
 /** What the UI shows about the OpenAI tunnel. Never contains the key. */
 export interface TunnelView {
   enabled: boolean;
   tunnelId: string;
   hasCredential: boolean;
-  /** Gateway-reported connection state, when the gateway holds a tunnel. */
+  /** Gateway-reported connection state, when the gateway holds a tunnel (also one that another editor set up while this one has it off). */
   state?: "connecting" | "connected" | "reconnecting" | "authFailed" | "stopped" | undefined;
   failures?: number | undefined;
   inFlight?: number | undefined;
@@ -20,7 +21,8 @@ export interface TunnelView {
 
 export interface TunnelDeps {
   secrets: { get(): Promise<string | undefined>; store(value: string): Promise<void>; delete(): Promise<void> };
-  settings: { tunnelId(): string; enabled(): boolean };
+  /** `off` is true only when the owner turned the tunnel off here, not when the setting merely has its default. */
+  settings: { tunnelId(): string; enabled(): boolean; off(): boolean };
   request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   sleep(ms: number): Promise<void>;
   log(line: string): void;
@@ -75,6 +77,8 @@ export class OpenAiTunnel {
   private chain: Promise<unknown> = Promise.resolve();
   /** Why the gateway refused the last configuration; kept in the view until the next attempt. */
   private refused: string | undefined;
+  /** This window's settings asked for the tunnel at the last look, so it ends when they no longer do. */
+  private wanted = false;
 
   constructor(private readonly d: TunnelDeps) {}
 
@@ -103,12 +107,19 @@ export class OpenAiTunnel {
     return { enabled: this.d.settings.enabled(), tunnelId: this.d.settings.tunnelId().trim() };
   }
 
-  /** Brings the gateway in line with the settings; resolves with whether the gateway answered. `force` replaces a running or failed tunnel. */
-  sync(force = false): Promise<boolean> {
-    return this.serial(() => this.doSync(force));
+  /** What keeps an enabled tunnel from starting: a missing or unusable ID, or no stored key. */
+  private blocker(b: Pick<TunnelView, "enabled" | "tunnelId">, hasCredential: boolean): string | undefined {
+    if (!b.enabled) return undefined;
+    if (b.tunnelId === "") return t("ui.tunnel.set_the_tunnel_id");
+    return validateTunnelId(b.tunnelId) ?? (hasCredential ? undefined : t("ui.tunnel.store_the_tunnel_api_key"));
   }
 
-  private async doSync(force: boolean): Promise<boolean> {
+  /** Brings the gateway in line with the settings; resolves with whether the gateway answered. `force` replaces a running or failed tunnel. */
+  sync(push: Push = "change"): Promise<boolean> {
+    return this.serial(() => this.doSync(push));
+  }
+
+  private async doSync(push: Push): Promise<boolean> {
     this.refused = undefined;
     const b = this.base();
     const key = await this.d.secrets.get();
@@ -122,19 +133,22 @@ export class OpenAiTunnel {
       return false;
     }
     const configured = status["configured"] === true;
-    const want = b.enabled && hasCredential && validateTunnelId(b.tunnelId) === undefined;
-    if (!want) {
-      if (configured) status = await this.d.request("tunnel.openai.clear", {});
-      const blocker = !b.enabled ? undefined : b.tunnelId === "" ? t("ui.tunnel.set_the_tunnel_id") : validateTunnelId(b.tunnelId) ?? (!hasCredential ? t("ui.tunnel.store_the_tunnel_api_key") : undefined);
+    const blocker = this.blocker(b, hasCredential);
+    const before = this.wanted;
+    this.wanted = b.enabled && hasCredential && blocker === undefined;
+    if (!this.wanted || key === undefined) {
+      // Another editor may have set the tunnel up: settings that were never made here do not end it.
+      if (configured && (push === "stop" || before || this.d.settings.off())) status = await this.d.request("tunnel.openai.clear", onAttach(push));
       this.set({ ...b, hasCredential, ...fromStatus(status), blocker });
       return true;
     }
     const same = configured && status["tunnelId"] === b.tunnelId;
     // The same tunnel is left alone also when its credentials were rejected: that needs user action, not a retry on every attach.
-    if (force || !same) {
+    if (push === "force" || !same) {
       try {
         // Other windows push the same settings at the same moment: the gateway keeps a tunnel that already runs them.
-        status = await this.d.request("tunnel.openai.configure", { tunnelId: b.tunnelId, apiKey: key, ...(force ? {} : { onlyIfChanged: true }) });
+        status = await this.d.request("tunnel.openai.configure", { tunnelId: b.tunnelId, apiKey: key, ...(push === "force" ? {} : { onlyIfChanged: true }), ...onAttach(push) });
+        if (heldElsewhere(status)) this.refused = t("ui.tunnel.another_editor_chose_otherwise");
       } catch (e) {
         const why = sanitizeDiagnostic((e instanceof Error ? e.message : "error").replaceAll(key, "[redacted]"));
         this.refused = t("ui.cloudflare.the_gateway_refused_the_configuration", { why });
@@ -142,7 +156,7 @@ export class OpenAiTunnel {
         throw e;
       }
     }
-    this.set({ ...b, hasCredential, ...fromStatus(status) });
+    this.set({ ...b, hasCredential, ...fromStatus(status), blocker: this.refused });
     return true;
   }
 
@@ -152,7 +166,7 @@ export class OpenAiTunnel {
       const b = this.base();
       const hasCredential = ((await this.d.secrets.get()) ?? "").length > 0;
       try {
-        this.set({ ...b, hasCredential, ...fromStatus(await this.d.request("tunnel.openai.status", {})), blocker: this.refused });
+        this.set({ ...b, hasCredential, ...fromStatus(await this.d.request("tunnel.openai.status", {})), blocker: this.blocker(b, hasCredential) ?? this.refused });
       } catch {
         this.set({ ...b, hasCredential, blocker: t("common.not_attached_to_the_gateway") });
       }
@@ -163,17 +177,17 @@ export class OpenAiTunnel {
     const problem = validateKey(key.trim());
     if (problem) throw new ProtocolError("InvalidRequest", problem);
     await this.d.secrets.store(key.trim());
-    await this.sync(true);
+    await this.sync("force");
   }
 
   async removeCredential(): Promise<void> {
     await this.d.secrets.delete();
-    await this.sync(true);
+    await this.sync("stop");
   }
 
   /** Reconnects with the stored credential and waits for a definite outcome. */
   async test(timeoutMs = 15_000): Promise<TunnelView> {
-    await this.sync(true);
+    await this.sync("force");
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
       await this.refresh();

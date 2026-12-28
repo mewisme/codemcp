@@ -424,13 +424,6 @@ impl Hub {
 
     /// Ends what every OAuth client holds open. Grants are kept: they work again when OAuth is turned back on.
     pub(crate) fn end_oauth_access(self: &Arc<Self>) {
-        if let Ok(mcp) = self.mcp_server() {
-            for owner in mcp.session_owners() {
-                if owner.starts_with(OAUTH_PREFIX) {
-                    mcp.end_sessions_for(&owner);
-                }
-            }
-        }
         self.on_principal_revoked(OAUTH_PREFIX);
     }
 

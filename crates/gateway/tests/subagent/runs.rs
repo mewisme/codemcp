@@ -379,6 +379,25 @@ async fn revoking_access_ends_the_runs_of_that_caller_only() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn turning_a_connection_off_ends_the_runs_started_through_it_only() {
+    let api = Double::start(vec![Reply::Hang, Reply::Hang]).await;
+    let (h, mcp) = setup("s-ingress", &[("alpha", &api, KEY_A)], &["read"]).await;
+    let tunnel = h
+        .ingress_as("openai-tunnel", "openai-tunnel")
+        .await
+        .init()
+        .await;
+    let local = started(&mcp, json!({})).await;
+    let remote = started(&tunnel, json!({})).await;
+    h.ipc("localhttp.configure", json!({"enabled": false}))
+        .await;
+    assert_eq!(h.wait_end(&local).await["reason"], "access_ended");
+    let v = h.run(&remote).await;
+    assert!(v["reason"].is_null() || v["reason"] == "", "{v}");
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancelling_while_the_owner_is_asked_runs_nothing_and_is_not_unknown() {
     let api = Double::start(vec![write_turn()]).await;
     let (h, mcp) = setup("s-asked", &[("alpha", &api, KEY_A)], &["read", "write"]).await;

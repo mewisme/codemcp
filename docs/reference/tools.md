@@ -159,7 +159,9 @@ When the answer is *ask*:
 * The window must echo `approvalId` and fingerprint; a mismatch (changed command, other prompt) is a denial.
 * Choices: **Allow once**, **Allow for session** (same principal, tool, workspace identity and generation, so a handoff ends
   it; for `run_command` only the *identical* command, and for `delete_path` a grant without `recursive` never covers a
-  recursive delete), or **Deny/dismiss**. Grants also expire after one hour.
+  recursive delete), or **Deny/dismiss**. Grants also expire after one hour and end with the connection they were given to:
+  turning off the local endpoint, removing or changing a tunnel, or revoking a token ends its grants, its waiting and running
+  calls, its subagents and the processes it left running. Reconnecting the same tunnel ends nothing.
 * A person must be able to read the whole request, so these limits are part of the tool schemas and hold in every permission
   mode: a command 1500 characters and 30 lines, its `cwd` 512 characters, 10 edits per `edit_file` or `edit_lines` call with at
   most 400 characters per old text, new text or inserted line, 300 characters per `browser_type` call, 1500 characters per
