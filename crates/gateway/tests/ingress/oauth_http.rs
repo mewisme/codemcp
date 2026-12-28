@@ -926,6 +926,65 @@ async fn full_flow_scoped_calls_rotation_and_revocation() {
     e.g.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_step_up_challenge_names_the_scope_of_the_tool_execute_calls() {
+    let e = env(
+        "oauth-execute-scope",
+        &["read", "write", "execute"],
+        Act::Approve(vec!["read"]),
+    )
+    .await;
+    let reader = connect_client(&e, "Reader", "read").await.access;
+    e.script.set(Act::Approve(vec!["execute"]));
+    let runner = connect_client(&e, "Runner", "execute").await.access;
+    let through = |tool: &str, args: Value| json!({"action": "call", "tool": tool, "args": args});
+    let write = || through("write_file", json!({"path": "a.txt", "content": "x"}));
+    let mut reached = 0;
+    for mode in ["code", "direct"] {
+        let set = e.w.request("mcp.configure", json!({"mode": mode})).await;
+        assert!(set.error.is_none(), "{set:?}");
+
+        let r = e
+            .call(
+                &reader,
+                "execute",
+                through("read_file", json!({"path": "a.txt"})),
+            )
+            .await;
+        assert_eq!(r.status(), 200, "{mode}");
+        let v: Value = r.json().await.unwrap();
+        assert_eq!(
+            v["result"]["structuredContent"]["tool"], "read_file",
+            "{mode}: {v}"
+        );
+        reached += 1;
+
+        for (token, args, scope) in [
+            (&reader, write(), "write"),
+            (&runner, write(), "write"),
+            (
+                &reader,
+                json!({"action": "run", "language": "js", "code": "1"}),
+                "execute",
+            ),
+            (&reader, json!({"language": "js", "code": "1"}), "execute"),
+        ] {
+            let r = e.call(token, "execute", args.clone()).await;
+            assert_eq!(r.status(), 403, "{mode} {args}");
+            let ch = r.headers()["www-authenticate"].to_str().unwrap();
+            assert!(
+                ch.contains("insufficient_scope") && ch.contains(&format!("scope=\"{scope}\"")),
+                "{mode} {args}: {ch}"
+            );
+        }
+        // A call that names nothing usable gets the reason, not a request for more access.
+        let r = e.call(&reader, "execute", json!({"action": "call"})).await;
+        assert_eq!(r.status(), 200, "{mode}");
+        assert_eq!(e.w.exec_seen.load(Ordering::Relaxed), reached, "{mode}");
+    }
+    e.g.shutdown().await;
+}
+
 // ---- consent -------------------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

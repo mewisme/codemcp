@@ -318,18 +318,17 @@ fn verify(st: &State_, headers: &HeaderMap) -> Result<codemcp_oauth::VerifiedTok
 
 /// The category a `tools/call` in `body` needs, when the token does not carry it.
 fn missing_scope(mcp: &McpServer, body: &[u8], have: &[Category]) -> Option<Category> {
-    let v: Value = serde_json::from_slice(body).ok()?;
-    let one = |m: &Value| -> Option<Category> {
+    let one = |mut m: Value| -> Option<Category> {
         if m.get("method").and_then(Value::as_str) != Some("tools/call") {
             return None;
         }
-        let name = m.get("params")?.get("name")?.as_str()?;
-        let cat = mcp.registry().tool(name)?.category;
-        (!have.contains(&cat)).then_some(cat)
+        let tool = mcp.call_target(m.get_mut("params")?.take())?;
+        let category = mcp.registry().tool(&tool)?.category;
+        (!have.contains(&category)).then_some(category)
     };
-    match &v {
-        Value::Array(items) => items.iter().find_map(one),
-        other => one(other),
+    match serde_json::from_slice(body).ok()? {
+        Value::Array(items) => items.into_iter().find_map(one),
+        message => one(message),
     }
 }
 

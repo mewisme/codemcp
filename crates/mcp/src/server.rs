@@ -470,6 +470,24 @@ impl McpServer {
         supported_versions()
     }
 
+    /// The canonical tool a `tools/call` with these `params` runs: `execute` with action "call" stands for the tool it
+    /// names. `None` when the call names no tool; dispatching it reports what is wrong.
+    pub fn call_target(&self, mut params: Value) -> Option<String> {
+        let Value::String(name) = params.get_mut("name")?.take() else {
+            return None;
+        };
+        if self.code.is_none() || name != EXECUTE_TOOL {
+            return Some(name);
+        }
+        let args = params
+            .get_mut("arguments")
+            .map_or_else(|| json!({}), Value::take);
+        match facade::resolve_execute(args).ok()? {
+            Execute::Run(_) => Some(name),
+            Execute::Call { tool, .. } => Some(tool),
+        }
+    }
+
     /// The registry snapshot in effect.
     pub fn registry(&self) -> Arc<Registry> {
         self.registry.load()
