@@ -40,13 +40,51 @@ fn secret_header(name: &str) -> bool {
         || n.contains("api-key")
 }
 
-/// Header list without credential-bearing headers.
+/// An address without its query and fragment, where sign-in codes, reset links and signatures travel.
+fn bare_url(s: &str) -> &str {
+    s.split(['?', '#']).next().unwrap_or_default()
+}
+
+/// `link`: `<address>; rel=…, <address>; …`. Every address loses its query and fragment; the parameters stay.
+fn bare_links(value: &str) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(open) = rest.find('<') {
+        let (before, from) = rest.split_at(open + 1);
+        out.push_str(before);
+        let end = from.find('>').unwrap_or(from.len());
+        out.push_str(bare_url(&from[..end]));
+        rest = &from[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A header value as it is recorded: addresses in it carry no query or fragment.
+fn safe_value(name: &str, value: &str) -> String {
+    let address = matches!(
+        name,
+        "location" | "content-location" | "referer" | "refresh"
+    ) || ["http://", "https://", "/"]
+        .iter()
+        .any(|p| value.trim_start().starts_with(p));
+    if name == "link" {
+        clip(&bare_links(value))
+    } else if address {
+        clip(bare_url(value))
+    } else {
+        clip(value)
+    }
+}
+
+/// Header list without credential-bearing headers and without the query of any address.
 fn safe_headers(v: Option<&Value>) -> Value {
     let mut out = serde_json::Map::new();
     for h in v.and_then(Value::as_array).into_iter().flatten() {
-        let name = text(h, "name");
+        let name = text(h, "name").to_ascii_lowercase();
         if !name.is_empty() && !secret_header(&name) {
-            out.insert(name.to_ascii_lowercase(), json!(clip(&text(h, "value"))));
+            let value = safe_value(&name, &text(h, "value"));
+            out.insert(name, json!(value));
         }
     }
     Value::Object(out)
@@ -298,6 +336,46 @@ mod tests {
         assert_eq!(all[0]["requestHeaders"]["accept"], "*/*");
         assert_eq!(all[0]["responseHeaders"]["content-type"], "text/html");
         assert_eq!(all[0]["status"], 200);
+    }
+
+    #[test]
+    fn addresses_in_headers_lose_their_query_and_fragment() {
+        let kept = |name: &str, value: &str| {
+            let headers = json!([{"name": name, "value": value}]);
+            safe_headers(Some(&headers))[name.to_ascii_lowercase()]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        for (name, value, want) in [
+            ("Location", "https://a.test/cb?code=S3", "https://a.test/cb"),
+            ("location", "?code=S3", ""),
+            ("Location", "/in#access_token=S3", "/in"),
+            ("Content-Location", "x?sig=S3", "x"),
+            (
+                "Referer",
+                "https://a.test/reset?t=S3",
+                "https://a.test/reset",
+            ),
+            (
+                "Refresh",
+                "0; url=https://a.test/n?t=S3",
+                "0; url=https://a.test/n",
+            ),
+            (
+                "Link",
+                "<https://a.test/1?s=S3>; rel=preload, </2#S3>; rel=\"next\"",
+                "<https://a.test/1>; rel=preload, </2>; rel=\"next\"",
+            ),
+            (
+                "X-Next-Page",
+                "https://a.test/p?cursor=S3",
+                "https://a.test/p",
+            ),
+            ("Accept", "text/html;q=0.9, */*", "text/html;q=0.9, */*"),
+        ] {
+            assert_eq!(kept(name, value), want, "{name}: {value}");
+        }
     }
 
     #[test]
