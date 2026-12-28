@@ -472,8 +472,126 @@ fn stores_are_bound_to_one_workspace_identity_and_adoption_is_explicit() {
         "no data crosses workspaces by itself"
     );
     assert_eq!(b.adopt(&pa).unwrap(), json!({"added": 1, "skipped": 0}));
-    assert_eq!(ids(&b.search("alpha", None, None, 5).unwrap()).len(), 1);
+    let adopted = b.search("alpha", None, None, 5).unwrap();
+    assert_eq!(ids(&adopted).len(), 1);
+    assert_eq!(
+        (
+            adopted["memories"][0]["source"].as_str(),
+            adopted["memories"][0]["verified"].as_bool()
+        ),
+        (Some("import"), Some(false)),
+        "a verified entry has to be verified again"
+    );
     assert!(b.adopt(&d.join("missing.sqlite")).is_err());
+}
+
+#[test]
+fn an_entry_of_user_scope_stays_in_its_workspace() {
+    let d = dir("user-scope");
+    let a = Store::open(&d.join("a.sqlite"), "ws1:AAA").unwrap();
+    let b = Store::open(&d.join("b.sqlite"), "ws1:BBB").unwrap();
+    a.save(NewMemory {
+        scope: Scope::User,
+        ..mem("prefers tabs", Source::User)
+    })
+    .unwrap();
+    let listed = |s: &Store| ids(&s.list(Some(Scope::User), None, 10, None).unwrap()).len();
+    assert_eq!((listed(&a), listed(&b)), (1, 0));
+}
+
+#[test]
+fn every_known_token_is_refused_in_texts_and_tags() {
+    #[derive(serde::Deserialize)]
+    struct Token {
+        name: String,
+        prefix: String,
+        body: String,
+    }
+    let tokens: Vec<Token> = serde_json::from_str(include_str!("fixtures/tokens.json")).unwrap();
+    let (s, _) = store("tokens");
+    let kept = s.save(mem("a note", Source::User)).unwrap();
+    let id = kept["id"].as_str().unwrap();
+    for Token { name, prefix, body } in tokens {
+        let token = format!("{prefix}{body}");
+        let text = format!("log in with {token} here");
+        let tags = vec![token];
+        let tagged = NewMemory {
+            tags: tags.clone(),
+            ..mem("a tagged note", Source::User)
+        };
+        assert_eq!(s.save(tagged), Err(MemError::Secret), "{name} tag");
+        assert_eq!(
+            s.save(mem(&text, Source::User)),
+            Err(MemError::Secret),
+            "{name}"
+        );
+        for (text, tags) in [(Some(text.as_str()), None), (None, Some(tags.as_slice()))] {
+            assert_eq!(
+                s.update(id, None, text, tags, None, None, Source::User),
+                Err(MemError::Secret),
+                "{name} update"
+            );
+        }
+        let doc = json!({"format": "codemcp-memory", "version": 1, "memories": [
+            {"scope": "workspace", "kind": "fact", "text": text},
+            {"scope": "workspace", "kind": "fact", "text": "fine", "tags": tags},
+        ]});
+        assert_eq!(
+            s.import(&doc).unwrap(),
+            json!({"added": 0, "skipped": 2}),
+            "{name} import"
+        );
+    }
+}
+
+#[test]
+fn accents_are_found_however_they_are_encoded() {
+    // "tiếng việt" with composed letters, and with every accent as a character of its own
+    let composed = "ti\u{1ebf}ng vi\u{1ec7}t";
+    let decomposed = "tie\u{302}\u{301}ng vie\u{323}\u{302}t";
+    for stored in [composed, decomposed] {
+        let (s, p) = store("accents");
+        let saved = s.save(mem(stored, Source::User)).unwrap();
+        let id = saved["id"].as_str().unwrap();
+        for query in [composed, decomposed] {
+            assert_eq!(ids(&s.search(query, None, None, 5).unwrap()), [id]);
+            assert_eq!(s.scan_search(query, 5).unwrap(), [id]);
+        }
+        // an entry that an earlier version saved as it came
+        let conn = rusqlite_conn(&p);
+        conn.execute("UPDATE memories SET text=?1", [stored])
+            .unwrap();
+        conn.execute("DELETE FROM meta WHERE key='text_form'", [])
+            .unwrap();
+        drop(conn);
+        drop(s);
+        let s = Store::open(&p, "ws1:abc").unwrap();
+        for query in [composed, decomposed] {
+            assert_eq!(ids(&s.search(query, None, None, 5).unwrap()), [id]);
+        }
+        assert_eq!(s.get(id).unwrap()["revision"], saved["revision"]);
+    }
+}
+
+#[test]
+fn an_import_that_does_not_fit_adds_nothing() {
+    let (s, p) = store("import-full");
+    let conn = rusqlite_conn(&p);
+    let tx = conn.unchecked_transaction().unwrap();
+    for i in 0..MAX_ENTRIES - 1 {
+        tx.execute("INSERT INTO memories(id, scope, kind, text, tags, source, principal, confidence, verified, created_at, updated_at) VALUES (?1,'workspace','fact','t','','user','p',0.5,1,1,1)", [format!("m-{i}")]).unwrap();
+    }
+    tx.commit().unwrap();
+    let doc = |n: usize| {
+        let one = json!({"scope": "workspace", "kind": "fact", "text": "new"});
+        json!({"format": "codemcp-memory", "version": 1, "memories": vec![one; n]})
+    };
+    assert_eq!(s.import(&doc(2)).unwrap_err(), MemError::Full);
+    assert_eq!(s.stats().unwrap()["workspace"], MAX_ENTRIES - 1);
+    assert_eq!(
+        s.import(&doc(1)).unwrap(),
+        json!({"added": 1, "skipped": 0})
+    );
 }
 
 #[test]

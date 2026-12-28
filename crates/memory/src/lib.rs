@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 /// Schema version this build writes.
 pub const SCHEMA_VERSION: i64 = 1;
@@ -75,7 +76,7 @@ pub enum Scope {
     Session,
     /// This workspace.
     Workspace,
-    /// The user across workspaces (stored per workspace store; syncing is out of scope).
+    /// About the person rather than the project. Kept in this workspace's store like the others: no other workspace sees it.
     User,
 }
 
@@ -172,12 +173,12 @@ pub fn looks_secret(text: &str) -> bool {
                 >= min
         })
     };
+    // The same kinds as the output masking (workspace/redact.ts); tests/fixtures/tokens.json holds both to it.
+    let github = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"];
+    let slack = ["xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-"];
     if has_run("sk-", 16)
-        || has_run("ghp_", 20)
-        || has_run("gho_", 20)
-        || has_run("ghs_", 20)
-        || has_run("xoxb-", 10)
-        || has_run("xoxp-", 10)
+        || github.iter().any(|p| has_run(p, 20))
+        || slack.iter().any(|p| has_run(p, 10))
     {
         return true;
     }
@@ -286,7 +287,13 @@ fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     }))
 }
 
+/// The one stored form of a text: a letter with its accents composed. The search index and queries split decomposed text apart.
+fn composed(text: &str) -> String {
+    text.nfc().collect()
+}
+
 fn tags_join(tags: &[String]) -> Result<String, MemError> {
+    let tags: Vec<String> = tags.iter().map(|t| composed(t)).collect();
     if tags.len() > 16
         || tags.iter().any(|t| {
             t.is_empty()
@@ -298,7 +305,41 @@ fn tags_join(tags: &[String]) -> Result<String, MemError> {
             "at most 16 tags of 1-40 printable characters".into(),
         ));
     }
+    if tags.iter().any(|t| looks_secret(t)) {
+        return Err(MemError::Secret);
+    }
     Ok(tags.join("\u{1f}"))
+}
+
+/// Brings entries saved before texts were composed into the form that searches expect, once per database.
+fn compose_older_entries(conn: &Connection) -> Result<(), MemError> {
+    let done: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key='text_form'", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if done.is_some() {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    let rows: Vec<(i64, String, String)> = tx
+        .prepare("SELECT rowid, text, tags FROM memories")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (rowid, text, tags) in rows {
+        if !is_nfc(&text) || !is_nfc(&tags) {
+            tx.execute(
+                "UPDATE memories SET text=?2, tags=?3 WHERE rowid=?1",
+                params![rowid, composed(&text), composed(&tags)],
+            )?;
+        }
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES ('text_form', 'nfc')",
+        [],
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 impl Store {
@@ -315,7 +356,7 @@ impl Store {
             let tx = conn.unchecked_transaction()?;
             tx.execute_batch(MIGRATION_1)?;
             tx.execute(
-                "INSERT INTO meta(key, value) VALUES ('workspace_identity', ?1)",
+                "INSERT INTO meta(key, value) VALUES ('workspace_identity', ?1), ('text_form', 'nfc')",
                 [identity],
             )?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -333,6 +374,7 @@ impl Store {
                     "this database belongs to a different workspace".into(),
                 ));
             }
+            compose_older_entries(&conn)?;
         }
         Ok(Self { conn })
     }
@@ -353,7 +395,8 @@ impl Store {
     }
 
     /// Stores a new entry. Assistant/tool/import entries are never verified and their confidence is capped.
-    pub fn save(&self, n: NewMemory) -> Result<Value, MemError> {
+    pub fn save(&self, mut n: NewMemory) -> Result<Value, MemError> {
+        n.text = composed(&n.text);
         Self::validate_text(&n.text)?;
         if !["fact", "observation", "preference", "instruction"].contains(&n.kind.as_str()) {
             return Err(MemError::Invalid(
@@ -439,7 +482,7 @@ impl Store {
     /// Turns free text into a safe FTS5 query: words are quoted (so operators and punctuation have no meaning), all
     /// must match, and the last one matches as a prefix.
     pub fn fts_query(q: &str) -> Result<String, MemError> {
-        let words: Vec<String> = q
+        let words: Vec<String> = composed(q)
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
             .take(12)
@@ -506,8 +549,8 @@ impl Store {
         let mut new_text = cur["text"].as_str().unwrap_or_default().to_owned();
         let mut was_verified = cur["verified"].as_bool().unwrap_or(false);
         if let Some(t) = text {
-            Self::validate_text(t)?;
-            t.clone_into(&mut new_text);
+            new_text = composed(t);
+            Self::validate_text(&new_text)?;
             if actor != Source::User {
                 was_verified = false;
             }
@@ -609,7 +652,8 @@ impl Store {
     }
 
     /// Imports a document produced by [`Store::export`]. Entries are re-validated (size, secrets), get new ids, are marked
-    /// `import` and unverified, and nothing existing is changed. Returns how many were added and skipped.
+    /// `import` and unverified, and nothing existing is changed. Returns how many were added and skipped. When they do not
+    /// all fit, none is added, so that repeating the import cannot add some twice.
     pub fn import(&self, doc: &Value) -> Result<Value, MemError> {
         if doc["format"] != "codemcp-memory" || doc["version"] != 1 {
             return Err(MemError::Invalid("not a CodeMCP memory export".into()));
@@ -620,7 +664,7 @@ impl Store {
         if items.len() > 5000 {
             return Err(MemError::Invalid("too many entries".into()));
         }
-        // One commit for the whole document. A full store keeps what fitted before it was full.
+        // One commit for the whole document; a return before it rolls everything back.
         let tx = self.conn.unchecked_transaction()?;
         let (mut added, mut skipped) = (0, 0);
         for m in items {
@@ -660,10 +704,7 @@ impl Store {
             };
             match self.save(n) {
                 Ok(_) => added += 1,
-                Err(MemError::Full) => {
-                    tx.commit()?;
-                    return Err(MemError::Full);
-                }
+                Err(MemError::Full) => return Err(MemError::Full),
                 Err(_) => skipped += 1,
             }
         }
@@ -671,8 +712,9 @@ impl Store {
         Ok(json!({"added": added, "skipped": skipped}))
     }
 
-    /// Copies durable entries from another store file into this one (explicit identity migration). Entries keep their
-    /// provenance but are re-validated and given new ids; the source database is only read.
+    /// Copies durable entries from another store file into this one (explicit identity migration). They arrive as with
+    /// [`Store::import`]: re-validated, with new ids, marked `import` and unverified, also those a user had verified. The
+    /// source database is only read.
     pub fn adopt(&self, other: &Path) -> Result<Value, MemError> {
         let src = Connection::open_with_flags(other, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         let v: i64 = src.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -716,7 +758,7 @@ impl Store {
 
     /// Slow reference implementation used to check and benchmark FTS: scans every row.
     pub fn scan_search(&self, query: &str, limit: usize) -> Result<Vec<String>, MemError> {
-        let words: Vec<String> = query
+        let words: Vec<String> = composed(query)
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
             .map(str::to_lowercase)
