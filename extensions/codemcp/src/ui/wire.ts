@@ -17,6 +17,14 @@ export function str(v: unknown, max: number, what: string): string {
 export function optStr(v: unknown, max: number, what: string): string {
   return v === undefined || v === null ? "" : str(v, max, what);
 }
+/** Text that is only shown, such as the message of a provider. A longer one is cut, never refused: its length must not hide the
+ * facts around it. */
+export function shownStr(v: unknown, max: number, what: string): string {
+  if (v === undefined || v === null) return "";
+  if (typeof v !== "string") return bad(what);
+  const cut = v.slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
 export function bool(v: unknown, what: string): boolean {
   if (typeof v !== "boolean") return bad(what);
   return v;

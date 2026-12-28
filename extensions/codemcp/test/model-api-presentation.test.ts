@@ -1,7 +1,7 @@
 // The Models & Providers section and the endpoint facts it is built from: what is read strictly, what a person may type, which
 // targets a button may carry, and that no secret reaches a block.
 import { describe, expect, it } from "vitest";
-import { parseEndpoints, validateBaseUrl, validateSecret } from "../src/ui/model-api.js";
+import { parseEndpointTest, parseEndpoints, validateBaseUrl, validateSecret } from "../src/ui/model-api.js";
 import { ACTIONS } from "../src/ui/presentation/actions.js";
 import type { Block, GridRow } from "../src/ui/presentation/blocks.js";
 import { applyEndpointsNav, endpointsBlocks, profileBadge } from "../src/ui/presentation/endpoints-page.js";
@@ -28,6 +28,14 @@ describe("endpoint facts", () => {
     expect(JSON.stringify(e)).not.toMatch(/apiKey|"secret"|"key"|"value"/);
     expect(parseEndpoints(withProfile({ family: "gemini" }))).toBeUndefined();
     expect(parseEndpoints(withProfile({ accounts: [{ ...HEALTHY, label: "" }] }))).toBeUndefined();
+  });
+  it("cuts the long message of a provider instead of losing the whole list", () => {
+    const long = `${"x".repeat(499)}\u{1F600}${"y".repeat(100)}`;
+    const e = parseEndpoints(withProfile({ accounts: [{ ...HEALTHY, health: { state: "disabled", reason: long, inFlight: 0 }, discovery: { state: "failed", errorClass: "auth", message: long } }] }));
+    // No half of a character is left at the cut.
+    expect(e?.endpoints[0]?.accounts[0]).toMatchObject({ health: { state: "disabled", reason: "x".repeat(499) }, discovery: { message: "x".repeat(499) } });
+    expect(parseEndpointTest({ ok: false, errorClass: "auth", message: long })?.message).toBe("x".repeat(499));
+    expect(parseEndpoints(withProfile({ accounts: [{ ...HEALTHY, health: { state: "disabled", reason: 7, inFlight: 0 } }] }))).toBeUndefined();
   });
   it.each([["https://api.example.com/v1", undefined], ["http://localhost:8080/v1", undefined], ["http://api.example.com", "https"], ["https://u:p@api.example.com", "user name"], ["https://api.example.com/?k=1", "query"], ["not a url", "web address"], ["", "address"]])("checks the address %s", (input, problem) => {
     const r = validateBaseUrl(input);

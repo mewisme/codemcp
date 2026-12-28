@@ -2,7 +2,7 @@
 // checks of what a person types, and the words used for both. Free of `vscode`. An API key or a header value never appears in
 // any answer (the gateway only says that one is held) and never in any type here.
 import { ProtocolError } from "@codemcp/protocol";
-import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str } from "./wire.js";
+import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, shownStr, str } from "./wire.js";
 import { t } from "../i18n.js";
 
 /** An endpoint id never holds a colon: `endpoint:account` is the target of an account button. */
@@ -13,6 +13,8 @@ export const HEADER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const MAX_ENDPOINTS = 16;
 export const MAX_WORKLOAD_MODELS = 8;
 export const MAX_ACCOUNT_REQUESTS = 8;
+/** What is shown of a provider's own words. */
+const MAX_PROVIDER_TEXT = 500;
 export const isEndpointId = (v: unknown): v is string => typeof v === "string" && ENDPOINT_ID.test(v);
 
 export const FAMILIES = ["openai-chat", "openai-responses", "anthropic"] as const;
@@ -175,7 +177,7 @@ function parseDiscovery(raw: unknown): Discovery {
     expiresAtMs: optTime(field(o, "expiresAt"), "discovery.expiresAt"),
     refreshing: field(o, "refreshing") === true,
     errorClass: optStr(field(o, "errorClass"), 64, "discovery.errorClass"),
-    message: optStr(field(o, "message"), 500, "discovery.message"),
+    message: shownStr(field(o, "message"), MAX_PROVIDER_TEXT, "discovery.message"),
     modelCount: optCount(field(o, "modelCount"), "discovery.modelCount"),
   };
 }
@@ -187,7 +189,7 @@ function parseAccount(raw: unknown): EndpointAccount {
     label: oneLine(field(o, "label"), 32, "account.label"),
     maxConcurrent: count(field(o, "maxConcurrent"), "account.maxConcurrent"),
     hasKey: bool(field(o, "hasKey"), "account.hasKey"),
-    health: { state: oneOf(field(h, "state"), ["healthy", "cooling", "disabled", "nokey"] as const, "health.state"), untilMs: optTime(field(h, "until"), "health.until"), reason: optStr(field(h, "reason"), 300, "health.reason"), inFlight: count(field(h, "inFlight"), "health.inFlight") },
+    health: { state: oneOf(field(h, "state"), ["healthy", "cooling", "disabled", "nokey"] as const, "health.state"), untilMs: optTime(field(h, "until"), "health.until"), reason: shownStr(field(h, "reason"), MAX_PROVIDER_TEXT, "health.reason"), inFlight: count(field(h, "inFlight"), "health.inFlight") },
     discovery: parseDiscovery(field(o, "discovery")),
   };
 }
@@ -316,7 +318,7 @@ export function parseRemovePreview(raw: unknown): RemovePreview | undefined {
 export function parseEndpointTest(raw: unknown): EndpointTest | undefined {
   return parseOr(raw, (r) => {
     const o = record(r, "test");
-    return { ok: bool(field(o, "ok"), "ok"), errorClass: optStr(field(o, "errorClass"), 64, "errorClass"), message: optStr(field(o, "message"), 500, "message"), modelCount: optCount(field(o, "modelCount"), "modelCount") };
+    return { ok: bool(field(o, "ok"), "ok"), errorClass: optStr(field(o, "errorClass"), 64, "errorClass"), message: shownStr(field(o, "message"), MAX_PROVIDER_TEXT, "message"), modelCount: optCount(field(o, "modelCount"), "modelCount") };
   });
 }
 
