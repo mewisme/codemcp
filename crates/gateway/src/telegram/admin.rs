@@ -213,12 +213,26 @@ impl TelegramManager {
             .map(str::trim)
             .filter(|t| !t.is_empty() && t.len() <= 256)
             .ok_or_else(|| bad("token is required"))?;
-        let client = self
-            .client_for(token)
-            .map_err(|_| bad("that does not look like a Telegram bot token"))?;
-        // Other failures (offline, Telegram unavailable) keep the token; the supervisor verifies it later.
-        if let Err(ApiError::Unauthorized) = client.get_me().await {
-            return Err(bad("Telegram rejected this bot token"));
+        // Every window sends the stored token when it links. The one already in use replaces nothing: that would
+        // interrupt the bot and drop the pairing code on screen. `restart` is the person's own Reconnect.
+        let restart = flag(p, "restart")?.unwrap_or(false);
+        let in_use = || {
+            let g = self.lock();
+            !restart && !g.auth_failed && g.token.as_deref() == Some(token)
+        };
+        if !in_use() {
+            let client = self
+                .client_for(token)
+                .map_err(|_| bad("that does not look like a Telegram bot token"))?;
+            // Other failures (offline, Telegram unavailable) keep the token; the supervisor verifies it later.
+            if let Err(ApiError::Unauthorized) = client.get_me().await {
+                return Err(bad("Telegram rejected this bot token"));
+            }
+        }
+        // Asked again: another window may have sent the same token meanwhile.
+        if in_use() {
+            self.reconcile().await;
+            return Ok(status_value(self));
         }
         self.poller_stop().await;
         {

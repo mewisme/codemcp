@@ -447,9 +447,12 @@ export class TelegramClient {
   constructor(private readonly request: GatewayRequest) {}
 
   async status(): Promise<TelegramStatus> { return must("telegram.status", parseStatus(await this.request("telegram.status", {}))); }
-  /** Sends the bot token to the gateway (memory only there). The token is in no returned value and no error text. */
-  async setCredential(token: string): Promise<TelegramStatus> {
-    try { return must("telegram.setCredential", parseStatus(await this.request("telegram.setCredential", { token }))); }
+  /**
+   * Sends the bot token to the gateway (memory only there). The token is in no returned value and no error text. The token the
+   * gateway already runs with changes nothing, unless `restart` asks for a fresh connection.
+   */
+  async setCredential(token: string, restart = false): Promise<TelegramStatus> {
+    try { return must("telegram.setCredential", parseStatus(await this.request("telegram.setCredential", { token, ...(restart ? { restart } : {}) }))); }
     catch (e) { throw scrubbed(e, token); }
   }
   async clearCredential(): Promise<TelegramStatus> { return must("telegram.clearCredential", parseStatus(await this.request("telegram.clearCredential", {}))); }

@@ -9,11 +9,11 @@ import { BOT_TOKEN, PAIRING, STATUS } from "./support/telegram.js";
 const status = (): TelegramStatus => parseStatus(STATUS) as TelegramStatus;
 
 function rig(over: { attached?: boolean; failWith?: Error } = {}) {
-  const st = { secret: undefined as string | undefined, sent: [] as string[], cleared: 0, attached: over.attached ?? true, changed: 0, logs: [] as string[], failWith: over.failWith };
+  const st = { secret: undefined as string | undefined, sent: [] as string[], restarts: 0, cleared: 0, attached: over.attached ?? true, changed: 0, logs: [] as string[], failWith: over.failWith };
   const cred = new TelegramCredential({
     secrets: { get: async () => st.secret, store: async (v) => { st.secret = v; }, delete: async () => { st.secret = undefined; } },
     client: {
-      setCredential: async (t) => { st.sent.push(t); if (st.failWith) throw st.failWith; return status(); },
+      setCredential: async (t, restart) => { st.sent.push(t); if (restart) st.restarts++; if (st.failWith) throw st.failWith; return status(); },
       clearCredential: async () => { st.cleared++; return status(); },
     },
     attached: () => st.attached,
@@ -60,8 +60,10 @@ describe("the bot token", () => {
     st.secret = "654321:TEST_other_token_value";
     await cred.sync();
     expect(st.sent.at(-1)).toBe("654321:TEST_other_token_value");
-    await cred.sync(true); // Reconnect resends on demand
+    expect(st.restarts).toBe(0); // the bot of the other windows goes on
+    await cred.sync(true); // Reconnect resends on demand and restarts the bot
     expect(st.sent).toHaveLength(4);
+    expect(st.restarts).toBe(1);
   });
 
   it("sends nothing while detached or without a token, and keeps the token for the next link", async () => {

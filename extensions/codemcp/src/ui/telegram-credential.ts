@@ -75,8 +75,9 @@ export class TelegramCredential {
   }
 
   /**
-   * Sends the stored token if this link has not had it yet (`force` sends it again). Called on every gateway link and after
-   * the secret changed. Resolves `undefined` when there is nothing to send or no link.
+   * Sends the stored token if this link has not had it yet. Called on every gateway link and after the secret changed; the
+   * gateway ignores the token it already runs with, so a second window disturbs nothing. `force` (Reconnect) sends it again
+   * and restarts the bot. Resolves `undefined` when there is nothing to send or no link.
    */
   sync(force = false): Promise<TelegramStatus | undefined> {
     return this.serial(async () => {
@@ -84,14 +85,14 @@ export class TelegramCredential {
       const token = (await this.d.secrets.get()) ?? "";
       if (token === "") return undefined;
       if (!force && this.sent === fingerprint(token)) return undefined;
-      return this.push(token);
+      return this.push(token, force);
     });
   }
 
-  private async push(token: string): Promise<TelegramStatus | undefined> {
+  private async push(token: string, restart = false): Promise<TelegramStatus | undefined> {
     if (!this.d.attached()) return undefined;
     try {
-      const status = await this.d.client.setCredential(token);
+      const status = await this.d.client.setCredential(token, restart);
       this.sent = fingerprint(token);
       this.d.changed();
       return status;
