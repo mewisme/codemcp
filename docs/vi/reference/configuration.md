@@ -86,7 +86,7 @@ thật, xem [Cloudflare](../connections/cloudflare.md)). Xem [build và kiểm t
 
 ## Cài đặt subagent
 
-[Subagent](../guides/subagent.md) được chủ sở hữu cấu hình trên trang **Subagent** của Control Center, không phải trong settings của VS Code. Giá trị nằm trong hai file không bí mật ở thư mục state của gateway và được đổi bằng request owner-only của gateway, không bao giờ bằng MCP tool: `subagent.configure`, `model.endpoint.*`, `model.template.*` và `model.routing.set`.
+[Subagent](../guides/subagent.md) được chủ sở hữu cấu hình trên trang **Subagent** của Control Center, không phải trong settings của VS Code. Giá trị nằm trong hai file không bí mật ở thư mục state của gateway và được đổi bằng request owner-only của gateway, không bao giờ bằng MCP tool: `subagent.review` (cho biết một thay đổi sẽ làm gì mà không thực hiện), `subagent.configure`, `model.endpoint.*`, `model.template.*` và `model.routing.set`.
 
 `subagent/config.json`:
 

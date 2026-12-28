@@ -149,6 +149,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 
 - An export of the call history holds every matching call, without the former limit of 4,000 calls or 8 MiB. The manifest is at the end of the file and no longer has `truncated`.
 
+#### Control Center and pages
+
+- **Subagent permission ceiling**: changing it shows the current, added and removed permissions, what they allow and which runs are cancelled. The ceiling is the most a run may ask for, not a grant.
+
 #### Documentation
 
 - The descriptions of the Auto Execute and Trusted Workspace permission modes now say that code cells and scripts in web pages also start without asking.
@@ -736,6 +740,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 
 #### Control Center and pages
 
+- A Subagent setting changed in another window, or a run that started meanwhile, no longer lets an earlier choice overwrite the settings or raise the permission ceiling. Nothing is saved and CodeMCP asks again.
 - The sidebar keeps the workspace name and gives the reason when the gateway is unavailable. A database written by a newer CodeMCP stops the retries and asks you to update; the data is kept.
 
 ## 0.5.0 - 2026-12-27

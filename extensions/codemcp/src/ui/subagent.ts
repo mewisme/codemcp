@@ -4,6 +4,7 @@
 // a fact CodeMCP vouches for.
 import { WORKLOADS, parseBudget, parseFault, type Budget, type BudgetKey, type Fault, type Workload } from "./model-api.js";
 import { t } from "../i18n.js";
+import { scopeInfo } from "./oauth.js";
 import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, shownStr, str, time } from "./wire.js";
 
 /** The id of a run exactly as the gateway mints it; also what a Control Center button may carry as a target. */
@@ -55,6 +56,9 @@ export interface SubagentStatus {
   queued: number;
   maxQueued: number;
 }
+
+/** What a change of the settings starts from and which unfinished runs it would end, as the gateway worked it out (`subagent.review`). */
+export interface SettingsReview { config: SubagentConfig; revision: string; endsRuns: Pick<Run, "runId" | "title">[] }
 
 // ------------------------------------------------------------------------------------------------ parsers
 
@@ -118,21 +122,40 @@ export function parseRuns(raw: unknown): RunList | undefined {
   });
 }
 
+function readConfig(raw: unknown): SubagentConfig {
+  const c = record(raw, "config");
+  return {
+    enabled: bool(field(c, "enabled"), "config.enabled"),
+    scopeCeiling: scopes(field(c, "scopeCeiling"), "config.scopeCeiling"),
+    budget: parseBudget(field(c, "budget")),
+    maxRunning: count(field(c, "maxRunning"), "config.maxRunning"),
+    pathDeny: list(field(c, "pathDeny"), MAX_PATH_DENY, "config.pathDeny", (s) => str(s, 256, "config.pathDeny")),
+  };
+}
+
+export function parseSettingsReview(raw: unknown): SettingsReview | undefined {
+  return parseOr(raw, (r) => {
+    const o = record(r, "review");
+    return {
+      config: readConfig(field(o, "config")),
+      revision: str(field(o, "revision"), 128, "revision"),
+      endsRuns: list(field(o, "endsRuns"), 1000, "endsRuns", (x) => {
+        const run = record(x, "run");
+        const runId = field(run, "runId");
+        return isRunId(runId) ? { runId, title: shownStr(field(run, "title"), 400, "title") } : bad("runId");
+      }),
+    };
+  });
+}
+
 export function parseSubagentStatus(raw: unknown): SubagentStatus | undefined {
   return parseOr(raw, (r) => {
     const o = record(r, "status");
-    const c = record(field(o, "config"), "config");
     const l = record(field(o, "limits"), "limits");
     return {
       enabled: bool(field(o, "enabled"), "enabled"),
       fault: parseFault(field(o, "fault")),
-      config: {
-        enabled: bool(field(c, "enabled"), "config.enabled"),
-        scopeCeiling: scopes(field(c, "scopeCeiling"), "config.scopeCeiling"),
-        budget: parseBudget(field(c, "budget")),
-        maxRunning: count(field(c, "maxRunning"), "config.maxRunning"),
-        pathDeny: list(field(c, "pathDeny"), MAX_PATH_DENY, "config.pathDeny", (s) => str(s, 256, "config.pathDeny")),
-      },
+      config: readConfig(field(o, "config")),
       limits: { budget: parseBudget(field(l, "budget")), maxRunning: count(field(l, "maxRunning"), "limits.maxRunning") },
       readiness: oneOf(field(o, "readiness"), READINESS, "readiness"),
       running: count(field(o, "running"), "running"),
@@ -192,7 +215,12 @@ export function used(run: Pick<Run, "usage" | "startedAtMs" | "finishedAtMs">, k
   }
 }
 
-export const scopeWords = (xs: readonly string[]): string => (xs.length === 0 ? t("common.no_permissions") : xs.join(", "));
+export const scopeWords = (xs: readonly string[]): string => (xs.length === 0 ? t("common.no_permissions") : xs.map((x) => scopeInfo(x).word).join(", "));
+/** The confirming button of a lower ceiling that ends runs. */
+export const removeAndCancelButton = (xs: readonly string[]): string => t("ui.subagent_flow.remove_scopes_and_cancel_runs_button", { scopes: scopeWords(xs).toLocaleLowerCase() });
+/** Every such button there can be, one for each set of permissions in the order of `RUN_SCOPES`. */
+export const removeAndCancelButtons = (): string[] =>
+  Array.from({ length: 2 ** RUN_SCOPES.length - 1 }, (_, i) => removeAndCancelButton(RUN_SCOPES.filter((_s, bit) => ((i + 1) >> bit) % 2 === 1)));
 
 /** What the approval page says about the run that asks. */
 export interface RunApprovalInfo { title: string; model: string; scopes: string[] }

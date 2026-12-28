@@ -62,7 +62,7 @@ Câu trả lời chạm giới hạn đầu ra của model được viết tiế
 
 ## Giới hạn
 
-Đây là giới hạn của chủ sở hữu, đổi trong **Giới hạn của mọi lượt chạy**. Nâng trần scope sẽ hỏi trước. Tắt subagent thì không lượt chạy mới nào bắt đầu và các lượt chưa xong bị hủy. Hạ trần scope hủy những lượt đang giữ nhiều quyền hơn; thêm đường dẫn cấm hủy mọi lượt chưa xong. Gỡ endpoint, tài khoản hay key, hoặc đổi địa chỉ, hủy những lượt đang chạy có thể dùng chúng.
+Đây là giới hạn của chủ sở hữu, đổi trong **Giới hạn của mọi lượt chạy**. Nâng trần scope sẽ hỏi trước. Nếu cài đặt hoặc các lượt chạy bị ảnh hưởng thay đổi trong lúc bạn quyết định, không có gì được lưu và bạn được hỏi lại. Tắt subagent thì không lượt chạy mới nào bắt đầu và các lượt chưa xong bị hủy. Hạ trần scope hủy những lượt đang giữ nhiều quyền hơn; thêm đường dẫn cấm hủy mọi lượt chưa xong. Gỡ endpoint, tài khoản hay key, hoặc đổi địa chỉ, hủy những lượt đang chạy có thể dùng chúng.
 
 Một lượt chạy chỉ gửi dữ liệu tới các model và host đã nêu trong hộp thoại phê duyệt, kể cả khi có endpoint khác sẵn sàng sau đó. Số token do nhà cung cấp báo: nếu nhà cung cấp không báo, giới hạn token không có tác dụng, còn ba giới hạn kia vẫn giữ.
 

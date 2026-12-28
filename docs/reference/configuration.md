@@ -99,7 +99,7 @@ Quick Tunnel, see [cloudflare.md](../connections/cloudflare.md)). See [building 
 
 [Subagents](../guides/subagent.md) are configured by the owner on the Control Center page **Subagent**, not in VS Code settings. The
 values live in two non-secret files in the gateway's state directory and are changed by owner-only gateway requests, never by MCP
-tools: `subagent.configure`, `model.endpoint.*`, `model.template.*` and `model.routing.set`.
+tools: `subagent.review` (what a change would do, without making it), `subagent.configure`, `model.endpoint.*`, `model.template.*` and `model.routing.set`.
 
 `subagent/config.json`:
 

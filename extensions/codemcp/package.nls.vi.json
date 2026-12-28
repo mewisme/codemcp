@@ -226,7 +226,7 @@
   "command.subagent.cancel.title": "Hủy lượt chạy subagent",
   "command.subagent.enable.title": "Bật subagent",
   "command.subagent.disable.title": "Tắt subagent",
-  "command.subagent.setScopeCeiling.title": "Đặt trần quyền của subagent",
+  "command.subagent.setScopeCeiling.title": "Đặt giới hạn quyền của subagent",
   "command.subagent.setBudget.title": "Đặt ngân sách của một lượt chạy subagent",
   "command.subagent.setMaxRunning.title": "Đặt số lượt chạy subagent cùng lúc",
   "command.subagent.addPathDeny.title": "Cấm subagent truy cập một đường dẫn",

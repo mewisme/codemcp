@@ -204,7 +204,7 @@ Reached from the Subagent page and the Command Palette; it has no editor calls o
 | --- | --- | --- | --- | --- |
 | Cancel a run (`choose` a run from the Command Palette, then `confirm`) | Quick Pick, dialog | yes (the run stops asking the model and calling tools) | that what it already changed stays; afterwards only the state the gateway reported | QP |
 | Turn subagents off (`confirm`) | dialog | yes (cancels unfinished runs; no new run can start) | how many unfinished runs it cancels | QP |
-| Set the scope ceiling (`choose`; `confirm` when it adds `execute` or `network`, or takes a scope away while runs work) | Quick Pick, dialog | yes, when it cancels runs that hold more | what a run may then be granted, and that the permission mode still applies to every call; or which runs are cancelled | QP |
+| Set the scope ceiling (`choose`; `confirm` when it adds a scope or cancels runs, and always after the settings changed meanwhile) | Quick Pick, dialog | yes, when it cancels runs that hold more | the current, added and removed scopes, what the added ones allow, which runs are cancelled, and that the ceiling is a maximum and not a grant | QP |
 | Set the budget, runs at once (`choose`, `input`) | Quick Pick, Input Box | no | the allowed range | Native |
 | Deny a path (`input`, then `confirm` while runs work) | Input Box, dialog | yes, when it cancels unfinished runs | how many unfinished runs it cancels | Native, QP |
 | Stop denying a path (`choose`, then `confirm`) | Quick Pick, dialog | no | that runs may reach it again within their other limits | QP |

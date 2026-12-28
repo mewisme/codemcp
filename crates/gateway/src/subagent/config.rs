@@ -230,6 +230,12 @@ impl SubagentConfig {
         })
     }
 
+    /// The digest of these settings. A writer sends back the one it showed the owner, so that a decision made on other
+    /// settings changes nothing.
+    pub fn revision(&self) -> String {
+        crate::model_api::endpoints::revision(&self.to_json())
+    }
+
     /// The denied paths as a policy layer.
     pub fn denied(&self) -> PolicySpec {
         PolicySpec {
@@ -238,6 +244,15 @@ impl SubagentConfig {
             deny: self.path_deny.clone(),
             roots: None,
         }
+    }
+
+    /// What the owner's windows read: the file shape without its version.
+    pub fn view(&self) -> Value {
+        let mut v = self.to_json();
+        if let Some(o) = v.as_object_mut() {
+            o.remove("version");
+        }
+        v
     }
 
     /// A pattern that does not compile would refuse every run instead of protecting a path.

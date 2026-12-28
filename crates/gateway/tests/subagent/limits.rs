@@ -267,6 +267,97 @@ async fn a_tightened_limit_ends_the_runs_that_hold_more_and_a_raised_one_ends_no
     h.shutdown().await;
 }
 
+/// The refusal of a change that was decided on something that is no longer so.
+async fn stale(h: &Harness, request: Value) {
+    let r = h.win.request("subagent.configure", request.clone()).await;
+    assert_eq!(
+        r.error.map(|e| e.code),
+        Some(ErrorCode::Conflict),
+        "{request}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_decided_on_other_settings_or_other_runs_changes_nothing() {
+    let api = Double::start(vec![Reply::Hang, Reply::Hang]).await;
+    let h = harness("l-stale").await;
+    enable_subagents(&h, &[("alpha", &api, KEY_A)], &["read", "write", "execute"]).await;
+    let mut wide = endpoint("alpha", &api.base);
+    wide["accounts"][0]["maxConcurrent"] = json!(4);
+    replace_endpoint(&h, wide).await;
+    let mcp = h.local_mcp().init().await;
+    let reader = started(&mcp, json!({"scopes": ["read"]})).await;
+    working(&h, &reader).await;
+
+    // A looks at read, write and execute and picks read and write; B lowers the ceiling to read meanwhile.
+    let patch = json!({"scopeCeiling": ["read", "write"]});
+    let seen = h
+        .ipc("subagent.review", json!({"patch": patch.clone()}))
+        .await;
+    assert_eq!(
+        (&seen["config"]["scopeCeiling"], &seen["endsRuns"]),
+        (&json!(["read", "write", "execute"]), &json!([])),
+        "{seen}"
+    );
+    configure(&h, json!({"scopeCeiling": ["read"]})).await;
+    let before = h.ipc("subagent.status", json!({})).await;
+    stale(
+        &h,
+        json!({"patch": patch, "expectedRevision": seen["revision"], "expectedRuns": []}),
+    )
+    .await;
+    assert_eq!(h.ipc("subagent.status", json!({})).await, before);
+    assert_eq!(h.run(&reader).await["state"], "running");
+
+    // A review changes nothing, and what it says is enough to write.
+    let seen = h
+        .ipc("subagent.review", json!({"patch": patch.clone()}))
+        .await;
+    assert_eq!(h.ipc("subagent.status", json!({})).await, before);
+    let now = h
+        .ipc(
+            "subagent.configure",
+            json!({"patch": patch, "expectedRevision": seen["revision"], "expectedRuns": []}),
+        )
+        .await;
+    assert_eq!(now["config"]["scopeCeiling"], json!(["read", "write"]));
+
+    // A run that holds more starts after the review.
+    let lower = json!({"scopeCeiling": ["read"]});
+    let seen = h
+        .ipc("subagent.review", json!({"patch": lower.clone()}))
+        .await;
+    assert_eq!(seen["endsRuns"], json!([]));
+    let writer = started(&mcp, json!({"scopes": ["read", "write"]})).await;
+    working(&h, &writer).await;
+    let write = |runs: Value| json!({"patch": lower.clone(), "expectedRevision": seen["revision"], "expectedRuns": runs});
+    stale(&h, write(json!([]))).await;
+    assert_eq!(h.run(&writer).await["state"], "running");
+    let again = h
+        .ipc("subagent.review", json!({"patch": lower.clone()}))
+        .await;
+    assert_eq!(again["endsRuns"][0]["runId"], json!(writer), "{again}");
+    // A run that ended since is a difference too.
+    stale(&h, write(json!([writer, reader]))).await;
+    h.ipc("subagent.configure", write(json!([writer]))).await;
+    ended(&h, &writer, "cancelled", "settings_changed").await;
+    assert_eq!(h.run(&reader).await["state"], "running");
+
+    for bad in [
+        json!({"patch": {}, "expectedRevision": 3}),
+        json!({"patch": {}, "expectedRuns": "all"}),
+        json!({"patch": {}, "expected": "x"}),
+    ] {
+        let r = h.win.request("subagent.configure", bad.clone()).await;
+        assert_eq!(
+            r.error.map(|e| e.code),
+            Some(ErrorCode::InvalidRequest),
+            "{bad}"
+        );
+    }
+    h.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_key_header_address_or_account_taken_away_ends_the_runs_of_that_endpoint_only() {
     let revision = async |h: &Harness| {

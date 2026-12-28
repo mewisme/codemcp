@@ -2,6 +2,7 @@
 // (a confirmation of a destructive action should look different from an ordinary one). A button is matched by comparing its text with
 // `t(...)` of the same key; the list is built per call because the language can change.
 import { t } from "../i18n.js";
+import { removeAndCancelButtons } from "./subagent.js";
 
 const dangerous = (): Set<string> => new Set([
   t("common.restart_gateway"),
@@ -28,6 +29,7 @@ const dangerous = (): Set<string> => new Set([
   t("ui.browser_hub_flow.take_access_away"),
   t("ui.subagent_flow.cancel_run"),
   t("ui.subagent_flow.change_and_cancel_runs"),
+  ...removeAndCancelButtons(),
   t("ui.oauth_flow.change_url"),
   t("ui.oauth_flow.delete_client"),
   t("ui.oauth_flow.delete_record"),

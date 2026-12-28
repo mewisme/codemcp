@@ -190,7 +190,7 @@ Mở từ trang Subagent và Command Palette, dùng chung helper với các flow
 | --- | --- | --- |
 | Hủy một lượt chạy | QP | Nêu rõ những gì đã thay đổi vẫn giữ nguyên; sau đó chỉ báo trạng thái mà gateway trả về |
 | Tắt subagent | QP | Không lượt chạy mới nào bắt đầu; nêu số lượt chạy chưa kết thúc sẽ bị hủy |
-| Đặt trần scope | QP | Hỏi xác nhận khi thêm `execute` hoặc `network`, hoặc khi bớt scope lúc còn lượt chạy: các lượt giữ nhiều quyền hơn sẽ bị hủy |
+| Đặt trần scope | QP | Hỏi xác nhận khi thêm scope hoặc khi có lượt chạy bị hủy, và luôn hỏi lại nếu cài đặt đã đổi trong lúc chọn: nêu quyền hiện tại, phần thêm, phần thu hồi và các lượt bị hủy |
 | Đặt budget, số lượt chạy cùng lúc | Native | Nêu khoảng giá trị cho phép |
 | Cấm một đường dẫn | Native, QP | Khi còn lượt chạy thì hỏi xác nhận và nêu số lượt sẽ bị hủy |
 | Ngừng cấm một đường dẫn | QP | Nêu rõ lượt chạy có thể truy cập lại trong phạm vi các giới hạn khác |

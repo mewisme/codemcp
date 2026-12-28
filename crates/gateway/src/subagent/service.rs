@@ -111,6 +111,73 @@ pub struct SubagentService {
     changes: watch::Sender<u64>,
 }
 
+/// What the owner was shown before they decided on a change of the settings. A field that is absent is not compared.
+struct Reviewed {
+    revision: Option<String>,
+    /// Ids of the runs the change ends, sorted.
+    runs: Option<Vec<String>>,
+}
+
+impl Reviewed {
+    fn parse(p: &Value) -> Result<Self, ProtocolError> {
+        let given = |k: &str| p.get(k).filter(|v| !v.is_null());
+        let revision = given("expectedRevision")
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| invalid("expectedRevision must be a string"))
+            })
+            .transpose()?;
+        let runs = given("expectedRuns")
+            .map(|v| {
+                v.as_array()
+                    .and_then(|l| {
+                        l.iter()
+                            .map(|id| id.as_str().map(str::to_owned))
+                            .collect::<Option<Vec<String>>>()
+                    })
+                    .map(|mut l| {
+                        l.sort_unstable();
+                        l
+                    })
+                    .ok_or_else(|| invalid("expectedRuns must be a list of run ids"))
+            })
+            .transpose()?;
+        Ok(Self { revision, runs })
+    }
+}
+
+/// The settings `patch` makes of `now`.
+fn patched(now: &SubagentConfig, patch: &Value) -> Result<SubagentConfig, ProtocolError> {
+    let next = now.apply(patch).map_err(|e| invalid(e.0))?;
+    // While subagents are off, a list with a bad entry from an earlier release may shrink one entry at a time.
+    if next.enabled || next.path_deny.iter().any(|p| !now.path_deny.contains(p)) {
+        next.check_paths().map_err(|e| invalid(e.0))?;
+    }
+    Ok(next)
+}
+
+/// The unfinished runs that end when `after` replaces `before`: the owner's limits are not only for new runs, one that
+/// was admitted with more ends.
+fn ended_by(runs: &[Arc<Run>], before: &SubagentConfig, after: &SubagentConfig) -> Vec<Arc<Run>> {
+    let all = !after.enabled
+        || after
+            .path_deny
+            .iter()
+            .any(|p| !before.path_deny.contains(p));
+    runs.iter()
+        .filter(|r| {
+            (all || r
+                .authority
+                .scopes
+                .iter()
+                .any(|c| !after.scope_ceiling.contains(c)))
+                && !r.state().ended()
+        })
+        .cloned()
+        .collect()
+}
+
 /// Drops the runs that ended longest ago, so that at most `keep` ended ones stay.
 fn forget(runs: &mut Vec<Arc<Run>>, keep: usize) {
     let mut ended: Vec<(u64, String)> = runs
@@ -900,56 +967,86 @@ impl SubagentService {
         let cfg = self.config();
         let (running, queued) = self.counts();
         let fault = self.fault.as_ref().or_else(|| self.api.endpoints().fault());
-        let mut view = cfg.to_json();
-        if let Some(o) = view.as_object_mut() {
-            o.remove("version");
-        }
         json!({
             "enabled": cfg.enabled,
             "fault": fault.map(StoreFault::code),
-            "config": view,
+            "config": cfg.view(),
             "limits": {"budget": HARD.to_json(), "maxRunning": MAX_RUNNING},
             "readiness": self.readiness().0,
             "running": running, "queued": queued, "maxQueued": MAX_QUEUED,
         })
     }
 
-    fn configure(self: &Arc<Self>, patch: &Value) -> Result<Value, ProtocolError> {
+    /// The patch of a request about the settings, once they can be changed at all.
+    fn patch_of<'a>(&self, p: &'a Value, keys: &[&str]) -> Result<&'a Value, ProtocolError> {
         if let Some(f) = &self.fault {
             return Err(ProtocolError::new(
                 ErrorCode::Conflict,
                 format!("the subagent settings are not used and cannot be changed: {f}"),
             ));
         }
-        let (before, after) = {
+        if p.as_object()
+            .is_some_and(|o| o.keys().any(|k| !keys.contains(&k.as_str())))
+        {
+            return Err(invalid("unknown field"));
+        }
+        p.get("patch").ok_or_else(|| invalid("patch is required"))
+    }
+
+    /// What a change would do now, without making it: the settings it starts from, and the runs it would end. The answer
+    /// is what `configure` compares when the owner decided.
+    fn review(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let patch = self.patch_of(p, &["patch"])?;
+        let runs = self.runs();
+        let now = self.config();
+        let next = patched(&now, patch)?;
+        let ends: Vec<Value> = ended_by(&runs, &now, &next)
+            .iter()
+            .map(|r| json!({"runId": r.id, "title": r.title}))
+            .collect();
+        Ok(json!({"config": now.view(), "revision": now.revision(), "endsRuns": ends}))
+    }
+
+    fn configure(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
+        let patch = self.patch_of(p, &["patch", "expectedRevision", "expectedRuns"])?;
+        let seen = Reviewed::parse(p)?;
+        let (ends, reason) = {
+            // The runs first, as in `start`: no run is admitted between the comparison and the write.
+            let runs = self.runs();
             let mut cfg = self.cfg.write().unwrap_or_else(PoisonError::into_inner);
-            let next = cfg.apply(patch).map_err(|e| invalid(e.0))?;
-            // While subagents are off, a list with a bad entry from an earlier release may shrink one entry at a time.
-            if next.enabled || next.path_deny.iter().any(|p| !cfg.path_deny.contains(p)) {
-                next.check_paths().map_err(|e| invalid(e.0))?;
+            if seen.revision.is_some_and(|r| r != cfg.revision()) {
+                return Err(ProtocolError::new(
+                    ErrorCode::Conflict,
+                    "the subagent settings changed since they were read; nothing was changed",
+                ));
+            }
+            let next = patched(&cfg, patch)?;
+            let ends = ended_by(&runs, &cfg, &next);
+            if let Some(shown) = seen.runs {
+                let mut ids: Vec<&str> = ends.iter().map(|r| r.id.as_str()).collect();
+                ids.sort_unstable();
+                if ids != shown {
+                    return Err(ProtocolError::new(
+                        ErrorCode::Conflict,
+                        "the runs this change ends are not the ones that were reviewed; nothing was changed",
+                    ));
+                }
             }
             next.save(&self.path).map_err(|_| {
                 ProtocolError::new(ErrorCode::Internal, "the settings could not be saved")
             })?;
-            (std::mem::replace(&mut *cfg, next.clone()), next)
+            let reason = if next.enabled {
+                "settings_changed"
+            } else {
+                "cancelled"
+            };
+            *cfg = next;
+            (ends, reason)
         };
-        // The owner's limits are not only for new runs: one that was admitted with more ends.
-        if !after.enabled {
-            self.stop_where(State::Cancelled, "cancelled", |_| true);
-        } else if after
-            .path_deny
-            .iter()
-            .any(|p| !before.path_deny.contains(p))
-        {
-            self.stop_where(State::Cancelled, "settings_changed", |_| true);
-        } else {
-            self.stop_where(State::Cancelled, "settings_changed", |r| {
-                r.authority
-                    .scopes
-                    .iter()
-                    .any(|c| !after.scope_ceiling.contains(c))
-            });
+        for r in ends {
+            r.stop(State::Cancelled, reason);
         }
+        // Also tells the windows and wakes the waits.
         self.pump();
         Ok(self.status())
     }
@@ -988,9 +1085,8 @@ impl SubagentService {
         }
         match method {
             "subagent.status" => Ok(self.status()),
-            "subagent.configure" => {
-                self.configure(p.get("patch").ok_or_else(|| invalid("patch is required"))?)
-            }
+            "subagent.review" => self.review(p),
+            "subagent.configure" => self.configure(p),
             "subagent.runs" => Ok(json!({"runs": self.views()})),
             "subagent.run" => p
                 .get("runId")

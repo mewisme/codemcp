@@ -105,7 +105,7 @@ second one in a row ends the run with `output_limit`: set a larger **Largest ans
 
 ## Limits
 
-These are the owner's limits, changed under **Limits of every run**. Raising the scope ceiling asks first.
+These are the owner's limits, changed under **Limits of every run**. Raising the scope ceiling asks first. If the settings or the affected runs change while you decide, nothing is saved and you are asked again.
 Turning subagents off starts no new run and cancels the ones that have not finished. Lowering the scope ceiling cancels runs that hold more, and adding a denied path cancels every unfinished run. Removing an endpoint, an account or a key, or changing an address, cancels the running ones that may use it.
 
 A run goes only to the models and hosts named in its approval prompt, even when another endpoint becomes available meanwhile. Token counts are the provider's own: with one that reports none, the token budget has no effect and the other three limits hold.
