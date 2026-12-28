@@ -12,7 +12,7 @@ export type Link =
   | { state: "stopped" };
 
 export interface SupervisorOptions {
-  /** Resolves the coordination directory (asked of the gateway binary so it is defined in one place). */
+  /** Resolves the coordination directory (asked of the gateway binary so it is defined in one place). Asked at every attempt, so it is to keep its answer. */
   stateDir: () => Promise<string>;
   gatewayBinary: string;
   identity: BuildIdentity;
@@ -30,6 +30,8 @@ export interface SupervisorOptions {
 
 /** How often a window whose version differs from the running gateway's looks whether that gateway is gone. */
 const MISMATCH_RETRY_MS = 15_000;
+/** How many attempts in a row may fail to connect to this window's own ready gateway before it is replaced. */
+const REFUSED_LIMIT = 5;
 /** How long a gateway may take to end its tunnels, browsers and servers before a restart counts as failed. */
 const RESTART_WAIT_MS = 20_000;
 
@@ -51,7 +53,8 @@ export class GatewaySupervisor {
   private stopped = false;
   private linkListeners = new Set<(l: Link) => void>();
   private attachListeners = new Set<(c: IpcClient) => void>();
-  private dir: Promise<string> | undefined;
+  /** Attempts in a row that this window's own ready gateway did not take. */
+  private refused = 0;
   private firstSettled: (() => void) | undefined;
   /** Ends the pause the loop is in. */
   private wake: (() => void) | undefined;
@@ -115,6 +118,7 @@ export class GatewaySupervisor {
         const client = await this.attachOnce();
         if (this.stopped) { client.close(); break; }
         attempt = 0;
+        this.refused = 0;
         mismatched = false;
         this.client = client;
         for (const f of this.attachListeners) f(client);
@@ -162,16 +166,27 @@ export class GatewaySupervisor {
     return client;
   }
 
-  private stateDir(): Promise<string> {
-    this.dir ??= this.o.stateDir();
-    return this.dir.catch((e: unknown) => {
-      this.dir = undefined;
+  /** Connects to this window's own ready gateway. One that keeps refusing hangs: no window can use it, so it is ended and the next attempt starts another. */
+  private async connectToOwn(child: GatewayProcess, dir: string): Promise<IpcClient> {
+    try {
+      const ep = readEndpoint(dir);
+      if (!ep) throw new ProtocolError("TransportUnavailable", t("ui.supervisor.gateway_started_without_an_endpoint"));
+      return await this.connectTo(ep);
+    } catch (e) {
+      if (!(e instanceof ProtocolError && e.code === "ProtocolMismatch")) {
+        this.refused += 1;
+        if (this.refused >= REFUSED_LIMIT) {
+          this.refused = 0;
+          this.o.log?.("the gateway does not take connections; replacing it");
+          await child.stop();
+        }
+      }
       throw e;
-    });
+    }
   }
 
   private async attachOnce(): Promise<IpcClient> {
-    const dir = await this.stateDir();
+    const dir = await this.o.stateDir();
     const existing = readEndpoint(dir);
     if (existing) {
       try {
@@ -183,13 +198,10 @@ export class GatewaySupervisor {
     }
     if (!this.child || this.child.state.state === "failed" || this.child.state.state === "stopped" || this.child.state.state === "busy") {
       this.child = new GatewayProcess(this.o.gatewayBinary, this.o.log, (typeof this.o.env === "function" ? this.o.env() : (this.o.env ?? process.env)));
+      this.refused = 0;
     }
     const st = await this.child.start();
-    if (st.state === "ready") {
-      const ep = readEndpoint(dir);
-      if (!ep) throw new ProtocolError("TransportUnavailable", t("ui.supervisor.gateway_started_without_an_endpoint"));
-      return this.connectTo(ep);
-    }
+    if (st.state === "ready") return this.connectToOwn(this.child, dir);
     if (st.state === "busy") {
       // Another window won the election: wait for its endpoint to appear and attach to it.
       this.child = undefined;

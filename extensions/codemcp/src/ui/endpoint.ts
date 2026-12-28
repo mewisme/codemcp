@@ -22,6 +22,18 @@ export function readEndpoint(stateDir: string): EndpointInfo | undefined {
   }
 }
 
+/** Asks once and keeps the answer: every question starts a process. A failure is not kept, so the next caller asks again. */
+export function cachedStateDir(resolve: () => Promise<string>): () => Promise<string> {
+  let dir: Promise<string> | undefined;
+  return () => {
+    dir ??= resolve().catch((e: unknown) => {
+      dir = undefined;
+      throw e;
+    });
+    return dir;
+  };
+}
+
 /** Asks the gateway binary where coordination state lives, so the location is defined in exactly one place. */
 export function resolveStateDir(binary: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
   return new Promise((resolve, reject) => {

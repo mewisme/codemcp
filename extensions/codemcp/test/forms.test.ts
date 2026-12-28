@@ -59,6 +59,15 @@ async function submit(r: Rig, formId: string, changes: Record<string, FieldValue
   return r.host.submit({ type: "form.submit", formId, schemaVersion: form.schemaVersion, revision: form.revision, mode: "all", changes: withBase, ...over });
 }
 
+it.each(["false", null, 1])("shows a switch stored as %j as off, which is what is in force, and says what is wrong with it", async (value) => {
+  const r = rig();
+  const switches = FIELDS.filter((f) => f.kind === "boolean");
+  for (const f of switches) r.user.set(f.storage.key, value);
+  const fields = (await Promise.all(FORMS.map((f) => r.host.resolve(f.id)))).flatMap((f) => f!.fields).filter((f) => f.kind === "boolean");
+  expect(fields.length).toBeGreaterThanOrEqual(switches.length);
+  for (const f of fields) expect(f, f.id).toMatchObject({ value: false, invalid: expect.stringContaining("not true or false") });
+});
+
 describe("form registry covers the manifest", () => {
   it("places every active setting in a form, with the declared scope and default, and no deprecated one", () => {
     const inForms = new Set(FORMS.filter((f) => f.id !== "settings.legacy").flatMap((f) => f.fields));

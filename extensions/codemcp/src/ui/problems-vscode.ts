@@ -5,6 +5,7 @@ import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { COPY_PROMPT_COMMAND, diagnosticItem } from "../workspace/editor.js";
 import { t } from "../i18n.js";
 import { effectiveMcpMode } from "./mcp-mode.js";
+import { switchOn } from "./switch-on.js";
 
 export interface ProblemsDeps {
   /** The workspace host (`problem.capture` needs no active lease). */
@@ -116,7 +117,7 @@ export function registerProblems(context: vscode.ExtensionContext, d: ProblemsDe
     cmd("codemcp.problem.fromClipboard", fromClipboard),
     vscode.languages.registerHoverProvider(SELECTOR, {
       provideHover(document, position) {
-        if (!vscode.workspace.getConfiguration("codemcp").get<boolean>("problems.hover", true)) return undefined;
+        if (!switchOn(vscode.workspace.getConfiguration("codemcp"), "problems.hover")) return undefined;
         if (!problemsOf(document.uri).some((p) => p.range.contains(position))) return undefined;
         const args = encodeURIComponent(JSON.stringify([{ uri: document.uri.toString(), line: position.line + 1, column: position.character + 1 }]));
         // Only our own label and link: diagnostic text never goes into trusted Markdown.

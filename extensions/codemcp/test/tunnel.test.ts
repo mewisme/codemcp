@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GatewayFollower } from "../src/ui/runtime.js";
+import { switchOn } from "../src/ui/switch-on.js";
 import { OpenAiTunnel, setupOpenAi, validateKey, validateTunnelId, type TunnelDeps } from "../src/ui/tunnel.js";
 
 // The gateway is replaced by a recording fake whose answers follow the real tunnel.openai.* contract.
@@ -26,6 +27,12 @@ function harness(opts: { enabled?: boolean; tunnelId?: string; key?: string | un
 const methods = (s: { calls: { method: string }[] }) => s.calls.map((c) => c.method.replace("tunnel.openai.", ""));
 
 describe("OpenAiTunnel", () => {
+  it.each(["false", "true", null, 1])("configures nothing for the setting %j, which is no switch position", async (value) => {
+    const h = harness({ enabled: switchOn({ get: () => value }, "openai.enabled"), key: "sk-verysecretkey-123" });
+    await h.tunnel.sync();
+    expect(methods(h.state)).toEqual(["status"]);
+    expect(h.tunnel.view().enabled).toBe(false);
+  });
   it("does nothing until enabled, with an ID and a stored key, and says what is missing", async () => {
     const h = harness({ enabled: true, tunnelId: "", key: undefined });
     await h.tunnel.sync();

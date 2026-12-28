@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { cachedStateDir } from "../src/ui/endpoint.js";
 import { LocalHttp, type LocalDescriptor } from "../src/ui/local-http.js";
+import { switchOn } from "../src/ui/switch-on.js";
 
 function harness(initial = false) {
   const st = {
@@ -33,7 +35,26 @@ function harness(initial = false) {
 }
 const methods = (st: { calls: { method: string }[] }) => st.calls.map((c) => c.method);
 
+it("asks the gateway binary for the state folder once, and again only after a failure", async () => {
+  let asked = 0;
+  let broken = true;
+  const dir = cachedStateDir(async () => { asked += 1; if (broken) throw new Error("no answer"); return "/state"; });
+  await expect(Promise.all([dir(), dir()])).rejects.toThrow("no answer");
+  expect(asked).toBe(1);
+  broken = false;
+  expect([await dir(), await dir()]).toEqual(["/state", "/state"]);
+  expect(asked).toBe(2);
+});
+
 describe("LocalHttp", () => {
+  it.each(["false", "true", null, 1])("stays off for the setting %j, which is no switch position", async (value) => {
+    const h = harness();
+    h.st.chosen = true;
+    h.st.setting = switchOn({ get: () => value }, "localHttp.enabled");
+    await h.t.sync();
+    expect(h.st.calls).toEqual([{ method: "localhttp.configure", payload: { enabled: false } }]);
+    expect(h.t.view().enabled).toBe(false);
+  });
   it("pushes an off the owner chose only once per gateway, and only asks while nothing was chosen", async () => {
     const h = harness();
     await h.t.sync("attach");

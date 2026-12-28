@@ -44,7 +44,8 @@ function origin(f: FieldDef, r: ConfigReading, machine: boolean): string {
 function coerce(f: FieldDef, raw: unknown, def: FieldValue): { value: FieldValue; invalid?: string } {
   const bad = (why: string): { value: FieldValue; invalid: string } => ({ value: def, invalid: why });
   switch (f.kind) {
-    case "boolean": return typeof raw === "boolean" ? { value: raw } : bad(t("forms.host.the_stored_value_is_not_true"));
+    // Every switch counts as off unless its value is exactly true, whatever its default is: the form shows what is in force.
+    case "boolean": return typeof raw === "boolean" ? { value: raw } : { value: false, invalid: t("forms.host.the_stored_value_is_not_true") };
     case "number": return typeof raw === "number" && Number.isFinite(raw) ? { value: raw } : bad(t("forms.host.the_stored_value_is_not_a_2"));
     case "select": return typeof raw === "string" && (f.options ?? []).some((o) => o.value === raw) ? { value: raw } : bad(t("forms.host.the_stored_value_is_not_one_label"));
     case "multiselect": case "tags": {

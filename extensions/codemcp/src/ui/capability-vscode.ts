@@ -18,6 +18,7 @@ import type { EditorService } from "./editors/service.js";
 import { CapabilitySync, EffectiveRelay } from "./capability-sync.js";
 import type { Coordination } from "./coordination.js";
 import { askInput, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
+import { switchOn } from "./switch-on.js";
 
 const roots = (): DiscoveryRoot[] => (vscode.workspace.workspaceFolders ?? []).map((f) => ({ index: f.index, name: f.name, path: f.uri.scheme === "file" ? f.uri.fsPath : null }));
 
@@ -71,7 +72,7 @@ async function excludeLocalConfig(log: (line: string) => void): Promise<void> {
 /** What only this window knows about the servers: stored credentials (names and problems, never a value) and lockfile entries. */
 export interface CapabilitySecretFacts { saved: string[]; issues: { alias: string; why: string }[]; locks?: CapLock[]; bundles?: CapBundle[]; enabled?: boolean; roots?: { index: number; name: string }[] }
 
-const enabled = (): boolean => vscode.workspace.getConfiguration("codemcp").get<boolean>("capabilities.enabled", true);
+const enabled = (): boolean => switchOn(vscode.workspace.getConfiguration("codemcp"), "capabilities.enabled");
 
 export function registerCapabilities(context: vscode.ExtensionContext, coordination: Coordination, host: (method: string, payload: Record<string, unknown>) => Promise<unknown>, log: (line: string) => void, changed: () => void): { secretFacts(): CapabilitySecretFacts; registerForms(editors: EditorService, select: (alias: string) => void): void } {
   const globalDir = () => globalConfigDir(process.env, homedir());
