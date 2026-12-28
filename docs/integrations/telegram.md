@@ -37,7 +37,7 @@ Pairing uses **one code**. There is no second PIN.
 2. On the phone or desktop Telegram, open the link (or scan the QR code) and press **Start**. Or send `/start <code>` or `/code <code>` to the bot. Scanning alone sends nothing: Telegram requires you to press Start.
 3. The request appears in VS Code as a **pending** request with the Telegram name, `@username`, numeric user id and private chat id, and a review page opens. Nothing is paired yet.
 4. Press **Approve** or **Deny** in VS Code.
-   * **Approve** pairs that account, consumes the code for everyone and invalidates every other waiting request. The first account gets the `viewer` role.
+   * **Approve** pairs that account, consumes the code for everyone and invalidates every other waiting request. Every newly approved account starts with the `viewer` role.
    * **Deny** rejects only that Telegram user for that code. It is not a ban: other people may still use the code, and after you generate a new code the same person may ask again.
 5. Closing the review page, letting the code expire, or having no VS Code window never approves anything. The request stays pending until it expires, and you can reopen it from the Pairing page.
 
@@ -51,7 +51,7 @@ What Telegram does not tell CodeMCP: the device model, operating system, IP addr
 | --- | --- |
 | `viewer` | help, status, workspace, subagents, operations |
 | `operator` | plus the opt-in approvals list, recent calls, usage, connection states, permission mode, browser, stop and cancel a subagent run |
-| `owner` | plus diagnostics (`/health`), the paired-accounts list (`/accounts`), call history (`/logs`), deciding approvals, and releasing the workspace |
+| `owner` | plus diagnostics (`/health`), the paired-accounts list (`/accounts`), call history (`/logs`), deciding approvals, and releasing the workspace or switching to another open one |
 
 A command runs only if **all** of these hold: Telegram is enabled and the bot is verified, the chat is private and the sender is the chat's user, the account is paired and enabled for this bot, the feature is switched on globally, the role allows it, and the account's own permission allows it. Nothing outside the list can be enabled: **Features** shows unsupported items (`/execute`, starting a subagent run) as unavailable with the reason.
 
@@ -64,7 +64,7 @@ A command runs only if **all** of these hold: Telegram is enabled and the bot is
 | `/subagents` | Subagent runs (paged); tap one for its state and age | on |
 | `/operations` | Counts and one-line rows of running work | on |
 | `/me` | Your role and exactly what this chat may do; a button copies your Telegram ID | on |
-| `/notify`, `/mute` | What you are subscribed to; pause for 1 h or 8 h, or resume. Security notices always arrive | on |
+| `/notify`, `/mute` | What you are subscribed to; pause for 1 h or 8 h, or resume. A pause does not hold back security notices | on |
 | `/ping` | Whether the gateway answers and how many editor windows are connected | on |
 | `/approvals` | Which tool calls are waiting for a decision. With *Decide approvals*, each request is also sent as its own messages (see below) | off, operator |
 | `/logs`, `/activity` | Call history, newest first. Open a call for its metadata, then read its input, output or error a page at a time, with secrets masked and colour codes removed | off, owner |
@@ -91,6 +91,7 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 
 * The request is shown **completely or not allowed here**. A request that carries a stored edit proposal or commit plan, a preview that is too big to send, or text that would take more than six messages can only be denied from Telegram and is allowed in VS Code. Control and bidirectional characters are written out as `\u{…}`.
 * A button works only for an account the request was sent to, only while the request is waiting, and only while the account still holds the capability. A forged button is refused.
+* A request is **not** sent to an account that has the event *approval is waiting* off, has notifications muted or paused, or is in its quiet hours when the request opens. It is not sent later either: answer it in VS Code.
 * When Telegram limits how fast the bot may send, the request is sent after the wait Telegram asks for, as long as it is still open. If the message with the buttons cannot be sent at all, the chat gets the ordinary notice that an approval is waiting, and you decide in VS Code.
 * If the gateway restarts while a request is waiting, its message is replaced once the bot is connected again: the request was not decided, and the buttons are gone. CodeMCP keeps only where that message is, never what the request contains.
 * The decision goes through the same pipeline as one made in the window: the permission mode is checked again, a session grant is recorded the same way, and the call is audited.
@@ -108,7 +109,7 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 
 ## Notifications
 
-**Notifications** chooses, per account, which events are sent, how much detail (minimal, standard, detailed), whether they are immediate, batched or muted, and optional quiet hours. Quiet hours are shown in your local time; the gateway stores them in UTC. Security notices can be set to ignore quiet hours.
+**Notifications** chooses, per account, which events are sent, how much detail (minimal, standard, detailed), whether they are immediate, batched or muted, and optional quiet hours. Quiet hours are shown in your local time; the gateway stores them in UTC. Security notices ignore quiet hours and a pause; an account that is **muted**, or has the *security notices* event off, does not get them.
 
 Events come from the gateway's own state: an approval is waiting, a tool call failed, the active workspace changed, an editor window connected or the last one left, a subagent run changed state, and security notices (a new pairing request, a token the bot rejected). Other sources are listed as unavailable.
 

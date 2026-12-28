@@ -37,7 +37,7 @@ Ghép đôi dùng **một mã duy nhất**. Không có mã PIN thứ hai.
 2. Trên Telegram (điện thoại hoặc máy tính), mở liên kết (hoặc quét mã QR) rồi nhấn **Start**. Hoặc gửi `/start <mã>` hay `/code <mã>` cho bot. Chỉ quét thì không gửi gì cả: Telegram yêu cầu bạn nhấn Start.
 3. Yêu cầu xuất hiện trong VS Code ở trạng thái **pending** cùng tên Telegram, `@username`, user id dạng số và chat id riêng, và một trang xem xét tự mở. Chưa có gì được ghép đôi.
 4. Nhấn **Approve** hoặc **Deny** trong VS Code.
-   * **Approve** ghép đôi tài khoản đó, dùng hết mã đối với mọi người và vô hiệu hóa mọi yêu cầu đang chờ khác. Tài khoản đầu tiên có vai trò `viewer`.
+   * **Approve** ghép đôi tài khoản đó, dùng hết mã đối với mọi người và vô hiệu hóa mọi yêu cầu đang chờ khác. Mọi tài khoản mới được duyệt đều bắt đầu với vai trò `viewer`.
    * **Deny** chỉ từ chối người dùng Telegram đó đối với mã đó. Đây không phải lệnh cấm: người khác vẫn dùng được mã, và sau khi bạn tạo mã mới, chính người đó có thể yêu cầu lại.
 5. Đóng trang xem xét, để mã hết hạn, hay không có cửa sổ VS Code nào đều không bao giờ tự duyệt. Yêu cầu vẫn ở trạng thái pending đến khi hết hạn, và bạn có thể mở lại từ trang Pairing.
 
@@ -51,7 +51,7 @@ Telegram không cho CodeMCP biết: mẫu thiết bị, hệ điều hành, đ�
 | --- | --- |
 | `viewer` | help, status, workspace, subagents, operations |
 | `operator` | thêm danh sách phê duyệt, lệnh gọi gần đây, mức sử dụng, trạng thái kết nối, chế độ quyền, trình duyệt, dừng việc và hủy lượt chạy subagent (cần bật riêng) |
-| `owner` | thêm chẩn đoán (`/health`), danh sách tài khoản đã ghép (`/accounts`), lịch sử lệnh gọi (`/logs`), quyết định phê duyệt, và giải phóng workspace |
+| `owner` | thêm chẩn đoán (`/health`), danh sách tài khoản đã ghép (`/accounts`), lịch sử lệnh gọi (`/logs`), quyết định phê duyệt, và giải phóng workspace hoặc chuyển sang workspace khác đang mở |
 
 Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram được bật và bot đã xác minh, chat là riêng tư và người gửi chính là người dùng của chat, tài khoản đã ghép và đang bật cho bot này, tính năng được bật toàn cục, vai trò cho phép và quyền riêng của tài khoản cho phép. Không thể bật thứ nằm ngoài danh sách: **Features** hiển thị các mục chưa hỗ trợ (`/execute`, bắt đầu một lượt chạy subagent) là không khả dụng kèm lý do.
 
@@ -64,7 +64,7 @@ Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram
 | `/subagents` | Lượt chạy subagent (có phân trang); chạm vào một lượt chạy để xem trạng thái và tuổi | bật |
 | `/operations` | Số lượng và các dòng ngắn của việc đang chạy | bật |
 | `/me` | Vai trò của bạn và chính xác những gì cuộc trò chuyện này được làm; một nút sao chép ID Telegram của bạn | bật |
-| `/notify`, `/mute` | Bạn đang đăng ký những gì; tạm dừng 1 giờ hoặc 8 giờ, hoặc bật lại. Thông báo bảo mật luôn được gửi | bật |
+| `/notify`, `/mute` | Bạn đang đăng ký những gì; tạm dừng 1 giờ hoặc 8 giờ, hoặc bật lại. Tạm dừng không chặn thông báo bảo mật | bật |
 | `/ping` | Gateway có phản hồi không và có bao nhiêu cửa sổ editor đang kết nối | bật |
 | `/approvals` | Những lệnh gọi công cụ đang chờ quyết định. Với *Quyết định phê duyệt*, mỗi yêu cầu còn được gửi thành các tin riêng (xem bên dưới) | tắt, operator |
 | `/logs`, `/activity` | Lịch sử lệnh gọi, mới nhất trước. Mở một lệnh để xem metadata, rồi đọc đầu vào, đầu ra hoặc lỗi từng trang, bí mật đã được che và mã màu đã bỏ | tắt, owner |
@@ -91,6 +91,7 @@ Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc �
 
 * Yêu cầu được hiển thị **đầy đủ hoặc không được cho phép ở đây**. Yêu cầu mang theo đề xuất chỉnh sửa hay kế hoạch commit đã lưu, bản xem trước quá lớn để gửi, hoặc văn bản cần hơn sáu tin nhắn thì chỉ có thể từ chối từ Telegram và được cho phép trong VS Code. Ký tự điều khiển và ký tự đổi chiều văn bản được viết ra dạng `\u{…}`.
 * Một nút chỉ hoạt động với tài khoản đã nhận yêu cầu, khi yêu cầu còn đang chờ, và khi tài khoản vẫn còn quyền. Nút giả mạo bị từ chối.
+* Yêu cầu **không** được gửi tới tài khoản đã tắt sự kiện *có phê duyệt đang chờ*, đang tắt tiếng hoặc tạm dừng thông báo, hoặc đang trong giờ yên lặng lúc yêu cầu được mở. Yêu cầu cũng không được gửi bù sau đó: hãy trả lời trong VS Code.
 * Khi Telegram giới hạn tốc độ gửi của bot, yêu cầu được gửi sau khoảng chờ mà Telegram đưa ra, miễn là yêu cầu còn mở. Nếu không thể gửi tin nhắn có nút, cuộc trò chuyện nhận thông báo thường rằng có phê duyệt đang chờ, và bạn quyết định trong VS Code.
 * Nếu gateway khởi động lại khi một yêu cầu đang chờ, tin nhắn của yêu cầu đó được thay thế khi bot kết nối lại: yêu cầu chưa được quyết định và các nút biến mất. CodeMCP chỉ lưu vị trí của tin nhắn đó, không bao giờ lưu nội dung yêu cầu.
 * Quyết định đi qua đúng đường ống như quyết định trong cửa sổ: chế độ quyền được kiểm tra lại, quyền cấp theo phiên được ghi như nhau và lệnh gọi được ghi audit.
@@ -108,7 +109,7 @@ Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc �
 
 ## Thông báo
 
-**Notifications** chọn, theo từng tài khoản, sự kiện nào được gửi, mức chi tiết (minimal, standard, detailed), gửi ngay, gom nhóm hay tắt tiếng, và giờ yên lặng tùy chọn. Giờ yên lặng hiển thị theo giờ địa phương của bạn; gateway lưu theo UTC. Thông báo bảo mật có thể đặt để bỏ qua giờ yên lặng.
+**Notifications** chọn, theo từng tài khoản, sự kiện nào được gửi, mức chi tiết (minimal, standard, detailed), gửi ngay, gom nhóm hay tắt tiếng, và giờ yên lặng tùy chọn. Giờ yên lặng hiển thị theo giờ địa phương của bạn; gateway lưu theo UTC. Thông báo bảo mật bỏ qua giờ yên lặng và việc tạm dừng; tài khoản đang **tắt tiếng**, hoặc đã tắt sự kiện *thông báo bảo mật*, thì không nhận.
 
 Sự kiện đến từ trạng thái của chính gateway: có phê duyệt đang chờ, một lệnh gọi công cụ thất bại, workspace đang hoạt động thay đổi, một cửa sổ editor kết nối hoặc cửa sổ cuối cùng rời đi, một lượt chạy subagent đổi trạng thái, và thông báo bảo mật (yêu cầu ghép đôi mới, token bị bot từ chối). Các nguồn khác được liệt kê là không khả dụng.
 
