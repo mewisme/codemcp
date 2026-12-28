@@ -345,12 +345,18 @@ exports.run = async function run() {
         globalThis.__cmBrowserRan = true;
         // Waiting for the browser download polls browser_list hundreds of times and the page holds only the newest 100 calls.
         assert.equal((await call("read_file", { path: "a.txt" })).isError, false);
-        await vscode.commands.executeCommand("codemcp.views.refresh");
-        const page = await vscode.commands.executeCommand("_codemcp.viewModel", "tools.activity");
-        // Until a call is chosen the list has the whole page (no split); once one is chosen it sits in the split's primary pane.
-        const rows = (page.blocks.find((b) => b.t === "split")?.primary ?? page.blocks).flatMap((b) => (b.t === "rows" ? b.items : []));
-        const calls = rows.map((r) => [r.title, r.status?.label]);
-        assert.ok(calls.some(([title, status]) => title.startsWith("read_file") && status === "Completed"), "completed calls appear in the activity page: " + JSON.stringify(calls.slice(0, 6)));
+        // The history is written and fed to the page after the call answered, later than a moment on a loaded machine.
+        const completed = ([title, status]) => title.startsWith("read_file") && status === "Completed";
+        let page, calls;
+        for (const deadline = Date.now() + 20_000; ; await new Promise((r) => setTimeout(r, 250))) {
+          await vscode.commands.executeCommand("codemcp.views.refresh");
+          page = await vscode.commands.executeCommand("_codemcp.viewModel", "tools.activity");
+          // Until a call is chosen the list has the whole page (no split); once one is chosen it sits in the split's primary pane.
+          const rows = (page.blocks.find((b) => b.t === "split")?.primary ?? page.blocks).flatMap((b) => (b.t === "rows" ? b.items : []));
+          calls = rows.map((r) => [r.title, r.status?.label]);
+          if (calls.some(completed) || Date.now() > deadline) break;
+        }
+        assert.ok(calls.some(completed), "completed calls appear in the activity page: " + JSON.stringify(calls.slice(0, 6)));
         const refused = calls.find(([title, status]) => title.startsWith("browser_open") && status === "Refused");
         assert.ok(refused, "the denied open is shown with its cause: " + JSON.stringify(calls.slice(0, 6)));
         // The whole page: a URL leaking into any field of any block fails.
