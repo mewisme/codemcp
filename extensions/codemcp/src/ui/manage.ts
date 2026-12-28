@@ -15,6 +15,9 @@ export interface ManageDeps {
 
 type Mem = { id: string; scope: string; kind: string; text: string; source: string; principal: string; confidence: number; verified: boolean; createdAtUnixMs: number; project?: string; store?: string };
 
+/** How many memories of each store are loaded at a time. */
+const MEMORY_PAGE = 100;
+
 const problem = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
 async function guarded(what: string, fn: () => Promise<void>): Promise<void> {
@@ -41,22 +44,32 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     return pick ? pick.store : null;
   };
 
+  type Item = vscode.QuickPickItem & { action: "add" | "export" | "import" | "adopt" | "older" | "mem"; m?: Mem };
   const manage = async (): Promise<void> => {
     // One workspace for the whole dialog: a folder change meanwhile must not redirect what the person chose.
     const identity = attached();
     const mem = (method: string, args: Record<string, unknown> = {}, project?: string): Promise<Record<string, unknown>> =>
       d.call("memory.call", { identity, method, args, ...(project === undefined ? {} : { project }) });
-    const list = (await mem("list", { limit: 100 }))["memories"] as Mem[];
-    type Item = vscode.QuickPickItem & { action: "add" | "export" | "import" | "adopt" | "mem"; m?: Mem };
-    const items: Item[] = [
+    const page = (older?: unknown): Promise<Record<string, unknown>> => d.call("memory.call", { identity, method: "list", args: { limit: MEMORY_PAGE }, ...(older === undefined ? {} : { older }) });
+    const list: Mem[] = [];
+    const choose = (older: boolean): Thenable<Item | undefined> => vscode.window.showQuickPick<Item>([
       { label: t("ui.manage.add_add_a_memory"), action: "add" },
       { label: t("ui.manage.export_export_memory_to_a_file"), action: "export" },
       { label: t("ui.manage.cloud_download_import_memory_from_a"), action: "import" },
       { label: t("ui.manage.history_adopt_memory_from_another_workspace"), action: "adopt" },
       { label: "", kind: vscode.QuickPickItemKind.Separator, action: "mem" },
       ...list.map((m): Item => ({ label: `${m.verified ? "$(verified)" : "$(question)"} ${m.text.replace(/\s+/g, " ").slice(0, 80)}`, description: `${m.project === undefined ? "" : `${m.project} · `}${m.scope} · ${m.kind}`, detail: `${m.verified ? t("ui.manage.verified_by_you") : t("ui.manage.unverified_claim_from_confidence", { source: m.source, principal: m.principal, confidence: m.confidence })} · ${new Date(m.createdAtUnixMs).toLocaleString()}`, action: "mem", m })),
-    ];
-    const pick = await vscode.window.showQuickPick(items, { title: t("ui.manage.codemcp_memory_private_to_this_workspace"), placeHolder: list.length ? t("ui.manage.select_a_memory_to_edit_verify") : t("ui.manage.no_memories_yet") });
+      // Typing searches only what is loaded, so this entry stays visible.
+      ...(older ? [{ label: t("ui.manage.show_older_memories"), detail: t("ui.manage.only_the_newest_memories_are_listed", { count: list.length }), alwaysShow: true, action: "older" } satisfies Item] : []),
+    ], { title: t("ui.manage.codemcp_memory_private_to_this_workspace"), placeHolder: list.length ? t("ui.manage.select_a_memory_to_edit_verify") : t("ui.manage.no_memories_yet") });
+    let pick: Item | undefined;
+    let older: unknown;
+    do {
+      const next = await page(older);
+      list.push(...(next["memories"] as Mem[]));
+      older = next["older"];
+      pick = await choose(older !== undefined);
+    } while (pick?.action === "older");
     if (!pick) return;
     const store = pick.m ? pick.m.store : await chooseStore();
     if (store === null) return;

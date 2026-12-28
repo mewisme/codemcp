@@ -225,6 +225,8 @@ export interface UiState {
   skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] } | undefined;
   skillsError?: string | undefined;
   memory?: MemoryRow[] | undefined;
+  /** The stores have more memories than `memory` lists. */
+  memoryOlder?: boolean | undefined;
   memoryError?: string | undefined;
   operations?: OperationsFacts | undefined;
   operationsError?: string | undefined;

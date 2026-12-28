@@ -71,7 +71,7 @@ type Data = {
   capSnapshot?: CapSnapshot; capSnapshotError?: string; capTools?: CapToolList; capToolsError?: string; capItems?: CapItems; capItemsError?: string;
   capabilities?: CapabilitiesFacts; capabilitiesError?: string;
   skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string;
-  memory?: MemoryRow[]; memoryError?: string;
+  memory?: MemoryRow[]; memoryOlder?: boolean; memoryError?: string;
   operations?: OperationsFacts; operationsError?: string;
   policy?: PolicyFacts; policyError?: string;
   gatewayApprovals?: GatewayApproval[]; gatewayApprovalsError?: string;
@@ -331,7 +331,7 @@ export class PresentationStore {
       case "capabilities": return ["capabilities", "capabilitiesError"];
       case "trace": return [];
       case "skills": return ["skills", "skillsError"];
-      case "memory": return ["memory", "memoryError"];
+      case "memory": return ["memory", "memoryOlder", "memoryError"];
       case "operations": return ["operations", "operationsError"];
       case "policy": return ["policy", "policyError"];
       case "approvals": return ["gatewayApprovals", "gatewayApprovalsError"];
@@ -414,7 +414,10 @@ export class PresentationStore {
         const r = await this.d.host("skills.list", {});
         return { skills: { list: (r["skills"] as SkillRow[] | undefined) ?? [], problems: (r["problems"] as { location: string; reason: string }[] | undefined) ?? [] } };
       }
-      case "memory": return { memory: (await this.d.host("memory.call", { identity, method: "list", args: { limit: 100 } }))["memories"] as MemoryRow[] };
+      case "memory": {
+        const page = await this.d.host("memory.call", { identity, method: "list", args: { limit: 100 } });
+        return { memory: page["memories"] as MemoryRow[], memoryOlder: page["older"] !== undefined };
+      }
       case "operations": {
         // The blockers answer is only an enrichment: the list alone is still an honest page.
         const [list, blockers] = await Promise.all([this.d.gateway("operations.list", { limit: OPERATIONS_PAGE }), this.d.gateway("operations.blockers", {}).catch(() => undefined)]);

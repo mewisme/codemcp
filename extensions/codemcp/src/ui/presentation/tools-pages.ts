@@ -182,6 +182,7 @@ export function memory(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.memory", st.memory ? [{ label: t("presentation.pages.manage_memory"), icon: "edit", action: "memory.manage", primary: true }] : undefined)];
   if (!st.memory) return [...blocks, unavailable(t("presentation.pages.memory"), st.memoryError ?? t("presentation.pages.memory_needs_the_native_module")), { t: "buttons", label: t("presentation.pages.memory_actions"), items: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] }];
   blocks.push({ t: "text", small: true, text: t("presentation.pages.memory_is_private_to_this_workspace") });
+  if (st.memoryOlder || st.memory.length > MAX_ROWS) blocks.push({ t: "text", small: true, text: t("presentation.pages.only_the_newest_memories_are_listed") });
   blocks.push({ t: "rows", label: t("presentation.pages.memories"), items: st.memory.slice(0, MAX_ROWS).map((m): Row => ({ id: `memory.${m.store === undefined ? "" : `${m.store}.`}${m.id}`, icon: "notebook", title: truncate(plain(m.text, 200), 120), text: `${m.project === undefined ? "" : `${plain(m.project, 40)} · `}${plain(m.kind, 30)} · ${ago(st.now - m.createdAtUnixMs)}`, status: m.verified ? { label: t("presentation.pages.verified_by_you"), tone: "ok", icon: "verified" } : { label: t("presentation.pages.unverified_claim_from", { value: plain(m.source, 30) }), tone: "warn", icon: "question" } })), empty: { title: t("presentation.pages.no_memories"), text: t("presentation.pages.nothing_is_remembered_for_this_workspace") } });
   return blocks;
 }

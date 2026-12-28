@@ -41,23 +41,37 @@ export function projectStoreHost(host: Host, workspace: () => string | undefined
   };
 
   /**
-   * `memory.call`: `list` adds every open folder's memories, each naming its folder and store. Any other call names that
-   * store in `project`, which must still be open and belong to the workspace the caller read it in.
+   * One page of every store: the workspace's and each open folder's, whose entries name their folder and store. `older` of the
+   * answer says, by store, where the next page starts; it is absent when nothing is left, and is passed back as it is.
+   */
+  const memoryPage = async (payload: Record<string, unknown>, identity: string, older: unknown): Promise<Record<string, unknown>> => {
+    const from = older === undefined ? undefined : rec(older);
+    const stores = [undefined, ...projects()].map((project) => ({ project, id: project?.identity ?? identity }));
+    if (from && Object.keys(from).some((id) => !stores.some((s) => s.id === id))) throw new ProtocolError("WorkspaceChanged", "the folder of these memories is no longer open");
+    const pages = await Promise.all(stores.filter((s) => from === undefined || from[s.id] !== undefined).map(async ({ project, id }) => {
+      const out = await host("memory.call", { ...payload, identity: id, ...(from ? { args: { ...rec(payload["args"]), beforeSeq: from[id] } } : {}) });
+      const found = Array.isArray(out["memories"]) ? (out["memories"] as unknown[]) : [];
+      return { id, out, next: out["nextBeforeSeq"], rows: project ? found.map((m) => ({ ...rec(m), project: project.name, store: id })) : found };
+    }));
+    const left = pages.filter((p) => typeof p.next === "number").map((p) => [p.id, p.next] as const);
+    return { ...pages[0]?.out, memories: pages.flatMap((p) => p.rows), ...(left.length > 0 ? { older: Object.fromEntries(left) } : {}) };
+  };
+
+  /**
+   * `memory.call`: `list` reads every store ({@link memoryPage}). Any other call names the store in `project`, which must
+   * still be open and belong to the workspace the caller read it in.
    */
   const memory = async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const { project, ...rest } = payload;
+    const { project, older, ...rest } = payload;
     if (project !== undefined) {
       const open = rest["identity"] === workspace() ? projects().find((p) => p.identity === project) : undefined;
       if (!open) throw new ProtocolError("WorkspaceChanged", "the folder of this memory is no longer open");
       return host("memory.call", { ...rest, identity: open.identity });
     }
-    const out = await host("memory.call", rest);
-    if (rest["method"] !== "list" || rest["identity"] !== workspace() || !Array.isArray(out["memories"])) return out;
-    const own = await Promise.all(projects().map(async (p) => {
-      const found = (await host("memory.call", { ...rest, identity: p.identity }))["memories"];
-      return Array.isArray(found) ? (found as unknown[]).map((m) => ({ ...rec(m), project: p.name, store: p.identity })) : [];
-    }));
-    return own.length === 0 ? out : { ...out, memories: [...(out["memories"] as unknown[]), ...own.flat()] };
+    const identity = workspace();
+    if (rest["method"] === "list" && identity !== undefined && rest["identity"] === identity) return memoryPage(rest, identity, older);
+    if (older !== undefined) throw new ProtocolError("WorkspaceChanged", "the workspace of these memories is no longer open");
+    return host("memory.call", rest);
   };
 
   return async (method, payload) => {

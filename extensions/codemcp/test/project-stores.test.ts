@@ -63,12 +63,22 @@ describe("project memory in a multi-root window", () => {
       return c.method === "list" ? { memories: [{ id: "m1", text: c.identity }] } : {};
     }, () => workspace, () => open);
     const call = (method: string, project?: string) => host("memory.call", { identity: "ws1:both", method, args: {}, ...(project ? { project } : {}) });
-    return { call, calls, close: () => { open = []; }, move: () => { workspace = "ws1:other"; } };
+    const older = (from: Record<string, number>) => host("memory.call", { identity: "ws1:both", method: "list", args: {}, older: from });
+    return { call, older, calls, close: () => { open = []; }, move: () => { workspace = "ws1:other"; } };
   }
 
   it("lists each folder's memories with its name and store beside the workspace's", async () => {
     const r = await memory().call("list");
     expect(r["memories"]).toEqual([{ id: "m1", text: "ws1:both" }, { id: "m1", text: back.identity, project: "back", store: back.identity }]);
+  });
+
+  it("refuses to go on in a store whose folder is gone or whose workspace changed", async () => {
+    for (const change of ["close", "move"] as const) {
+      const m = memory();
+      m[change]();
+      await expect(m.older({ "ws1:both": 7, [back.identity]: 3 })).rejects.toMatchObject({ code: "WorkspaceChanged" });
+      expect(m.calls).toEqual([]);
+    }
   });
 
   it("acts on the store the entry came from", async () => {

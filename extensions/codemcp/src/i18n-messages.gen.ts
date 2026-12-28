@@ -1647,6 +1647,7 @@ export interface Messages {
   "presentation.pages.off": undefined;
   "presentation.pages.off_no_listening_socket": undefined;
   "presentation.pages.off_no_listening_socket_2": undefined;
+  "presentation.pages.only_the_newest_memories_are_listed": undefined;
   "presentation.pages.open_a_help_guide": undefined;
   "presentation.pages.open_it_to_check": undefined;
   "presentation.pages.operations_registry": undefined;
@@ -2839,7 +2840,9 @@ export interface Messages {
   "ui.manage.no_skills_found_in_github_skills": undefined;
   "ui.manage.not_a_memory_export": undefined;
   "ui.manage.not_loaded": undefined;
+  "ui.manage.only_the_newest_memories_are_listed": { count: Arg };
   "ui.manage.select_a_memory_to_edit_verify": undefined;
+  "ui.manage.show_older_memories": undefined;
   "ui.manage.skills_found": undefined;
   "ui.manage.the_file_is_too_large_to": undefined;
   "ui.manage.the_other_database_is_only_read": undefined;
