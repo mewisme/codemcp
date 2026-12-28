@@ -41,12 +41,17 @@ fn git(
             "core.quotepath=off",
             "-c",
             "protocol.ext.allow=never",
+            "-c",
+            "log.showSignature=false",
         ])
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        // A partial clone would otherwise start the program its remote names to fetch a missing object.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
@@ -159,6 +164,11 @@ fn populate(root: &Path, wt: &Path, hooks: &Path) -> Result<(String, Vec<String>
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
+            // looking for changes inside a submodule runs the filter programs that submodule configures
+            "--submodule=short",
+            "--ignore-submodules=dirty",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
         ],
         None,
     )?;

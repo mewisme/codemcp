@@ -113,3 +113,48 @@ fn a_copy_starts_from_the_live_workspace_and_changes_in_it_never_reach_the_repos
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+#[test]
+fn copying_the_workspace_runs_no_program_a_submodule_configures_and_ignores_diff_prefix_settings() {
+    let sub = repo("submodule-source");
+    std::fs::write(sub.join(".gitattributes"), "a.txt filter=x\n").unwrap();
+    git(&sub, &["add", "-A"]);
+    git(&sub, &["commit", "-q", "-m", "attributes"]);
+    let root = repo("submodule");
+    git(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            &sub.to_string_lossy().replace('\\', "/"),
+            "sub",
+        ],
+    );
+    git(&root, &["commit", "-q", "-m", "submodule"]);
+    let marker = tmp("submodule-marker").join("ran");
+    git(
+        &root.join("sub"),
+        &[
+            "config",
+            "filter.x.clean",
+            &format!(
+                "touch '{}'; cat",
+                marker.to_string_lossy().replace('\\', "/")
+            ),
+        ],
+    );
+    // the same size as before, so only its content can tell whether the file changed
+    std::fs::write(root.join("sub/a.txt"), "two\n").unwrap();
+    git(&root, &["config", "diff.noprefix", "true"]);
+    std::fs::write(root.join("a.txt"), "one\nuser edit\n").unwrap();
+
+    let c = isolation::create(&root, &tmp("submodule-scratch"), "exp-1").unwrap();
+    assert!(!marker.exists(), "the submodule's filter ran");
+    assert_eq!(
+        std::fs::read_to_string(c.path.join("a.txt")).unwrap(),
+        "one\nuser edit\n"
+    );
+}
