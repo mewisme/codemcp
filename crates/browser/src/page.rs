@@ -148,6 +148,53 @@ pub fn locate_js(target: ElementRef<'_>) -> String {
     )
 }
 
+/// [`locate_js`] for an upload: a selector also reaches a file input that is not shown, and a file input that is
+/// found is marked so [`UPLOAD_MARK_JS`] names exactly it.
+pub fn upload_target_js(target: ElementRef<'_>) -> String {
+    let find = match target {
+        ElementRef::Ref(..) => find_snippet(target),
+        ElementRef::Selector(s) => format!(
+            r#"let el = null;
+  try {{ const all = Array.from(document.querySelectorAll({s})); el = all.find(visible) || all.find((e) => e.type === 'file') || null; }} catch (e) {{ return JSON.stringify({{ error: 'selector', message: 'that is not a valid CSS selector' }}); }}
+  if (!el) return JSON.stringify({{ error: 'missing', message: 'no visible element or file input matches that selector' }});"#,
+            s = lit(s)
+        ),
+    };
+    format!(
+        r#"(() => {{
+{PRELUDE}
+  {find}
+  document.querySelectorAll('[data-cm-upload]').forEach((e) => e.removeAttribute('data-cm-upload'));
+  const file = String(el.type).toLowerCase() === 'file' && el.tagName === 'INPUT';
+  if (file) {{ el.setAttribute('data-cm-upload', ''); return JSON.stringify({{ file }}); }}
+  el.scrollIntoView({{ block: 'center', inline: 'center' }});
+  const r = el.getBoundingClientRect();
+  return JSON.stringify({{ file, x: r.left + r.width / 2, y: r.top + r.height / 2 }});
+}})()"#
+    )
+}
+
+/// The file input [`upload_target_js`] marked (the mark is removed).
+pub const UPLOAD_MARK_JS: &str = "(() => { const e = document.querySelector('[data-cm-upload]'); if (e) e.removeAttribute('data-cm-upload'); return e; })()";
+
+/// Where a typed character would go: `password`, `frame` (focus is in a frame this script cannot look into) or `ok`.
+/// Open shadow roots and frames of the same origin are followed.
+pub const TYPING_TARGET_JS: &str = r#"(() => {
+  let a = document.activeElement;
+  for (;;) {
+    if (!a) return 'ok';
+    if (a.shadowRoot && a.shadowRoot.activeElement) { a = a.shadowRoot.activeElement; continue; }
+    if (a.tagName === 'IFRAME' || a.tagName === 'FRAME' || (a.tagName === 'OBJECT' && a.contentWindow)) {
+      let d = null;
+      try { d = a.contentDocument; } catch (e) {}
+      if (!d) return 'frame';
+      a = d.activeElement;
+      continue;
+    }
+    return a.tagName === 'INPUT' && String(a.type).toLowerCase() === 'password' ? 'password' : 'ok';
+  }
+})()"#;
+
 /// Focuses (and selects the content of) an element, refusing password fields.
 pub fn focus_js(target: ElementRef<'_>) -> String {
     let find = find_snippet(target);
@@ -177,7 +224,8 @@ pub fn select_js(target: ElementRef<'_>, option: &str) -> String {
   const hit = opts.find((o) => o.label.trim() === want.trim()) || opts.find((o) => o.value === want);
   if (!hit) return JSON.stringify({{ error: 'no_option', message: 'no option has that visible label or value', options: opts.slice(0, 30).map((o) => o.label.trim().slice(0, 60)) }});
   if (hit.disabled) return JSON.stringify({{ error: 'disabled', message: 'that option is disabled' }});
-  el.value = hit.value;
+  // By position, not by value: several options may share one. A multiple select keeps what was already chosen.
+  if (el.multiple) hit.selected = true; else el.selectedIndex = hit.index;
   el.dispatchEvent(new Event('input', {{ bubbles: true }}));
   el.dispatchEvent(new Event('change', {{ bubbles: true }}));
   return JSON.stringify({{ ok: true, value: hit.value, label: hit.label.trim().slice(0, 80) }});

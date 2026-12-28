@@ -144,7 +144,10 @@ impl ProfileRecord {
 pub struct ProfileLease {
     id: String,
     claims: Arc<Mutex<HashSet<String>>>,
-    _file: File,
+    file: Option<File>,
+    /// The lock file of a disposable profile: its id is never used again, so the file goes with the lease. The lock of
+    /// a durable profile stays, or two windows could hold two different files.
+    spent: Option<PathBuf>,
 }
 
 impl ProfileLease {
@@ -156,6 +159,10 @@ impl ProfileLease {
 
 impl Drop for ProfileLease {
     fn drop(&mut self) {
+        if let Some(path) = self.spent.take() {
+            drop(self.file.take());
+            let _ = std::fs::remove_file(path);
+        }
         self.claims
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -199,7 +206,7 @@ fn store_err(e: impl std::fmt::Display) -> ProfileError {
 }
 
 fn valid_text(s: &str) -> bool {
-    !s.is_empty() && s.len() <= MAX_NAME && !s.chars().any(char::is_control)
+    !s.is_empty() && s.chars().count() <= MAX_NAME && !s.chars().any(char::is_control)
 }
 
 impl ProfileManager {
@@ -459,25 +466,34 @@ impl ProfileManager {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(id);
         };
+        let path = self.lock_path(id);
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(locks.join(format!("{id}.lock")))
+            .open(&path)
             .map_err(|e| {
                 release(&self.claims);
                 store_err(e)
             })?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                release(&self.claims);
-                return Err(ProfileError::InUse);
-            }
-            Err(std::fs::TryLockError::Error(e)) => {
-                release(&self.claims);
-                return Err(store_err(e));
+        // Another window asking [`Self::is_open`] holds the lock for an instant: look again before refusing.
+        let mut looks = 0;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if looks < 3 => {
+                    looks += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    release(&self.claims);
+                    return Err(ProfileError::InUse);
+                }
+                Err(std::fs::TryLockError::Error(e)) => {
+                    release(&self.claims);
+                    return Err(store_err(e));
+                }
             }
         }
         // Diagnostic only: the lock itself, never this text, decides who owns the profile.
@@ -486,13 +502,35 @@ impl ProfileManager {
         Ok(ProfileLease {
             id: id.to_owned(),
             claims: self.claims.clone(),
-            _file: file,
+            file: Some(file),
+            spent: id.starts_with("pt_").then_some(path),
         })
+    }
+
+    fn lock_path(&self, id: &str) -> PathBuf {
+        self.base().join("locks").join(format!("{id}.lock"))
     }
 
     /// Whether some process (this one or another window) owns the profile right now.
     pub fn is_open(&self, id: &str) -> bool {
-        matches!(self.acquire(id), Err(ProfileError::InUse))
+        if self
+            .claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(id)
+        {
+            return true;
+        }
+        // Another window: look at its file lock without claiming the profile here, so that an `acquire` running at
+        // the same time is not refused because of this question.
+        let Ok(file) = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(self.lock_path(id))
+        else {
+            return false;
+        };
+        matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
     }
 
     /// A fresh disposable profile for one session: the id, its directory and the lease that marks it live.
@@ -508,11 +546,12 @@ impl ProfileManager {
     /// Removes every disposable profile that no live browser owns (crash recovery). Durable profiles are never touched.
     /// Returns how many were removed.
     pub fn sweep_private(&self) -> usize {
-        let Ok(entries) = std::fs::read_dir(self.private_root()) else {
-            return 0;
-        };
         let mut removed = 0;
-        for entry in entries.flatten() {
+        for entry in std::fs::read_dir(self.private_root())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
@@ -520,14 +559,27 @@ impl ProfileManager {
                 continue;
             }
             // A held lock means a live session (this or another window) still uses the directory.
-            let Ok(lease) = self.acquire(&id) else {
+            let Ok(_lease) = self.acquire(&id) else {
                 continue;
             };
             if remove_dir_sync(&entry.path()).is_ok() {
                 removed += 1;
             }
-            drop(lease);
-            let _ = std::fs::remove_file(self.base().join("locks").join(format!("{id}.lock")));
+        }
+        // Locks left without a directory. An empty one may have just been created by a window that has not locked it
+        // yet (the holder writes its process id once it has). Taking the lease and dropping it removes the file.
+        for entry in std::fs::read_dir(self.base().join("locks"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".lock")) else {
+                continue;
+            };
+            if id.starts_with("pt_") && entry.metadata().is_ok_and(|m| m.len() > 0) {
+                drop(self.acquire(id));
+            }
         }
         removed
     }
@@ -742,6 +794,51 @@ mod tests {
         drop(live);
         assert_eq!(other.sweep_private(), 1);
         assert!(kept_dir.join("cookies.sqlite").exists());
+        let private_locks = || {
+            std::fs::read_dir(r.join("profiles").join("locks"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("pt_"))
+                .count()
+        };
+        assert_eq!(private_locks(), 0);
+        // A normal end of a session leaves no lock either, and neither does one left without a directory.
+        drop(pm.new_private().unwrap());
+        assert_eq!(private_locks(), 0);
+        std::fs::write(
+            r.join("profiles").join("locks").join("pt_left.lock"),
+            "pid=1",
+        )
+        .unwrap();
+        other.sweep_private();
+        assert_eq!(private_locks(), 0);
+        let _ = std::fs::remove_dir_all(r);
+    }
+
+    #[test]
+    fn asking_whether_a_profile_is_open_never_refuses_a_session() {
+        let r = root("probe");
+        let pm = ProfileManager::new(r.clone());
+        let p = pm.create_persisted("a", true).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            // One asker shares the claims of this window, one stands for another window.
+            let (other, done, id) = (ProfileManager::new(r.clone()), &done, &p.id);
+            let pm = &pm;
+            scope.spawn(move || {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    pm.is_open(id);
+                    other.is_open(id);
+                }
+            });
+            let refused = (0..300).filter(|_| pm.acquire(id).is_err()).count();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(refused, 0);
+        });
+        // A long name in another script counts in characters.
+        assert!(pm.create_persisted(&"ễ".repeat(80), true).is_ok());
+        assert!(pm.create_persisted(&"ễ".repeat(121), true).is_err());
         let _ = std::fs::remove_dir_all(r);
     }
 

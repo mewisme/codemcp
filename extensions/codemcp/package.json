@@ -1743,6 +1743,10 @@
         {
           "command": "codemcp.runtimes.resetKernel",
           "when": "false"
+        },
+        {
+          "command": "codemcp.browser.session.closeTab",
+          "when": "false"
         }
       ]
     }

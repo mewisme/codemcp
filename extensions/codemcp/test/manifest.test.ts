@@ -37,6 +37,9 @@ describe("manifest contract", () => {
       for (const m of items) expect(commands.has(m.command), `${where}: ${m.command}`).toBe(true);
     }
   });
+  it("hides Close Browser Tab from the Command Palette, where it has no tab to close", () => {
+    expect(manifest.contributes.menus.commandPalette).toContainEqual({ command: "codemcp.browser.session.closeTab", when: "false" });
+  });
   it("every command a Control Center button can reach is contributed", () => {
     for (const [id, spec] of Object.entries(ACTIONS)) if (spec.kind === "command") expect(commands.has(spec.command), `${id} -> ${spec.command}`).toBe(true);
   });

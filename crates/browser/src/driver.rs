@@ -4,7 +4,7 @@
 
 use crate::ops::MAX_TABS;
 use crate::profile::ProfileLease;
-use codemcp_camoufox::{Browser, Page};
+use codemcp_camoufox::{Browser, Error, Page};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -217,16 +217,16 @@ impl Conn {
     }
 
     /// Opens one more tab (same window: same storage) and makes it the active one.
-    pub(crate) async fn open_tab(&self) -> Result<Arc<CfTab>, String> {
-        let page = self
-            .browser
-            .new_page_in(self.context.as_deref())
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut t = self.tabs();
-        let tab = t.add(page);
-        t.active.clone_from(&tab.id);
+    pub(crate) async fn open_tab(&self) -> Result<Arc<CfTab>, Error> {
+        let tab = self.open_background_tab().await?;
+        self.set_active(&tab.id);
         Ok(tab)
+    }
+
+    /// Opens one more tab without making it the active one.
+    pub(crate) async fn open_background_tab(&self) -> Result<Arc<CfTab>, Error> {
+        let page = self.browser.new_page_in(self.context.as_deref()).await?;
+        Ok(self.tabs().add(page))
     }
 
     /// Forgets a tab (after it was closed); the newest remaining tab becomes active when it was the active one.
@@ -275,48 +275,38 @@ impl Conn {
         expression: &str,
         _await_promise: bool,
         timeout: Duration,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, Error> {
         self.active_tab()
             .page
             .evaluate_raw(expression, timeout)
             .await
-            .map_err(|e| e.to_string())
     }
 
     /// Navigates and waits for the load event. The reply carries `loaderId` once a new document replaced the old one.
-    pub(crate) async fn navigate(&self, url: &str) -> Result<Value, String> {
+    pub(crate) async fn navigate(&self, url: &str) -> Result<Value, Error> {
         self.active_tab()
             .page
             .goto(url, Duration::from_secs(30))
             .await
             .map(|_| json!({"loaderId": "camoufox"}))
-            .map_err(|e| e.to_string())
     }
 
     /// One pointer event: `mouseMoved`, `mousePressed` or `mouseReleased`.
-    pub(crate) async fn mouse(&self, kind: &str, x: f64, y: f64) -> Result<(), String> {
+    pub(crate) async fn mouse(&self, kind: &str, x: f64, y: f64) -> Result<(), Error> {
         let kind = match kind {
             "mousePressed" => "mousedown",
             "mouseReleased" => "mouseup",
             _ => "mousemove",
         };
-        self.active_tab()
-            .page
-            .mouse_event(kind, x, y)
-            .await
-            .map_err(|e| e.to_string())
+        self.active_tab().page.mouse_event(kind, x, y).await
     }
 
-    pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
-        self.active_tab()
-            .page
-            .insert_text(text)
-            .await
-            .map_err(|e| e.to_string())
+    pub(crate) async fn insert_text(&self, text: &str) -> Result<(), Error> {
+        self.active_tab().page.insert_text(text).await
     }
 
     /// Enter pressed (`down`) or released.
-    pub(crate) async fn key_enter(&self, down: bool) -> Result<(), String> {
+    pub(crate) async fn key_enter(&self, down: bool) -> Result<(), Error> {
         self.active_tab()
             .page
             .key_event(
@@ -327,7 +317,6 @@ impl Conn {
                 None,
             )
             .await
-            .map_err(|e| e.to_string())
     }
 
     /// The visible page, or the whole one: a JPEG of the given quality, or a PNG.
@@ -335,12 +324,11 @@ impl Conn {
         &self,
         full_page: bool,
         jpeg_quality: Option<u8>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, Error> {
         self.active_tab()
             .page
             .capture(full_page, jpeg_quality)
             .await
-            .map_err(|e| e.to_string())
     }
 
     /// Whether the session's page still exists on the engine side.

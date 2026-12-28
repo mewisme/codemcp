@@ -2,8 +2,11 @@
 
 **Language:** English · [Tiếng Việt](../vi/guides/browser.md).
 
-CodeMCP gives MCP clients a small set of browser tools (`browser_open`, `browser_navigate`, `browser_snapshot`,
-`browser_screenshot`, `browser_click`, `browser_type`, `browser_list`, `browser_close`). The only browser engine is **Camoufox**, CodeMCP's own privacy-hardened Firefox, installed
+CodeMCP gives MCP clients `browser_*` tools: sessions and tabs, navigation and history, pointer and keyboard input,
+uploads, reading the page (snapshot, screenshot, links, images, tables, accessibility tree, console, network), page
+scripts, cookie and storage transfer through host folders, emulation and HAR export. The
+[tool reference](../reference/tools.md#browser-tools) lists each one with its category and whether it asks. The only
+browser engine is **Camoufox**, CodeMCP's own privacy-hardened Firefox, installed
 from Runtimes & Assets and driven over its automation pipe. There is no Integrated Browser, no installed Chrome, Edge or Chromium, no CDP
 driver and no setting, command or button that chooses a browser, a Chrome profile folder or a connector app id. If Camoufox is not installed
 or cannot start, the tools return a truthful `Unavailable` and nothing else is affected. CodeMCP does not
@@ -35,7 +38,7 @@ destinations are refused, enforced by a filtering proxy). Commands: *CodeMCP: Te
 
 ## What is implemented
 
-- **Sessions.** At most 3 at once, 2 per caller. A session belongs to the principal that opened it; any other principal
+- **Sessions.** At most 8 at once, 2 per caller. A session belongs to the principal that opened it; any other principal
   gets "no such browser session". It is bound to the workspace activation that created it and is closed when the lease
   changes or ends (every 0.5 s and on every call). A session is a browser CodeMCP started; your own browsers and tabs are never
   attached to or adopted. A private session uses a throw-away profile (deleted on close).
@@ -44,12 +47,17 @@ destinations are refused, enforced by a filtering proxy). Commands: *CodeMCP: Te
 - **Approvals.** `browser_open`/`browser_navigate` (network) and `browser_click`/`browser_type` (control) follow the
   [permission mode](permissions-and-operations.md#permission-modes): the default asks, and the prompt names the URL or the target: the
   element ref, the whole selector or the coordinates, the tab, and the role and name a click expects. Page scripts
-  (`browser_evaluate`) are `execute`, so Auto Execute and Trusted Workspace run them without asking. Reading a snapshot or screenshot and
-  closing a session never ask.
+  (`browser_evaluate`, `browser_init_script`), loading cookies or localStorage into a session and exporting its storage
+  state are `execute`, so Auto Execute and Trusted Workspace run them without asking; in a mode that asks, they ask on
+  every call, with no grant for the session. Reading a snapshot or screenshot and closing a session never ask.
 - **URL policy.** Only `http` and `https` URLs without embedded credentials. `file:`, `chrome:`, `devtools:`,
   `javascript:`, `data:` and `view-source:` are refused before any browser is touched.
-- **Login.** A person signs in by hand. Typing into a password field is refused and password values are never read.
-  No MFA, CAPTCHA, passkey or bot-check automation; no cookie import or export; no reading of cookies or storage.
+- **Login.** A person signs in by hand. Typing into a password field is refused, also one inside a frame or shadow
+  root, and no character is typed while focus is in a frame of another site; password values are never read. No MFA,
+  CAPTCHA, passkey or bot-check automation.
+- **Cookies and storage.** `browser_export_storage_state` saves them to a file in the host's browser exports folder;
+  `browser_import_cookies` loads a file from the host's cookies folder and `browser_import_local_storage` writes the
+  values the call names. Cookie and storage values from the browser are never returned to the client.
 - **Untrusted content.** Snapshots and screenshots are marked `[UNTRUSTED WEB CONTENT ...]`; structured results carry
   `untrusted: true`. Prompt injection from pages is mitigated by marking and by approvals, not prevented.
 - **Telemetry.** URLs reported by the tools drop query and fragment; audit records hold argument fingerprints only;

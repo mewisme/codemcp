@@ -115,7 +115,7 @@ pub(crate) fn camoufox_capabilities(available: Cap) -> Capabilities {
         ephemeral_chat: Cap::No,
         download_handling: Cap::No,
         interactive_login: available,
-        browser_storage_access: Cap::No,
+        browser_storage_access: available,
         existing_tab_adoption: Cap::No,
         debug_proxy: Cap::No,
         // The window opens on the machine that runs the gateway, which is the editor's UI host.

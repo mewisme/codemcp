@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 /// Entries kept per ring; the oldest are dropped first.
 pub const RING: usize = 500;
@@ -118,6 +118,8 @@ pub struct DialogInfo {
 #[derive(Default)]
 pub struct Observed {
     started: Option<Instant>,
+    /// The wall-clock time of `started`.
+    started_at: Option<SystemTime>,
     /// Console calls.
     pub console: VecDeque<Value>,
     /// Uncaught script errors.
@@ -141,8 +143,16 @@ pub struct Observed {
 
 impl Observed {
     fn ms(&mut self) -> u64 {
-        let start = *self.started.get_or_insert_with(Instant::now);
+        let start = *self.started.get_or_insert_with(|| {
+            self.started_at = Some(SystemTime::now());
+            Instant::now()
+        });
         u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// When the `atMs` of the rings count from; `None` while nothing was recorded.
+    pub fn started_at(&self) -> Option<SystemTime> {
+        self.started_at
     }
 
     /// Requests that have been sent and not finished or failed.

@@ -9,16 +9,28 @@ use crate::driver::CfTab;
 use crate::error::BrowserError;
 use crate::manager::{MAX_IMAGE_BYTES, Manager, Pick, Session, SessionInfo, Tgt, valid_selector};
 use crate::page::{
-    CONSENT_JS, ElementRef, images_js, links_js, ref_names_js, scroll_js, select_js, snapshot_js,
-    table_rows_js, valid_ref,
+    CONSENT_JS, ElementRef, TYPING_TARGET_JS, UPLOAD_MARK_JS, images_js, links_js, ref_names_js,
+    scroll_js, select_js, snapshot_js, table_rows_js, upload_target_js, valid_ref,
 };
 use crate::policy::{check_url, origin_of};
 use codemcp_camoufox::button_bit;
 use codemcp_camoufox::keys::parse_key;
+use codemcp_camoufox::page_ops::MAIN_WORLD_PREFIX;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+
+/// The engine reads a leading `mw:` as "run in the page's own world"; only the `mainWorld` argument may say that, so
+/// that the approval names the world the script really runs in.
+fn refuse_world_prefix(script: &str) -> Result<(), BrowserError> {
+    if script.starts_with(MAIN_WORLD_PREFIX) {
+        return Err(invalid(
+            "a script cannot start with mw:; set mainWorld to run it in the page's own world",
+        ));
+    }
+    Ok(())
+}
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Tabs one session may have open.
 pub const MAX_TABS: usize = 10;
@@ -26,15 +38,19 @@ pub const MAX_TABS: usize = 10;
 pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 
 /// Camoufox drops a cookie whose expiry is -1 or lies beyond its lifetime cap: a session cookie carries no expiry at
-/// all, and a persistent one is cut to just under the 400 days Firefox allows.
+/// all, and a persistent one is cut to just under the 400 days Firefox allows. An expiry of 0 or below means "session
+/// cookie"; a positive one in the past is a cookie the browser would have thrown away, so it is left out.
 pub(crate) fn normalise_cookies(cookies: Vec<Value>) -> Vec<Value> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
     cookies
         .into_iter()
-        .map(|mut c| {
+        .filter_map(|mut c| {
             let expires = c.get("expires").and_then(Value::as_f64);
+            if expires.is_some_and(|e| e > 0.0 && e <= now) {
+                return None;
+            }
             if let Some(o) = c.as_object_mut() {
                 match expires {
                     Some(e) if e > now => {
@@ -48,9 +64,53 @@ pub(crate) fn normalise_cookies(cookies: Vec<Value>) -> Vec<Value> {
                     }
                 }
             }
-            c
+            Some(c)
         })
         .collect()
+}
+
+/// `at` as an RFC 3339 time in UTC with milliseconds.
+fn rfc3339(at: SystemTime) -> String {
+    let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = since.as_secs();
+    // Days since 1970-01-01 to a calendar date (Howard Hinnant's `civil_from_days`, for non-negative days).
+    let z = secs / 86_400 + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        secs / 3600 % 24,
+        secs / 60 % 60,
+        secs % 60,
+        since.subsec_millis()
+    )
+}
+
+/// A tab opened for one step of an operation and never made the active one. It goes with this value, also when the
+/// caller stopped waiting.
+struct ScratchTab {
+    session: Arc<Session>,
+    tab: Arc<CfTab>,
+}
+
+impl Drop for ScratchTab {
+    fn drop(&mut self) {
+        self.session.conn.drop_tab(&self.tab.id);
+        if !self.tab.page.is_closed()
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            let tab = self.tab.clone();
+            rt.spawn(async move {
+                let _ = tab.page.close().await;
+            });
+        }
+    }
 }
 
 fn invalid(m: &str) -> BrowserError {
@@ -320,10 +380,8 @@ impl Manager {
         fut: impl Future<Output = Result<T, codemcp_camoufox::Error>>,
     ) -> Result<T, BrowserError> {
         self.fence_effect(s).await?;
-        self.cancellable(s, async {
-            fut.await.map_err(|e| self.failed(s, &e.to_string(), true))
-        })
-        .await
+        self.cancellable(s, async { fut.await.map_err(|e| self.failed(s, &e, true)) })
+            .await
     }
 
     async fn read<T>(
@@ -332,7 +390,7 @@ impl Manager {
         fut: impl Future<Output = Result<T, codemcp_camoufox::Error>>,
     ) -> Result<T, BrowserError> {
         self.cancellable(s, async {
-            fut.await.map_err(|e| self.failed(s, &e.to_string(), false))
+            fut.await.map_err(|e| self.failed(s, &e, false))
         })
         .await
     }
@@ -452,6 +510,7 @@ impl Manager {
         if expression.is_empty() || expression.len() > 20_000 {
             return Err(invalid("an expression is 1-20000 characters"));
         }
+        refuse_world_prefix(expression)?;
         self.with_tab(t, |s, tab| async move {
             if main_world && !s.conn.main_world {
                 return Err(BrowserError::Denied(
@@ -465,13 +524,13 @@ impl Manager {
                         tab.page
                             .evaluate_main_world(expression, timeout)
                             .await
-                            .map_err(|e| self.failed(&s, &e.to_string(), true))
+                            .map_err(|e| self.failed(&s, &e, true))
                     } else {
                         let r = tab
                             .page
                             .evaluate_raw(expression, timeout)
                             .await
-                            .map_err(|e| self.failed(&s, &e.to_string(), true))?;
+                            .map_err(|e| self.failed(&s, &e, true))?;
                         if let Some(ex) = r.get("exceptionDetails") {
                             let text = ex["text"]
                                 .as_str()
@@ -505,28 +564,29 @@ impl Manager {
         if script.is_empty() || script.len() > 20_000 {
             return Err(invalid("a script is 1-20000 characters"));
         }
+        refuse_world_prefix(script)?;
         self.with_tab(t, |s, tab| async move {
             if main_world && !s.conn.main_world {
                 return Err(BrowserError::Denied(
                     "this session was not opened with main-world access; open one with mainWorld enabled".to_owned(),
                 ));
             }
-            let all = {
-                let mut inits = tab.inits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if inits.len() >= 20 {
-                    return Err(BrowserError::Capacity(
-                        "a tab may have at most 20 init scripts".to_owned(),
-                    ));
-                }
-                inits.push(if main_world {
-                    format!("{}{script}", codemcp_camoufox::page_ops::MAIN_WORLD_PREFIX)
-                } else {
-                    script.to_owned()
-                });
-                inits.clone()
-            };
+            // The new list is kept only once the browser took it; the operation lock keeps a second writer out.
+            let mut all = tab.inits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            if all.len() >= 20 {
+                return Err(BrowserError::Capacity(
+                    "a tab may have at most 20 init scripts".to_owned(),
+                ));
+            }
+            all.push(if main_world {
+                format!("{MAIN_WORLD_PREFIX}{script}")
+            } else {
+                script.to_owned()
+            });
             self.effect(&s, tab.page.set_init_scripts(&all)).await?;
-            Ok(json!({"tabId": tab.id, "scripts": all.len(), "appliesTo": "later navigations of this tab"}))
+            let scripts = all.len();
+            *tab.inits.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = all;
+            Ok(json!({"tabId": tab.id, "scripts": scripts, "appliesTo": "later navigations of this tab"}))
         })
         .await
     }
@@ -544,7 +604,7 @@ impl Manager {
                     } else {
                         tab.page.go_back(to).await
                     };
-                    r.map_err(|e| self.failed(&s, &e.to_string(), true))
+                    r.map_err(|e| self.failed(&s, &e, true))
                 })
                 .await?;
             if !moved {
@@ -669,17 +729,20 @@ impl Manager {
         self.with_tab(t, |s, tab| async move {
             // A character would be typed into whatever has focus: never into a password field (sign in yourself).
             if k.key.chars().count() == 1 {
-                let focus = self
-                    .eval(
-                        &s,
-                        "(() => { const a = document.activeElement; return a && a.tagName === 'INPUT' && String(a.type).toLowerCase() === 'password' ? 'password' : 'ok'; })()",
-                    )
-                    .await?;
-                if focus == "password" {
-                    return Err(BrowserError::Refused(
-                        "typing into password fields is refused: sign in yourself in the browser window"
-                            .to_owned(),
-                    ));
+                match self.eval(&s, TYPING_TARGET_JS).await?.as_str() {
+                    "password" => {
+                        return Err(BrowserError::Refused(
+                            "typing into password fields is refused: sign in yourself in the browser window"
+                                .to_owned(),
+                        ));
+                    }
+                    "frame" => {
+                        return Err(BrowserError::Refused(
+                            "focus is inside a frame of another site, where a password field cannot be ruled out: type there yourself in the browser window"
+                                .to_owned(),
+                        ));
+                    }
+                    _ => {}
                 }
             }
             self.effect(&s, tab.page.press_key(&k)).await?;
@@ -974,13 +1037,9 @@ impl Manager {
                     "(() => { const f = Array.from(document.querySelectorAll('input[type=file]')); return f.length === 1 ? f[0] : null; })()".to_owned(),
                 ),
                 Some(p) => {
-                    let at = self.locate(&s, p).await?;
+                    let at = self.locate_by(&s, p, upload_target_js).await?;
                     if at["file"] == true {
-                        Some(match p {
-                            Pick::Ref(r) => format!("document.querySelector('[data-cm-ref=' + {} + ']')", serde_json::to_string(r).unwrap_or_default()),
-                            Pick::Selector(sel) => format!("Array.from(document.querySelectorAll({})).find((e) => e.type === 'file')", serde_json::to_string(sel).unwrap_or_default()),
-                            Pick::Point(..) => unreachable!("locate refuses a point"),
-                        })
+                        Some(UPLOAD_MARK_JS.to_owned())
                     } else {
                         let (x, y) = (at["x"].as_f64().unwrap_or(0.0), at["y"].as_f64().unwrap_or(0.0));
                         // The chooser is intercepted so no native dialog opens; the click then reports the input.
@@ -1125,14 +1184,19 @@ impl Manager {
             return Err(BrowserError::Capacity("close a tab first".to_owned()));
         }
         let mut total = 0;
-        let previous = c.active_id();
         for (done, (origin, items)) in origins.iter().enumerate() {
             self.fence_effect(&s).await?;
-            let tab = self
-                .cancellable(&s, async {
-                    c.open_tab().await.map_err(|e| self.failed(&s, &e, true))
-                })
-                .await?;
+            let scratch = ScratchTab {
+                tab: self
+                    .cancellable(&s, async {
+                        c.open_background_tab()
+                            .await
+                            .map_err(|e| self.failed(&s, &e, true))
+                    })
+                    .await?,
+                session: s.clone(),
+            };
+            let tab = &scratch.tab;
             let result = async {
                 let site = format!("{}/", origin.trim_end_matches('/'));
                 self.effect(&s, tab.page.goto(&site, Duration::from_secs(30)))
@@ -1156,8 +1220,7 @@ impl Manager {
             }
             .await;
             let _ = tab.page.close().await;
-            c.drop_tab(&tab.id);
-            c.set_active(&previous);
+            drop(scratch);
             result?;
             total += items.len();
         }
@@ -1308,7 +1371,9 @@ impl Manager {
                 .ok_or_else(|| invalid("no such tab in this session"))?,
             None => c.active_tab(),
         };
-        Ok(har_document(&tab.page.observed(|o| o.requests())))
+        Ok(tab
+            .page
+            .observed(|o| har_document(o.started_at(), &o.requests())))
     }
 
     /// Downloads the session's browser reported.
@@ -1326,8 +1391,9 @@ impl Manager {
     }
 }
 
-/// Recorded requests as a HAR 1.2 document, without query strings.
-fn har_document(requests: &[Value]) -> Value {
+/// Recorded requests as a HAR 1.2 document, without query strings. `began` is the time the requests' `atMs` count from.
+fn har_document(began: Option<SystemTime>, requests: &[Value]) -> Value {
+    let began = began.unwrap_or(UNIX_EPOCH);
     let strip = |u: &str| u.split(['?', '#']).next().unwrap_or("").to_owned();
     let pairs = |h: &Value| -> Vec<Value> {
         h.as_object()
@@ -1342,7 +1408,7 @@ fn har_document(requests: &[Value]) -> Value {
             let at = r["atMs"].as_u64().unwrap_or(0);
             let done = r["finishedAtMs"].as_u64().unwrap_or(at);
             json!({
-                "startedDateTime": format!("+{at}ms"),
+                "startedDateTime": rfc3339(began + Duration::from_millis(at)),
                 "time": done.saturating_sub(at),
                 "request": {"method": r["method"], "url": strip(r["url"].as_str().unwrap_or("")), "httpVersion": r["protocol"].as_str().unwrap_or(""),
                             "headers": pairs(&r["requestHeaders"]), "queryString": [], "cookies": [], "headersSize": -1, "bodySize": -1},
@@ -1362,6 +1428,41 @@ fn har_document(requests: &[Value]) -> Value {
 mod tests {
     use super::*;
     use codemcp_camoufox::observe::Observed;
+
+    #[test]
+    fn an_expired_cookie_is_left_out_and_a_session_cookie_keeps_no_expiry() {
+        let cookie = |name: &str, expires: f64| json!({"name": name, "expires": expires});
+        let kept = normalise_cookies(vec![
+            cookie("past", 1_000.0),
+            cookie("zero", 0.0),
+            cookie("minus", -1.0),
+            cookie("far", 4_000_000_000.0),
+        ]);
+        let names: Vec<&str> = kept.iter().filter_map(|c| c["name"].as_str()).collect();
+        assert_eq!(names, ["zero", "minus", "far"]);
+        assert!(kept[0].get("expires").is_none() && kept[1].get("expires").is_none());
+        assert!(
+            kept[2]["expires"]
+                .as_f64()
+                .is_some_and(|e| e < 4_000_000_000.0)
+        );
+    }
+
+    #[test]
+    fn har_times_are_dates() {
+        // 2024-02-29T23:59:59.999Z, one millisecond before March.
+        let began = UNIX_EPOCH + Duration::from_millis(1_709_251_199_999);
+        let har = har_document(Some(began), &[json!({"atMs": 0}), json!({"atMs": 1})]);
+        assert_eq!(
+            har["log"]["entries"][0]["startedDateTime"],
+            "2024-02-29T23:59:59.999Z"
+        );
+        assert_eq!(
+            har["log"]["entries"][1]["startedDateTime"],
+            "2024-03-01T00:00:00.000Z"
+        );
+        assert_eq!(rfc3339(UNIX_EPOCH), "1970-01-01T00:00:00.000Z");
+    }
 
     #[test]
     fn a_number_is_read_whole_or_not_at_all() {
@@ -1427,7 +1528,7 @@ mod tests {
             &json!({"requestId": "1", "status": 302, "statusText": "Found",
                 "headers": [{"name": "Location", "value": "https://b.test/cb?code=S3#S3"}]}),
         );
-        let har = har_document(&o.requests()).to_string();
+        let har = har_document(o.started_at(), &o.requests()).to_string();
         assert!(har.contains("https://b.test/cb"), "{har}");
         assert!(!har.contains('?') && !har.contains("S3"), "{har}");
     }

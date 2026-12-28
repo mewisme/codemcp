@@ -325,7 +325,8 @@ struct Inner {
     current: CurrentGeneration,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     seq: AtomicU64,
-    launching: AtomicU64,
+    /// The owner of every browser that is starting and has no session yet. Locked after `sessions`.
+    launching: Mutex<Vec<String>>,
     profiles: ProfileManager,
     /// The destination policy (SEC-01).
     net: Arc<NetGuard>,
@@ -333,13 +334,19 @@ struct Inner {
     proxy: tokio::sync::OnceCell<PinProxy>,
 }
 
-/// One of the places for a session, taken while its browser starts. Dropping it gives the place back, also when the
-/// caller stopped waiting.
-struct LaunchSlot(Arc<Inner>);
+/// One of the places for a session, taken by its owner while its browser starts. Dropping it gives the place back,
+/// also when the caller stopped waiting.
+struct LaunchSlot {
+    inner: Arc<Inner>,
+    owner: String,
+}
 
 impl Drop for LaunchSlot {
     fn drop(&mut self) {
-        self.0.launching.fetch_sub(1, Ordering::SeqCst);
+        let mut launching = lock(&self.inner.launching);
+        if let Some(at) = launching.iter().position(|o| *o == self.owner) {
+            launching.swap_remove(at);
+        }
     }
 }
 
@@ -421,7 +428,7 @@ impl Manager {
                 current,
                 sessions: Mutex::default(),
                 seq: AtomicU64::new(1),
-                launching: AtomicU64::new(0),
+                launching: Mutex::default(),
                 net,
                 proxy: tokio::sync::OnceCell::new(),
                 profiles,
@@ -576,21 +583,26 @@ impl Manager {
     /// Takes a place for one more session, within the limits on open sessions.
     fn admit(&self, spec: &OpenSpec<'_>) -> Result<LaunchSlot, BrowserError> {
         let s = lock(&self.inner.sessions);
-        let launching = usize::try_from(self.inner.launching.load(Ordering::SeqCst)).unwrap_or(0);
-        if s.len() + launching >= self.inner.cfg.max_sessions {
+        let mut launching = lock(&self.inner.launching);
+        if s.len() + launching.len() >= self.inner.cfg.max_sessions {
             return Err(BrowserError::Capacity(format!(
                 "at most {} browser sessions may be open at once; close one first",
                 self.inner.cfg.max_sessions
             )));
         }
         let cap = self.inner.cfg.max_per_owner;
-        if s.values().filter(|x| x.owner == spec.owner).count() >= cap {
+        let held = s.values().filter(|x| x.owner == spec.owner).count()
+            + launching.iter().filter(|o| *o == spec.owner).count();
+        if held >= cap {
             return Err(BrowserError::Capacity(format!(
                 "you already have {cap} browser sessions open; close one first"
             )));
         }
-        self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        Ok(LaunchSlot(self.inner.clone()))
+        launching.push(spec.owner.to_owned());
+        Ok(LaunchSlot {
+            inner: self.inner.clone(),
+            owner: spec.owner.to_owned(),
+        })
     }
 
     async fn connect(
@@ -790,22 +802,34 @@ impl Manager {
     }
 
     /// Maps an engine failure. A timeout of an effectful step is `Uncertain`: it may have happened.
-    pub(crate) fn failed(&self, s: &Session, e: &str, effect: bool) -> BrowserError {
-        if s.conn.is_closed() {
-            BrowserError::Crashed
-        } else if e.ends_with("timed out") {
-            if effect {
-                BrowserError::Uncertain(format!(
-                    "the browser did not confirm an action in time; it may or may not have happened ({e})"
-                ))
-            } else {
-                BrowserError::Timeout(e.to_owned())
-            }
-        } else {
-            BrowserError::Failed(e.to_owned())
-        }
+    pub(crate) fn failed(
+        &self,
+        s: &Session,
+        e: &codemcp_camoufox::Error,
+        effect: bool,
+    ) -> BrowserError {
+        engine_failure(s.conn.is_closed(), e, effect)
     }
+}
 
+/// What a failed engine call means to the caller. `effect` says the call could have changed something.
+fn engine_failure(closed: bool, e: &codemcp_camoufox::Error, effect: bool) -> BrowserError {
+    if closed {
+        BrowserError::Crashed
+    } else if matches!(e, codemcp_camoufox::Error::Timeout(_)) {
+        if effect {
+            BrowserError::Uncertain(format!(
+                "the browser did not confirm an action in time; it may or may not have happened ({e})"
+            ))
+        } else {
+            BrowserError::Timeout(e.to_string())
+        }
+    } else {
+        BrowserError::Failed(e.to_string())
+    }
+}
+
+impl Manager {
     /// Reads the page address and title, and judges the address the page ENDED on (after redirects and scripts) again:
     /// a page that landed on a private destination is blanked and refused.
     pub(crate) async fn describe(&self, s: &Session) -> Result<SessionInfo, BrowserError> {
@@ -960,6 +984,16 @@ impl Manager {
 
     /// Resolves an element by reference or selector and reports its centre and identity.
     pub(crate) async fn locate(&self, s: &Session, pick: Pick<'_>) -> Result<Value, BrowserError> {
+        self.locate_by(s, pick, locate_js).await
+    }
+
+    /// [`Self::locate`] with the script that finds and reports the element.
+    pub(crate) async fn locate_by(
+        &self,
+        s: &Session,
+        pick: Pick<'_>,
+        script: fn(ElementRef<'_>) -> String,
+    ) -> Result<Value, BrowserError> {
         let target = match pick {
             Pick::Ref(r) => {
                 if !valid_ref(r) {
@@ -986,7 +1020,7 @@ impl Manager {
             }
         };
         let v: Value =
-            serde_json::from_str(&self.eval(s, &locate_js(target)).await?).unwrap_or_default();
+            serde_json::from_str(&self.eval(s, &script(target)).await?).unwrap_or_default();
         if let Some(m) = v["message"].as_str() {
             return Err(BrowserError::InvalidRequest(m.to_owned()));
         }
@@ -1240,7 +1274,7 @@ impl Manager {
         let s = &s;
         capture_to_fit(|jpeg_quality| async move {
             s.conn.capture(full_page, jpeg_quality).await.map_err(|e| {
-                if e.contains("screenshot larger than") {
+                if e.to_string().contains("screenshot larger than") {
                     BrowserError::InvalidRequest(
                         "the page is too long for one picture (at most 32767 pixels a side); take it without fullPage, and scroll to take the other parts"
                             .to_owned(),
@@ -1317,8 +1351,9 @@ impl Manager {
         v
     }
 
-    /// Closes a session of `owner`. Unknown ids are ignored. Operations still waiting on it are cancelled.
-    pub async fn close(&self, owner: &str, id: &str) {
+    /// Closes a session of `owner` and says whether there was one; an unknown id and another caller's session are the
+    /// same "no". Operations still waiting on the session are cancelled.
+    pub async fn close(&self, owner: &str, id: &str) -> bool {
         let s = {
             let mut m = lock(&self.inner.sessions);
             if m.get(id).is_some_and(|s| s.owner == owner) {
@@ -1327,9 +1362,9 @@ impl Manager {
                 None
             }
         };
-        if let Some(s) = s {
-            self.shut(&s).await;
-        }
+        let Some(s) = s else { return false };
+        self.shut(&s).await;
+        true
     }
 
     async fn shut(&self, s: &Session) {
@@ -1474,6 +1509,54 @@ impl Manager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codemcp_camoufox::Error;
+
+    #[test]
+    fn an_engine_timeout_is_a_timeout_and_after_an_effect_it_is_uncertain() {
+        let slow = Error::Timeout("Runtime.evaluate".to_owned());
+        assert!(matches!(
+            engine_failure(false, &slow, false),
+            BrowserError::Timeout(_)
+        ));
+        assert!(matches!(
+            engine_failure(false, &slow, true),
+            BrowserError::Uncertain(_)
+        ));
+        assert!(matches!(
+            engine_failure(true, &slow, true),
+            BrowserError::Crashed
+        ));
+        let refused = Error::Protocol("the script timed out".to_owned());
+        assert!(matches!(
+            engine_failure(false, &refused, true),
+            BrowserError::Failed(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_is_still_starting_counts_against_its_owner() {
+        let root = std::env::temp_dir().join(format!("cm-admit-{}", std::process::id()));
+        let mut config = Config::new(root.clone());
+        (config.max_sessions, config.max_per_owner) = (3, 2);
+        let manager = Manager::new(config, Arc::new(|| None));
+        let admit = |owner| {
+            manager.admit(&OpenSpec {
+                owner,
+                workspace: "",
+                generation: None,
+                task_id: None,
+                url: None,
+            })
+        };
+        let first = admit("a").unwrap();
+        let _second = admit("a").unwrap();
+        assert!(matches!(admit("a"), Err(BrowserError::Capacity(_))));
+        let _other = admit("b").unwrap();
+        assert!(matches!(admit("b"), Err(BrowserError::Capacity(_))));
+        drop(first);
+        admit("a").unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     /// A page whose PNG takes `png` bytes and whose JPEG takes `per_quality` bytes for each step of quality.
     async fn shot(png: usize, per_quality: usize) -> Result<Screenshot, BrowserError> {

@@ -81,8 +81,9 @@ pub fn host_port(url: &str) -> Option<(String, u16)> {
 
 /// Why an address is not a public one, or `None` when it is. Covers loopback, private (RFC 1918), link-local (the
 /// cloud metadata address 169.254.169.254 among them), carrier-grade NAT, unique-local (`fc00::/7`, `fd00:ec2::254`),
-/// multicast, unspecified, broadcast, benchmarking, documentation and reserved ranges, and any IPv6 form that embeds an
-/// IPv4 address (mapped, compatible, NAT64, 6to4) whose IPv4 address is not public.
+/// multicast, unspecified, broadcast, benchmarking, documentation and reserved ranges, the local-use NAT64 prefix
+/// (`64:ff9b:1::/48`) and Teredo, and any IPv6 form that embeds an IPv4 address (mapped, compatible, NAT64, 6to4)
+/// whose IPv4 address is not public.
 pub fn non_public(ip: IpAddr) -> Option<&'static str> {
     match ip {
         IpAddr::V4(v4) => non_public_v4(v4),
@@ -125,6 +126,13 @@ pub fn non_public(ip: IpAddr) -> Option<&'static str> {
             }
             if seg[0] == 0x2001 && seg[1] == 0x0db8 {
                 return Some("a documentation address");
+            }
+            // Where these lead is decided by the network's own translator or relay, not by the address (RFC 8215).
+            if seg[..3] == [0x64, 0xff9b, 1] {
+                return Some("a local-use NAT64 address");
+            }
+            if seg[..2] == [0x2001, 0] {
+                return Some("a Teredo address");
             }
             None
         }
@@ -270,9 +278,8 @@ const VERDICT_TTL: Duration = Duration::from_secs(5);
 /// names are refused unless the owner turned `allow_private_network` on. A host name is resolved HERE and every address
 /// it resolves to is checked.
 ///
-/// Limit that remains: the browser resolves the name again when it connects, so a name that answers differently the
-/// second time (DNS rebinding) can slip between this check and the connection. Requests are held and checked one by one
-/// when the browser supports it, which narrows the window to the length of one lookup; it does not close it.
+/// A check alone does not hold against a name that answers differently the second time (DNS rebinding): the browser
+/// therefore connects through [`crate::proxy`], which connects to the address it judged here.
 pub struct NetGuard {
     allow_private: AtomicBool,
     exceptions: Mutex<Vec<String>>,
@@ -547,6 +554,9 @@ mod tests {
             "::ffff:10.1.2.3",
             "::127.0.0.1",
             "64:ff9b::7f00:1",
+            "64:ff9b:1::a00:1",
+            "64:ff9b:1:ffff::808:808",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
             "2002:7f00:1::1",
             "localhost",
             "foo.localhost",
