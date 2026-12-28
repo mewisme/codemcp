@@ -96,7 +96,7 @@ async fn input_and_promises_work() {
             .unwrap(),
         "abc"
     );
-    page.key_event("keydown", "Enter", "Enter", 13, Some("\r"))
+    page.key_event("keydown", "Enter", "Enter", 13, None)
         .await
         .expect("key");
     page.key_event("keyup", "Enter", "Enter", 13, None)

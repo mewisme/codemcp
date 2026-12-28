@@ -9,7 +9,8 @@ pub struct Key {
     pub code: String,
     /// Legacy virtual key code.
     pub key_code: u32,
-    /// Text the key types (`None` for keys that do not type).
+    /// Text the key types (`None` for keys that do not type). The browser commits a text that differs from `key` like an
+    /// input method does, without a normal key press, so Enter has none.
     pub text: Option<String>,
 }
 
@@ -27,7 +28,7 @@ fn named(key: &str, code: &str, key_code: u32, text: Option<&str>) -> Key {
 pub fn parse_key(name: &str) -> Option<Key> {
     let lower = name.to_ascii_lowercase();
     let k = match lower.as_str() {
-        "enter" | "return" => named("Enter", "Enter", 13, Some("\r")),
+        "enter" | "return" => named("Enter", "Enter", 13, None),
         "escape" | "esc" => named("Escape", "Escape", 27, None),
         "tab" => named("Tab", "Tab", 9, None),
         "backspace" => named("Backspace", "Backspace", 8, None),

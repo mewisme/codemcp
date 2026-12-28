@@ -222,6 +222,13 @@ async fn history_input_events_and_observation_rings_work() {
         "a"
     );
 
+    // Enter is a key press the page can act on, not a text the browser commits: it submits a form.
+    page.evaluate("(() => { const f = document.createElement('form'); f.innerHTML = '<input id=q>'; document.body.append(f); globalThis.seen = []; for (const n of ['keydown', 'compositionstart', 'submit']) f.addEventListener(n, (e) => { seen.push(n === 'keydown' ? e.key : n); if (n === 'submit') e.preventDefault(); }); document.getElementById('q').focus(); })()")
+        .await
+        .unwrap();
+    page.press_key(&parse_key("Enter").unwrap()).await.unwrap();
+    assert_eq!(page.evaluate("seen.join()").await.unwrap(), "Enter,submit");
+
     // Wheel over a nested scroller.
     let r = page.evaluate("(() => { const r = document.getElementById('box').getBoundingClientRect(); return [r.left + 20, r.top + 20]; })()").await.unwrap();
     page.wheel(r[0].as_f64().unwrap(), r[1].as_f64().unwrap(), 0.0, 120.0)
