@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 pub use norm::PathError;
 use norm::normalize;
-use pattern::Pattern;
+use pattern::{Folding, Pattern};
 
 /// Most patterns in one list.
 pub const MAX_PATTERNS: usize = 64;
@@ -100,6 +100,17 @@ pub struct Options {
     pub case_insensitive: bool,
     /// Input paths come from Windows: `\` separates segments and `:` is refused.
     pub windows_paths: bool,
+}
+
+impl Options {
+    /// Case-insensitive names that are not Windows names are those of macOS, whose file systems also take both spellings of
+    /// an accented letter for one name. Elsewhere the two are two files, and a rule for one says nothing about the other.
+    fn folding(self) -> Folding {
+        Folding {
+            case: self.case_insensitive,
+            composed: self.case_insensitive && !self.windows_paths,
+        }
+    }
 }
 
 /// Operation being checked.
@@ -333,7 +344,7 @@ struct Layer {
 fn compile_list(
     list: &'static str,
     items: &[String],
-    fold: bool,
+    folding: Folding,
 ) -> Result<Vec<Pattern>, PolicyError> {
     if items.len() > MAX_PATTERNS {
         return Err(PolicyError::TooManyPatterns { list });
@@ -341,7 +352,7 @@ fn compile_list(
     items
         .iter()
         .enumerate()
-        .map(|(i, s)| Pattern::parse(s, fold).map_err(|r| (list, i, r).into()))
+        .map(|(i, s)| Pattern::parse(s, folding).map_err(|r| (list, i, r).into()))
         .collect()
 }
 
@@ -358,7 +369,7 @@ impl Compiled {
         if layers.len() > MAX_LAYERS {
             return Err(PolicyError::TooManyLayers);
         }
-        let fold = options.case_insensitive;
+        let folding = options.folding();
         let mut out = Vec::with_capacity(layers.len());
         for spec in layers {
             if spec.roots.is_some() {
@@ -370,14 +381,14 @@ impl Compiled {
             let read = spec
                 .read
                 .as_deref()
-                .map(|l| compile_list("read", l, fold))
+                .map(|l| compile_list("read", l, folding))
                 .transpose()?;
             let write = spec
                 .write
                 .as_deref()
-                .map(|l| compile_list("write", l, fold))
+                .map(|l| compile_list("write", l, folding))
                 .transpose()?;
-            let deny = compile_list("deny", &spec.deny, fold)?;
+            let deny = compile_list("deny", &spec.deny, folding)?;
             out.push(Layer {
                 spec,
                 read,
@@ -393,11 +404,7 @@ impl Compiled {
 
     /// Checks one operation on a workspace-relative path.
     pub fn check(&self, op: Op, rel: &str) -> Verdict {
-        let n = match normalize(
-            rel,
-            self.options.windows_paths,
-            self.options.case_insensitive,
-        ) {
+        let n = match normalize(rel, self.options.windows_paths, self.options.folding()) {
             Ok(n) => n,
             Err(e) => return Verdict::Deny(Reason::InvalidPath(e)),
         };
@@ -412,11 +419,7 @@ impl Compiled {
     /// `Read`). Conservative: never false when a descendant could be allowed. Invalid paths are
     /// false.
     pub fn may_descend(&self, op: Op, rel: &str) -> bool {
-        let Ok(n) = normalize(
-            rel,
-            self.options.windows_paths,
-            self.options.case_insensitive,
-        ) else {
+        let Ok(n) = normalize(rel, self.options.windows_paths, self.options.folding()) else {
             return false;
         };
         let op = if op == Op::List { Op::Read } else { op };

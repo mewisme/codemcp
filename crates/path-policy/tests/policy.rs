@@ -56,6 +56,32 @@ fn none_vs_empty() {
 }
 
 #[test]
+fn both_spellings_of_an_accent_are_one_name_only_on_macos() {
+    let (one, two) = ("caf\u{e9}", "cafe\u{301}");
+    let refuses = |deny: &str, path: &str, case_insensitive, windows_paths| {
+        let options = Options {
+            case_insensitive,
+            windows_paths,
+        };
+        let c = spec(None, None, &[deny]).compile(&options).unwrap();
+        !c.check(Op::Read, path).is_allow()
+    };
+    for (pattern, name) in [(one, two), (two, one)] {
+        let (deny, path) = (format!("{pattern}/"), format!("{name}/x"));
+        assert!(refuses(&deny, &path, true, false));
+        assert!(refuses(
+            &deny,
+            &path.to_uppercase().replace("/X", "/x"),
+            true,
+            false
+        ));
+        assert!(!refuses(&deny, &path, false, false));
+        assert!(!refuses(&deny, &path, true, true));
+        assert!(refuses(&deny, &format!("{pattern}/x"), false, false));
+    }
+}
+
+#[test]
 fn bad_paths_refused() {
     let c = comp(&PolicySpec::default());
     let long = "a".repeat(5000);

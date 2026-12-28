@@ -1,5 +1,7 @@
 //! Gitignore-style glob patterns matched segment by segment with a linear-time NFA walk.
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::PolicyError;
 
 /// Longest accepted pattern in bytes.
@@ -32,11 +34,32 @@ pub(crate) struct Pattern {
 }
 
 /// Lowercases one character when that stays a single character (simple case folding).
-pub(crate) fn fold_char(c: char) -> char {
+fn fold_char(c: char) -> char {
     let mut it = c.to_lowercase();
     match (it.next(), it.next()) {
         (Some(a), None) => a,
         _ => c,
+    }
+}
+
+/// How the characters of names compare.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Folding {
+    /// Letter case does not matter.
+    pub case: bool,
+    /// A letter with an accent is the same name whether it is written as one character or as two, as on macOS.
+    pub composed: bool,
+}
+
+impl Folding {
+    /// The characters of `part` in the form that is compared.
+    pub(crate) fn apply(self, part: &str) -> Vec<char> {
+        let fold = |c| if self.case { fold_char(c) } else { c };
+        if self.composed {
+            part.nfc().map(fold).collect()
+        } else {
+            part.chars().map(fold).collect()
+        }
     }
 }
 
@@ -62,7 +85,7 @@ fn glob_match(p: &[char], s: &[char]) -> bool {
 }
 
 impl Pattern {
-    pub(crate) fn parse(source: &str, fold: bool) -> Result<Self, String> {
+    pub(crate) fn parse(source: &str, folding: Folding) -> Result<Self, String> {
         if source.is_empty() {
             return Err("empty pattern".into());
         }
@@ -102,8 +125,7 @@ impl Pattern {
                 continue;
             }
             let mut chars: Vec<char> = Vec::new();
-            for c in part.chars() {
-                let c = if fold { fold_char(c) } else { c };
+            for c in folding.apply(part) {
                 if c == '*' && chars.last() == Some(&'*') {
                     continue;
                 }

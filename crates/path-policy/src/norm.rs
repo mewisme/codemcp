@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::pattern::fold_char;
+use crate::pattern::Folding;
 
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_SEGMENT_CHARS: usize = 255;
@@ -48,7 +48,11 @@ pub(crate) struct Normalized {
     pub is_dir: bool,
 }
 
-pub(crate) fn normalize(raw: &str, windows: bool, fold: bool) -> Result<Normalized, PathError> {
+pub(crate) fn normalize(
+    raw: &str,
+    windows: bool,
+    folding: Folding,
+) -> Result<Normalized, PathError> {
     if raw.is_empty() {
         return Err(PathError::Empty);
     }
@@ -84,17 +88,14 @@ pub(crate) fn normalize(raw: &str, windows: bool, fold: bool) -> Result<Normaliz
         if windows && part.contains(':') {
             return Err(PathError::ReservedChar);
         }
-        if part.chars().count() > MAX_SEGMENT_CHARS {
+        let chars = folding.apply(part);
+        if chars.len() > MAX_SEGMENT_CHARS {
             return Err(PathError::SegmentTooLong);
         }
         if segs.len() >= MAX_SEGMENTS {
             return Err(PathError::TooDeep);
         }
-        segs.push(
-            part.chars()
-                .map(|c| if fold { fold_char(c) } else { c })
-                .collect(),
-        );
+        segs.push(chars);
     }
     let is_dir = segs.is_empty() || p.ends_with('/');
     Ok(Normalized { segs, is_dir })
