@@ -209,6 +209,23 @@ describe.skipIf(!existsSync(bin))("session lifecycle", () => {
     }
   }, 60_000);
 
+  it("starts no worker for a call that was cancelled while its reset ended the old session", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
+    const store = new ShellSessionStore();
+    try {
+      await store.run(key(), cell("true", dir));
+      const ac = new AbortController();
+      const reset = store.run(key(), cell("true", dir, ac.signal), { reset: true });
+      ac.abort();
+      await expect(reset).rejects.toMatchObject({ code: "Cancelled" });
+      expect(store.size).toBe(0);
+      expect((await store.run(key(), cell("echo again", dir))).output.trim()).toBe("again");
+    } finally {
+      await store.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("does not leak a secret that the truncated result cuts at the edge of the kept head", async () => {
     // The secret starts 21 bytes before the 224 KiB head limit; the result is masked before it is cut, not after.
     const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));

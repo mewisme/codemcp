@@ -143,6 +143,12 @@ class Session {
     return this.closed;
   }
 
+  /** Ends the session after a while without a cell. Whatever leaves it without one calls this. */
+  private armIdle(): void {
+    clearTimeout(this.idle);
+    if (!this.dead && this.cell === undefined) this.idle = setTimeout(this.onIdle, DEFAULT_IDLE_MS).unref();
+  }
+
   /** Runs one cell after the previous one finished; rejected as soon as the session ends or its signal aborts while it waits. */
   run(o: CellOptions, env: NodeJS.ProcessEnv): Promise<RunResult> {
     return new Promise<RunResult>((resolve, reject) => {
@@ -156,7 +162,10 @@ class Session {
           reject(e);
         },
       };
-      const onAbort = (): void => entry.reject(new ProtocolError("Cancelled", "cancelled before start"));
+      const onAbort = (): void => {
+        entry.reject(new ProtocolError("Cancelled", "cancelled before start"));
+        this.armIdle();
+      };
       o.signal.addEventListener("abort", onAbort, { once: true });
       this.waiting.add(entry);
       const mine = this.tail.then(() => {
@@ -202,7 +211,7 @@ class Session {
         clearTimeout(grace);
         o.signal.removeEventListener("abort", onAbort);
         if (this.cell === cell) this.cell = undefined;
-        if (!this.dead) this.idle = setTimeout(this.onIdle, DEFAULT_IDLE_MS).unref();
+        this.armIdle();
       };
       const finish = (e: Error | undefined): void => {
         if (settled) return;
@@ -305,6 +314,8 @@ export class ShellSessionStore {
       }
       let s = this.sessions.get(k);
       if (!s) {
+        // Cancelled while an old session ended: a worker started now would run nothing.
+        if (o.signal.aborted) throw new ProtocolError("Cancelled", "cancelled before start");
         const owner = ownerOf(key);
         let n = 0;
         for (const other of this.sessions.values()) if (ownerOf(other.key) === owner && !other.dead) n++;
