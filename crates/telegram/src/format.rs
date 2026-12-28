@@ -150,7 +150,8 @@ pub fn strip_html(html: &str) -> String {
 /// Whether `lang` selects Vietnamese (any `vi*` code); everything else is English.
 #[must_use]
 pub fn is_vi(lang: Option<&str>) -> bool {
-    lang.is_some_and(|l| l.len() >= 2 && l[..2].eq_ignore_ascii_case("vi"))
+    lang.and_then(|l| l.get(..2))
+        .is_some_and(|l| l.eq_ignore_ascii_case("vi"))
 }
 
 #[cfg(test)]
@@ -160,6 +161,17 @@ mod tests {
     #[test]
     fn escapes_html() {
         assert_eq!(html_escape("a<b>&\"c\""), "a&lt;b&gt;&amp;&quot;c&quot;");
+    }
+
+    #[test]
+    fn a_language_code_of_any_shape_selects_a_language() {
+        for vi in ["vi", "VI-vn", "vi_VN"] {
+            assert!(is_vi(Some(vi)), "{vi}");
+        }
+        for other in ["", "v", "é", "aé", "vé", "日本", "en"] {
+            assert!(!is_vi(Some(other)), "{other}");
+        }
+        assert!(!is_vi(None));
     }
 
     #[test]

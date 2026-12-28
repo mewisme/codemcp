@@ -26,7 +26,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"], optional = true }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "test-util"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
 tempfile = "3"
 

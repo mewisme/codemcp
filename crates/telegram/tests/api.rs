@@ -154,6 +154,23 @@ async fn error_classification_over_the_wire() {
 }
 
 #[tokio::test]
+async fn only_the_bot_api_itself_rejects_a_token() {
+    let (f, c) = fake().await;
+    for status in [401, 404] {
+        for page in [json!("<html>sign in</html>"), json!({"ok": false})] {
+            f.fail_next("getMe", status, page);
+            assert_eq!(c.get_me().await.unwrap_err(), ApiError::Server(status));
+        }
+        f.fail_next(
+            "getMe",
+            status,
+            json!({"ok": false, "error_code": status, "description": "no"}),
+        );
+        assert_eq!(c.get_me().await.unwrap_err(), ApiError::Unauthorized);
+    }
+}
+
+#[tokio::test]
 async fn send_answer_and_commands_are_recorded() {
     let (f, c) = fake().await;
     let kb = codemcp_telegram::api::InlineKeyboardMarkup {
@@ -306,6 +323,53 @@ async fn response_size_is_capped_while_streaming() {
         .unwrap()
         .with_max_response_bytes(1024);
     assert_eq!(c.get_me().await.unwrap_err(), ApiError::TooLarge);
+}
+
+/// The clock jumps to the connect timeout as soon as nothing else can happen.
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_is_never_made_is_safe_to_try_again() {
+    // Accepts and never answers the TLS handshake, so the request itself is never written.
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let _held = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((s, _)) = l.accept().await {
+            held.push(s);
+        }
+    });
+    let c = Client::with_base_url(&format!("https://127.0.0.1:{port}"), TOKEN).unwrap();
+    let e = c.send_message(1, "x", None, None).await.unwrap_err();
+    assert_eq!(e, ApiError::Network);
+    assert_clean(&e);
+}
+
+#[tokio::test]
+async fn a_connection_that_breaks_after_the_request_leaves_the_outcome_open() {
+    // The first connection closes without an answer, the second in the middle of one.
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        for answer in ["", "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{\"ok\":"] {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut got = Vec::new();
+            // The whole request, so that closing does not reset the connection under its last bytes.
+            while !got.ends_with(b"}") {
+                let mut buf = [0u8; 4096];
+                match s.read(&mut buf).await {
+                    Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                    _ => return,
+                }
+            }
+            let _ = s.write_all(answer.as_bytes()).await;
+        }
+    });
+    let c = Client::with_base_url(&format!("http://127.0.0.1:{port}"), TOKEN).unwrap();
+    for _ in 0..2 {
+        let e = c.send_message(1, "x", None, None).await.unwrap_err();
+        assert_ne!(e, ApiError::Network, "it may have been delivered");
+        assert_eq!(e.safe_code(), "network");
+        assert_clean(&e);
+    }
 }
 
 #[tokio::test]

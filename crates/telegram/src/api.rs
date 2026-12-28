@@ -296,12 +296,15 @@ pub enum ApiError {
         /// Seconds to wait.
         retry_after_secs: u64,
     },
-    /// 5xx from Telegram.
+    /// 5xx from Telegram, or a 401 or 404 that did not come from the Bot API.
     #[error("telegram server error ({0})")]
     Server(u16),
-    /// Connection level failure.
+    /// No connection could be made: the request was never sent.
     #[error("network error talking to telegram")]
     Network,
+    /// The connection broke after the request may have been sent: Telegram may have carried it out.
+    #[error("the connection to telegram broke before it answered")]
+    Interrupted,
     /// The request timed out.
     #[error("request to telegram timed out")]
     Timeout,
@@ -343,7 +346,7 @@ impl ApiError {
             Self::Conflict { webhook: false } => "conflict",
             Self::RateLimited { .. } => "rate_limited",
             Self::Server(_) | Self::Decode | Self::TooLarge => "server",
-            Self::Network | Self::Timeout => "network",
+            Self::Network | Self::Interrupted | Self::Timeout => "network",
             Self::BadRequest(_) => "bad_request",
             Self::InvalidConfig(_) => "invalid_config",
         }
@@ -386,10 +389,13 @@ fn valid_token(token: &str) -> bool {
 }
 
 fn map_transport(e: &reqwest::Error) -> ApiError {
-    if e.is_timeout() {
+    // A connection that takes too long is a connect error and a timeout at once; nothing was sent.
+    if e.is_connect() {
+        ApiError::Network
+    } else if e.is_timeout() {
         ApiError::Timeout
     } else {
-        ApiError::Network
+        ApiError::Interrupted
     }
 }
 
@@ -554,6 +560,15 @@ impl Client {
                 result: None,
                 ..
             }) => Err(ApiError::Decode),
+            // Only the Bot API itself can reject the token. A proxy or a broken front end answers with a page.
+            Ok(Envelope {
+                error_code: None, ..
+            })
+            | Err(_)
+                if matches!(status.as_u16(), 401 | 404) =>
+            {
+                Err(ApiError::Server(status.as_u16()))
+            }
             Ok(env) => Err(self.classify(
                 env.error_code.unwrap_or(status.as_u16()),
                 env.description.as_deref(),
@@ -873,6 +888,7 @@ mod tests {
             c.classify(429, None, Some(5)),
             c.classify(502, None, None),
             ApiError::Network,
+            ApiError::Interrupted,
             ApiError::Timeout,
             ApiError::Decode,
             ApiError::TooLarge,

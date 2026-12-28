@@ -206,6 +206,19 @@ async fn rejected_updates_are_committed_without_reaching_the_handler() {
 }
 
 #[tokio::test]
+async fn a_page_of_a_proxy_does_not_stop_the_poller() {
+    let r = rig(None, &[], config()).await;
+    r.fake
+        .fail_next("getUpdates", 401, json!("<html>sign in</html>"));
+    r.fake
+        .fail_next("getUpdates", 404, json!("<html>not found</html>"));
+    r.fake.push_private_message(42, "/help");
+    until("the update", || events(&r).contains(&"r1".to_string())).await;
+    assert!(r.handle.is_running());
+    r.handle.stop().await;
+}
+
+#[tokio::test]
 async fn retry_does_not_commit_and_redelivers() {
     let r = rig(None, &[HandlerOutcome::Retry], config()).await;
     r.fake.push_private_message(42, "/help");

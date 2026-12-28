@@ -72,6 +72,10 @@ struct Book {
     limited_texts: Vec<(String, u64)>,
     /// `sendMessage` to these chats does not answer.
     stalled: HashSet<i64>,
+    /// The next call of this method is answered only when it is let go.
+    hold: Option<String>,
+    /// That call has arrived.
+    holding: bool,
     webhook_url: String,
     blocked: HashSet<i64>,
     calls: HashMap<String, usize>,
@@ -152,7 +156,7 @@ async fn handle(
         return respond(envelope_error(401, "Unauthorized", None));
     }
     let args: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    {
+    let held = {
         let mut st = inner.lock();
         *st.calls.entry(method.clone()).or_default() += 1;
         let queued = st
@@ -177,6 +181,22 @@ async fn handle(
                 return respond(envelope_error(500, "Internal Server Error: injected", None));
             }
         }
+        st.hold
+            .take_if(|m| *m == method)
+            .inspect(|_| st.holding = true)
+            .is_some()
+    };
+    if held {
+        // The answer is the one that was true when the call arrived.
+        let answer = dispatch(&inner, &method, &args).await;
+        loop {
+            let changed = inner.notify.notified();
+            if !inner.lock().holding {
+                break;
+            }
+            changed.await;
+        }
+        return respond(answer);
     }
     if method == "sendMessage" {
         let chat = args["chat_id"].as_i64().unwrap_or_default();
@@ -645,6 +665,23 @@ impl FakeTelegram {
     /// Lets the messages held back by [`Self::stall_chat`] through.
     pub fn release_chat(&self, chat_id: i64) {
         self.inner.lock().stalled.remove(&chat_id);
+        self.inner.notify.notify_waiters();
+    }
+
+    /// Holds back the answer to the next call of `method` until [`Self::release_held`].
+    pub fn hold_next(&self, method: &str) {
+        self.inner.lock().hold = Some(method.to_owned());
+    }
+
+    /// Whether a call is held back by [`Self::hold_next`].
+    #[must_use]
+    pub fn is_holding(&self) -> bool {
+        self.inner.lock().holding
+    }
+
+    /// Lets the call held back by [`Self::hold_next`] through.
+    pub fn release_held(&self) {
+        self.inner.lock().holding = false;
         self.inner.notify.notify_waiters();
     }
 
