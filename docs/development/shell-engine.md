@@ -54,8 +54,8 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
   with a dot on every platform and nothing else.
 - `cat` refuses an input that is also its output; `sed` closes every kind of range on its last line, and a
   range that starts at a line number starts on the first line checked at or after it.
-- `sed` and `grep -o` take the longest match at the leftmost position, as `awk` does (`shell-utils/src/longest.rs`). In
-  `sed` a pattern with back-references falls back to the first match when the search for a longer one takes too many steps.
+- `sed` and `grep -o` take the longest match at the leftmost position, as `awk` does (`shell-utils/src/longest.rs`). A
+  pattern with back-references falls back to the first match when the search for a longer one takes too many steps.
 - `sort -n` compares whole lines as floating point numbers only when the line is the only key.
 - In `awk`, `cmd | getline` binds tighter than comparison, `&&` and `||`; the branches of `? :` in `print` leave out `>`.
 - `jq`: `reduce` and `foreach` keep one accumulator (the last output of an update, `null` without one), `strptime` gives an

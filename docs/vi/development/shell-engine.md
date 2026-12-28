@@ -37,7 +37,7 @@ Hành vi đã sửa so với upstream (giữ lại khi cập nhật; test nằm 
 
 - Đường dẫn: toán hạng rỗng không chỉ tới gì cả (`shell-utils/src/host.rs`); trên Windows, tên cuối chỉ gồm dấu chấm và khoảng trắng (khác `.` và `..`) cũng vậy. `rm` từ chối `.` và `..` với cả hai loại dấu phân cách, `find` từ chối `-delete` đi cùng `-prune` nếu không có `-depth`, và `ln -f` kiểm tra nguồn trước khi xóa đích.
 - `cat` từ chối input đồng thời là output của nó; `sed` đóng mọi loại khoảng dòng ở đúng dòng cuối, và khoảng bắt đầu bằng số dòng được mở ở dòng đầu tiên được kiểm tra có số bằng hoặc lớn hơn.
-- `sed` và `grep -o` lấy chuỗi khớp dài nhất ở vị trí trái nhất, giống `awk` (`shell-utils/src/longest.rs`). Với mẫu có tham chiếu ngược, `sed` dùng chuỗi khớp đầu tiên khi việc tìm chuỗi dài hơn cần quá nhiều bước.
+- `sed` và `grep -o` lấy chuỗi khớp dài nhất ở vị trí trái nhất, giống `awk` (`shell-utils/src/longest.rs`). Với mẫu có tham chiếu ngược, cả hai dùng chuỗi khớp đầu tiên khi việc tìm chuỗi dài hơn cần quá nhiều bước.
 - `sort -n` chỉ so sánh cả dòng dưới dạng số thực khi dòng là khóa duy nhất.
 - Trong `awk`, `cmd | getline` ưu tiên cao hơn phép so sánh, `&&` và `||`; các nhánh của `? :` trong `print` không nhận `>`.
 - `jq`: `reduce` và `foreach` giữ một biến tích lũy duy nhất (kết quả cuối của mỗi lần cập nhật, `null` khi không có kết quả), `strptime` trả thời gian UTC cho input có offset, còn giờ địa phương và `~` theo `TZ` và `HOME` của shell.
@@ -67,7 +67,7 @@ Pin commit mới, diff các crate port với commit cũ, áp dụng lại các t
 
 ## Sử dụng
 
-`run_command`, `process_start` và `test_run` nhận `shell: "embedded"`. Approval hiển thị chính xác engine đã chọn; engine là một phần của argument được phê duyệt. `native` vẫn mặc định và `auto` chọn `native`. Nếu host thiếu worker binary, trả `UnsupportedCapability`; **không fallback ngầm và không chạy lại trên engine khác**.
+`run_command`, `process_start` và `test_run` nhận `shell`: `auto` (mặc định) chạy engine tích hợp và chỉ khi host thiếu worker binary mới dùng shell của nền tảng, theo thứ tự PowerShell 7, Windows PowerShell 5.1, cmd.exe (Windows) hoặc `/bin/sh`; `embedded` bắt buộc dùng engine và trả `UnsupportedCapability` nếu không có; `native` là shell của nền tảng (`ComSpec`). Approval nêu rõ quy tắc này và lựa chọn là một phần của argument được phê duyệt. Lựa chọn chỉ được thực hiện một lần trước khi chạy; **một lần chạy đã bắt đầu không bao giờ được chạy lại trên engine khác**.
 
 Protocol: host gửi frame đến stdin, đọc frame từ stdout của worker (`crates/shell-worker/src/frame.rs`, `extensions/codemcp/src/workspace/shell-worker.ts`). Frame có nonce ngẫu nhiên và sequence number. stdout/stderr của script là data frame nên script không thể giả lập control frame bằng cách in text tương tự. Byte không phải frame hợp lệ của phiên sẽ kết thúc phiên ở trạng thái unknown. Script đọc `/dev/stdin` có thể tiêu thụ cancel frame; host sẽ kill process tree sau grace period ngắn.
 
