@@ -521,6 +521,14 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         "edit_apply" | "git_commit_apply" => None,
         // Running code in the debuggee or starting a program is asked about every time.
         "debug_launch" | "debug_evaluate" | "debug_adopt" => None,
+        // Both hold expressions the debuggee evaluates each time the line is reached.
+        "debug_breakpoint_add"
+            if ["condition", "logMessage"]
+                .iter()
+                .any(|k| args.get(*k).is_some()) =>
+        {
+            None
+        }
         "debug_control" => Some("Allow stepping and continuing this debug session"),
         "debug_breakpoint_add" | "debug_breakpoint_remove" => {
             Some("Allow breakpoint changes for the session")
@@ -753,10 +761,19 @@ fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<
             format!("Evaluate in debug session {}: {}", s("sessionId"), s("expression")),
             "The expression runs inside the program being debugged and can change its state.".to_owned(),
         ],
-        "debug_breakpoint_add" => vec![
-            format!("Set a breakpoint at {}:{}", s("path"), args.get("line").and_then(Value::as_u64).unwrap_or(0)),
-            format!("Workspace root index: {root}"),
-        ],
+        "debug_breakpoint_add" => {
+            let mut lines = vec![
+                format!("Set a breakpoint at {}:{}", s("path"), args.get("line").and_then(Value::as_u64).unwrap_or(0)),
+                format!("Workspace root index: {root}"),
+            ];
+            if args.get("condition").is_some() {
+                lines.push(format!("Condition, evaluated inside the program being debugged: {}", s("condition")));
+            }
+            if args.get("logMessage").is_some() {
+                lines.push(format!("Log message, whose {{expressions}} are evaluated inside the program being debugged: {}", s("logMessage")));
+            }
+            lines
+        }
         "debug_breakpoint_remove" => vec![format!(
             "Remove {} breakpoint(s) this client added",
             args.get("ids").and_then(Value::as_array).map_or(0, Vec::len)
@@ -1018,6 +1035,10 @@ impl Grants {
 
     /// True when a live grant covers `env`.
     pub fn covers(&self, env: &ExecutionEnvelope) -> bool {
+        // A grant's scope can be wider than one call; a call no grant is offered for is asked about whatever was granted.
+        if grant_label(&env.tool, &env.args).is_none() {
+            return false;
+        }
         let mut m = self
             .map
             .lock()
@@ -1751,6 +1772,35 @@ mod tests {
             .join(" ")
             .contains("can change")
         );
+        // what a breakpoint evaluates is shown in full and never covered by a grant for plain breakpoints
+        let plain = json!({"path": "a.js", "line": 3});
+        let g = Grants::default();
+        g.grant(&env(
+            "debug_breakpoint_add",
+            Category::Control,
+            plain.clone(),
+            1,
+        ));
+        assert!(grant_label("debug_breakpoint_add", &plain).is_some());
+        assert_eq!(summary("debug_breakpoint_add", &plain).len(), 2);
+        assert!(g.covers(&env("debug_breakpoint_add", Category::Control, plain, 1)));
+        for (key, value) in [
+            ("condition", "wipe() || x > 1"),
+            ("logMessage", "x is {wipe()}"),
+        ] {
+            let args = json!({"path": "a.js", "line": 3, key: value});
+            let shown = summary("debug_breakpoint_add", &args);
+            assert_eq!(shown.len(), 3, "{shown:?}");
+            assert!(shown[2].ends_with(&format!(": {value}")), "{shown:?}");
+            assert!(
+                grant_label("debug_breakpoint_add", &args).is_none(),
+                "{key}"
+            );
+            assert!(
+                !g.covers(&env("debug_breakpoint_add", Category::Control, args, 1)),
+                "{key}"
+            );
+        }
         // stepping is grantable but only for the one session
         let g = Grants::default();
         let e1 = env(
