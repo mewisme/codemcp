@@ -66,7 +66,7 @@ describe.skipIf(!existsSync(bin))("embedded shell backend", () => {
   it("times out and reports it", async () => {
     const r = await runCommand({ ...base, timeoutMs: 1500, command: "sleep 30" });
     expect(r.timedOut).toBe(true);
-    expect(r.termination === undefined || r.termination.outcome === "gone").toBe(true);
+    expect(r.termination?.outcome).toBe("gone");
     // A stop costs the timeout (1.5 s) + the worker's cancel grace (1.5 s) + listing and killing the tree (about 0.7 s warm, 1.7 s with
     // the lister's cold start): over 3 s measured, so the default 5 s test timeout leaves no room under load. Bounded by the kill deadline.
   }, 20_000);

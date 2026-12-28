@@ -847,7 +847,7 @@ describe("operations", () => {
     expect(m.stats().unproven).toBeGreaterThan(0);
     py.stubborn = false;
     py.termination = { outcome: "gone", survivors: 0, method: "process-group" };
-    for (let i = 0; i < 5; i++) await py1(manager(), env(), { out: "x" }); // proven ends fill and recycle the history
+    for (let i = 0; i < 5; i++) await py1(m, env({ callerId: `other-${i}` }), { out: "x" }); // proven ends fill and recycle the history
     clock += 60 * 60_000;
     await m.fence();
     expect(m.resources(1).find((x) => x.id === c.id), "still listed, and still unknown").toMatchObject({ state: "unknown", proof: "survivors" });

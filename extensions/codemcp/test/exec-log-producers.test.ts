@@ -80,7 +80,7 @@ describe("runner reports the stream of every piece of output", () => {
     expect(of("err")).toBe("e1\ne-tail");
   });
 
-  it("masks a secret split across chunks of one stream and across the two streams", async () => {
+  it("masks a secret split across chunks of one stream, and never joins halves that went to different streams", async () => {
     const half = Math.floor(SECRET.length / 2);
     const cmd = script("split.js", `const s = ${JSON.stringify(SECRET)}; const h = ${half};
 process.stdout.write('a ' + s.slice(0, h));
@@ -94,8 +94,10 @@ setTimeout(() => process.stdout.write('done\\n'), 320);`);
     log.end("exit code 0");
     const text = (await readLog(s, log.id))!.text;
     expect(text).not.toContain(SECRET);
-    expect(text).not.toContain(SECRET.slice(0, half) + SECRET.slice(half));
-    expect(lines(text).filter((l) => l.startsWith("out | ")).some((l) => l.includes("done"))).toBe(true);
+    // The stream that carried both halves shows neither of them.
+    expect(lines(text).filter((l) => l.startsWith("out | "))).toEqual(["out | a *** z", "out | done"]);
+    // A half that is alone on the other stream is not a secret by itself: read in order, the pieces must not add up to one.
+    expect(lines(text).map((l) => l.replace(/^(out|err) \| /, "")).join("")).not.toContain(SECRET);
   });
 });
 
@@ -335,7 +337,7 @@ describe("eval cell log", () => {
       await p.catch(() => undefined);
       const [info] = store.list();
       expect(info).toMatchObject({ source: "eval", state: "ended" });
-      expect(["cancelled", "failed"]).toContain(info!.status);
+      expect(info!.status).toBe("cancelled");
       expect((await readLog(store, info!.id))!.text).toContain("out | before");
     } finally {
       await m.dispose();

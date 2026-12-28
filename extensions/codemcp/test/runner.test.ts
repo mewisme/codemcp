@@ -1,7 +1,7 @@
 // Real child processes: exit codes, timeouts, cancellation and output limits are what is being proven.
 import { describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { descendantsOf, terminateTree, type Termination } from "../src/workspace/proctree.js";
@@ -38,17 +38,24 @@ describe("runCommand", () => {
   });
 
   it("times out, kills the whole process tree and says so", async () => {
-    const marker = `${tmpdir()}/cm-tree-${process.pid}-${Date.now()}`;
-    const grandchild = `require('child_process').spawn(process.execPath,['-e','setInterval(()=>require(\\'fs\\').writeFileSync(${JSON.stringify(marker)},String(Date.now())),50)'],{stdio:'ignore'});setInterval(()=>{},1000)`;
-    const r = await runCommand({ ...base, timeoutMs: 800, command: `"${process.execPath}" -e "${grandchild.replace(/"/g, '\\"')}"` });
-    expect(r.timedOut).toBe(true);
-    await new Promise((res) => setTimeout(res, 600));
-    const fs = await import("node:fs");
-    const first = fs.existsSync(marker) ? fs.readFileSync(marker, "utf8") : "";
-    await new Promise((res) => setTimeout(res, 400));
-    const second = fs.existsSync(marker) ? fs.readFileSync(marker, "utf8") : "";
-    expect(second, "grandchild kept running after the tree kill").toBe(first);
-    fs.rmSync(marker, { force: true });
+    const dir = mkdtempSync(join(tmpdir(), "cm-tree-"));
+    const marker = join(dir, "beat");
+    try {
+      writeFileSync(join(dir, "grandchild.js"), `setInterval(() => require("fs").appendFileSync(${JSON.stringify(marker)}, "x"), 50);`);
+      writeFileSync(join(dir, "child.js"), `require("child_process").spawn(process.execPath, [${JSON.stringify(join(dir, "grandchild.js"))}], { stdio: "ignore" }); setInterval(() => {}, 1000);`);
+      const beats = (): number => (existsSync(marker) ? statSync(marker).size : 0);
+      const run = runCommand({ ...base, timeoutMs: 5000, command: `"${process.execPath}" "${join(dir, "child.js")}"` });
+      const end = Date.now() + 4500;
+      while (beats() === 0 && Date.now() < end) await new Promise((res) => setTimeout(res, 25));
+      expect(beats(), "the grandchild ran before the kill").toBeGreaterThan(0);
+      expect((await run).timedOut).toBe(true);
+      await new Promise((res) => setTimeout(res, 600));
+      const first = beats();
+      await new Promise((res) => setTimeout(res, 400));
+      expect(beats(), "grandchild kept running after the tree kill").toBe(first);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
   }, 30_000);
 
   it("cancellation kills the command and rejects as Cancelled (never a success)", async () => {

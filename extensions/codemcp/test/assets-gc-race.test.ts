@@ -1,7 +1,7 @@
 // A lease and the collector meet at the install lock; periodic sweeps do not depend on anyone asking.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setupEnv, type Env } from "./support/assets-env.js";
 import { GOOD_BINARY, makeRelease } from "./support/assets-fixture.js";
 
@@ -126,10 +126,13 @@ describe("periodic sweeps", () => {
     expect((await env.mgr.status("bun")).active?.version).toBe("1.1.0");
   });
 
-  it("a disposed manager's timer is gone and an unref'd one never holds the process", async () => {
+  it("a disposed manager sweeps no more", async () => {
     const m = env.make({ sweepMs: 5 });
+    const sweeps = vi.spyOn(m, "sweepAll");
+    await until(() => sweeps.mock.calls.length > 0);
     m.dispose();
-    await install(env.mgr, ["1.0.0"]);
-    await expect(m.sweepAll()).resolves.toBeUndefined();
+    const seen = sweeps.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(sweeps.mock.calls.length).toBe(seen);
   });
 });

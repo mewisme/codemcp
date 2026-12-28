@@ -54,12 +54,20 @@ describe("GatewayProcess (real Rust gateway)", () => {
   });
 
   it("two instances are independent children and neither outlives stop()", async () => {
+    // One gateway owns a state directory: the second needs its own, or it only answers "busy" and has no process.
+    const other = mkdtempSync(join(tmpdir(), "codemcp-gw-test-"));
     const a = new GatewayProcess(BIN, () => undefined, env);
-    const b = new GatewayProcess(BIN, () => undefined, env);
-    await Promise.all([a.start(), b.start()]);
-    const pids = [a, b].map((g) => (g.state as { pid: number }).pid);
-    expect(new Set(pids).size).toBe(2);
-    await Promise.all([a.stop(), b.stop()]);
-    for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+    const b = new GatewayProcess(BIN, () => undefined, { ...env, CODEMCP_STATE_DIR: other });
+    try {
+      await Promise.all([a.start(), b.start()]);
+      expect([a.state, b.state]).toMatchObject([{ state: "ready", pid: expect.any(Number) }, { state: "ready", pid: expect.any(Number) }]);
+      const pids = [a, b].map((g) => (g.state as { pid: number }).pid);
+      expect(new Set(pids).size).toBe(2);
+      await Promise.all([a.stop(), b.stop()]);
+      for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    } finally {
+      await Promise.all([a.stop(), b.stop()]);
+      rmSync(other, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    }
   });
 });

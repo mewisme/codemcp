@@ -192,12 +192,13 @@ describe("Settings", () => {
 });
 
 describe("what the page never carries", () => {
-  it("keeps hostile profile and caller text plain, bounded and free of paths and secrets", () => {
-    const evil = `<img src=x onerror=alert(1)>${"A".repeat(300)}C:\\Users\\mew\\secret`;
+  it("shows hostile profile and caller text as bounded text without control characters", () => {
+    const evil = `<img src=x onerror=alert(1)>\u0007\u202E${"A".repeat(300)}`;
     const s = st(hub({ profiles: [profile({ label: evil, grants: [evil] })], sessions: [session({ owner: evil })] }));
     for (const tab of BROWSER_TABS) {
       const j = page(s, tab);
       expect(j.length, tab).toBeLessThan(20_000);
+      expect(j, tab).not.toMatch(/\\u0007|\u202E/);
       expect(j, tab).not.toMatch(/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/);
     }
   });

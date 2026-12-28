@@ -149,11 +149,11 @@ for (const L of LANGS) {
       const e = envelope();
       await r.run(L.language, L.setGlobal, { env: e, sessionId: "s" });
       const out = await r.run(L.language, L.stopsPolitely, { env: e, sessionId: "s", timeoutMs: 1000 });
-      expect(["timedOut", "cancelled"]).toContain(out.state);
       expect(out.state).toBe("timedOut");
+      expect(out.stateLost).toBe(false);
       const after = await r.run(L.language, L.getGlobal, { env: e, sessionId: "s" });
       expect(after.state).toBe("completed");
-      if (!out.stateLost) expect(after.stdout.trim()).toMatch(/from-/);
+      expect(after.stdout.trim()).toMatch(/from-/);
     }, T);
 
     it("runs the cells of one session one after another and different sessions at the same time", async () => {

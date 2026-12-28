@@ -253,11 +253,13 @@ describe("changes made elsewhere while a form is open", () => {
   });
   it("saves only the other fields when asked to, and says the rest were left alone", async () => {
     const r = rig();
+    r.state.openaiKey = true;
     const form = (await r.host.resolve("connection.openai"))!;
     const rev = (id: string): string => form.fields.find((f) => f.id === id)!.rev;
     r.user.set("openai.tunnelId", "elsewhere");
-    const res = await r.host.submit({ type: "form.submit", formId: "connection.openai", schemaVersion: 1, revision: form.revision, mode: "nonConflicting", changes: { "openai.tunnelId": { base: rev("openai.tunnelId"), value: "mine" } } });
-    expect(res.applied).toEqual([]);
+    const res = await r.host.submit({ type: "form.submit", formId: "connection.openai", schemaVersion: 1, revision: form.revision, mode: "nonConflicting", changes: { "openai.tunnelId": { base: rev("openai.tunnelId"), value: "mine" }, "openai.enabled": { base: rev("openai.enabled"), value: true } } });
+    expect(res.applied).toEqual(["openai.enabled"]);
+    expect(r.user.get("openai.enabled")).toBe(true);
     expect(res.conflicts).toEqual(["openai.tunnelId"]);
     expect(r.user.get("openai.tunnelId")).toBe("elsewhere");
   });
