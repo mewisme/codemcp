@@ -1680,6 +1680,10 @@ fn deadline_ms(tool: &str, args: &Value) -> u64 {
             .unwrap_or(crate::subagent::WAIT_DEFAULT_MS)
             .min(crate::subagent::WAIT_MAX_MS)
             + 15_000
+    } else if tool == "execute_status" {
+        // The wait for a background job (at most the 30 s the schema allows) has to end before the call does.
+        let wait = args.get("waitMs").and_then(Value::as_u64).unwrap_or(0);
+        CALL_DEADLINE_MS.max(wait.min(30_000) + 15_000)
     } else {
         CALL_DEADLINE_MS
     }

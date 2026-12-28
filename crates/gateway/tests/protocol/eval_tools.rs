@@ -275,6 +275,26 @@ async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_i
     }
     assert_eq!(w.asked.load(Relaxed), 1);
 
+    // Waiting the longest time for a job that keeps running ends in its state, not in the end of the call.
+    let sent = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let r = call(
+        &m,
+        "execute_status",
+        json!({"jobId": "evj-0123456789abcdef", "waitMs": 30000}),
+    )
+    .await;
+    assert_eq!(r["isError"], false, "{r}");
+    let deadline = w.execs.lock().unwrap().last().unwrap()["deadlineUnixMs"]
+        .as_u64()
+        .unwrap();
+    assert!(
+        u128::from(deadline) >= sent + 40_000,
+        "the wait of 30 s and the way back fit into the call"
+    );
+
     // A job is stopped or read by id alone and never asks; the id has a fixed shape, and a job id cannot be mixed with a session.
     for (tool, args) in [
         (
