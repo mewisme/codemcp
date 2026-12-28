@@ -196,7 +196,8 @@ for (const L of LANGS) {
       expect(out.stdout).toContain('["read_file","run_command","write_file"]'.replace(/"/g, L.language === "py" ? "'" : '"').replace(/,/g, L.language === "py" ? ", " : ","));
       expect(out.stdout).toContain("read_file (read): Read a UTF-8 text file.");
       expect(out.stdout).toContain("path (required): string - File path.");
-      expect(out.stdout).not.toMatch(/\beval/);
+      // Neither the tool a cell runs under nor its former name is offered; "(execute)" is a category.
+      expect(out.stdout).not.toMatch(/\beval|^execute\b/m);
       expect(out.stdout).toMatch(/True python|true bun/);
     }, T);
 
