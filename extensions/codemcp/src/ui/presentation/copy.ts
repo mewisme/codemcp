@@ -36,10 +36,10 @@ export function ago(ms: number): string {
   return t("presentation.copy.value_d_ago", { value: Math.floor(s / 86400) });
 }
 
-/** "3m": the same coarse age without "ago", for "waiting 3m". */
+/** "3m": the same coarse age as a length, for "waiting 3m" and messages that say "ago" themselves. */
 export function agoBare(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 45) return t("ui.oauth_flow.just_now");
+  if (s < 45) return t("presentation.copy.under_1_min");
   if (s < 3600) return t("presentation.copy.value_m", { value: Math.max(1, Math.round(s / 60)) });
   if (s < 86400) return t("presentation.copy.value_h", { value: Math.floor(s / 3600) });
   return t("presentation.copy.value_d", { value: Math.floor(s / 86400) });
@@ -84,6 +84,7 @@ export function integrationStateWord(state: string): string {
     case "reconnecting": case "retrying": return t("common.reconnecting");
     case "failed": return t("common.failed");
     case "auth_failed": return t("presentation.copy.token_refused");
+    case "authFailed": return t("presentation.selectors.credentials_rejected");
     case "waiting_for_remote_config": return t("presentation.connections_page.waiting_for_remote_configuration");
     case "stopping": return t("presentation.copy.stopping");
     case "not_tested": return t("presentation.copy.not_tested_in_this_window");

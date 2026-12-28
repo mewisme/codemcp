@@ -26,7 +26,6 @@ import { titleOf } from "./titles.js";
 import type { Topic } from "./store.js";
 
 export interface ViewState extends SubagentView {
-  activityFilter: string;
   /** Operations page: kind filter (`all` or an operation kind), state filter and the row whose details are open. */
   opKind: string;
   opState: "all" | "active" | "ended" | "unknown";
@@ -69,7 +68,7 @@ export interface ViewState extends SubagentView {
   /** Set while the window-wide list of drafts is open: its page, from 0. */
   draftsPage?: number | undefined;
 }
-export const freshView = (): ViewState => ({ planTab: "draft", activityFilter: "", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", subagentTab: "runs", runFilter: "all", runQuery: "", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all", capTab: "overview", capQuery: "" });
+export const freshView = (): ViewState => ({ planTab: "draft", opKind: "all", opState: "all", opTab: "running", opCaller: "all", runtimeTab: "runtimes", oauthOffset: 0, authTab: "methods", tokens: freshTokensView(), connTab: "overview", subagentTab: "runs", runFilter: "all", runQuery: "", browserTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all", capTab: "overview", capQuery: "" });
 
 /** `eph` is what a page may show that never lives in the shared state (the Telegram pairing code): given only while that page is on screen. */
 export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = new Map(), eph: TelegramEphemeral = {}): Page {

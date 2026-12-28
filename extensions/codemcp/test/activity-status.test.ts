@@ -30,6 +30,15 @@ describe("the activity panel behind the header chip", () => {
     const a = activityOf(state({ policy: undefined, operations: undefined, oauth: undefined, gatewayApprovals: undefined }));
     for (const id of ["mode", "running", "decisions"] as const) expect(row(a.rows, id).value, id).toBe("Checking…");
   });
+  it("says nothing is waiting only once every source has answered; plans are not expected without a folder", () => {
+    const read = { gatewayApprovals: [], oauth: { pendingConsents: 0 } as never, telegram: { counts: { pending: 0 } } as never };
+    const value = (over: Parameters<typeof state>[0]) => row(activityOf(state({ ...read, ...over })).rows, "decisions").value;
+    expect(value({})).toBe("Checking…");
+    expect(value({ plans: [], telegram: undefined })).toBe("Checking…");
+    expect(value({ plans: [] })).toBe("Nothing waiting");
+    const me = { ...coord().windows[0]!, workspaceIdentity: null };
+    expect(value({ snapshot: snap({ coordination: coord({ windows: [me] }) }) })).toBe("Nothing waiting");
+  });
   it("does not say nothing is waiting when a source could not be read", () => {
     const a = activityOf(state({ gatewayApprovals: [], oauthError: "down" }));
     expect(row(a.rows, "decisions").value).toBe("Unknown");

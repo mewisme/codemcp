@@ -59,7 +59,7 @@ describe("the Telegram route", () => {
     const down = state({ snapshot: snap({ link: { state: "failed", reason: "gone" } }), telegramError: "down" });
     for (const tab of TELEGRAM_TABS) for (const st of [healthy, empty, down]) {
       const p = page(st, tab, tab === "pairing" ? { pairing: live() } : {});
-      expect(p.blocks.length).toBeGreaterThan(0);
+      expect(p.blocks.length, `${tab} says something besides its tabs`).toBeGreaterThan(1);
       expect(JSON.parse(JSON.stringify(p))).toEqual(p);
     }
     expect(JSON.stringify(page(down, "overview"))).toContain("The gateway is not attached");

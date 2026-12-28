@@ -210,7 +210,7 @@ function openai(st: UiState, forms: Forms): Block[] {
   if (o) blocks.push({ t: "facts", items: [
     { k: t("forms.registry.tunnel_id_2"), v: o.tunnelId !== "" ? plain(o.tunnelId, 128) : t("common.not_set") },
     { k: t("forms.registry.api_key"), v: o.hasCredential ? t("presentation.connections_page.stored_never_shown") : t("presentation.connections_page.not_stored") },
-    { k: t("presentation.connections_page.connection"), v: current(f) ? o.state ?? (o.enabled ? t("presentation.connections_page.not_reported_yet") : t("common.off")) : f.status },
+    { k: t("presentation.connections_page.connection"), v: current(f) ? o.state !== undefined ? integrationStateWord(o.state) : (o.enabled ? t("presentation.connections_page.not_reported_yet") : t("common.off")) : f.status },
   ] });
   const form = forms.get("connection.openai");
   if (form) blocks.push({ t: "form", form });

@@ -59,8 +59,11 @@ function decisions(st: UiState): Value {
     { count: pairings, text: t("presentation.activity_status.pairings", { count: pairings }), route: "telegram" },
   ];
   const waiting = parts.filter((p) => p.count > 0);
-  // A source that failed to answer may hide a request: "nothing" is only said when every source was read.
+  // A source that failed to answer, or has not answered yet, may hide a request: "nothing" is only said when every source was read.
   const failed = st.gatewayApprovalsError !== undefined || st.oauthError !== undefined || st.plansError !== undefined || st.telegramError !== undefined;
+  // Plans belong to a folder: a window without one never asks for them.
+  const c = st.snapshot.coordination;
+  const folder = c.windows.some((w) => w.windowId === c.youId && Boolean(w.workspaceIdentity));
   const unread = failed ? t("presentation.activity_status.some_unread") : undefined;
   const first = waiting[0];
   // The tab of the page that holds the requests; plans have a single list.
@@ -75,7 +78,7 @@ function decisions(st: UiState): Value {
     return { ...say(t("presentation.activity_status.waiting", { count: total }), "warn", detail), icon: "bell", route: first.route, ...tab[first.route] };
   }
   if (failed) return unknown(unread);
-  return st.gatewayApprovals === undefined || st.oauth === undefined ? checking() : say(t("presentation.activity_status.nothing_waiting"));
+  return st.gatewayApprovals === undefined || st.oauth === undefined || st.telegram === undefined || (folder && st.plans === undefined) ? checking() : say(t("presentation.activity_status.nothing_waiting"));
 }
 
 export function activityOf(st: UiState): Activity {

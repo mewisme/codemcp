@@ -221,6 +221,8 @@ function unavailable(st: UiState, error: string | undefined, what: string): Bloc
   return undefined;
 }
 
+const checkingTelegram = (): Block => ({ t: "banner", tone: "neutral", icon: "loading", title: t("presentation.telegram_page.checking_telegram"), text: t("presentation.telegram_page.the_gateway_has_not_reported_the_5") });
+
 /** The explanation that the same Telegram account on several devices is one account. */
 const oneAccountNote = (): string => t("presentation.telegram_page.a_telegram_account_is_the_same");
 
@@ -330,7 +332,7 @@ function overviewTab(st: UiState): Block[] {
   const gap = unavailable(st, st.telegramError, t("presentation.telegram_page.telegram_state"));
   const blocks: Block[] = [];
   if (!s) {
-    blocks.push(gap ?? { t: "banner", tone: "neutral", icon: "loading", title: t("presentation.telegram_page.checking_telegram"), text: t("presentation.telegram_page.the_gateway_has_not_reported_the_5") });
+    blocks.push(gap ?? checkingTelegram());
     return blocks;
   }
   if (gap) blocks.push(gap);
@@ -366,9 +368,8 @@ function requestItem(r: PairingRequest, now: number): Item {
 function pairingTab(st: UiState, eph: TelegramEphemeral): Block[] {
   const s = st.telegram;
   const gap = unavailable(st, st.telegramError, t("presentation.telegram_page.telegram_state"));
-  const blocks: Block[] = [];
-  if (gap) blocks.push(gap);
-  if (!s) return blocks;
+  if (!s) return [gap ?? checkingTelegram()];
+  const blocks: Block[] = gap ? [gap] : [];
   const ready = s.state === "connected" && s.enabled;
   const live = eph.pairing;
   blocks.push({ t: "text", text: t("presentation.telegram_page.pairing_connects_one_telegram_account_to") });

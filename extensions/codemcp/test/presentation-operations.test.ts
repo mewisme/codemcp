@@ -158,6 +158,13 @@ describe("the Operations page", () => {
     expect(stopAll(state({ operations: operations([operation({ blocking: false })]) })).disabledReason).toContain("Nothing blocks Deactivate");
   });
 
+  it("counts in a tab's filters only what that tab lists", () => {
+    const ended = [1, 2, 3].map((n) => operation({ id: `done-${n}`, state: "completed", confirmed: true, blocking: false }));
+    const st = state({ operations: operations([operation(), ...ended]) });
+    const option = (opTab: ViewState["opTab"]) => { const b = page(st, { opTab }).find((x) => x.t === "toolbar"); return b?.t === "toolbar" ? b.pickers!.find((p) => p.id === "op-kind")!.options.find((o) => o.value === "process")!.label : undefined; };
+    expect(option("running")).toBe("Process (1)");
+    expect(option("history")).toBe("Process (3)");
+  });
   it("filters by kind, caller and outcome with pickers, keeps the selection, and shows safe details", () => {
     const st = state({ operations: operations([operation({ id: "p1" }), operation({ id: "t1", kind: "test", parentId: "call-9", generation: 3, state: "completed", outcome: "completed", confirmed: true, blocking: false }), operation({ id: "c1", kind: "call", state: "completed", outcome: "completed", confirmed: true, blocking: false, principal: "bob" })]) });
     const picks = (v: Partial<ViewState>) => { const b = page(st, v).find((x) => x.t === "toolbar"); return b?.t === "toolbar" ? b.pickers! : []; };

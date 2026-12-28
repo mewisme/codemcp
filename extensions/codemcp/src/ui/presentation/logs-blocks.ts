@@ -7,7 +7,7 @@ import { redactReport } from "../models.js";
 import type { LogInfo, LogSource } from "../../workspace/exec-log.js";
 import type { Button } from "./actions.js";
 import type { Block, Row } from "./blocks.js";
-import { agoBare, plain } from "./copy.js";
+import { ago, agoBare, plain } from "./copy.js";
 import type { OperationRow } from "./selectors.js";
 
 const MAX_LOGS = 25;
@@ -90,7 +90,7 @@ export function logsBlocks(st: UiState): Block[] {
       isHere(facts, l) ? t("common.this_workspace") : t("presentation.logs_blocks.another_workspace"),
       ...(l.status === undefined ? [] : [plain(redactReport(l.status), 60)]),
       l.capped ? t("presentation.logs_blocks.cut_at_the_limit", { value: sizeWord(l.bytes) }) : sizeWord(l.bytes),
-      `${t("common.started")} ${agoBare(st.now - l.startedAt)}`,
+      `${t("common.started")} ${ago(st.now - l.startedAt)}`,
       ...(l.state === "running" ? [] : [kept ? removal(facts, l, st.now) : `${t("presentation.logs_blocks.removed_in")} ${removal(facts, l, st.now)}`]),
     ];
     return {

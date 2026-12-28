@@ -387,7 +387,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       case "navigate": this.navigate(m.route); return;
       case "filter":
         if (this.route === "tools.activity") { this.d.trace.setFilter({ text: m.value }); return; }
-        this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : this.route === "capabilities" ? { ...this.view, capQuery: m.value } : this.route === "subagent" ? { ...this.view, runQuery: m.value } : { ...this.view, activityFilter: m.value };
+        this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : this.route === "capabilities" ? { ...this.view, capQuery: m.value } : this.route === "subagent" ? { ...this.view, runQuery: m.value } : this.view;
         this.post(false);
         return;
       case "form.submit": await this.submit(m); return;

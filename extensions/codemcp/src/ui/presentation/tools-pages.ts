@@ -6,7 +6,7 @@ import { plain, ago, truncate, folderFact } from "./copy.js";
 import { type Badge, type Block, type Item, type Row, type Tone } from "./blocks.js";
 import { operationsView } from "./selectors.js";
 import { traceExplorer } from "./activity-page.js";
-import { MAX_ROWS } from "./common.js";
+import { MAX_ROWS, skillRow, skillScope } from "./common.js";
 import { readinessBadge } from "./subagent-page.js";
 import { titleOf } from "./titles.js";
 import { changeWire } from "./wire-ids.js";
@@ -17,13 +17,23 @@ const MORE: Route[] = ["tools.activity", "tools.reviews", "tools.changes", "tool
 const tabs = (route: Route, actions?: Button[]): Block => ({ t: "tabs", label: t("presentation.pages.tools_and_data"), items: MORE.map((r) => ({ label: titleOf(r), route: r, active: r === route })), ...(actions ? { actions } : {}) });
 const unavailable = (what: string, why: string | undefined): Block => ({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages.unavailable", { what }), text: why ? plain(redactReport(why), 200) : t("presentation.pages.the_host_has_not_answered_yet") });
 
+function decisionWord(result: UiState["approvals"]["history"][number]["result"]): string {
+  switch (result) {
+    case "allowOnce": return t("presentation.activity_page.allowed_once");
+    case "allowSession": return t("presentation.activity_page.allowed_for_the_session");
+    case "deny": return t("presentation.activity_page.denied");
+    case "expired": return t("presentation.oauth_page.expired_2");
+    case "refused": return t("presentation.activity_page.refused");
+  }
+}
+
 export function activity(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.activity"), ...traceExplorer(st)];
   const pend = st.approvals.pending;
   if (pend.length > 0) blocks.push({ t: "heading", text: t("presentation.pages.approval_queue"), level: 2 }, { t: "rows", label: t("presentation.pages.approval_queue"), items: pend.map((p, i): Row => ({ id: `pending.${i}`, icon: "bell", title: plain(p.tool, 60), text: t("presentation.pages_core.value_waiting_waiting", { value: plain(p.principal, 40), waiting: elapsed(st.now - p.sinceUnixMs) }), status: { label: t("common.waiting_for_you"), tone: "warn", icon: "bell" } })) });
   if (st.approvals.history.length > 0) blocks.push({ t: "disclosure", summary: t("presentation.pages.recent_decisions_in_this_window"), blocks: [{ t: "rows", label: t("presentation.pages.recent_approvals"), items: st.approvals.history.slice(0, 30).map((h, i): Row => {
     const allowed = h.result === "allowOnce" || h.result === "allowSession";
-    return { id: `decided.${i}`, lead: new Date(h.atUnixMs).toLocaleTimeString(), title: plain(h.tool, 40), text: plain(h.principal, 40), status: { label: h.result, icon: allowed ? "pass" : h.result === "expired" ? "clock" : "circle-slash", tone: allowed ? "ok" : "warn" } };
+    return { id: `decided.${i}`, lead: new Date(h.atUnixMs).toLocaleTimeString(), title: plain(h.tool, 40), text: plain(h.principal, 40), status: { label: decisionWord(h.result), icon: allowed ? "pass" : h.result === "expired" ? "clock" : "circle-slash", tone: allowed ? "ok" : "warn" } };
   }) }] });
   return blocks;
 }
@@ -44,10 +54,9 @@ export function reviews(st: UiState): Block[] {
   return blocks;
 }
 
-const EVIDENCE: Record<string, Badge> = {
-  verified: { label: t("presentation.pages.verified_edit"), tone: "ok", icon: "verified" },
-  observed: { label: t("presentation.pages.not_confirmed"), tone: "warn", icon: "question" },
-};
+const evidenceBadge = (evidence: string): Badge => (evidence === "verified"
+  ? { label: t("presentation.pages.verified_edit"), tone: "ok", icon: "verified" }
+  : { label: t("presentation.pages.not_confirmed"), tone: "warn", icon: "question" });
 
 export function changes(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.changes")];
@@ -65,7 +74,7 @@ export function changes(st: UiState): Block[] {
     const who = r.agentId !== undefined ? t("presentation.pages.caller_run", { value: plain(r.caller, 40), agent: plain(r.agentId, 40) }) : plain(r.caller, 40);
     const evidence = r.state === "partial"
       ? { label: t("presentation.pages.partly_applied"), tone: "error" as const, icon: "error" }
-      : (EVIDENCE[r.evidence] ?? EVIDENCE["observed"]!);
+      : evidenceBadge(r.evidence);
     const listed = r.files.slice(0, 8);
     const hidden = r.files.length - listed.length + (r.filesOmitted ?? 0);
     const about = [plain(r.tool, 40), who, ago(st.now - r.at)];
@@ -156,20 +165,14 @@ export function skills(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.skills")];
   if (!st.skills) return [...blocks, unavailable(t("presentation.pages.skills"), st.skillsError)];
   blocks.push({ t: "rows", label: t("presentation.pages.skills"), items: st.skills.list.map((s): Row => ({
-    id: `skill.${s.scope}.${s.name}${s.rootName === undefined ? "" : `.${s.root}`}`,
-    icon: "book",
-    title: plain(s.name, 80),
-    text: [plain(s.scope, 50), ...(s.rootName === undefined ? [] : [plain(s.rootName, 64)]), plain(s.description, 220),
-      ...(s.userInvocable ? [] : [t("presentation.pages.hidden_from_the_menu")]),
-      ...(s.disableModelInvocation ? [t("presentation.pages.manual_only")] : []),
-      ...(s.shadows.length ? [t("ui.manage.hides_hides", { hides: s.shadows.map((x) => plain(x, 30)).join(", ") })] : [])].join(" · "),
+    ...skillRow(s),
     status: { label: t("presentation.pages.loaded"), tone: "ok", icon: "pass" },
   })), empty: { title: t("presentation.pages.no_skills_found"), text: t("presentation.pages.codemcp_looks_in_github_skills_claude") } });
   if (st.skills.problems.length > 0) blocks.push({ t: "disclosure", summary: t("presentation.pages.skills_with_problems", { count: st.skills.problems.length }), blocks: [{ t: "rows", label: t("presentation.pages.problem"), items: st.skills.problems.map((p, i): Row => ({
     id: `skill.bad.${i}`,
     icon: "warning",
     title: plain(p.location.split(/[\\/]/).pop() ?? p.location, 80),
-    text: `${p.location.startsWith("~/") ? "personal" : "project"} · ${plain(redactReport(p.reason), 220)}`,
+    text: `${skillScope(p.location.startsWith("~/") ? "personal" : "project")} · ${plain(redactReport(p.reason), 220)}`,
     status: { label: t("presentation.pages.problem"), tone: "warn", icon: "warning" },
   })) }] });
   return blocks;

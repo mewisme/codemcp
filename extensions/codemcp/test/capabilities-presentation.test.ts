@@ -16,6 +16,16 @@ const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "split" ? [b, 
 const page = (s: UiState, over: Partial<ViewState> = {}) => pageOf("capabilities", s, { ...freshView(), capTab: "servers", ...over });
 const actions = (bs: Block[]): string[] => flat(bs).flatMap((b) => (b.t === "buttons" ? [...b.items, ...(b.menu ?? [])].map((x) => x.action ?? "") : []));
 
+it("tells apart a skill two folders define, on Definitions and on Skills", () => {
+  const skill = (root: number, rootName: string) => ({ name: "build", description: "Builds", scope: "project", root, rootName, location: "x", shadows: [], userInvocable: true, disableModelInvocation: false });
+  const s = state({ capSnapshot: snapshot(), skills: { list: [skill(0, "api"), skill(1, "web")], problems: [] } });
+  for (const p of [page(s, { capTab: "definitions" }), pageOf("tools.skills", s, freshView())]) {
+    const rows = flat(p.blocks).flatMap((b) => (b.t === "rows" && b.label === "Skills" ? b.items : []));
+    expect(new Set(rows.map((r) => r.id)).size).toBe(2);
+    expect(rows.map((r) => r.text)).toEqual([expect.stringContaining("api"), expect.stringContaining("web")]);
+  }
+});
+
 describe("a hostile snapshot", () => {
   it("drops entries that are not the contract's and counts them", () => {
     const s = snapshot({

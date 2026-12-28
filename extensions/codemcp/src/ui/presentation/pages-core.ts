@@ -93,16 +93,17 @@ function operationRows(rows: OperationRow[], st: UiState, v: ViewState): Row[] {
   });
 }
 
-function pickers(all: OperationRow[], v: ViewState, state: boolean): Picker[] {
+/** The filters of one tab: a count covers only the rows that tab lists, while every caller stays offered so a choice survives a change of tab. */
+function pickers(all: OperationRow[], listed: OperationRow[], v: ViewState, state: boolean): Picker[] {
   const count = (n: number, label: string): string => `${label} (${n})`;
   const out: Picker[] = [
-    { id: "op-kind", label: t("common.kind"), value: v.opKind, action: "ui.operation.filterKind", options: OP_KIND_FILTERS.map((k) => ({ value: k, label: k === "all" ? t("presentation.pages_core.all_kinds") : count(all.filter((r) => r.kind === k).length, kindWord(k) ?? k) })) },
+    { id: "op-kind", label: t("common.kind"), value: v.opKind, action: "ui.operation.filterKind", options: OP_KIND_FILTERS.map((k) => ({ value: k, label: k === "all" ? t("presentation.pages_core.all_kinds") : count(listed.filter((r) => r.kind === k).length, kindWord(k) ?? k) })) },
   ];
   const callers = new Map<string, string>();
   for (const r of all) callers.set(callerKey(r.caller), r.caller);
   if (v.opCaller !== "all" && !callers.has(v.opCaller)) callers.set(v.opCaller, v.opCaller);
   out.push({ id: "op-caller", label: t("common.caller"), value: v.opCaller, action: "ui.operation.filterCaller", options: [{ value: "all", label: t("presentation.pages_core.any_caller") }, ...[...callers].map(([value, label]) => ({ value, label }))] });
-  if (state) out.push({ id: "op-state", label: t("common.state"), value: v.opState === "active" ? "all" : v.opState, action: "ui.operation.filterState", options: [{ value: "all", label: t("presentation.pages_core.any_state") }, { value: "ended", label: count(all.filter((r) => groupOf(r) === "ended").length, t("presentation.logs_blocks.ended")) }, { value: "unknown", label: count(all.filter((r) => groupOf(r) === "unknown").length, t("common.outcome_unknown")) }] });
+  if (state) out.push({ id: "op-state", label: t("common.state"), value: v.opState === "active" ? "all" : v.opState, action: "ui.operation.filterState", options: [{ value: "all", label: t("presentation.pages_core.any_state") }, { value: "ended", label: count(listed.filter((r) => groupOf(r) === "ended").length, t("presentation.logs_blocks.ended")) }, { value: "unknown", label: count(listed.filter((r) => groupOf(r) === "unknown").length, t("common.outcome_unknown")) }] });
   return out;
 }
 
@@ -133,7 +134,7 @@ function approvalsLink(st: UiState): { buttons?: Button[] } {
 function runningBlocks(view: View, st: UiState, v: ViewState): Block[] {
   const active = view.rows.filter((r) => groupOf(r) === "active");
   const shown = active.filter((r) => matches(r, v));
-  const blocks: Block[] = [{ t: "toolbar", label: t("common.operations"), pickers: pickers(view.rows, v, false), ...(view.blocking > 0 ? { status: { label: t("presentation.pages_core.operations_block_deactivate", { count: view.blocking }), tone: "warn" as const, icon: "warning" } } : {}), ...approvalsLink(st) }];
+  const blocks: Block[] = [{ t: "toolbar", label: t("common.operations"), pickers: pickers(view.rows, active, v, false), ...(view.blocking > 0 ? { status: { label: t("presentation.pages_core.operations_block_deactivate", { count: view.blocking }), tone: "warn" as const, icon: "warning" } } : {}), ...approvalsLink(st) }];
   blocks.push({ t: "heading", text: t("presentation.pages_core.active_now"), level: 2 });
   if (shown.length === 0) blocks.push({ t: "rows", label: t("presentation.pages_core.active_now"), items: [], empty: active.length === 0 ? { title: t("presentation.pages_core.nothing_is_running"), text: t("presentation.pages_core.work_an_mcp_client_starts_appears_here") } : emptyRows(active.length) });
   else if (shown.length <= MAX_CARDS) blocks.push(...shown.map((r) => operationCard(r, st, r.id === v.selectedOperation)));
@@ -157,7 +158,7 @@ function runningBlocks(view: View, st: UiState, v: ViewState): Block[] {
 function historyBlocks(view: View, st: UiState, v: ViewState): Block[] {
   const done = view.rows.filter((r) => groupOf(r) !== "active");
   const shown = done.filter((r) => matches(r, v) && (v.opState === "all" || v.opState === "active" || groupOf(r) === v.opState));
-  const blocks: Block[] = [{ t: "toolbar", label: t("common.operations"), pickers: pickers(view.rows, v, true), ...approvalsLink(st) }];
+  const blocks: Block[] = [{ t: "toolbar", label: t("common.operations"), pickers: pickers(view.rows, done, v, true), ...approvalsLink(st) }];
   blocks.push(operationList(t("common.operations"), shown, st, v, emptyRows(done.length)));
   if (shown.length > MAX_ROWS) blocks.push({ t: "text", small: true, text: t("common.showing_of", { count: MAX_ROWS, total: shown.length }) });
   else if (view.total > view.rows.length) blocks.push({ t: "text", small: true, text: t("presentation.logs_blocks.showing_the_newest_of", { count: view.rows.length, count2: view.total }) });

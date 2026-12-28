@@ -8,6 +8,7 @@ import { bundleKey, callerKey, DEFINITION_KINDS, definitionKey, PROTOCOL_VERSION
 import { visible } from "../escape.js";
 import type { ActionId, Button } from "./actions.js";
 import type { Badge, Block, PageHead, Row, Tone } from "./blocks.js";
+import { skillRow } from "./common.js";
 import { plain } from "./copy.js";
 import type { Topic } from "./store.js";
 
@@ -414,7 +415,7 @@ function definitionsTab(st: UiState, snapshot: CapSnapshot, selected: string | u
   const skills = st.skills?.list ?? [];
   return [
     { t: "heading", text: `${t("presentation.pages.skills")} · ${skills.length}`, level: 2 },
-    st.skills ? { t: "rows", label: t("presentation.pages.skills"), items: skills.map((s): Row => ({ id: `skill.${s.scope}.${s.name}`, icon: "book", title: plain(s.name, 80), text: [s.scope === "personal" ? t("capabilities.scope.personal") : s.scope === "project" ? t("capabilities.scope.project") : plain(s.scope, 50), clean(s.description, 180)].join(" · ") })), empty: { title: t("capabilities.definitions.empty"), text: t("capabilities.definitions.empty_text") } }
+    st.skills ? { t: "rows", label: t("presentation.pages.skills"), items: skills.map(skillRow), empty: { title: t("capabilities.definitions.empty"), text: t("capabilities.definitions.empty_text") } }
       : unavailable(t("presentation.pages.skills"), st.skillsError),
     ...definitionGroup(snapshot, selected, "rule", t("capabilities.definitions.rules")),
     ...definitionGroup(snapshot, selected, "prompt", t("capabilities.definitions.prompts")),
