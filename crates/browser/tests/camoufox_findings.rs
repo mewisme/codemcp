@@ -190,7 +190,7 @@ async fn options_that_share_a_value_are_chosen_by_position() {
             "Array.from(document.getElementById('many').selectedOptions, (o) => o.index).join()"
         )
         .await,
-        "0,2"
+        "2"
     );
     done(e).await;
 }

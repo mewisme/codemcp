@@ -224,8 +224,8 @@ pub fn select_js(target: ElementRef<'_>, option: &str) -> String {
   const hit = opts.find((o) => o.label.trim() === want.trim()) || opts.find((o) => o.value === want);
   if (!hit) return JSON.stringify({{ error: 'no_option', message: 'no option has that visible label or value', options: opts.slice(0, 30).map((o) => o.label.trim().slice(0, 60)) }});
   if (hit.disabled) return JSON.stringify({{ error: 'disabled', message: 'that option is disabled' }});
-  // By position, not by value: several options may share one. A multiple select keeps what was already chosen.
-  if (el.multiple) hit.selected = true; else el.selectedIndex = hit.index;
+  // By position, not by value: several options may share one. Only the named option stays chosen.
+  el.selectedIndex = hit.index;
   el.dispatchEvent(new Event('input', {{ bubbles: true }}));
   el.dispatchEvent(new Event('change', {{ bubbles: true }}));
   return JSON.stringify({{ ok: true, value: hit.value, label: hit.label.trim().slice(0, 80) }});
