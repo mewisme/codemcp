@@ -1758,9 +1758,15 @@ async fn a_deleted_live_message_ends_the_live_view_and_is_not_sent_again() {
     let id = live_status(&r).await;
     let sent = r.texts_to(111).await.len();
     r.fake.client().delete_message(111, id).await.unwrap();
-    // Several refreshes later there is still no other message, and nobody tries to edit the old one.
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let before = edits_of(&r, id);
+    // The refresh that finds the message gone: a loaded runner can take longer than any fixed delay to get to it.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while edits_of(&r, id) == before {
+        assert!(std::time::Instant::now() < deadline, "no refresh came");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let edits = edits_of(&r, id);
+    // Several refreshes later there is still no other message, and nobody tries to edit the old one.
     tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(r.texts_to(111).await.len(), sent - 1);
     assert_eq!(edits_of(&r, id), edits);
