@@ -55,9 +55,9 @@ describe("documentation", () => {
   });
 
   it("names only files of the repository in backticks", () => {
-    // MCP methods, build output, an example file of the reader's own, and the source paths of the upstream shell project.
+    // MCP methods, build output, an example file of the reader's own, and files of the upstream shell project.
     const allowed = /^(prompts\/(list|get|review\.md)|dist-vsix(\/.*)?)$/;
-    const upstream = /^crates\/(shell|builtins|vfs|xfs|iso|diff|vendor\/\*)$/;
+    const upstream = /^(crates\/(shell|builtins|vfs|xfs|iso|diff|vendor\/\*)|approval\.rs)$/;
     const known = new Set<string>();
     for (const f of files) for (let p = f; p !== "."; p = posix.dirname(p)) known.add(`/${p}`);
     const all = [...known];
