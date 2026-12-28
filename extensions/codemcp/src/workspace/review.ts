@@ -220,6 +220,14 @@ export const reviewStart = (kind: "diff" | "commit" | "branch") => async (a: Arg
   return summarize(review, c);
 };
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The value below `v` at these keys (positions in a list too); undefined when the document is shaped otherwise there. */
+function at(v: unknown, ...keys: string[]): unknown {
+  for (const k of keys) v = typeof v === "object" && v !== null && Object.hasOwn(v, k) ? (v as Record<string, unknown>)[k] : undefined;
+  return v;
+}
+
 /** `review_import`: findings from a SARIF 2.1.0 report the caller supplies. Paths outside the workspace are dropped. */
 export async function reviewImport(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
@@ -234,32 +242,37 @@ export async function reviewImport(a: Args, c: ToolCtx, env: ExecutionEnvelope):
   }
   const runs = typeof doc === "object" && doc !== null && Array.isArray((doc as { runs?: unknown }).runs) ? ((doc as { runs: unknown[] }).runs) : undefined;
   if (!runs) throw new ProtocolError("InvalidRequest", "sarif has no runs");
-  let imported = 0;
+  // Read to the end first, so that a report refused halfway adds nothing.
+  const found: Finding[] = [];
   let dropped = 0;
-  for (const run of runs.slice(0, 20)) {
-    const tool = String(((run as { tool?: { driver?: { name?: unknown } } }).tool?.driver?.name) ?? "external tool").slice(0, 60);
-    for (const res of (((run as { results?: unknown[] }).results) ?? []).slice(0, 500)) {
-      const x = res as { level?: string; message?: { text?: string }; ruleId?: string; locations?: { physicalLocation?: { artifactLocation?: { uri?: string }; region?: { startLine?: number } } }[] };
-      const loc = x.locations?.[0]?.physicalLocation;
-      const uri = loc?.artifactLocation?.uri ?? "";
-      const line = loc?.region?.startLine;
+  for (const [i, run] of runs.slice(0, 20).entries()) {
+    if (!isRecord(run)) throw new ProtocolError("InvalidRequest", `sarif: run ${i + 1} is not an object`);
+    const results = run["results"] ?? [];
+    if (!Array.isArray(results)) throw new ProtocolError("InvalidRequest", `sarif: the results of run ${i + 1} are not a list`);
+    const name = at(run, "tool", "driver", "name");
+    const tool = (typeof name === "string" ? name : "external tool").slice(0, 60);
+    for (const [j, x] of results.slice(0, 500).entries()) {
+      if (!isRecord(x)) throw new ProtocolError("InvalidRequest", `sarif: result ${j + 1} of run ${i + 1} is not an object`);
+      const loc = at(x, "locations", "0", "physicalLocation");
+      const named = at(loc, "artifactLocation", "uri");
+      const uri = typeof named === "string" ? named : "";
+      const line = at(loc, "region", "startLine");
       const rel = uri.replace(/^file:\/\/\//, "").replace(/\\/g, "/");
       const parts = rel.split("/");
       if (!Number.isInteger(line) || (line as number) < 1 || rel === "" || rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || parts.some((p) => p === ".." || p === "")) {
         dropped++;
         continue;
       }
-      const severity: Severity = x.level === "error" ? "P1" : x.level === "warning" ? "P2" : "P3";
-      const title = `${tool}${x.ruleId ? ` ${x.ruleId}` : ""}: ${String(x.message?.text ?? "finding")}`.slice(0, 200);
-      if (r.findings.length >= MAX_FINDINGS) {
-        r.dropped++;
-        continue;
-      }
-      r.findings.push({ id: fid("imported", rel, line as number, title), severity, title, path: parts.join("/"), line: line as number, confidence: 0.6, evidence: `Imported from ${tool}; not verified by CodeMCP.`, source: "imported", lineText: r.added.get(parts.join("/"))?.get(line as number) ?? null });
-      imported++;
+      const severity: Severity = x["level"] === "error" ? "P1" : x["level"] === "warning" ? "P2" : "P3";
+      const rule = x["ruleId"];
+      const message = at(x, "message", "text");
+      const title = `${tool}${typeof rule === "string" && rule !== "" ? ` ${rule}` : ""}: ${typeof message === "string" ? message : "finding"}`.slice(0, 200);
+      found.push({ id: fid("imported", rel, line as number, title), severity, title, path: parts.join("/"), line: line as number, confidence: 0.6, evidence: `Imported from ${tool}; not verified by CodeMCP.`, source: "imported", lineText: r.added.get(parts.join("/"))?.get(line as number) ?? null });
     }
   }
-  r.findings = sortFindings(r.findings);
+  const imported = Math.min(found.length, Math.max(0, MAX_FINDINGS - r.findings.length));
+  r.dropped += found.length - imported;
+  r.findings = sortFindings([...r.findings, ...found.slice(0, imported)]);
   const s = await summarize(r, c);
   return { ...s, structuredContent: { ...s.structuredContent, imported, droppedLocations: dropped } };
 }

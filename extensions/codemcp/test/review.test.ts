@@ -282,4 +282,17 @@ describe("static review", () => {
     expect(JSON.stringify(sc(out))).not.toContain("someone");
     await expect(run("review_import", { reviewId: id, sarif: "{" })).rejects.toMatchObject({ code: "InvalidRequest" });
   });
+
+  it("refuses a SARIF report of another shape whole, without the findings before the fault", async () => {
+    writeFileSync(join(repo, "app.ts"), "export function add(a: number, b: number) {\n  return a - b;\n}\n");
+    const id = sc(await run("review_diff", {}))["reviewId"] as string;
+    const at = (uri: unknown): unknown => ({ level: "error", message: { text: "bad" }, locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 2 } } }] });
+    const good = { tool: { driver: { name: "scanner" } }, results: [at("app.ts")] };
+    for (const [bad, why] of [[null, "run 2"], [{ results: { 0: at("app.ts") } }, "run 2"], [{ results: [at("app.ts"), null] }, "result 2 of run 2"]] as const) {
+      await expect(run("review_import", { reviewId: id, sarif: JSON.stringify({ runs: [good, bad] }) })).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining(why) });
+      expect(findings(await run("review_status", { reviewId: id }))).toEqual([]);
+    }
+    const odd = { tool: null, results: [at(7), { message: null, locations: [null] }, { locations: {} }] };
+    expect(sc(await run("review_import", { reviewId: id, sarif: JSON.stringify({ runs: [good, { results: null }, odd] }) }))).toMatchObject({ imported: 1, droppedLocations: 3 });
+  });
 });
