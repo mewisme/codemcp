@@ -709,7 +709,8 @@ fn exec_runs_a_bundled_utility_and_ends_the_shell() {
     ] {
         let dir = Dir::new();
         dir.write("file", "data\n");
-        let out = dir.sh(script);
+        // No program on `PATH`: only the bundled utility can answer.
+        let out = run(dir.path(), script, json!({"PATH": "/nonexistent"}), 20_000);
         assert_eq!(out.stdout, text, "{script}: {out:?}");
     }
 }
