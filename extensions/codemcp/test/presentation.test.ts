@@ -80,6 +80,13 @@ describe("connections tell absent, off, retrying and rejected apart", () => {
     expect(by(snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "authFailed", rejectedStatus: 401 } }), "openai")).toMatchObject({ status: "Credentials rejected", health: "blocked" });
     expect(by(snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "connected" } }), "openai")).toMatchObject({ status: "Connected", health: "connected" });
   });
+  it("a tunnel that is on but ended says Stopped, as its detail does, and offers to reconnect first", () => {
+    const openai = by(snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "stopped" } }), "openai");
+    expect(openai).toMatchObject({ status: "Stopped", tone: "warn", actions: [{ action: "openai.reconnect", primary: true }, { action: "openai.disable" }] });
+    const named = (st: "stopped" | "stopping") => by(snap({ cloudflare: { namedEnabled: true, hasNamedToken: true, named: { configured: true, state: st }, quick: { configured: false } } }), "cloudflare-named");
+    expect(named("stopped")).toMatchObject({ status: "Stopped", tone: "warn", actions: [{ action: "cloudflare.named.reconnect", primary: true }, { action: "cloudflare.named.disable" }] });
+    expect(named("stopping").status).toMatch(/^Stopping/);
+  });
   it("cloudflare named and quick; quick is public while running", () => {
     expect(by(snap(), "cloudflare-named").status).toBe("Not set up");
     const running = snap({ cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "ready", routesReady: true, url: "https://x.trycloudflare.com/?token=SECRETSECRETSECRETSECRETSECRET" } } });

@@ -17,7 +17,7 @@ export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "copy-mcp-url" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "subagent-run" | "subagent-tab" | "subagent-filter" | "auth-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "permissions-compare" | "tokens" | "endpoints-nav" | "capabilities-tab" | "capabilities-select" | "capabilities-definition" | "capabilities-filter" | "capabilities-page" | "editor" };
+  | { kind: "ui"; ui: "copy-mcp-url" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "filter-operation-caller" | "operation-tab" | "runtimes-tab" | "oauth-page" | "subagent-run" | "subagent-tab" | "subagent-filter" | "auth-tab" | "connections-tab" | "telegram-tab" | "browser-tab" | "telegram-activity-filter" | "telegram-activity-page" | "select-plan" | "plans-tab" | "permissions-preview" | "tokens" | "endpoints-nav" | "capabilities-tab" | "capabilities-select" | "capabilities-definition" | "capabilities-filter" | "capabilities-page" | "editor" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -144,7 +144,6 @@ export const ACTIONS = {
   "release.done": cmd("codemcp.release.done", "releaseAction"),
   "release.undo": cmd("codemcp.release.undo", "releaseAction"),
   "mcp.clientDismiss": cmd("codemcp.mcp.dismissClient", "mcpClient"),
-  "context.debug": cmd("codemcp.context.debug"),
   "audit.open": cmd("codemcp.showAuditLog"),
   "trace.openPayload": cmd("codemcp.trace.openPayload", "tracePayload"),
   "trace.copyPayload": cmd("codemcp.trace.copyPayload", "tracePayload"),
@@ -198,7 +197,6 @@ export const ACTIONS = {
   "ui.capabilities.definition": { kind: "ui", ui: "capabilities-definition" },
   "ui.capabilities.filter": { kind: "ui", ui: "capabilities-filter" },
   "ui.capabilities.page": { kind: "ui", ui: "capabilities-page" },
-  "ui.activity.filter": { kind: "ui", ui: "filter-activity" },
   "ui.trace.select": { kind: "ui", ui: "select-trace" },
   "ui.trace.tab": { kind: "ui", ui: "trace-tab" },
   "ui.trace.status": { kind: "ui", ui: "trace-status" },

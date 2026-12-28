@@ -7,7 +7,7 @@ import { cloudflareNamedHealth, cloudflareQuickHealth, nativeHealth, openaiHealt
 import { computeOverall, type Snapshot } from "../status.js";
 import type { Button } from "./actions.js";
 import type { Tone } from "./blocks.js";
-import { ingressLabel, kindLabel, modeFallbacks, plain, span, stateLabel } from "./copy.js";
+import { ingressLabel, integrationStateWord, kindLabel, modeFallbacks, plain, span, stateLabel } from "./copy.js";
 
 
 export interface Summary {
@@ -139,6 +139,8 @@ export function connectionSummaries(s: Snapshot): Summary[] {
     else if (o.state === "authFailed") out.push({ ...s0, status: t("presentation.selectors.credentials_rejected"), tone: "error", health: "blocked", icon: "error", actions: [{ label: t("presentation.selectors.update_api_key"), icon: "key", action: "openai.setCredential", primary: true }, { label: t("common.turn_off"), icon: "debug-stop", action: "openai.disable" }] });
     else if (o.blocker) out.push({ ...s0, status: t("presentation.connections_page.needs_attention"), tone: "error", health: "blocked", icon: "error", actions: [{ label: t("presentation.selectors.set_id_and_api_key"), icon: "key", action: "openai.setCredential", primary: true }, { label: t("common.turn_off"), icon: "debug-stop", action: "openai.disable" }] });
     else if (o.state === "connected") out.push({ ...s0, status: t("common.connected"), tone: "ok", health: "connected", icon: "pass-filled", actions: [{ label: t("presentation.pages.test"), icon: "beaker", action: "openai.test" }, { label: t("common.reconnect"), icon: "debug-restart", action: "openai.reconnect" }, { label: t("common.turn_off"), icon: "debug-stop", action: "openai.disable" }] });
+    // A tunnel that ended by itself: the gateway dials again within a second or so, and the button does it now.
+    else if (o.state === "stopped") out.push({ ...s0, status: integrationStateWord(o.state), tone: "warn", health: "inactive", icon: "debug-stop", actions: [{ label: t("common.reconnect"), icon: "debug-restart", action: "openai.reconnect", primary: true }, { label: t("common.turn_off"), icon: "debug-stop", action: "openai.disable" }] });
     else out.push({ ...s0, status: o.state === "reconnecting" ? t("common.reconnecting") : t("common.connecting"), tone: "warn", health: "degraded", icon: "sync", actions: [{ label: t("presentation.pages.test"), icon: "beaker", action: "openai.test" }, { label: t("common.reconnect"), icon: "debug-restart", action: "openai.reconnect" }, { label: t("common.turn_off"), icon: "debug-stop", action: "openai.disable" }] });
   }
   if (s.cloudflare) {
@@ -157,6 +159,7 @@ export function connectionSummaries(s: Snapshot): Summary[] {
       else if (st === "auth_failed") out.push({ ...n0, status: t("presentation.copy.token_refused"), tone: "error", health: "blocked", icon: "error", actions: [{ label: t("presentation.selectors.set_tunnel_token"), icon: "key", action: "cloudflare.setNamedToken", primary: true }, off] });
       else if (st === "failed") out.push({ ...n0, status: t("common.failed"), tone: "error", health: "blocked", icon: "error", actions: [{ ...reconnect, primary: true }, off] });
       else if (st === "waiting_for_remote_config" || st === "ready") out.push({ ...n0, status: t("presentation.selectors.waiting_for_route"), tone: "warn", health: "degraded", icon: "sync", actions: [reconnect, off] });
+      else if (st === "stopped" || st === "stopping") out.push({ ...n0, status: integrationStateWord(st), tone: "warn", health: nh.health, icon: "debug-stop", actions: [{ ...reconnect, primary: true }, off] });
       else out.push({ ...n0, status: st === "retrying" ? t("common.reconnecting") : t("common.connecting"), tone: "warn", health: "degraded", icon: "sync", actions: [reconnect, off] });
     }
     const qh = cloudflareQuickHealth(c);

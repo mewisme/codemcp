@@ -149,7 +149,6 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
       return found ? { ...view, capTab: definitionTab(found.kind), capSelected: target } : undefined;
     }
     // The trace explorer acts on the live feed, not on page state: the Control Center handles these before it gets here.
-    case "filter-activity":
     case "select-trace":
     case "trace-tab":
     case "trace-status":

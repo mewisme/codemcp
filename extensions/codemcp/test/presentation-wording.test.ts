@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { resetL10n, setLanguage, t } from "../src/i18n.js";
 import type { UiState } from "../src/ui/models.js";
+import { parseOAuthStatus } from "../src/ui/oauth.js";
 import type { Route } from "../src/ui/presentation/actions.js";
 import { agoBare } from "../src/ui/presentation/copy.js";
 import { freshView, pageOf, type ViewState } from "../src/ui/presentation/pages.js";
 import { PresentationStore } from "../src/ui/presentation/store.js";
+import { STATUS } from "./support/oauth.js";
 import { NOW, snap, state } from "./support/ui-state.js";
 
 afterEach(() => { resetL10n(); });
@@ -51,6 +53,13 @@ describe("the Vietnamese pages", () => {
     const skills = text("tools.skills", state({ skills: { list: [], problems: [{ location: "~/a", reason: "x" }, { location: "b", reason: "x" }] } }));
     expect(skills).toContain("Cá nhân · x");
     expect(skills).toContain("Dự án · x");
+  });
+  it("word the state of OAuth in its diagnostics", () => {
+    setLanguage("vi");
+    for (const s of ["ready", "starting", "unreachable", "awaiting_approval", "error"] as const) {
+      const page = text("authentication", state({ oauth: parseOAuthStatus({ ...STATUS, state: s })! }), { authTab: "diagnostics" });
+      expect(page, s).not.toContain(`"v":"${s}"`);
+    }
   });
   it("word the state of the OpenAI tunnel", () => {
     setLanguage("vi");

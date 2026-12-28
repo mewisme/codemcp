@@ -1,5 +1,5 @@
 // The manifest is the contract between the sidebar, the Control Center, the Command Palette and the code that registers commands.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -39,6 +39,12 @@ describe("manifest contract", () => {
   });
   it("every command a Control Center button can reach is contributed", () => {
     for (const [id, spec] of Object.entries(ACTIONS)) if (spec.kind === "command") expect(commands.has(spec.command), `${id} -> ${spec.command}`).toBe(true);
+  });
+  it("allows no action that no page or webview names", () => {
+    const src = join(root, "src");
+    const sources = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f) && !f.endsWith("actions.ts") && !f.endsWith(".gen.ts"));
+    const text = sources.map((f) => readFileSync(join(src, f), "utf8")).join("\n");
+    expect(Object.keys(ACTIONS).filter((id) => !text.includes(`"${id}"`))).toEqual([]);
   });
   it("every command a sidebar action can run is contributed", () => {
     const st = state();

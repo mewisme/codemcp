@@ -209,6 +209,11 @@ describe("authorized clients", () => {
     expect(b!.text).toContain("Execute (high risk)");
     expect(b!.button).toEqual({ label: "Delete", icon: "trash", action: "oauth.deleteRevoked", target: "g-2", danger: true });
   });
+  it("shows a client of another workspace that is revoked or expired as that, not as denied", () => {
+    const elsewhere = { ...GRANT, workspace: { identity: "other-ws", generation: 1 } };
+    const rows = rowsOf(state({ oauthGrants: grants([{ ...elsewhere, status: "revoked" }, { ...elsewhere, id: "g-2", status: "expired" }]) }));
+    expect(rows.map((r) => r.status)).toMatchObject([{ label: "Revoked", tone: "neutral" }, { label: "Expired", tone: "neutral" }]);
+  });
   it("marks a client approved for another workspace as denied, in words", () => {
     const st = state({ oauthGrants: grants([{ ...GRANT, workspace: { identity: "other-ws", generation: 1 } }]) });
     expect(rowsOf(st)[0]!.status).toMatchObject({ label: "Denied: approved for another workspace", tone: "error" });

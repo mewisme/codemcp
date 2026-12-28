@@ -104,8 +104,8 @@ export function activeWorkspaceIdentity(st: UiState): string | undefined {
 function grantRow(g: OAuthGrant, st: UiState): Row {
   const here = activeWorkspaceIdentity(st);
   const other = g.workspace !== undefined && here !== undefined && g.workspace.identity !== here;
-  const status: Badge = other ? fixed(t("presentation.oauth_page.denied_approved_for_another_workspace"), "error", "error")
-    : g.status === "active" ? fixed(t("common.active"), "ok", "pass-filled")
+  const status: Badge = g.status === "active"
+    ? other ? fixed(t("presentation.oauth_page.denied_approved_for_another_workspace"), "error", "error") : fixed(t("common.active"), "ok", "pass-filled")
     : g.status === "revoked" ? fixed(t("presentation.oauth_page.revoked"), "neutral", "circle-slash")
     : fixed(t("presentation.oauth_page.expired_2"), "neutral", "clock");
   const scopes = g.scopes.length === 0 ? t("common.no_permissions")
@@ -388,7 +388,7 @@ function diagnosticsTab(st: UiState, v: OAuthView): Block[] {
   blocks.push(...gatewayProblem(s));
   blocks.push({ t: "facts", items: [
     { k: t("presentation.oauth_page.last_discovery_check"), v: s?.lastSelfTest ? t("presentation.oauth_page.value_value2", { value: s.lastSelfTest.ok ? t("common.passed") : t("common.failed"), value2: ago(st.now - s.lastSelfTest.at) }) : t("presentation.oauth_page.not_run_yet") },
-    { k: t("common.state"), v: s ? `${s.state}${s.error ? `, ${plain(s.error.code, 60)}` : ""}` : t("presentation.oauth_page.no_oauth_state_from_the_gateway") },
+    { k: t("common.state"), v: s ? `${oauthBadge(s).label}${s.error ? `, ${plain(s.error.code, 60)}` : ""}` : t("presentation.oauth_page.no_oauth_state_from_the_gateway") },
     { k: t("presentation.oauth_page.local_port"), v: s !== undefined && s.port !== null ? String(s.port) : t("presentation.oauth_page.chosen_by_the_gateway") },
     { k: t("presentation.oauth_page.local_development_origin_http_127_0"), v: s ? (s.devLoopback ? t("presentation.oauth_page.on_for_local_clients_and_tests") : t("common.off")) : t("common.not_reported") },
   ] });
