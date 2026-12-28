@@ -160,9 +160,13 @@ export function planPreviews(req: ApprovalRequest, subject: { kind: "proposal" |
         const lang = src.engine === "embedded" ? "shellscript" : languageForShell(host?.shell?.family);
         plan.exact = { heading: t("ui.approval_preview.exact_command"), text, languageId: lang };
         plan.facts.push({ label: t("ui.approval_preview.shell"), value: src.engine === "embedded" ? t("ui.approval_preview.embedded_bash_engine_bundled_not_a") : (host?.shell?.name ?? t("ui.approval_preview.not_reported_by_the_workspace_host")) });
-        plan.facts.push({ label: t("ui.approval_preview.directory"), value: src.cwd !== undefined && src.cwd !== "" ? src.cwd : src.inSession === true ? t("ui.approval_preview.session_directory") : t("ui.approval_preview.workspace_root") });
-        const folder = host?.roots?.[src.root ?? 0];
-        plan.facts.push(folder === undefined ? { label: t("ui.approval_preview.workspace_root_index"), value: String(src.root ?? 0) } : { label: t("ui.approval_preview.workspace_folder"), value: `${folder} (${src.root ?? 0})` });
+        // Where it runs is shown only as the gateway said it; nothing is filled in for what it did not send.
+        const directory = src.isolated === true ? t("ui.approval_preview.isolated_copy") : src.inSession === true && !src.cwd ? t("ui.approval_preview.session_directory") : src.cwd === "" ? t("ui.approval_preview.workspace_root") : src.cwd;
+        if (directory !== undefined) plan.facts.push({ label: t("ui.approval_preview.directory"), value: directory });
+        if (src.root !== undefined) {
+          const folder = host?.roots?.[src.root];
+          plan.facts.push(folder === undefined ? { label: t("ui.approval_preview.workspace_root_index"), value: String(src.root) } : { label: t("ui.approval_preview.workspace_folder"), value: `${folder} (${src.root})` });
+        }
         plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang), languageId: lang, text });
         break;
       }
@@ -236,9 +240,7 @@ export class SnapshotRegistry {
 
   private put(owner: string, name: string, languageId: string, text: string): string {
     const bytes = Buffer.byteLength(text, "utf8");
-    const total = (this.used.get(owner) ?? 0) + bytes;
-    if (total > MAX_OWNER_BYTES) throw new RangeError("preview budget exceeded");
-    this.used.set(owner, total);
+    this.used.set(owner, (this.used.get(owner) ?? 0) + bytes);
     const id = randomBytes(16).toString("hex");
     this.snaps.set(id, { owner, name, languageId, text, sha256: sha256Hex(text), bytes });
     return id;
@@ -246,25 +248,19 @@ export class SnapshotRegistry {
 
   /** Registers the document(s) of `spec` for `owner`; returns the link the page may show, or undefined when it does not fit the budget. */
   add(owner: string, spec: PreviewSpec): PreviewLink | undefined {
-    const before = new Map(this.used);
-    try {
-      const previewId = randomBytes(16).toString("hex");
-      if (spec.action === "open") {
-        if (spec.text === undefined) return undefined;
-        this.items.set(previewId, { owner, target: { action: "open", previewId, title: spec.label, snapshot: this.put(owner, spec.name, spec.languageId, spec.text) } });
-      } else {
-        if (spec.before === undefined || spec.after === undefined) return undefined;
-        const b = this.put(owner, `before-${spec.name}`, spec.languageId, spec.before);
-        const a = this.put(owner, spec.name, spec.languageId, spec.after);
-        this.items.set(previewId, { owner, target: { action: "diff", previewId, title: spec.label, before: b, after: a } });
-      }
-      return { previewId, action: spec.action, label: spec.label, languageId: spec.languageId };
-    } catch (e) {
-      if (!(e instanceof RangeError)) throw e;
-      for (const [k, v] of before) this.used.set(k, v);
-      for (const [id, s] of [...this.snaps]) if (s.owner === owner && !this.items.has(id) && ![...this.items.values()].some((i) => i.target.action === "open" ? i.target.snapshot === id : i.target.before === id || i.target.after === id)) { this.snaps.delete(id); this.used.set(owner, (this.used.get(owner) ?? 0) - s.bytes); }
-      return undefined;
+    // Both sides of a diff are measured before either is kept, so a refused one leaves nothing behind.
+    const fits = (...texts: string[]): boolean => texts.reduce((n, s) => n + Buffer.byteLength(s, "utf8"), this.used.get(owner) ?? 0) <= MAX_OWNER_BYTES;
+    const previewId = randomBytes(16).toString("hex");
+    if (spec.action === "open") {
+      if (spec.text === undefined || !fits(spec.text)) return undefined;
+      this.items.set(previewId, { owner, target: { action: "open", previewId, title: spec.label, snapshot: this.put(owner, spec.name, spec.languageId, spec.text) } });
+    } else {
+      if (spec.before === undefined || spec.after === undefined || !fits(spec.before, spec.after)) return undefined;
+      const b = this.put(owner, `before-${spec.name}`, spec.languageId, spec.before);
+      const a = this.put(owner, spec.name, spec.languageId, spec.after);
+      this.items.set(previewId, { owner, target: { action: "diff", previewId, title: spec.label, before: b, after: a } });
     }
+    return { previewId, action: spec.action, label: spec.label, languageId: spec.languageId };
   }
 
   /** The item `previewId` of `owner`, only while it is live. */

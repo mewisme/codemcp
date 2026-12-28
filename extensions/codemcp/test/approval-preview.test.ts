@@ -35,6 +35,12 @@ describe("languages come from the verified source", () => {
     expect(directory({ cwd: "pkg" })).toBe("pkg");
   });
 
+  it("names the isolated copy and the chosen folder of an experiment, and nothing the gateway did not send", () => {
+    const facts = (over: Partial<PreviewSource>) => Object.fromEntries(planPreviews(req("experiment_prepare", src("cargo bench", over)), undefined, { roots: ["app", "lib"] }).facts.map((f) => [f.label, f.value]));
+    expect(facts({ root: 1, isolated: true })).toMatchObject({ "Directory": "(an isolated copy of the workspace folder)", "Workspace folder": "lib (1)" });
+    expect(Object.keys(facts({}))).toEqual(["Shell"]);
+  });
+
   it("never guesses a shell from the platform: an unreported shell is plain text", () => {
     const plan = planPreviews(req("run_command", src("echo hi", { cwd: "" })), undefined, undefined);
     expect(plan.specs[0]?.languageId).toBe("plaintext");
@@ -155,6 +161,15 @@ describe("SnapshotRegistry", () => {
     expect(r.size).toBe(1);
     expect(r.add("o", open("z".repeat(5)))).toBeDefined(); // the failed diff left no half-registered bytes behind
     expect(r.add("other", open("y".repeat(100)))).toBeDefined(); // budgets are per request
+  });
+
+  it("counts what is kept correctly after a diff that did not fit", () => {
+    const r = new SnapshotRegistry();
+    expect(r.add("o", open("x".repeat(MAX_OWNER_BYTES - 100)))).toBeDefined();
+    expect(r.add("o", { action: "diff", label: "d", name: "n.txt", languageId: "plaintext", before: "a".repeat(80), after: "b".repeat(80) })).toBeUndefined();
+    expect(r.size).toBe(1);
+    expect(r.add("o", open("y".repeat(101)))).toBeUndefined();
+    expect(r.add("o", open("y".repeat(100)))).toBeDefined();
   });
 });
 

@@ -48,6 +48,8 @@ describe("page dialogs", () => {
     expect(opened()[0]).toMatchObject({ kind: "confirm", danger: true });
     expect(isDangerButton("Copy connection")).toBe(false);
     expect(isDangerButton(t("ui.oauth_flow.revoke_client"))).toBe(true);
+    expect(isDangerButton(t("ui.oauth_flow.delete_client"))).toBe(true);
+    expect(isDangerButton(t("ui.oauth_flow.delete_record"))).toBe(true);
     dialogs.closeAll();
   });
 

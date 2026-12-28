@@ -36,6 +36,8 @@ export interface PreviewSource {
   inSession?: boolean;
   /** The command runs on the bundled bash engine rather than the platform shell. */
   engine?: "embedded";
+  /** The command runs in an isolated copy of the folder `root` names, not in the folder itself. */
+  isolated?: boolean;
   root?: number;
   path?: string;
   overwrite?: boolean;
@@ -90,6 +92,7 @@ function parsePreview(v: unknown): PreviewSource | null {
   if (typeof o["cwd"] === "string" && o["cwd"].length <= 4096) out.cwd = o["cwd"];
   if (o["inSession"] === true) out.inSession = true;
   if (typeof o["shell"] === "string" && o["shell"].startsWith("embedded bash engine")) out.engine = "embedded";
+  if (o["isolated"] === true) out.isolated = true;
   if (typeof o["root"] === "number" && Number.isSafeInteger(o["root"]) && o["root"] >= 0) out.root = o["root"];
   if (typeof o["path"] === "string" && o["path"].length <= 4096) out.path = o["path"];
   if (typeof o["overwrite"] === "boolean") out.overwrite = o["overwrite"];
