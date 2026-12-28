@@ -235,7 +235,7 @@ risk register are in [Capability infrastructure](../development/capability-infra
   0.9, Marvin timing side channel) is a **dev-dependency** used to generate throw-away keys in tests; the shipped verifier uses
   patched `rsa` 0.10 through `jsonwebtoken` and only verifies public-key signatures. RUSTSEC-2026-0543 says that `chrono` is
   unmaintained and names no vulnerability; it is **shipped**: the bundled shell utilities (`date`, `ls`, `stat`) format times with
-  it, inside the isolated shell worker.
+  it in the shell worker, and the OAuth client for upstream MCP servers uses it in the gateway.
 - `pnpm audit --prod` reports nothing. `pnpm audit` reports two moderate `minimatch` advisories inside `@vscode/vsce`
   (packaging tool, not shipped).
 - The Webview pages bundle third-party npm packages (React, Radix UI, Recharts and others); the extension host script and the Bun

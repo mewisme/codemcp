@@ -23,7 +23,7 @@ Two ways to read the same data:
 | `codemcp://tools`, `codemcp://tools/<name>` | the tools your credential may call, with category, description and input schema; answered by the gateway from its own definitions, with no workspace | `application/json` |
 | `codemcp://capabilities`, `codemcp://capabilities/<id>` | what the host can and cannot do now, with reasons | `application/json` |
 | `codemcp://skills/<name>[/<path>]` | a skill and its files | `text/markdown`, by file extension |
-| `codemcp://memory/<id>` | one memory of the caller | `application/json` |
+| `codemcp://memory/<id>` | one memory of the workspace | `application/json` |
 | `codemcp://processes`, `/<processId>`, `/<processId>/output` | the caller's background processes and their retained output | `application/json`, `text/plain` |
 | `codemcp://proposals/<id>`, `codemcp://git/plans/<id>` | edit proposals (diffs) and commit plans | `text/plain`, `application/json` |
 | `codemcp://plans`, `codemcp://plans/<planId>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger` | work plans of the active workspace: list, latest, approved or one immutable revision (exact Markdown bytes, no injected header), review comments, ledger. Plans belong to the workspace, not to one caller | `application/json`, `text/markdown` |

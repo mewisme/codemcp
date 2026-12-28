@@ -17,7 +17,7 @@ mode every tool below is public. Either way the approval, category and scope rul
 | `workspace_info` | read | no | roots, trust, remote, generation; works in an untrusted workspace |
 | `read_file` | read | no | unsaved editor text preferred; `version` for open documents; a document without unsaved changes that is older than the disk is read from the disk; `revision` (of the text without a byte order mark, the same open or closed), `lineCount`, `lossy` for a file that is not UTF-8, line ranges, paging cursors and optional `outline`; one call returns at most 512 KiB, and less when the text needs many escapes or anchors |
 | `list_files` | read | no | glob via the editor's `findFiles`; `node_modules` and VCS folders excluded |
-| `search_text` | read | no | literal/regex; unsaved buffers searched; binaries and files over 1 MiB skipped; `filesTruncated` when the glob holds more than the 5000 files searched |
+| `search_text` | read | no | literal/regex, one line at a time (a literal query with a line break is refused); unsaved buffers searched; binaries and files over 1 MiB skipped; `filesTruncated` when the glob holds more than the 5000 files searched |
 | `get_diagnostics` | read | no | `languages.getDiagnostics`, roots only |
 | `problem_trace` | read | no | one problem with its code, definitions, references, uncommitted diff and last editor. `id` (from a copied prompt), or `path` + `line`, or nothing to list; `stillPresent` says whether the editor still reports it; unreadable parts are named in `missing`. A stack frame whose path is not a file is matched to the one workspace file of that name (JVM frames also by package), marked `matched: "name"`; two candidates match nothing. See [Problem prompts](../guides/editor-ui.md#problem-prompts) |
 | `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | the editor's language providers; locations outside the roots are counted, never returned |
@@ -201,7 +201,7 @@ replayed. On Windows the whole tree is killed with `taskkill /T /F` and then ver
 
 * Symlink check and use are separate steps; a link swapped in between is a residual race.
 * No OS sandbox: an approved command has the user's privileges.
-* `find_references` always includes the declaration (the provider command offers no switch).
+* `find_references` leaves the declaration out; `includeDeclaration: true` adds it.
 * The approval prompt is verified by unit tests and the gateway policy tests with a window double, and in a real editor the
   approval page itself is used by `integration-tests/visual/{operations,approvals}.mjs` (Deny, Escape, closing the page, and a forged
   page message that decides nothing); the production host suites answer through a non-production hook.

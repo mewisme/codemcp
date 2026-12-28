@@ -48,11 +48,13 @@ memories_fts  -- FTS5 text + tags, porter + unicode61, trigger đồng bộ
 meta(workspace_identity, …)
 ```
 
+Scope `user` đánh dấu các mục về bạn; chúng cũng chỉ nằm trong bộ nhớ của workspace này.
+
 Mỗi entry có provenance. Entry từ MCP caller được đánh dấu assistant claim **chưa xác minh**, confidence tối đa **0.7**; chỉ người dùng trong editor UI xác nhận verified. Khi non-user sửa text đã verified, verification bị gỡ. Actor do **host** xác định, không tin argument do caller tự khai.
 
 Text tối đa **8192 ký tự**; credential (API key, token, private key, JWT, `password=...`) bị từ chối. Tối đa **5000 durable entries** (đầy sẽ báo full, không xóa ngầm) và **500 session entries** (evict entry cũ nhất). Search dùng FTS5 BM25, hòa điểm theo độ mới. Query được chuyển thành cụm từ đã quote nên FTS syntax không có ý nghĩa. Benchmark debug 20.000 entry, từ hiếm: FTS5 khoảng 0,5 ms so với full scan 15,7 ms.
 
-**CodeMCP: Manage Memory…** liệt kê, thêm, sửa, verify, xóa, export, import. Sửa bởi user biến nó thành verified fact. Import/export là thao tác file rõ ràng; import kiểm tra lại, bỏ secret, đánh dấu unverified và chỉ thêm. **Adopt** copy durable entries từ database khác khi di chuyển project.
+**CodeMCP: Manage Memory…** liệt kê, thêm, sửa, verify, xóa, export, import. Sửa bởi user biến nó thành verified fact. Import/export là thao tác file rõ ràng; import kiểm tra lại, bỏ secret, đánh dấu unverified và chỉ thêm. **Adopt** copy durable entries từ database khác khi di chuyển project. Mục được adopt cũng là bản nhập chưa xác minh, kể cả mục bạn đã xác minh: hãy xác minh lại mục cần giữ làm quy tắc. Import vượt quá sức chứa (5000 mục) thì không thêm mục nào.
 
 ## Chưa hỗ trợ / giới hạn
 

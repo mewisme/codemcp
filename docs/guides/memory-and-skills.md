@@ -61,6 +61,8 @@ memories_fts  -- FTS5 over text and tags (porter + unicode61), kept in sync by t
 meta(workspace_identity, …)
 ```
 
+Scope `user` marks entries about you; they too stay in this workspace's memory.
+
 Rules: provenance on every entry; entries written by MCP callers are `assistant` claims — unverified, confidence capped at 0.7;
 only the user (editor UI) can verify, and a non-user change of verified text clears the verification; the actor is chosen by the
 host, never by the caller's arguments. Texts are limited to 8192 characters and credentials (API keys, tokens, private keys,
@@ -73,6 +75,8 @@ Benchmark (debug build, 20 000 entries, one rare term): FTS5 0.5 ms vs 15.7 ms f
 User control: **CodeMCP: Manage Memory…** lists, adds, edits (an edit by the user makes it a verified fact), verifies, deletes,
 exports and imports. Export/import are explicit file actions; imports are re-validated (secrets skipped), marked unverified imports
 and additive; **adopt** copies durable entries from another database file to carry memory over when a project moves.
+Adopted entries are unverified imports too, also those you had verified: verify again what should stay a rule. An import that does not
+fit into the store (5000 entries) adds nothing.
 
 ## Not supported / limits
 

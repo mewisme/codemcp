@@ -30,7 +30,7 @@ Each has severity P0 (must fix) to P3, confidence, path, line, title, evidence a
 
 ## Import
 
-`review_import {reviewId, sarif}` adds results from a SARIF 2.1.0 document you already have (at most 1 MB, 20 runs, 500 results per run). Results need a workspace-relative path and a start line; others are counted in `droppedLocations`. Findings are `imported`, confidence 0.6, level error -> P1, warning -> P2, otherwise P3.
+`review_import {reviewId, sarif}` adds results from a SARIF 2.1.0 document you already have (at most 1 MB, 20 runs, 500 results per run). Results need a path relative to the reviewed folder, or a file URI inside it, and a start line; others are counted in `droppedLocations`. Findings are `imported`, confidence 0.6, level error -> P1, warning -> P2, otherwise P3.
 
 ## Status and verdict
 

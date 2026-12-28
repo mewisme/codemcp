@@ -18,7 +18,7 @@ CodeMCP công bố dữ liệu read-only bằng URI `codemcp://`. URI chỉ là 
 | `codemcp://tools`, `codemcp://tools/<name>` | Danh mục tool credential có quyền dùng, category/description/schema, từ gateway ngay cả khi không có workspace | `application/json` |
 | `codemcp://capabilities`, `codemcp://capabilities/<id>` | Khả năng hiện có và lý do unavailable | `application/json` |
 | `codemcp://skills/<name>[/<path>]` | Skill và resources | `text/markdown` hoặc media type theo file |
-| `codemcp://memory/<id>` | Memory của caller | `application/json` |
+| `codemcp://memory/<id>` | Memory của workspace | `application/json` |
 | `codemcp://processes`, `/<processId>`, `/<processId>/output` | Process của caller và output giữ lại | `application/json`, `text/plain` |
 | `codemcp://proposals/<id>`, `codemcp://git/plans/<id>` | Edit proposal/diff/commit plan | `text/plain`, `application/json` |
 | `codemcp://plans`, `codemcp://plans/<planId>`, `/approved`, `/revisions/<n>`, `/comments`, `/ledger` | Work plan của workspace đang hoạt động: danh sách, bản mới nhất, bản đã duyệt hoặc một revision bất biến (đúng byte Markdown), comment review, ledger. Plan thuộc về workspace, không thuộc một caller | `application/json`, `text/markdown` |

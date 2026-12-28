@@ -15,7 +15,7 @@ trên danh mục này) và `execute` (chạy code, hoặc gọi một công cụ
 | `workspace_info` | read | no | Roots, Trust, remote, generation; hoạt động kể cả khi workspace chưa Trust. |
 | `read_file` | read | no | Ưu tiên editor buffer chưa lưu; `version` của file đang mở; file đang mở không có thay đổi chưa lưu nhưng cũ hơn trên đĩa thì đọc từ đĩa; `revision` (tính trên nội dung không gồm BOM, giống nhau khi file mở hay đóng), `lineCount`, `lossy` khi file không phải UTF-8, line range, phân trang và `outline` tùy chọn; mỗi lần gọi trả tối đa 512 KiB, ít hơn khi nội dung cần nhiều ký tự escape hoặc anchor. |
 | `list_files` | read | no | Glob qua `findFiles` của editor; loại `node_modules` và folder VCS. |
-| `search_text` | read | no | Tìm literal/regex, gồm buffer chưa lưu; bỏ file binary và file >1 MiB; `filesTruncated` khi glob có nhiều hơn 5000 file được tìm. |
+| `search_text` | read | no | Tìm literal/regex theo từng dòng (từ chối query literal có xuống dòng), gồm buffer chưa lưu; bỏ file binary và file >1 MiB; `filesTruncated` khi glob có nhiều hơn 5000 file được tìm. |
 | `get_diagnostics` | read | no | Diagnostics từ `languages.getDiagnostics`, chỉ trong workspace roots. |
 | `problem_trace` | read | no | Một lỗi kèm code, definitions, references, diff chưa commit và người sửa dòng gần nhất. Truyền `id` (từ prompt đã sao chép), hoặc `path` + `line`, hoặc để trống để liệt kê; `stillPresent` cho biết editor còn báo lỗi không; phần không đọc được nằm trong `missing`. Frame có đường dẫn không phải là file sẽ được khớp với file duy nhất cùng tên trong workspace (frame JVM khớp thêm theo package) và đánh dấu `matched: "name"`; có hai ứng viên thì không khớp. |
 | `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | Language providers của editor; đếm location ngoài roots nhưng không trả nội dung. |
@@ -172,7 +172,7 @@ Environment là allow-list, không inherit biến giống `*_KEY`/`*_TOKEN`; out
 
 - Symlink check và dùng file xảy ra ở hai bước, link thay đổi giữa chúng vẫn có race.
 - **Không có OS sandbox:** command đã duyệt chạy với quyền của user.
-- `find_references` luôn gồm cả declaration vì provider không có option tắt.
+- `find_references` không tính nơi khai báo; đặt `includeDeclaration: true` để thêm vào.
 - Approval được test unit/gateway với window double; visual test trong editor thật (`integration-tests/visual/{operations,approvals}.mjs`) thao tác trên chính trang phê duyệt: Deny, Escape, đóng trang, và message giả không quyết định được gì; production host suites dùng test hook không có ở production.
 - Không có Remote SSH để xác minh; Remote WSL (VS Code + Debian) đã chạy tool qua bridge.
 
