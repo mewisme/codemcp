@@ -12,7 +12,7 @@ Telegram không phải là một transport MCP. Nó không chạy công cụ, kh
 | --- | --- |
 | Cuộc trò chuyện riêng giữa một tài khoản Telegram và bot của bạn | Nhóm, kênh, supergroup, chat business hay inline bot (các cập nhật này bị bỏ qua, không trả lời) |
 | Thông báo dựa trên sự kiện thật của gateway | Hook CI hay release (CodeMCP không có nguồn sự kiện như vậy) |
-| Bảng điều khiển bằng nút: `/menu` mở một tin nhắn mà bạn điều hướng bằng cách chạm, cùng giám sát (`/status`, `/workspace`, `/subagents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`) và, với tài khoản bạn cho phép, quyết định và điều khiển (duyệt hoặc từ chối lệnh gọi công cụ, dừng việc, giải phóng workspace, kiểm tra hoặc đóng trình duyệt, xác minh hoặc ngắt nhà cung cấp) | Shell từ xa, cách chạy một công cụ, nơi đổi chế độ quyền, cài đặt, vai trò hay token, hay nơi đăng nhập |
+| Bảng điều khiển bằng nút: `/menu` mở một tin nhắn mà bạn điều hướng bằng cách chạm, cùng giám sát (`/status`, `/workspace`, `/subagents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`) và, với tài khoản bạn cho phép, quyết định và điều khiển (duyệt hoặc từ chối lệnh gọi công cụ, dừng việc, giải phóng hoặc chuyển workspace, kiểm tra hoặc đóng trình duyệt) | Shell từ xa, cách chạy một công cụ, nơi đổi chế độ quyền, cài đặt, vai trò hay token, hay nơi đăng nhập |
 | Ghép đôi do bạn thực hiện trong VS Code, bằng một mã | Ghép đôi chỉ bằng cách quét mã QR |
 
 Chat với bot Telegram **không được mã hóa đầu cuối**: máy chủ Telegram đọc được nội dung bot gửi. Mặc định CodeMCP chỉ gửi tóm tắt metadata ngắn (tên công cụ, trạng thái, số lượng). Hai quyền tùy chọn gửi nhiều hơn, và chỉ tới tài khoản bạn trao quyền: **Quyết định phê duyệt** gửi đúng yêu cầu đang được duyệt (lệnh, đường dẫn và văn bản sẽ được ghi, như trang phê duyệt hiển thị), và **Lịch sử lệnh gọi** gửi đầu vào, đầu ra và lỗi của các lệnh gọi đã ghi, với bí mật đã được che lúc ghi. Không bao giờ gửi mã ghép đôi, token của bot, bearer token, địa chỉ hay cookie.
@@ -50,7 +50,7 @@ Telegram không cho CodeMCP biết: mẫu thiết bị, hệ điều hành, đ�
 | Vai trò | Quyền cao nhất |
 | --- | --- |
 | `viewer` | help, status, workspace, subagents, operations |
-| `operator` | thêm danh sách phê duyệt, lệnh gọi gần đây, mức sử dụng, trạng thái kết nối, chế độ quyền, trình duyệt, nhà cung cấp, dừng việc và hủy lượt chạy subagent (cần bật riêng) |
+| `operator` | thêm danh sách phê duyệt, lệnh gọi gần đây, mức sử dụng, trạng thái kết nối, chế độ quyền, trình duyệt, dừng việc và hủy lượt chạy subagent (cần bật riêng) |
 | `owner` | thêm chẩn đoán (`/health`), danh sách tài khoản đã ghép (`/accounts`), lịch sử lệnh gọi (`/logs`), quyết định phê duyệt, và giải phóng workspace |
 
 Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram được bật và bot đã xác minh, chat là riêng tư và người gửi chính là người dùng của chat, tài khoản đã ghép và đang bật cho bot này, tính năng được bật toàn cục, vai trò cho phép và quyền riêng của tài khoản cho phép. Không thể bật thứ nằm ngoài danh sách: **Features** hiển thị các mục chưa hỗ trợ (`/execute`, bắt đầu một lượt chạy subagent) là không khả dụng kèm lý do.
@@ -91,6 +91,7 @@ Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc �
 
 * Yêu cầu được hiển thị **đầy đủ hoặc không được cho phép ở đây**. Yêu cầu mang theo đề xuất chỉnh sửa hay kế hoạch commit đã lưu, bản xem trước quá lớn để gửi, hoặc văn bản cần hơn sáu tin nhắn thì chỉ có thể từ chối từ Telegram và được cho phép trong VS Code. Ký tự điều khiển và ký tự đổi chiều văn bản được viết ra dạng `\u{…}`.
 * Một nút chỉ hoạt động với tài khoản đã nhận yêu cầu, khi yêu cầu còn đang chờ, và khi tài khoản vẫn còn quyền. Nút giả mạo bị từ chối.
+* Khi Telegram giới hạn tốc độ gửi của bot, yêu cầu được gửi sau khoảng chờ mà Telegram đưa ra, miễn là yêu cầu còn mở. Nếu không thể gửi tin nhắn có nút, cuộc trò chuyện nhận thông báo thường rằng có phê duyệt đang chờ, và bạn quyết định trong VS Code.
 * Nếu gateway khởi động lại khi một yêu cầu đang chờ, tin nhắn của yêu cầu đó được thay thế khi bot kết nối lại: yêu cầu chưa được quyết định và các nút biến mất. CodeMCP chỉ lưu vị trí của tin nhắn đó, không bao giờ lưu nội dung yêu cầu.
 * Quyết định đi qua đúng đường ống như quyết định trong cửa sổ: chế độ quyền được kiểm tra lại, quyền cấp theo phiên được ghi như nhau và lệnh gọi được ghi audit.
 * Nếu không có cửa sổ VS Code nào kết nối thì không có workspace và do đó không có phê duyệt nào để quyết định.
@@ -98,8 +99,9 @@ Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc �
 ### Cuộc trò chuyện hoạt động ra sao
 
 * **Một tin nhắn để điều hướng.** `/menu` gửi màn hình chính. Chạm vào một nút sẽ *sửa chính tin nhắn đó* thành màn hình kế tiếp, kèm **Làm mới**, **Menu** và (trên các màn hình giám sát) **Tự làm mới** ở dưới. Thông báo là các tin nhắn riêng; nút tắt của chúng mở màn hình dưới dạng tin nhắn mới để thông báo vẫn còn.
-* **Tự làm mới.** **Tự làm mới** làm mới màn hình mỗi vài giây trong ba phút. Chạm **Dừng tự làm mới** hoặc bất kỳ nút nào khác sẽ kết thúc; nó cũng kết thúc khi tin nhắn không còn sửa được hoặc tài khoản mất quyền. Tối đa bốn tin nhắn tự làm mới mỗi cuộc trò chuyện.
+* **Tự làm mới.** **Tự làm mới** làm mới màn hình mỗi vài giây trong ba phút. Chạm **Dừng tự làm mới** hoặc bất kỳ nút nào khác sẽ kết thúc; nó cũng kết thúc, không gửi tin nhắn mới, khi tin nhắn đã bị xóa hoặc không còn sửa được, khi tài khoản mất quyền, hoặc khi token của bot khác được đặt. Tối đa bốn tin nhắn tự làm mới mỗi cuộc trò chuyện.
 * **Nút theo quyền.** Nút cho thứ bạn không được dùng sẽ không hiện, và nút cũ được kiểm tra lại khi chạm. Dừng luôn hỏi xác nhận trước. Nút đã hết hạn hoặc đã dùng rồi không làm gì cả; khi bot biết nút đó nằm trên màn hình nào, nó hiển thị lại màn hình ấy với các nút mới. Cho phép và Từ chối không bao giờ được cấp lại.
+* **Thao tác chạy riêng.** Khi bạn xác nhận dừng, giải phóng, chuyển workspace hoặc một thao tác trình duyệt, bot trả lời lần chạm ngay và hiển thị kết quả trong chính tin nhắn đó khi xong. Mỗi tài khoản chỉ có một thao tác như vậy chạy cùng lúc. Trong khi đó lệnh và nút phê duyệt vẫn hoạt động, với bạn và mọi tài khoản khác.
 * **Quá nhiều tin nhắn hoặc lần chạm.** Bot bỏ qua phần vượt giới hạn và chỉ báo một lần, không báo cho từng tin.
 * **Gõ `/`** liệt kê đúng các lệnh bạn được dùng, kèm mô tả một dòng bằng ngôn ngữ của bot. Danh sách được cập nhật khi chủ sở hữu đổi vai trò hoặc tính năng, khi tài khoản bị tắt và khi đổi ngôn ngữ. Người chưa ghép đôi chỉ thấy `/start` và `/help`.
 * **Hồ sơ của bot** (văn bản trên cuộc trò chuyện trống và trang của bot) do CodeMCP đặt theo ngôn ngữ của bot.
@@ -109,6 +111,8 @@ Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc �
 **Notifications** chọn, theo từng tài khoản, sự kiện nào được gửi, mức chi tiết (minimal, standard, detailed), gửi ngay, gom nhóm hay tắt tiếng, và giờ yên lặng tùy chọn. Giờ yên lặng hiển thị theo giờ địa phương của bạn; gateway lưu theo UTC. Thông báo bảo mật có thể đặt để bỏ qua giờ yên lặng.
 
 Sự kiện đến từ trạng thái của chính gateway: có phê duyệt đang chờ, một lệnh gọi công cụ thất bại, workspace đang hoạt động thay đổi, một cửa sổ editor kết nối hoặc cửa sổ cuối cùng rời đi, một lượt chạy subagent đổi trạng thái, và thông báo bảo mật (yêu cầu ghép đôi mới, token bị bot từ chối). Các nguồn khác được liệt kê là không khả dụng.
+
+Khi gửi **gom nhóm**, các sự kiện trong một phút đến trong một tin nhắn: mỗi sự kiện một dòng, tối đa 20 dòng, rồi số sự kiện còn lại. Thông báo bảo mật không bao giờ bị gom nhóm.
 
 Lệnh gọi công cụ thất bại luôn nêu tên công cụ và mã lỗi. Ở mức **Standard** và **Detailed**, thông báo còn có một dòng an toàn về việc đã chạy (tên chương trình với lệnh, không bao giờ có tham số) và phần đầu thông báo lỗi, đã được che khi ghi. Tài khoản mới bắt đầu ở mức **Standard**.
 
@@ -120,6 +124,7 @@ Trạng thái gửi là trung thực: **queued** (đã xếp hàng), **accepted 
 
 ## Đổi hoặc gỡ token
 
+* Mỗi cửa sổ VS Code gửi token đã lưu khi kết nối. Bot chạy tiếp, không bị gián đoạn, nếu nó đang dùng chính token đó; **Reconnect** chủ động tạo kết nối mới.
 * **Đổi token** sang bot khác: CodeMCP cô lập tài khoản theo bot id. Các cặp ghép trước đó không được sao chép sang bot mới và mã ghép đôi đang mở bị vô hiệu.
 * **Remove token** dừng polling ngay và xóa token. Tài khoản đã ghép được giữ lại và cần token để hoạt động trở lại.
 * **Disable** dừng polling và hủy mã đang mở. Không xóa gì.

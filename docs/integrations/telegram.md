@@ -12,7 +12,7 @@ Telegram is not an MCP transport. It does not run tools, it cannot change any se
 | --- | --- |
 | A private chat between one Telegram account and your bot | A group, channel, supergroup, business chat or inline bot (these are ignored without a reply) |
 | Notifications built from real gateway events | A CI or release hook (CodeMCP has no such event source) |
-| A button-driven control center: `/menu` opens one message that you navigate by tapping, with monitoring (`/status`, `/workspace`, `/subagents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`) and, for accounts you allow, decisions and controls (approve or deny tool calls, stop work, release the workspace, test or close the browser, verify or disconnect a provider) | A remote shell, a way to run a tool, a place to change the permission mode, settings, roles or the token, or a place to sign in |
+| A button-driven control center: `/menu` opens one message that you navigate by tapping, with monitoring (`/status`, `/workspace`, `/subagents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`) and, for accounts you allow, decisions and controls (approve or deny tool calls, stop work, release or switch the workspace, test or close the browser) | A remote shell, a way to run a tool, a place to change the permission mode, settings, roles or the token, or a place to sign in |
 | Paired by you, in VS Code, with one code | Paired by scanning a QR code alone |
 
 Telegram bot chats are **not end-to-end encrypted**: Telegram's servers can read what the bot sends. By default CodeMCP sends short metadata summaries only (a tool name, a state, a count). Two opt-in capabilities send more, and only to accounts you give them to: **Decide approvals** sends the exact request being approved (the command, the path and the text that would be written, as the approval page shows it), and **Call history** sends the input, output and error of recorded calls with secrets masked when they were recorded. Nothing ever sends the pairing code, the bot token, a bearer token, an address or a cookie.
@@ -50,7 +50,7 @@ What Telegram does not tell CodeMCP: the device model, operating system, IP addr
 | Role | Highest it can reach |
 | --- | --- |
 | `viewer` | help, status, workspace, subagents, operations |
-| `operator` | plus the opt-in approvals list, recent calls, usage, connection states, stop and cancel a subagent run |
+| `operator` | plus the opt-in approvals list, recent calls, usage, connection states, permission mode, browser, stop and cancel a subagent run |
 | `owner` | plus diagnostics (`/health`), the paired-accounts list (`/accounts`), call history (`/logs`), deciding approvals, and releasing the workspace |
 
 A command runs only if **all** of these hold: Telegram is enabled and the bot is verified, the chat is private and the sender is the chat's user, the account is paired and enabled for this bot, the feature is switched on globally, the role allows it, and the account's own permission allows it. Nothing outside the list can be enabled: **Features** shows unsupported items (`/execute`, starting a subagent run) as unavailable with the reason.
@@ -91,6 +91,7 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 
 * The request is shown **completely or not allowed here**. A request that carries a stored edit proposal or commit plan, a preview that is too big to send, or text that would take more than six messages can only be denied from Telegram and is allowed in VS Code. Control and bidirectional characters are written out as `\u{…}`.
 * A button works only for an account the request was sent to, only while the request is waiting, and only while the account still holds the capability. A forged button is refused.
+* When Telegram limits how fast the bot may send, the request is sent after the wait Telegram asks for, as long as it is still open. If the message with the buttons cannot be sent at all, the chat gets the ordinary notice that an approval is waiting, and you decide in VS Code.
 * If the gateway restarts while a request is waiting, its message is replaced once the bot is connected again: the request was not decided, and the buttons are gone. CodeMCP keeps only where that message is, never what the request contains.
 * The decision goes through the same pipeline as one made in the window: the permission mode is checked again, a session grant is recorded the same way, and the call is audited.
 * If no VS Code window is connected, there is no workspace and so no approval to decide.
@@ -98,8 +99,9 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 ### How the chat behaves
 
 * **One message that you navigate.** `/menu` sends a home screen. Tapping a button *edits that same message* into the next screen, with **Refresh**, **Menu** and (on monitoring screens) **Live** underneath. Notifications are separate messages; their shortcut buttons open a screen as a new message so the notification stays.
-* **Live view.** **Live** refreshes a screen every few seconds for three minutes. Tapping **Stop live** or any other button ends it; it also ends if the message can no longer be edited or the account loses the capability. At most four live messages per chat.
+* **Live view.** **Live** refreshes a screen every few seconds for three minutes. Tapping **Stop live** or any other button ends it; it also ends, without a new message, if the message was deleted or can no longer be edited, if the account loses the capability, or if the token of another bot is set. At most four live messages per chat.
 * **Buttons follow permissions.** A button for something you may not use is not shown, and a stale button is checked again when it is tapped. Stopping always asks for confirmation first. A button that expired or was already used does nothing; when the bot knows which screen it was on, it shows that screen again with new buttons. Allow and Deny are never renewed.
+* **Actions run on the side.** Confirming a stop, a release, a switch or a browser action answers the tap at once and shows the result in the same message when it is done. An account can have one such action running at a time. Meanwhile commands and approval buttons keep working, for you and for every other account.
 * **Too many messages or taps.** The bot ignores what goes over the limit and says so once, not for every message.
 * **Typing `/`** lists exactly the commands you may use, with a one-line description in the bot language. The list is updated when the owner changes a role or a feature, when the account is disabled, and when the language changes. People who are not paired see only `/start` and `/help`.
 * **The bot profile** (the text on an empty chat and on the bot page) is set by CodeMCP in the bot language.
@@ -109,6 +111,8 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 **Notifications** chooses, per account, which events are sent, how much detail (minimal, standard, detailed), whether they are immediate, batched or muted, and optional quiet hours. Quiet hours are shown in your local time; the gateway stores them in UTC. Security notices can be set to ignore quiet hours.
 
 Events come from the gateway's own state: an approval is waiting, a tool call failed, the active workspace changed, an editor window connected or the last one left, a subagent run changed state, and security notices (a new pairing request, a token the bot rejected). Other sources are listed as unavailable.
+
+With **batched** delivery the events of a minute arrive as one message: one line per event, at most 20 lines, then how many more there were. Security notices are never batched.
 
 A failed tool call names the tool and its error code at every level. At **Standard** and **Detailed** it also gives one safe line about what ran (the program name for a command, never its arguments) and the start of the error message, masked when it was recorded. New accounts start at **Standard**.
 
@@ -120,6 +124,7 @@ Delivery status is honest: **queued**, **accepted by Telegram** (the API accepte
 
 ## Rotating or removing the token
 
+* Every VS Code window sends the stored token when it connects. The bot goes on undisturbed when it already runs with that token; **Reconnect** starts a new connection on purpose.
 * **Replace the token** with a different bot: CodeMCP isolates accounts by bot id. Earlier pairings are not copied to the new bot, and open pairing codes are invalidated.
 * **Remove token** stops polling at once and forgets the token. Paired accounts are kept, and need a token again to work.
 * **Disable** stops polling and cancels the open code. Nothing is deleted.
