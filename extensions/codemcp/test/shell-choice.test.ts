@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { shellBackendOf } from "../src/workspace/exec-tools.js";
-import { fallbackShell } from "../src/workspace/runner.js";
+import { fallbackShell, powershellArgs, runCommand } from "../src/workspace/runner.js";
 
 const dirs: string[] = [];
 const folder = (): string => {
@@ -26,6 +26,19 @@ describe("shell choice", () => {
     expect(shellBackendOf({ shell: "native" }, true)).toEqual({ backend: "native", fallback: false });
     expect(shellBackendOf({ shell: "embedded" }, false)).toEqual({ backend: "embedded", fallback: false });
   });
+  it("starts PowerShell without a profile and returns the exit code of the program that failed", () => {
+    const args = powershellArgs("npm test # all");
+    expect(args.slice(0, 4)).toEqual(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+    expect(args).toHaveLength(5);
+    expect(args[4]!.split("\n")).toEqual(["npm test # all", expect.stringContaining("exit $LASTEXITCODE")]);
+  });
+  it.runIf(process.platform === "win32")("keeps the exit code of a program, a failed cmdlet and a success in PowerShell", async () => {
+    const run = async (command: string): Promise<number | null> => (await runCommand({ command, cwd: tmpdir(), timeoutMs: 60_000, signal: new AbortController().signal, fallback: true })).exitCode;
+    expect(await run('cmd /c "exit 3" # why')).toBe(3);
+    expect(await run("Get-Item ./no-such-file-here -ErrorAction SilentlyContinue")).toBe(1);
+    expect(await run("cmd /c \"exit 3\"\nWrite-Output 'a \"b\"'")).toBe(0);
+    expect(await run("exit 7")).toBe(7);
+  }, 120_000);
   it.runIf(process.platform === "win32")("orders PowerShell 7 before Windows PowerShell before cmd on Windows", () => {
     const both = folder();
     writeFileSync(join(both, "pwsh.exe"), "");

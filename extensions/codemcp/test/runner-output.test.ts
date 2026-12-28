@@ -2,10 +2,51 @@
 // split across chunks survive interleaving, and the bounded result is cut on character boundaries from already masked text.
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
+import { OutputDecoder, consoleCodePage } from "../src/workspace/output-decode.js";
 import { runCommand } from "../src/workspace/runner.js";
 
 const node = (code: string): string => `"${process.execPath}" -e "${code.replace(/"/g, '\\"')}"`;
 const base = { cwd: tmpdir(), timeoutMs: 30_000, signal: new AbortController().signal };
+
+describe("output of programs that write the console's code page", () => {
+  /** The text of `bytes` in one piece and cut at every place, which must not differ. */
+  const read = (page: number | undefined, bytes: number[]): string => {
+    const all = Uint8Array.from(bytes);
+    const texts = new Set<string>();
+    for (let i = 0; i <= all.length; i++) {
+      const d = new OutputDecoder(() => page);
+      texts.add(d.push(all.subarray(0, i)) + d.push(all.subarray(i)) + d.end());
+    }
+    expect([...texts]).toHaveLength(1);
+    return [...texts][0]!;
+  };
+  const ascii = (s: string): number[] => [...Buffer.from(s, "utf8")];
+
+  it("reads fixed bytes of single-byte and double-byte code pages", () => {
+    expect(read(437, [...ascii("caf"), 0x82, ...ascii("\r\n")])).toBe("caf\u00e9\r\n");
+    expect(read(850, [0xb5, 0xd6, 0xe0, 0x0a])).toBe("\u00c1\u00cd\u00d3\n");
+    expect(read(866, [0x8f, 0xe0, 0xa8, 0x0a])).toBe("\u041f\u0440\u0438\n");
+    expect(read(932, [0x93, 0xfa, 0x96, 0x7b, 0x0a])).toBe("\u65e5\u672c\n");
+    expect(read(936, [0xc4, 0xe3, 0xba, 0xc3, 0x0a])).toBe("\u4f60\u597d\n");
+  });
+
+  it("goes back to UTF-8 at the next line, and keeps valid UTF-8 as it is", () => {
+    const utf8 = "d\u00e9j\u00e0 \u{1F600} \u20ac\n";
+    expect(read(437, [...ascii(utf8), ...ascii("caf"), 0x82, 0x0a, ...ascii(utf8)])).toBe(`${utf8}caf\u00e9\n${utf8}`);
+    expect(read(437, ascii(utf8))).toBe(utf8);
+  });
+
+  it("replaces invalid bytes when there is no such code page or it is not known", () => {
+    for (const page of [undefined, 65001, 12345]) expect(read(page, [...ascii("caf"), 0x82, ...ascii("\n\u20ac\n")])).toBe("caf\ufffd\n\u20ac\n");
+  });
+
+  it.runIf(process.platform === "win32" && consoleCodePage() !== 65001)("is read that way from a native command", async () => {
+    expect(consoleCodePage()).toBeGreaterThan(0);
+    const r = await runCommand({ ...base, command: node("process.stdout.write(Buffer.from([0x63,0x61,0x66,0x82,0x20,0x0a]))") });
+    expect(r.output).toMatch(/^caf/);
+    expect(r.output).not.toContain("\ufffd");
+  });
+});
 
 describe("runCommand output decoding", () => {
   it("keeps emoji and combining characters whole when their bytes arrive one at a time and the two streams interleave", async () => {

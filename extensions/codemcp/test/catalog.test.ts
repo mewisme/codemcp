@@ -764,7 +764,7 @@ describe("run_command", () => {
     const t = await run("run_command", { shell: "native", command: `${node} -e "setInterval(()=>{},1000)"`, timeoutMs: 1000 });
     expect(sc(t)).toMatchObject({ timedOut: true });
     const stop = new AbortController();
-    const p = CATALOG["run_command"]!.run({ command: `${node} -e "setInterval(()=>{},1000)"` }, { ...ctx(), signal: stop.signal }, env("run_command", "execute", {}));
+    const p = CATALOG["run_command"]!.run({ shell: "native", command: `${node} -e "setInterval(()=>{},1000)"` }, { ...ctx(), signal: stop.signal }, env("run_command", "execute", {}));
     setTimeout(() => stop.abort(), 300);
     await expect(p).rejects.toMatchObject({ code: "Cancelled" });
     expect(editor.terminals.at(-1)!.status).toContain("Cancelled");

@@ -5,6 +5,7 @@ import { ProtocolError } from "@codemcp/protocol";
 import { TERMINATE_DEADLINE_MS, terminateTree, trackRoot, treeMembers, type Termination, type TreeMember } from "./proctree.js";
 import { MaskedWindow } from "./masked-window.js";
 import type { LogHandle } from "./exec-log.js";
+import { OutputDecoder } from "./output-decode.js";
 import { StreamMasker, maskSecrets, redactArguments, safeEnv, secretValues } from "./redact.js";
 import { FrameReader, Kind, WorkerProtocolError, encodeFrame, newNonce, parseDone, type WorkerDone } from "./shell-worker.js";
 
@@ -102,6 +103,14 @@ export function assertOneLineForCmd(command: string, shell: CommandShell): void 
 }
 
 /**
+ * The arguments that run `command` in PowerShell: without the person's profile, whose output would mix with the command's, and with the
+ * exit code of the program that failed last, which PowerShell itself turns into 1. The addition is a line of its own, after any comment.
+ */
+export function powershellArgs(command: string): string[] {
+  return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `${command}\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }`];
+}
+
+/**
  * Runs `command` through the platform shell with an allow-listed environment. The exit status is the child's real
  * status (never inferred from terminal state). Timeout and cancellation kill the whole tree and are reported as such.
  */
@@ -116,9 +125,12 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     const shell = nativeShell(o.fallback === true, env);
     if (!embedded) assertOneLineForCmd(o.command, shell); // a throw here rejects the run
     const spawnedAt = Date.now();
+    const native = { cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" };
     const child = embedded
       ? spawn(o.workerBinary as string, ["--shell-worker"], { cwd: o.cwd, env: safeEnv(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" })
-      : spawn(o.command, { shell: shell.exe, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+      : shell.family === "powershell"
+        ? spawn(shell.exe, powershellArgs(o.command), native)
+        : spawn(o.command, { shell: shell.exe, ...native });
     const root = trackRoot(child, spawnedAt);
     const exited = new Promise<void>((r) => child.once("exit", () => r()));
     const closed = new Promise<void>((r) => child.once("close", () => r()));
@@ -130,8 +142,9 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     let cancelled = false;
     // Each stream has its own decoder and its own masker. Native pipes interleave, so a character or a secret split across two
     // chunks of one stream must never be completed with bytes of the other, and replacement characters from one stream's
-    // damaged text cannot leak into the other.
-    const streams = { out: { dec: new TextDecoder("utf-8", { fatal: false }), mask: new StreamMasker(secrets) }, err: { dec: new TextDecoder("utf-8", { fatal: false }), mask: new StreamMasker(secrets) } };
+    // damaged text cannot leak into the other. The worker of the embedded shell has decoded the output of programs already.
+    const decoder = (): OutputDecoder => (embedded ? new OutputDecoder(() => undefined) : new OutputDecoder());
+    const streams = { out: { dec: decoder(), mask: new StreamMasker(secrets) }, err: { dec: decoder(), mask: new StreamMasker(secrets) } };
     // The result keeps the head and the tail of the MASKED text, cut on character boundaries: a secret cut by the omission
     // is already masked, and no character is split.
     const keep = (text: string, stream: "out" | "err"): void => {
@@ -142,13 +155,13 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     const feed = (b: Buffer, stream: "out" | "err"): void => {
       total += b.length;
       const st = streams[stream];
-      keep(st.mask.push(st.dec.decode(b, { stream: true })), stream);
+      keep(st.mask.push(st.dec.push(b)), stream);
     };
     /** The streams ended: the decoders release a half character and the maskers the held-back partial line. */
     const endStreams = (): void => {
       for (const stream of ["out", "err"] as const) {
         const st = streams[stream];
-        keep(st.mask.push(st.dec.decode()), stream);
+        keep(st.mask.push(st.dec.end()), stream);
         keep(st.mask.flush(), stream);
       }
     };
