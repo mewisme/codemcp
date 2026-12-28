@@ -1,29 +1,29 @@
 // Rich output on REAL kernels: pandas and polars tables, numpy arrays, matplotlib and PIL images, Bun records, bytes and Blobs, Markdown.
-// The optional Python libraries are installed once into a TEMPORARY directory with pip (never into the repository or the user's
-// environment) and put on the kernel's path by the cell; without them the same cells show the plain repr..
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// The optional Python libraries come from a temporary folder that `node extensions/codemcp/test/support/rich-libs.mjs` fills, and are
+// put on the kernel's path by the cell; without them the same cells show the plain repr.
+import { existsSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import { narrate } from "../src/workspace/eval/tools.js";
 import { BUN_PATH, envelope, realRig, type RealRig } from "./support/eval-real.js";
+import { richSite } from "./support/rich-libs.mjs";
 
 const T = 120_000;
-const SITE = join(tmpdir(), "cm-rich-site");
-const LIBS = ["pandas", "matplotlib", "pillow", "numpy", "polars"];
+const REQUIRED = process.env["CODEMCP_REQUIRE_RUNTIMES"] === "1";
 
-function ensureLibs(): string | undefined {
+/** The folder with the libraries; undefined when there is none and this run may do without. */
+function findLibs(): string | undefined {
+  const how = "run `node extensions/codemcp/test/support/rich-libs.mjs`";
   try {
-    if (!existsSync(join(SITE, "pandas")) || !existsSync(join(SITE, "polars")) || !existsSync(join(SITE, "PIL"))) {
-      mkdirSync(SITE, { recursive: true });
-      execFileSync(process.platform === "win32" ? "python" : "python3", ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--target", SITE, ...LIBS], { stdio: "pipe", timeout: 600_000 });
-    }
-    return undefined;
+    const site = richSite();
+    if (existsSync(site)) return site;
+    if (REQUIRED) throw new Error(`CODEMCP_REQUIRE_RUNTIMES=1 but the Python libraries are not installed: ${how}`);
   } catch (e) {
-    return e instanceof Error ? e.message.slice(0, 200) : "pip failed";
+    if (REQUIRED) throw e;
   }
+  process.stderr.write(`rich output tests with the optional Python libraries are skipped: ${how}\n`);
+  return undefined;
 }
+const SITE = findLibs();
 
 const rigs: RealRig[] = [];
 const rig = (): RealRig => {
@@ -35,14 +35,11 @@ afterAll(async () => {
   await Promise.all(rigs.map((r) => r.cleanup()));
 }, T);
 
-const WITH_LIBS = `import sys\nsys.path.insert(0, ${JSON.stringify(SITE)})\n`;
+const WITH_LIBS = `import sys\nsys.path.insert(0, ${JSON.stringify(SITE ?? "")})\n`;
 const pngMagic = (b64: string): boolean => Buffer.from(b64, "base64").subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
 
 describe("rich output of a Python cell when the libraries are installed", () => {
-  const missing = ensureLibs();
-  if (missing) process.stderr.write(`rich output tests with the optional libraries are skipped: ${missing}\n`);
-
-  it.skipIf(missing !== undefined)("shows a pandas DataFrame as a bounded table with its shape and a text summary for the model", async () => {
+  it.skipIf(SITE === undefined)("shows a pandas DataFrame as a bounded table with its shape and a text summary for the model", async () => {
     const r = rig();
     const out = await r.run("py", `${WITH_LIBS}import pandas as pd\npd.DataFrame({"a": range(1000), "b": [x / 3 for x in range(1000)], "c": ["row %d" % x for x in range(1000)], "d": [None] * 1000, "e": pd.date_range("2024-01-01", periods=1000), "f": [True] * 1000})`);
     expect(out.state).toBe("completed");
@@ -64,7 +61,7 @@ describe("rich output of a Python cell when the libraries are installed", () => 
     expect(text.length).toBeLessThan(2500);
   }, T);
 
-  it.skipIf(missing !== undefined)("bounds the columns of a wide frame, shows a Series and a polars DataFrame, and keeps NaN out of the JSON", async () => {
+  it.skipIf(SITE === undefined)("bounds the columns of a wide frame, shows a Series and a polars DataFrame, and keeps NaN out of the JSON", async () => {
     const r = rig();
     const wide = await r.run("py", `${WITH_LIBS}import pandas as pd, numpy as np\npd.DataFrame(np.arange(240).reshape(3, 80), columns=["c%d" % i for i in range(80)])`);
     const wt = wide.displays[0]!.data as { columns: string[]; shape: number[]; rows: unknown[][] };
@@ -77,7 +74,7 @@ describe("rich output of a Python cell when the libraries are installed", () => 
     expect(pl.displays[0]).toMatchObject({ type: "table", summary: "polars DataFrame: 3 rows x 2 columns", data: { columns: ["x", "y"], rows: [[1, "a"], [2, "b"], [3, null]], shape: [3, 2] } });
   }, T);
 
-  it.skipIf(missing !== undefined)("shows numpy arrays as JSON with dtype and shape, bounded, without NaN", async () => {
+  it.skipIf(SITE === undefined)("shows numpy arrays as JSON with dtype and shape, bounded, without NaN", async () => {
     const r = rig();
     const small = await r.run("py", `${WITH_LIBS}import numpy as np\nnp.array([[1.0, np.nan], [np.inf, 4.0]])`);
     expect(small.displays[0]).toMatchObject({ type: "json", data: { ndarray: true, dtype: "float64", shape: [2, 2], data: [[1, null], [null, 4]], truncated: false } });
@@ -90,7 +87,7 @@ describe("rich output of a Python cell when the libraries are installed", () => 
     expect(d.summary).toContain("the first 1000 of 50000 elements");
   }, T);
 
-  it.skipIf(missing !== undefined)("keeps every digit of 64-bit integers in frames and arrays, and shows nested cells without ending the kernel", async () => {
+  it.skipIf(SITE === undefined)("keeps every digit of 64-bit integers in frames and arrays, and shows nested cells without ending the kernel", async () => {
     const r = rig();
     const id = "1152921504606846977"; // 2**60 + 1
     const frame = await r.run("py", `${WITH_LIBS}import pandas as pd\npd.DataFrame({"id": [2**60 + 1, 7]})`);
@@ -103,7 +100,7 @@ describe("rich output of a Python cell when the libraries are installed", () => 
     expect(nested.state, nested.error?.message).toBe("completed");
   }, T);
 
-  it.skipIf(missing !== undefined)("shows a matplotlib figure and a PIL image as PNG images, small ones inline", async () => {
+  it.skipIf(SITE === undefined)("shows a matplotlib figure and a PIL image as PNG images, small ones inline", async () => {
     const r = rig();
     const fig = await r.run("py", `${WITH_LIBS}import matplotlib\nmatplotlib.use("agg")\nimport matplotlib.pyplot as plt\nfig, ax = plt.subplots(figsize=(3, 2))\nax.plot([1, 2, 3], [3, 1, 2])\nfig`);
     expect(fig.state).toBe("completed");
@@ -121,7 +118,7 @@ describe("rich output of a Python cell when the libraries are installed", () => 
     expect(pngMagic(pil.displays[0]!.data as string)).toBe(true);
   }, T);
 
-  it.skipIf(missing !== undefined)("stores an image that does not fit inline as an artifact the owner can read in pages, and refuses everyone else", async () => {
+  it.skipIf(SITE === undefined)("stores an image that does not fit inline as an artifact the owner can read in pages, and refuses everyone else", async () => {
     const r = rig();
     const e = envelope();
     const out = await r.run("py", `${WITH_LIBS}import os\nfrom PIL import Image\nImage.frombytes("RGB", (360, 360), os.urandom(360 * 360 * 3))`, { env: e });
@@ -149,7 +146,7 @@ describe("rich output of a Python cell when the libraries are installed", () => 
     expect(narrate(out)).toContain(`[artifact ${d.artifactId} (image/png`);
   }, T);
 
-  it.skipIf(missing !== undefined)("shows a figure too heavy for one frame by scaling it down, and says what it shows", async () => {
+  it.skipIf(SITE === undefined)("shows a figure too heavy for one frame by scaling it down, and says what it shows", async () => {
     const r = rig();
     const out = await r.run("py", `${WITH_LIBS}import os\nfrom PIL import Image\nImage.frombytes("RGB", (1500, 1500), os.urandom(1500 * 1500 * 3))`);
     const d = out.displays[0]!;
