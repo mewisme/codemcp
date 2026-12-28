@@ -1152,27 +1152,6 @@ fn copy_fold_item<'a,D: DataT>(x: &Item<'a,D>) -> Item<'a,D> {
 
 type Replay<'a,D> = pull::Replay<Item<'a,D>>;
 
-fn replay_item<'a,D: DataT>(replay: Replay<'a,D>, index: usize, f: impl FnOnce(Option<Item<'a,D>>) -> INode<'a,D> + 'a) -> INode<'a,D> {
-    struct Read<'a,D:DataT,F> { pending: Option<F>, replay: Replay<'a,D>, index: usize, started: bool }
-    impl<'a,D:DataT,F: FnOnce(Option<Item<'a,D>>) -> INode<'a,D>> NodeT<'a,Item<'a,D>> for Read<'a,D,F> {
-        fn resume(&mut self, input: Input<Item<'a,D>>) -> Action<'a,Item<'a,D>> {
-            let Some(_) = self.pending else {
-                return match input { Input::Start => Action::Continue, Input::Item(x) => Action::Yield(x), Input::End => Action::Done };
-            };
-            match input {
-                Input::Start if !self.started => {
-                    self.started = true;
-                    Action::Read { replay: self.replay.clone(), index: self.index, retain: true }
-                },
-                Input::Item(x) => Action::Descend(self.pending.take().unwrap()(Some(x))),
-                Input::End => Action::Descend(self.pending.take().unwrap()(None)),
-                Input::Start => unreachable!(),
-            }
-        }
-    }
-    Box::new(Read { pending: Some(f), replay, index, started: false })
-}
-
 type Step<'a,D> = Rc<dyn Fn(Payload<'a,D>, Payload<'a,D>) -> INode<'a,D> + 'a>;
 type Project<'a,D> = Rc<dyn Fn(&Payload<'a,D>, Payload<'a,D>) -> INode<'a,D> + 'a>;
 
@@ -1188,116 +1167,95 @@ enum FoldMode {
     Start,
     Read,
     Step,
-    DropStep,
     Project,
-    AfterFinal,
+    Done,
 }
 
-// The input producer is shared across branches. Each update can suspend its
-// remaining results while we walk just the current branch, without eagerly
-// polling a second result or putting sequential iterations in logical depth.
+// jq keeps one accumulator: every output of an update replaces it, the last
+// one stands for the next item, and it is null after an update without
+// outputs. The input producer is shared among the initial values.
 struct FoldNode<'a,D:DataT> {
     xs: Replay<'a,D>,
     step: Step<'a,D>,
     project: Option<Project<'a,D>>,
     final_init: bool,
-    branches: Vec<(usize, Option<Payload<'a,D>>)>,
     pos: usize,
+    // The current item, for `project`.
+    ctx: Option<Payload<'a,D>>,
+    // `None` while an update has not yielded.
     acc: Option<Payload<'a,D>>,
+    paths: bool,
     mode: FoldMode,
 }
 
 impl<'a,D:DataT> FoldNode<'a,D> {
     fn read(&mut self) -> Action<'a,Item<'a,D>> {
         self.mode = FoldMode::Read;
-        Action::Read { replay: self.xs.clone(), index: self.pos, retain: !self.final_init || !self.branches.is_empty() }
+        Action::Read { replay: self.xs.clone(), index: self.pos, retain: !self.final_init }
     }
 
-    fn backtrack(&mut self) -> Action<'a,Item<'a,D>> {
-        self.mode = FoldMode::Step;
-        if self.branches.is_empty() { Action::Done } else { Action::Continue }
-    }
-
-    fn step_value(&mut self, pos: usize, ctx: Option<&Payload<'a,D>>, y: Payload<'a,D>) -> Action<'a,Item<'a,D>> {
-        self.pos = pos + 1;
-        if let Some(project) = &self.project {
-            self.acc = Some(clone_acc(&y));
-            self.mode = FoldMode::Project;
-            Action::Descend(project(ctx.unwrap(),y))
-        } else {
-            self.acc = Some(y);
-            self.read()
-        }
+    fn fail(&mut self, e: Exn<'a,Value<'a,D>>) -> Action<'a,Item<'a,D>> {
+        self.mode = FoldMode::Done;
+        Action::Yield(Err(e))
     }
 }
 
 impl<'a,D:DataT> NodeT<'a,Item<'a,D>> for FoldNode<'a,D> {
     fn resume(&mut self, input: Input<Item<'a,D>>) -> Action<'a,Item<'a,D>> {
-        self.resume_item(input,false)
-    }
-
-    fn resume_item(&mut self, input: Input<Item<'a,D>>, last: bool) -> Action<'a,Item<'a,D>> {
         match self.mode {
             FoldMode::Start => self.read(),
-            FoldMode::AfterFinal => self.backtrack(),
+            FoldMode::Done => Action::Done,
             FoldMode::Read => match input {
                 Input::Item(Ok(x)) => {
-                    let ctx = if self.project.is_some() {
-                        Some(match &x { Payload::Ctx(c) => Payload::Ctx(c.clone()), _ => unreachable!() })
-                    } else { None };
-                    self.branches.push((self.pos,ctx));
+                    self.pos += 1;
+                    if self.project.is_some() {
+                        self.ctx = Some(match &x { Payload::Ctx(c) => Payload::Ctx(c.clone()), _ => unreachable!() });
+                    }
                     self.mode = FoldMode::Step;
                     Action::Descend((self.step)(x,self.acc.take().unwrap()))
                 },
-                Input::Item(Err(e)) => {
-                    self.acc = None;
-                    self.mode = FoldMode::AfterFinal;
-                    Action::Yield(Err(e))
-                },
-                Input::End => match self.acc.take() {
-                    Some(acc) if self.project.is_none() => {
-                        self.mode = FoldMode::AfterFinal;
-                        Action::Yield(Ok(acc))
-                    },
-                    _ => self.backtrack(),
+                Input::Item(Err(e)) => self.fail(e),
+                Input::End => {
+                    self.mode = FoldMode::Done;
+                    if self.project.is_some() { Action::Done } else { Action::Yield(Ok(self.acc.take().unwrap())) }
                 },
                 Input::Start => unreachable!(),
             },
             FoldMode::Step => match input {
                 Input::Start => Action::Continue,
-                Input::Item(Err(e)) => Action::Yield(Err(e)),
-                Input::Item(Ok(y)) if last => {
-                    self.acc = Some(y);
-                    self.mode = FoldMode::DropStep;
-                    Action::Discard
-                },
+                Input::Item(Err(e)) => self.fail(e),
                 Input::Item(Ok(y)) => {
-                    let (pos, ctx) = self.branches.last().unwrap();
-                    let ctx = ctx.as_ref().map(|v| match v { Payload::Ctx(c) => Payload::Ctx(c.clone()), _ => unreachable!() });
-                    let pos = *pos;
-                    self.step_value(pos, ctx.as_ref(), y)
+                    let Some(project) = &self.project else {
+                        self.acc = Some(y);
+                        return Action::Continue;
+                    };
+                    self.acc = Some(clone_acc(&y));
+                    self.mode = FoldMode::Project;
+                    Action::Descend(project(self.ctx.as_ref().unwrap(),y))
                 },
                 Input::End => {
-                    self.branches.pop();
-                    self.backtrack()
+                    if self.acc.is_none() {
+                        let null = D::V::null();
+                        self.acc = Some(if self.paths { Payload::ValPath(null,RcList::invalid()) } else { Payload::Val(null) });
+                    }
+                    self.read()
                 },
-            },
-            FoldMode::DropStep => {
-                let (pos,ctx) = self.branches.pop().unwrap();
-                let acc = self.acc.take().unwrap();
-                self.step_value(pos,ctx.as_ref(),acc)
             },
             FoldMode::Project => match input {
                 Input::Start => Action::Continue,
                 Input::Item(x) => Action::Yield(x),
-                Input::End => self.read(),
+                Input::End => {
+                    self.mode = FoldMode::Step;
+                    Action::Continue
+                },
             },
         }
     }
 }
 
 fn fold_step<'a,D:DataT>(xs: Replay<'a,D>, acc: Payload<'a,D>, step: Step<'a,D>, project: Option<Project<'a,D>>, final_init: bool) -> INode<'a,D> {
-    Box::new(FoldNode { xs, step, project, final_init, branches: Vec::new(), pos: 0, acc: Some(acc), mode: FoldMode::Start })
+    let paths = matches!(acc,Payload::ValPath(..));
+    Box::new(FoldNode { xs, step, project, final_init, pos: 0, ctx: None, acc: Some(acc), paths, mode: FoldMode::Start })
 }
 
 fn fold_node<'a,D:DataT,T:'a>(xs: INode<'a,D>, init: INode<'a,D>, update: Id, fold: &'a Fold<Id>, eval: Eval<'a,D,T>, take: fn(Payload<'a,D>) -> T) -> INode<'a,D> {
@@ -1446,33 +1404,6 @@ fn update_by_paths_node<'a,D:DataT>(id: Id, cv: Cv<'a,D>, f: Updater<'a,D>) -> I
     Box::new(CollectPaths { child: Some(paths_node(id, (cv.0, (cv.1.clone(), RcList::new())))), paths: Vec::new(), root: Some(cv.1), f, applying: false })
 }
 
-fn update_fold_step<'a,D:DataT>(xs: Replay<'a,D>, pos: usize, value: Value<'a,D>, path: Id, fold: &'a Fold<Id>, f: Updater<'a,D>) -> INode<'a,D> {
-    replay_item(xs.clone(), pos, move |x| match x {
-        None if matches!(fold,Fold::Reduce) => f.apply(value),
-        None => n_once(Ok(value)),
-        Some(Err(e)) => n_item(Err(e)),
-        Some(Ok(Payload::Ctx(ctx))) => {
-            let project_ctx = ctx.clone();
-            let update = f.wrap(move |value, f| {
-                let (xs, f) = (xs.clone(),f.clone());
-                match fold {
-                    Fold::Reduce => update_fold_step(xs,pos+1,value,path,fold,f),
-                    Fold::Foreach(None) => n_ok(f.apply(value), move |v| {
-                        let Payload::Val(v) = v else { unreachable!() };
-                        update_fold_step(xs.clone(),pos+1,v,path,fold,f.clone())
-                    }),
-                    Fold::Foreach(Some(proj)) => n_ok(update_node(*proj,(project_ctx.clone(),value),f.clone()), move |v| {
-                        let Payload::Val(v) = v else { unreachable!() };
-                        update_fold_step(xs.clone(),pos+1,v,path,fold,f.clone())
-                    }),
-                }
-            });
-            update_node(path, (ctx,value), update)
-        },
-        Some(Ok(_)) => unreachable!(),
-    })
-}
-
 pub(crate) fn update_node<'a,D:DataT>(id: Id, cv: Cv<'a,D>, f: Updater<'a,D>) -> INode<'a,D> {
     pull::lazy(move || checked_build(cv, |cv| build_update(id, cv, f)))
 }
@@ -1539,14 +1470,6 @@ fn build_update<'a,D:DataT>(id: Id, cv: Cv<'a,D>, f: Updater<'a,D>) -> INode<'a,
             update_node(if x.as_bool() { *t } else { *e },(cv.0.clone(),v),f.clone())
         }),
         Ast::Alt(l,r) => choose_alt(run_node(*l,cv.clone()),move |left| update_node(if left { *l } else { *r },cv,f)),
-        Ast::Fold(xs,pat,init,path,fold) => {
-            let cache = Replay::new(copy_fold_item::<D>);
-            let body = update_node(*init,cv.clone(),f.wrap({
-                let cache = cache.clone();
-                move |v, f| update_fold_step(cache.clone(),0,v,*path,fold,f.clone())
-            }));
-            pull::with_replay(cache,nrun_and_bind(xs,cv,pat),body)
-        },
         Ast::Var(v) => match cv.0.vars.get(*v).unwrap().clone() {
             Bind::Fun((i,vars)) => update_node(i,(cv.0.with_vars(vars),cv.1),f),
             Bind::Label(l) => n_item(Err(Exn(exn::Inner::Break(l)))),
@@ -1569,7 +1492,7 @@ fn build_update<'a,D:DataT>(id: Id, cv: Cv<'a,D>, f: Updater<'a,D>) -> INode<'a,
                 native((ctx,v),f.clone())
             })
         },
-        Ast::Native(..) | Ast::Label(..) | Ast::TryCatch(..) | Ast::PipeAlt(..) => update_by_paths_node(id,cv,f),
+        Ast::Native(..) | Ast::Label(..) | Ast::TryCatch(..) | Ast::PipeAlt(..) | Ast::Fold(..) => update_by_paths_node(id,cv,f),
         _ => {
             let original = cv.1.clone();
             first_then(run_node(id,cv),move |x| n_once(match x {

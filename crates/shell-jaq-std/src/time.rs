@@ -8,6 +8,13 @@ use alloc::string::String;
 use core::fmt::Write;
 use jaq_core::native::{bome, v, Filter};
 use jaq_core::{DataT, Error, RunPtr, ValR};
+use jiff::tz::TimeZone;
+
+/// Global data that provides the time zone of local times.
+pub trait HasTimeZone {
+    /// Obtain the time zone from global data.
+    fn time_zone(&self) -> &TimeZone;
+}
 
 /// C's `struct tm`, with `year` holding `tm_year + 1900`.
 #[derive(Clone, Default)]
@@ -100,35 +107,34 @@ fn timegm(tm: &mut Tm) -> i64 {
     }
 }
 
-/// The UTC offset and zone abbreviation of the system time zone at `t`.
-fn local_offset(t: i64) -> (i64, String) {
-    use jiff::{tz::TimeZone, Timestamp};
-    let tz = TimeZone::system();
+/// The UTC offset and zone abbreviation of `tz` at `t`.
+fn local_offset(tz: &TimeZone, t: i64) -> (i64, String) {
+    use jiff::Timestamp;
     let ts = Timestamp::from_second(t).unwrap_or(if t < 0 { Timestamp::MIN } else { Timestamp::MAX });
     let info = tz.to_offset_info(ts);
     (info.offset().seconds().into(), info.abbreviation().into())
 }
 
-/// `localtime_r` in the system time zone.
-fn localtime(t: i64) -> Option<Tm> {
-    let (off, zone) = local_offset(t);
+/// `localtime_r` in the time zone `tz`.
+fn localtime(tz: &TimeZone, t: i64) -> Option<Tm> {
+    let (off, zone) = local_offset(tz, t);
     gmtime(t, off, &zone)
 }
 
 /// macOS `mktime`: `tm` read as local time; normalises it and returns its
 /// time, or fails with -1 before 1900, leaving the fields as they are
 /// but the zone, which is then mostly the one of 1901-12-13.
-fn mktime(tm: &mut Tm) -> i64 {
+fn mktime(tz: &TimeZone, tm: &mut Tm) -> i64 {
     let naive = naive_seconds(tm);
-    let guess = naive - local_offset(naive).0;
-    let t = naive - local_offset(guess).0;
-    match localtime(t) {
+    let guess = naive - local_offset(tz, naive).0;
+    let t = naive - local_offset(tz, guess).0;
+    match localtime(tz, t) {
         Some(norm) if norm.year >= 1900 => {
             *tm = norm;
             t
         }
         _ => {
-            (tm.gmtoff, tm.zone) = local_offset(i32::MIN.into());
+            (tm.gmtoff, tm.zone) = local_offset(tz, i32::MIN.into());
             -1
         }
     }
@@ -144,8 +150,9 @@ fn tm2jv<V: ValT>(tm: &Tm, fsecs: f64) -> V {
         .collect()
 }
 
-/// jq's `jv2tm`; `None` if a field is not a number.
-fn jv2tm<V: ValT>(a: &V, local: bool) -> Option<Tm> {
+/// jq's `jv2tm`, for a time in the time zone `local`, or in UTC; `None` if a
+/// field is not a number.
+fn jv2tm<V: ValT>(a: &V, local: Option<&TimeZone>) -> Option<Tm> {
     let xs = a.clone().elements().ok()?;
     let mut f = [0i64; 8];
     for (i, x) in xs.iter().take(8).enumerate() {
@@ -155,8 +162,8 @@ fn jv2tm<V: ValT>(a: &V, local: bool) -> Option<Tm> {
     }
     let [year, mon, mday, hour, min, sec, wday, yday] = f;
     let mut tm = Tm { year: year + 1900, mon, mday, hour, min, sec, wday, yday, ..Tm::default() };
-    if local {
-        mktime(&mut tm);
+    if let Some(tz) = local {
+        mktime(tz, &mut tm);
     } else {
         timegm(&mut tm);
         tm.zone = "UTC".into();
@@ -169,11 +176,11 @@ fn fsecs_to_time(fsecs: f64) -> i64 {
     fsecs as i64
 }
 
-fn f_gmtime<V: ValT>(v: &V, local: bool) -> ValR<V> {
-    let msg = if local { "localtime() requires numeric inputs" } else { "gmtime() requires numeric inputs" };
+fn f_gmtime<V: ValT>(v: &V, local: Option<&TimeZone>) -> ValR<V> {
+    let msg = if local.is_some() { "localtime() requires numeric inputs" } else { "gmtime() requires numeric inputs" };
     let fsecs = v.as_f64().ok_or_else(|| Error::str(msg))?;
     let t = fsecs_to_time(fsecs);
-    let tm = if local { localtime(t) } else { gmtime(t, 0, "UTC") };
+    let tm = local.map_or_else(|| gmtime(t, 0, "UTC"), |tz| localtime(tz, t));
     let tm = tm.ok_or_else(|| Error::str("error converting number of seconds since epoch to datetime"))?;
     Ok(tm2jv(&tm, fsecs))
 }
@@ -182,15 +189,15 @@ fn f_mktime<V: ValT>(v: &V) -> ValR<V> {
     if v.clone().elements().is_err() {
         return Err(Error::str("mktime requires array inputs"));
     }
-    let mut tm = jv2tm(v, false).ok_or_else(|| Error::str("mktime requires parsed datetime inputs"))?;
+    let mut tm = jv2tm(v, None).ok_or_else(|| Error::str("mktime requires parsed datetime inputs"))?;
     match timegm(&mut tm) {
         -1 => Err(Error::str("invalid gmtime representation")),
         t => Ok(V::from(t as f64)),
     }
 }
 
-fn f_strftime<V: ValT>(a: &V, b: &V, local: bool) -> ValR<V> {
-    let name = if local { "strflocaltime/1" } else { "strftime/1" };
+fn f_strftime<V: ValT>(a: &V, b: &V, local: Option<&TimeZone>) -> ValR<V> {
+    let name = if local.is_some() { "strflocaltime/1" } else { "strftime/1" };
     let a = if a.as_f64().is_some() {
         f_gmtime(a, local)?
     } else if a.clone().elements().is_err() {
@@ -293,7 +300,7 @@ fn name(names: &[&'static str], i: i64, abbrev: bool) -> &'static str {
 }
 
 /// macOS (tzcode) `strftime` in the C locale.
-fn strftime(out: &mut String, fmt: &str, tm: &Tm, local: bool) {
+fn strftime(out: &mut String, fmt: &str, tm: &Tm, local: Option<&TimeZone>) {
     let mut chars = fmt.chars();
     while let Some(c) = chars.next() {
         if c != '%' {
@@ -341,8 +348,7 @@ fn strftime(out: &mut String, fmt: &str, tm: &Tm, local: bool) {
             Some('r') => sub("%I:%M:%S %p", out),
             Some('S') => n(tm.sec, 2, out),
             Some('s') => {
-                let mut tm = tm.clone();
-                let t = if local { mktime(&mut tm) } else { timegm(&mut tm) };
+                let t = local.map_or_else(|| timegm(&mut tm.clone()), |tz| mktime(tz, &mut tm.clone()));
                 let _ = write!(out, "{t}");
             }
             Some('T') => sub("%H:%M:%S", out),
@@ -439,10 +445,9 @@ fn names(s: &mut &[u8], names: &[&str]) -> Option<i64> {
     None
 }
 
-/// The standard and daylight-saving abbreviations of the system time zone (C's `tzname`).
-fn tznames() -> (String, String) {
-    use jiff::{tz::TimeZone, Timestamp};
-    let tz = TimeZone::system();
+/// The standard and daylight-saving abbreviations of `tz` (C's `tzname`).
+fn tznames(tz: &TimeZone) -> (String, String) {
+    use jiff::Timestamp;
     let now = Timestamp::now().as_second();
     let year = 365 * DAY;
     let (mut std, mut dst) = (None, None);
@@ -477,7 +482,7 @@ fn skip_space(s: &mut &[u8]) {
 }
 
 /// macOS's (FreeBSD's) `_strptime` in the C locale.
-fn strptime_inner(s: &mut &[u8], fmt: &[u8], tm: &mut Tm, p: &mut Parsed) -> Option<()> {
+fn strptime_inner(s: &mut &[u8], fmt: &[u8], tm: &mut Tm, p: &mut Parsed, tz: &TimeZone) -> Option<()> {
     let mut f = fmt;
     while let Some((&c, rest)) = f.split_first() {
         f = rest;
@@ -508,13 +513,13 @@ fn strptime_inner(s: &mut &[u8], fmt: &[u8], tm: &mut Tm, p: &mut Parsed) -> Opt
                 }
                 *s = rest;
             }
-            b'+' => strptime_inner(s, b"%a %b %e %H:%M:%S %Z %Y", tm, p)?,
-            b'c' => strptime_inner(s, b"%a %b %e %H:%M:%S %Y", tm, p)?,
-            b'D' | b'x' => strptime_inner(s, b"%m/%d/%y", tm, p)?,
-            b'F' => strptime_inner(s, b"%Y-%m-%d", tm, p)?,
-            b'R' => strptime_inner(s, b"%H:%M", tm, p)?,
-            b'r' => strptime_inner(s, b"%I:%M:%S %p", tm, p)?,
-            b'T' | b'X' => strptime_inner(s, b"%H:%M:%S", tm, p)?,
+            b'+' => strptime_inner(s, b"%a %b %e %H:%M:%S %Z %Y", tm, p, tz)?,
+            b'c' => strptime_inner(s, b"%a %b %e %H:%M:%S %Y", tm, p, tz)?,
+            b'D' | b'x' => strptime_inner(s, b"%m/%d/%y", tm, p, tz)?,
+            b'F' => strptime_inner(s, b"%Y-%m-%d", tm, p, tz)?,
+            b'R' => strptime_inner(s, b"%H:%M", tm, p, tz)?,
+            b'r' => strptime_inner(s, b"%I:%M:%S %p", tm, p, tz)?,
+            b'T' | b'X' => strptime_inner(s, b"%H:%M:%S", tm, p, tz)?,
             b'n' | b't' => {
                 if blank(s) && !s.is_empty() {
                     skip_space(s);
@@ -615,10 +620,10 @@ fn strptime_inner(s: &mut &[u8], fmt: &[u8], tm: &mut Tm, p: &mut Parsed) -> Opt
             b'Z' => {
                 let n = s.iter().take_while(|c| c.is_ascii_uppercase()).count();
                 let zone = &s[..n];
-                if zone == b"GMT" {
+                if zone == b"GMT" || zone == b"UTC" {
                     p.gmt = true;
                 } else {
-                    let (std, dst) = tznames();
+                    let (std, dst) = tznames(tz);
                     if n == 0 || (zone != std.as_bytes() && zone != dst.as_bytes()) {
                         return None;
                     }
@@ -739,7 +744,7 @@ fn set_tm_yday(tm: &mut Tm) {
     tm.yday = D[mon as usize] + leap_day + tm.mday - 1;
 }
 
-fn f_strptime<V: ValT>(a: &V, b: &V) -> ValR<V> {
+fn f_strptime<V: ValT>(a: &V, b: &V, tz: &TimeZone) -> ValR<V> {
     let (Some(input), Some(fmt)) = (a.str(), b.str()) else {
         return Err(Error::str("strptime/1 requires string inputs and arguments"));
     };
@@ -747,15 +752,16 @@ fn f_strptime<V: ValT>(a: &V, b: &V) -> ValR<V> {
     let mut tm = Tm { year: 1900, ..Tm::default() };
     let mut p = Parsed::default();
     let mut s = input.as_bytes();
-    strptime_inner(&mut s, fmt.as_bytes(), &mut tm, &mut p).ok_or_else(fail)?;
+    strptime_inner(&mut s, fmt.as_bytes(), &mut tm, &mut p, tz).ok_or_else(fail)?;
     strptime_finish(&mut tm, &p).ok_or_else(fail)?;
     if s.first().is_some_and(|c| !c.is_ascii_whitespace()) {
         return Err(fail());
     }
     if p.gmt {
-        // as FreeBSD's `strptime_l`: a time in UTC becomes local time
-        let t = timegm(&mut tm.clone());
-        tm = localtime(t).ok_or_else(fail)?;
+        // `mktime` and `strftime` read broken-down time as UTC, so a time with
+        // an offset is given in UTC. FreeBSD's `strptime_l`, and so jq on
+        // macOS, turns it into local time, which shifts it by the local offset.
+        tm = gmtime(naive_seconds(&tm), 0, "UTC").ok_or_else(fail)?;
     }
     // as jq on macOS, where `strptime` leaves these fields unreliable
     set_tm_wday(&mut tm);
@@ -770,25 +776,27 @@ fn f_strptime<V: ValT>(a: &V, b: &V) -> ValR<V> {
     })
 }
 
+/// The date filters. Local times are in the time zone the global data gives.
 pub fn funs<D: DataT>() -> Box<[Filter<RunPtr<D>>]>
 where
     for<'a> D::V<'a>: ValT,
+    for<'a> D::Data<'a>: HasTimeZone,
 {
     Box::new([
         ("mktime", v(0), |cv| bome(f_mktime(&cv.1))),
-        ("gmtime", v(0), |cv| bome(f_gmtime(&cv.1, false))),
-        ("localtime", v(0), |cv| bome(f_gmtime(&cv.1, true))),
+        ("gmtime", v(0), |cv| bome(f_gmtime(&cv.1, None))),
+        ("localtime", v(0), |cv| bome(f_gmtime(&cv.1, Some(cv.0.data().time_zone())))),
         ("strftime", v(1), |mut cv| {
             let fmt = cv.0.pop_var();
-            bome(f_strftime(&cv.1, &fmt, false))
+            bome(f_strftime(&cv.1, &fmt, None))
         }),
         ("strflocaltime", v(1), |mut cv| {
             let fmt = cv.0.pop_var();
-            bome(f_strftime(&cv.1, &fmt, true))
+            bome(f_strftime(&cv.1, &fmt, Some(cv.0.data().time_zone())))
         }),
         ("strptime", v(1), |mut cv| {
             let fmt = cv.0.pop_var();
-            bome(f_strptime(&cv.1, &fmt))
+            bome(f_strptime(&cv.1, &fmt, cv.0.data().time_zone()))
         }),
     ])
 }

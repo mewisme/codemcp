@@ -23,7 +23,7 @@ mod math;
 #[cfg(feature = "regex")]
 mod regex;
 #[cfg(feature = "time")]
-mod time;
+pub mod time;
 
 use alloc::string::String;
 use alloc::{boxed::Box, vec::Vec};
@@ -55,6 +55,7 @@ pub fn defs() -> impl Iterator<Item = load::parse::Def<&'static str>> {
 pub fn funs<D: DataT>() -> impl Iterator<Item = Fun<D>>
 where
     for<'a> D::V<'a>: ValT,
+    for<'a> D::Data<'a>: time::HasTimeZone,
 {
     base_funs().chain(extra_funs())
 }
@@ -80,6 +81,7 @@ where
 pub fn extra_funs<D: DataT>() -> impl Iterator<Item = Fun<D>>
 where
     for<'a> D::V<'a>: ValT,
+    for<'a> D::Data<'a>: time::HasTimeZone,
 {
     [std(), format(), math::funs(), regex::funs(), time::funs()]
         .into_iter()

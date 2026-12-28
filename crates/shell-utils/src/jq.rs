@@ -21,6 +21,7 @@ use jaq_json::Val;
 use codemcp_shell_vfs::BlockingFs;
 
 use crate::host::{Host, Utility};
+use crate::time_zone::shell_time_zone;
 
 use cli::Cli;
 use filter::FileReports;
@@ -488,6 +489,7 @@ mod filter {
 	use jaq_std::{
 		ValT as _,
 		input::{self, Inputs, RcIter},
+		time::HasTimeZone,
 	};
 	use codemcp_shell_vfs::BlockingFs;
 
@@ -528,6 +530,12 @@ mod filter {
 	impl<'a> input::HasInputs<'a, Val> for &'a Data<'a> {
 		fn inputs(&self) -> Inputs<'a, Val> {
 			self.inputs
+		}
+	}
+
+	impl HasTimeZone for &Data<'_> {
+		fn time_zone(&self) -> &jiff::tz::TimeZone {
+			&self.session.time_zone
 		}
 	}
 
@@ -677,6 +685,8 @@ def tonumber: tonumber_;
 		lib_dirs: Vec<PathBuf>,
 		/// directory of the program file, or the working directory (`PROGRAM_ORIGIN`)
 		origin:   PathBuf,
+		/// the shell's home directory, which `~/` names
+		home:     Option<PathBuf>,
 	}
 
 	fn defs() -> impl Iterator<Item = load::parse::Def<&'static str>> {
@@ -721,6 +731,7 @@ def tonumber: tonumber_;
 		code: &str,
 		vars: &[String],
 		paths: &[PathBuf],
+		home: Option<&Path>,
 	) -> Result<Program, Vec<FileReports>> {
 		use compile::Compiler;
 		use load::{Arena, Const, File, Loader, import};
@@ -730,7 +741,7 @@ def tonumber: tonumber_;
 		let origin = codemcp_shell_vfs::parent_path(path).filter(|p| !p.as_os_str().is_empty());
 		let origin = origin.unwrap_or(Path::new("."));
 		let origin = fs.canonicalize(origin).unwrap_or_else(|_| origin.to_path_buf());
-		let linker = Linker { fs: fs.clone(), lib_dirs: lib_dirs.to_vec(), origin };
+		let linker = Linker { fs: fs.clone(), lib_dirs: lib_dirs.to_vec(), origin, home: home.map(Path::to_path_buf) };
 
 		let vars: Vec<_> = vars.iter().map(|v| format!("${v}")).collect();
 		let arena = Arena::default();
@@ -742,7 +753,7 @@ def tonumber: tonumber_;
 		// The embedded registry replaces jaq-std's hard-coded builtin list.
 		let mut loader = Loader::new(defs().filter(|d| d.name != "builtins" || !d.args.is_empty())).with_read(read);
 		// jq includes `~/.jq` if it is a file, ignoring it if it cannot be loaded
-		if let Some(home) = home() {
+		if let Some(home) = home {
 			let home = Const::Str(home.to_string_lossy().into_owned());
 			let meta = Const::Obj(Vec::from([("optional".into(), Const::Bool(true)), ("search".into(), home)]));
 			loader = loader.with_implicit_include("", meta);
@@ -833,14 +844,6 @@ def tonumber: tonumber_;
 		jaq_json::read::parse_single(json.as_bytes()).map_err(|e| CoreError::str(e.to_string()))
 	}
 
-	fn home() -> Option<PathBuf> {
-		#[cfg(target_os = "windows")]
-		let home = "USERPROFILE";
-		#[cfg(not(target_os = "windows"))]
-		let home = "HOME";
-		std::env::var_os(home).map(PathBuf::from)
-	}
-
 	/// Directory of the jq executable (`JQ_ORIGIN`).
 	fn jq_origin() -> Option<PathBuf> {
 		std::env::current_exe().ok()?.parent().map(PathBuf::from)
@@ -901,7 +904,7 @@ def tonumber: tonumber_;
 	) -> Result<PathBuf, String> {
 		let base = rel.rfind('/').map_or(rel, |i| &rel[i..]);
 		for dir in dirs.flatten() {
-			let Some(dir) = expand_prefix(dir, lib_origin) else { continue };
+			let Some(dir) = expand_prefix(dir, lib_origin, linker.home.as_deref()) else { continue };
 			let candidates = [format!("{rel}{ext}"), format!("{rel}/jq/main{ext}"), format!("{rel}/{base}{ext}")];
 			for candidate in candidates {
 				let path = PathBuf::from(format!("{}/{candidate}", dir.display()));
@@ -916,13 +919,13 @@ def tonumber: tonumber_;
 	/// Expand a search directory as jq's `build_lib_search_chain`: `~/` is the
 	/// home directory, `$ORIGIN/` the directory of jq, `.` stays the working
 	/// directory, and other relative paths are relative to `lib_origin`.
-	fn expand_prefix(dir: &Path, lib_origin: Option<&Path>) -> Option<PathBuf> {
+	fn expand_prefix(dir: &Path, lib_origin: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
 		let s = dir.to_str()?;
 		if s.is_empty() {
 			return None;
 		}
 		if let Some(rest) = s.strip_prefix("~/") {
-			return Some(home()?.join(rest));
+			return Some(home?.join(rest));
 		}
 		if s == "." {
 			return Some(dir.to_path_buf());
@@ -1849,6 +1852,11 @@ impl Utility for Jq {
 /// and stderr, its cancellation flag, and the position of the current input.
 struct Session {
 	env:            Val,
+	/// The time zone of the shell's `TZ`, which `date` uses too.
+	time_zone:      jiff::tz::TimeZone,
+	/// The shell's home directory: as jq's `get_home`, `HOME`, and on Windows
+	/// `USERPROFILE` where that is not set.
+	home:           Option<PathBuf>,
 	stderr:         RefCell<OpenFile>,
 	cancel:         Arc<AtomicBool>,
 	reported_error: Option<Arc<AtomicBool>>,
@@ -1865,8 +1873,11 @@ impl Session {
 		let env = host
 			.env()
 			.map(|(key, value)| (Val::from(key.to_owned()), Val::from(value.to_owned())));
+		let home = host.var("HOME").or_else(|| host.var("USERPROFILE").filter(|_| cfg!(windows)));
 		Self {
 			env:            Val::obj(env.collect()),
+			time_zone:      shell_time_zone(host),
+			home:           home.filter(|home| !home.is_empty()).map(|home| host.resolve(home)),
 			stderr:         RefCell::new(host.stderr_clone()),
 			cancel:         host.cancel_flag(),
 			reported_error: host.reported_error_flag(),
@@ -2006,7 +2017,7 @@ fn real_main(
 		},
 		cli::Filter::Inline(filter) => (PathBuf::from("<inline>"), filter.clone()),
 	};
-	let mut program = match filter::parse_compile(&fs, &path, &code, &vars, &cli.library_path) {
+	let mut program = match filter::parse_compile(&fs, &path, &code, &vars, &cli.library_path, session.home.as_deref()) {
 		Ok(program) => program,
 		Err(reports) => {
 			session.write_stderr(compile_errors(&reports).as_bytes());
@@ -2363,7 +2374,8 @@ impl Tests<'_> {
 				tests += 1;
 				let _ = writeln!(w, "Test #{}: '{prog}' at line number {}", tests + tests_to_skip, lines.n);
 				let vars = [String::from("ENV")];
-				let compiled = filter::parse_compile(self.fs, &PathBuf::new(), prog, &vars, self.library_path);
+				let home = self.session.home.as_deref();
+				let compiled = filter::parse_compile(self.fs, &PathBuf::new(), prog, &vars, self.library_path, home);
 
 				if must_fail {
 					match compiled {

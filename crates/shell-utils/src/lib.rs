@@ -52,6 +52,7 @@ mod quoting_style;
 	feature = "util.du",
 	feature = "util.file",
 	feature = "util.fswatch",
+	feature = "util.jq",
 	feature = "util.ls",
 	feature = "util.perl",
 	feature = "util.rsync",
