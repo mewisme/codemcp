@@ -65,12 +65,25 @@ impl Page {
                     .iter()
                     .find(|(seq, f, _)| *seq > started && f == &frame)
                     .map(|(seq, _, _)| *seq);
-                if commit.is_some() {
-                    return commit.map(Some);
+                if let Some(commit) = commit {
+                    return Some(Ok(Some(commit)));
                 }
-                (s.same_doc_seq > started).then_some(None)
+                if s.same_doc_seq > started {
+                    return Some(Ok(None));
+                }
+                // Given up on (a download, a refused address). Only the navigation this command began counts: an
+                // older load that it cancelled is reported aborted as well.
+                let (_, _, ours) = s
+                    .starts
+                    .iter()
+                    .find(|(seq, f, _)| *seq > started && f == &frame)?;
+                s.aborts
+                    .iter()
+                    .find(|(_, f, n, _)| f == &frame && n == ours)
+                    .map(|(_, _, _, e)| Err(e.clone()))
             })
-            .await?;
+            .await?
+            .map_err(|e| Error::Protocol(format!("the navigation was not completed ({e})")))?;
         if let Some(commit) = seen {
             self.wait_for("load event", timeout, |s| {
                 s.lifecycle
@@ -121,9 +134,14 @@ impl Page {
 
     /// Wheel scroll at a viewport point.
     pub async fn wheel(&self, x: f64, y: f64, dx: f64, dy: f64) -> Result<()> {
+        self.wheel_with(x, y, dx, dy, 0).await
+    }
+
+    /// [`Self::wheel`] with modifier keys down (`1` Alt, `2` Control, `4` Shift, `8` Meta).
+    pub async fn wheel_with(&self, x: f64, y: f64, dx: f64, dy: f64, modifiers: u32) -> Result<()> {
         self.call(
             "Page.dispatchWheelEvent",
-            json!({"x": x, "y": y, "deltaX": dx, "deltaY": dy, "deltaZ": 0, "modifiers": 0}),
+            json!({"x": x, "y": y, "deltaX": dx, "deltaY": dy, "deltaZ": 0, "modifiers": modifiers}),
         )
         .await
         .map(drop)
@@ -139,6 +157,19 @@ impl Page {
         button: u32,
         held: u32,
     ) -> Result<()> {
+        self.mouse_button_with(kind, x, y, button, held, 0).await
+    }
+
+    /// [`Self::mouse_button`] with modifier keys down (`1` Alt, `2` Control, `4` Shift, `8` Meta).
+    pub async fn mouse_button_with(
+        &self,
+        kind: &str,
+        x: f64,
+        y: f64,
+        button: u32,
+        held: u32,
+        modifiers: u32,
+    ) -> Result<()> {
         let (button, buttons, count) = match kind {
             "mousedown" => (button, held | button_bit(button), 1),
             "mouseup" => (button, held & !button_bit(button), 1),
@@ -146,7 +177,7 @@ impl Page {
         };
         self.call(
             "Page.dispatchMouseEvent",
-            json!({"type": kind, "button": button, "x": x, "y": y, "modifiers": 0,
+            json!({"type": kind, "button": button, "x": x, "y": y, "modifiers": modifiers,
                    "clickCount": count, "buttons": buttons}),
         )
         .await

@@ -9,10 +9,60 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::sync::watch;
 
 const READY_LINE: &str = "Juggler listening to the pipe";
+
+/// Reads the browser's output to its end, so it never blocks on a full pipe, and says when the ready line came. The
+/// output is read as bytes: a line that is not UTF-8 is no reason to stop.
+async fn watch_output(output: impl AsyncRead + Unpin, ready: watch::Sender<bool>) {
+    let mut reader = BufReader::new(output);
+    let mut line = Vec::new();
+    while reader
+        .read_until(b'\n', &mut line)
+        .await
+        .is_ok_and(|n| n > 0)
+    {
+        if line
+            .windows(READY_LINE.len())
+            .any(|w| w == READY_LINE.as_bytes())
+        {
+            let _ = ready.send(true);
+        }
+        line.clear();
+    }
+}
+
+/// Waits until the browser is ready, has exited (`exited` gives its code) or `deadline` passed.
+async fn wait_ready(
+    mut ready: watch::Receiver<bool>,
+    mut exited: impl FnMut() -> Option<u32>,
+    deadline: tokio::time::Instant,
+) -> Result<()> {
+    loop {
+        if *ready.borrow() {
+            return Ok(());
+        }
+        if let Some(code) = exited() {
+            return Err(Error::Closed(format!(
+                "the browser exited with code {code} before it was ready"
+            )));
+        }
+        let timed_out = match tokio::time::timeout_at(deadline, ready.changed()).await {
+            Ok(Ok(())) => false,
+            // The output ended while the browser runs: nothing to wait on but the exit and the deadline.
+            Ok(Err(_)) => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                tokio::time::Instant::now() >= deadline
+            }
+            Err(_) => true,
+        };
+        if timed_out {
+            return Err(Error::Timeout("the browser did not open its pipe".into()));
+        }
+    }
+}
 
 /// How to start one browser process.
 #[derive(Debug, Clone)]
@@ -108,38 +158,18 @@ impl Browser {
         let process = spawned.process.clone();
         let abandoned = KillOnDrop(Some(process.clone()));
 
-        let (ready_tx, mut ready_rx) = watch::channel(false);
+        let (ready_tx, ready_rx) = watch::channel(false);
         let stdout = spawned.stdout;
         // A runtime waits for its blocking reads before it is gone, and those on the pipes end only with the browser.
         let orphaned = KillOnDrop(Some(process.clone()));
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if line.contains(READY_LINE) {
-                    let _ = ready_tx.send(true);
-                }
-            }
+            watch_output(stdout, ready_tx).await;
             orphaned.release();
         });
         let conn = Arc::new(Connection::new(spawned.write, spawned.read));
 
         let deadline = tokio::time::Instant::now() + options.ready_timeout;
-        loop {
-            if *ready_rx.borrow() {
-                break;
-            }
-            if let Some(code) = process.try_wait() {
-                return Err(Error::Closed(format!(
-                    "the browser exited with code {code} before it was ready"
-                )));
-            }
-            if tokio::time::timeout_at(deadline, ready_rx.changed())
-                .await
-                .is_err()
-            {
-                return Err(Error::Timeout("the browser did not open its pipe".into()));
-            }
-        }
+        wait_ready(ready_rx, || process.try_wait(), deadline).await?;
 
         let prefs: Vec<Value> = options
             .prefs
@@ -416,7 +446,7 @@ fn track_downloads(conn: &Arc<Connection>, list: Arc<std::sync::Mutex<Vec<Value>
                     if l.len() >= 100 {
                         l.remove(0);
                     }
-                    let mut d = e.params.clone();
+                    let mut d = Value::clone(&e.params);
                     d["state"] = json!("started");
                     l.push(d);
                 }
@@ -451,4 +481,33 @@ fn write_user_js(options: &LaunchOptions) -> Result<()> {
     }
     std::fs::write(options.profile_dir.join("user.js"), text)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_line_that_is_not_text_does_not_hide_the_ready_line() {
+        let output = [&b"\xff\xfe noise\n"[..], READY_LINE.as_bytes(), b"\n"].concat();
+        let (tx, rx) = watch::channel(false);
+        watch_output(&output[..], tx).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        wait_ready(rx, || None, deadline).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_output_that_ends_early_is_not_polled_without_a_pause() {
+        let (tx, rx) = watch::channel(false);
+        watch_output(&b""[..], tx).await;
+        let mut checks = 0;
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        let exited = || {
+            checks += 1;
+            None
+        };
+        let error = wait_ready(rx, exited, deadline).await.unwrap_err();
+        assert!(matches!(error, Error::Timeout(_)), "{error}");
+        assert!(checks <= 10, "{checks} checks in 300 ms");
+    }
 }

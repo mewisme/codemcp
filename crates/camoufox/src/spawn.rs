@@ -43,7 +43,7 @@ pub fn spawn(spec: &SpawnSpec<'_>) -> Result<Spawned> {
 mod imp {
     use super::{Error, File, Result, SpawnSpec};
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::FromRawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::sync::Arc;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation,
@@ -141,7 +141,8 @@ mod imp {
         }
     }
 
-    fn pipe(inherit: &SECURITY_ATTRIBUTES) -> Result<(HANDLE, HANDLE)> {
+    /// Both ends of a new pipe, closed when dropped.
+    fn pipe(inherit: &SECURITY_ATTRIBUTES) -> Result<(OwnedHandle, OwnedHandle)> {
         let mut read: HANDLE = std::ptr::null_mut();
         let mut write: HANDLE = std::ptr::null_mut();
         // SAFETY: out pointers are valid; attributes outlive the call.
@@ -151,7 +152,38 @@ mod imp {
                 std::io::Error::last_os_error()
             )));
         }
-        Ok((read, write))
+        // SAFETY: both handles were just created and have no other owner.
+        Ok(unsafe {
+            (
+                OwnedHandle::from_raw_handle(read.cast()),
+                OwnedHandle::from_raw_handle(write.cast()),
+            )
+        })
+    }
+
+    /// The null device, inheritable.
+    fn null_device(access: u32, inherit: &SECURITY_ATTRIBUTES) -> Result<OwnedHandle> {
+        let name: Vec<u16> = "NUL".encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: valid NUL-terminated name and attributes.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                inherit,
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle as isize == -1 {
+            return Err(Error::Io(format!(
+                "open NUL: {}",
+                std::io::Error::last_os_error()
+            )));
+        }
+        // SAFETY: a fresh handle with no other owner.
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle.cast()) })
     }
 
     /// A start-up attribute list that names the only handles the new process inherits. Without it a process gets every
@@ -264,49 +296,15 @@ mod imp {
         let (rsp_r, rsp_w) = pipe(&inherit)?;
         // SAFETY: parent-side ends must not be inherited so pipe EOF works.
         unsafe {
-            SetHandleInformation(stdout_r, HANDLE_FLAG_INHERIT, 0);
-            SetHandleInformation(cmd_w, HANDLE_FLAG_INHERIT, 0);
-            SetHandleInformation(rsp_r, HANDLE_FLAG_INHERIT, 0);
-        }
-        let nul_name: Vec<u16> = "NUL".encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: valid NUL-terminated name and attributes.
-        let nul_in = unsafe {
-            CreateFileW(
-                nul_name.as_ptr(),
-                GENERIC_READ,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                &inherit,
-                OPEN_EXISTING,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
-        // SAFETY: as above.
-        let nul_out = unsafe {
-            CreateFileW(
-                nul_name.as_ptr(),
-                GENERIC_WRITE,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                &inherit,
-                OPEN_EXISTING,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
-        let child_handles = [nul_in, stdout_w, nul_out, cmd_r, rsp_w];
-        let close_all = |extra: &[HANDLE]| {
-            for h in child_handles.iter().chain(extra) {
-                if !h.is_null() && *h as isize != -1 {
-                    // SAFETY: handles created above, closed once.
-                    unsafe { CloseHandle(*h) };
-                }
+            for end in [&stdout_r, &cmd_w, &rsp_r] {
+                SetHandleInformation(end.as_raw_handle().cast(), HANDLE_FLAG_INHERIT, 0);
             }
-        };
-        if nul_in as isize == -1 || nul_out as isize == -1 {
-            let error = std::io::Error::last_os_error();
-            close_all(&[stdout_r, cmd_w, rsp_r]);
-            return Err(Error::Io(format!("open NUL: {error}")));
         }
+        let nul_in = null_device(GENERIC_READ, &inherit)?;
+        let nul_out = null_device(GENERIC_WRITE, &inherit)?;
+        let child_ends = [nul_in, stdout_w, nul_out, cmd_r, rsp_w];
+        let child_handles: [HANDLE; 5] =
+            std::array::from_fn(|i| child_ends[i].as_raw_handle().cast());
 
         let flags = [
             FOPEN | FDEV,
@@ -336,18 +334,16 @@ mod imp {
             .collect();
         let env = environment(spec);
 
-        let mut only = OnlyHandles::new(&child_handles).map_err(|e| {
-            close_all(&[stdout_r, cmd_w, rsp_r]);
-            Error::Io(format!("handle list: {e}"))
-        })?;
+        let mut only =
+            OnlyHandles::new(&child_handles).map_err(|e| Error::Io(format!("handle list: {e}")))?;
 
         // SAFETY: zeroed STARTUPINFOEXW is the documented initial state.
         let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
         startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        startup.StartupInfo.hStdInput = nul_in;
-        startup.StartupInfo.hStdOutput = stdout_w;
-        startup.StartupInfo.hStdError = nul_out;
+        startup.StartupInfo.hStdInput = child_handles[0];
+        startup.StartupInfo.hStdOutput = child_handles[1];
+        startup.StartupInfo.hStdError = child_handles[2];
         startup.StartupInfo.cbReserved2 = blob.len() as u16;
         startup.StartupInfo.lpReserved2 = blob.as_mut_ptr();
         startup.lpAttributeList = only.ptr();
@@ -371,7 +367,6 @@ mod imp {
         };
         if created == 0 {
             let error = std::io::Error::last_os_error();
-            close_all(&[stdout_r, cmd_w, rsp_r]);
             return Err(Error::Io(format!(
                 "start {}: {error}",
                 spec.executable.display()
@@ -399,18 +394,17 @@ mod imp {
             ResumeThread(info.hThread);
             CloseHandle(info.hThread);
         }
-        close_all(&[]);
+        drop(child_ends);
         if job.is_null() {
             // SAFETY: the process is ours; without a job it cannot be tree-killed.
-            unsafe { windows_sys::Win32::System::Threading::TerminateProcess(info.hProcess, 1) };
-            close_all(&[stdout_r, cmd_w, rsp_r]);
+            unsafe {
+                windows_sys::Win32::System::Threading::TerminateProcess(info.hProcess, 1);
+                CloseHandle(info.hProcess);
+            }
             return Err(Error::Io("CreateJobObject failed".into()));
         }
 
-        let file = |h: HANDLE| {
-            // SAFETY: the handle is owned by exactly one File from here on.
-            File::from_std(unsafe { std::fs::File::from_raw_handle(h.cast()) })
-        };
+        let file = |h: OwnedHandle| File::from_std(std::fs::File::from(h));
         Ok(super::Spawned {
             process: Process {
                 pid: info.dwProcessId,
@@ -427,7 +421,7 @@ mod imp {
 #[cfg(unix)]
 mod imp {
     use super::{Error, File, Result, SpawnSpec};
-    use std::os::fd::{FromRawFd, RawFd};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::os::unix::process::CommandExt;
     use std::sync::{Arc, Mutex};
 
@@ -468,20 +462,29 @@ mod imp {
         }
     }
 
-    fn pipe() -> Result<(RawFd, RawFd)> {
+    /// Both ends of a new pipe, not inherited across `exec`, closed when dropped.
+    fn pipe() -> Result<(OwnedFd, OwnedFd)> {
         let mut fds = [0 as RawFd; 2];
+        // Where there is `pipe2`, no child started meanwhile can get the ends before they are marked.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         // SAFETY: fds is a valid two-element array.
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        let failed = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        // SAFETY: fds is a valid two-element array.
+        let failed = unsafe { libc::pipe(fds.as_mut_ptr()) } != 0;
+        if failed {
             return Err(Error::Io(format!(
                 "pipe: {}",
                 std::io::Error::last_os_error()
             )));
         }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         for fd in fds {
             // SAFETY: fd was just created.
             unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
         }
-        Ok((fds[0], fds[1]))
+        // SAFETY: both descriptors were just created and have no other owner.
+        Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
     }
 
     pub fn spawn(spec: &SpawnSpec<'_>) -> Result<super::Spawned> {
@@ -494,11 +497,16 @@ mod imp {
             .envs(&spec.env)
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
+        let ends = [
+            (cmd_r.as_raw_fd(), 3),
+            (rsp_w.as_raw_fd(), 4),
+            (out_w.as_raw_fd(), 1),
+        ];
         // SAFETY: only async-signal-safe calls (dup2, setsid) run between fork and exec.
         unsafe {
             command.pre_exec(move || {
                 libc::setsid();
-                for (from, to) in [(cmd_r, 3), (rsp_w, 4), (out_w, 1)] {
+                for (from, to) in ends {
                     if from == to {
                         libc::fcntl(from, libc::F_SETFD, 0);
                     } else if libc::dup2(from, to) < 0 {
@@ -511,16 +519,9 @@ mod imp {
         let child = command
             .spawn()
             .map_err(|e| Error::Io(format!("start {}: {e}", spec.executable.display())))?;
-        // SAFETY: the child holds its own copies; close the child-side ends here.
-        unsafe {
-            libc::close(cmd_r);
-            libc::close(rsp_w);
-            libc::close(out_w);
-        }
-        let file = |fd: RawFd| {
-            // SAFETY: each descriptor is owned by exactly one File.
-            File::from_std(unsafe { std::fs::File::from_raw_fd(fd) })
-        };
+        // The child holds its own copies; close the child-side ends here.
+        drop((cmd_r, rsp_w, out_w));
+        let file = |fd: OwnedFd| File::from_std(std::fs::File::from(fd));
         Ok(super::Spawned {
             process: Process {
                 pid: child.id(),

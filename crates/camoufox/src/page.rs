@@ -410,6 +410,19 @@ fn str_field(params: &Value, key: &str) -> String {
         .to_owned()
 }
 
+/// Commits and load events a tab keeps for the waits that look for them.
+const MAX_COMMITS: usize = 64;
+const MAX_LIFECYCLE: usize = 256;
+
+/// Drops the oldest entry beyond `cap`, one of another frame first: every wait is for the main frame, and a page
+/// with busy child frames must not push out what it waits for.
+fn trim(list: &mut Vec<(u64, String, String)>, cap: usize, main: Option<&str>) {
+    if list.len() > cap {
+        let other = list.iter().position(|(_, f, _)| Some(f.as_str()) != main);
+        list.remove(other.unwrap_or(0));
+    }
+}
+
 fn apply(state: &Mutex<State>, event: &Event) -> Option<DialogInfo> {
     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
     s.seq += 1;
@@ -448,7 +461,13 @@ fn apply(state: &Mutex<State>, event: &Event) -> Option<DialogInfo> {
             if s.main_frame.as_deref() == Some(frame.as_str()) {
                 s.url = str_field(p, "url");
             }
-            s.commits.push((seq, frame, str_field(p, "navigationId")));
+            let State {
+                commits,
+                main_frame,
+                ..
+            } = &mut *s;
+            commits.push((seq, frame, str_field(p, "navigationId")));
+            trim(commits, MAX_COMMITS, main_frame.as_deref());
         }
         "Page.sameDocumentNavigation" => {
             if s.main_frame.as_deref() == Some(str_field(p, "frameId").as_str()) {
@@ -457,8 +476,13 @@ fn apply(state: &Mutex<State>, event: &Event) -> Option<DialogInfo> {
             }
         }
         "Page.eventFired" => {
-            s.lifecycle
-                .push((seq, str_field(p, "frameId"), str_field(p, "name")));
+            let State {
+                lifecycle,
+                main_frame,
+                ..
+            } = &mut *s;
+            lifecycle.push((seq, str_field(p, "frameId"), str_field(p, "name")));
+            trim(lifecycle, MAX_LIFECYCLE, main_frame.as_deref());
         }
         "Runtime.executionContextCreated" => {
             let frame = p
@@ -569,5 +593,116 @@ impl Page {
             params["text"] = Value::String(text.to_owned());
         }
         self.call("Page.dispatchKeyEvent", params).await.map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, WriteHalf};
+    use tokio::task::JoinHandle;
+
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    async fn send(out: &mut WriteHalf<DuplexStream>, message: &Value) {
+        let mut bytes = serde_json::to_vec(message).unwrap();
+        bytes.push(0);
+        out.write_all(&bytes).await.unwrap();
+    }
+
+    /// A tab of a browser end that reports `events` once it got a command, then answers it.
+    fn page(events: Vec<(&'static str, Value)>) -> (Page, JoinHandle<()>) {
+        let (ours, theirs) = tokio::io::duplex(1 << 20);
+        let (r, w) = tokio::io::split(ours);
+        let conn = Arc::new(Connection::new(w, r));
+        let subscribed = conn.subscribe();
+        let page = Page::attach(conn, "s1".into(), subscribed);
+        page.state.lock().unwrap().main_frame = Some("main".into());
+        let engine = tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(theirs);
+            let mut r = BufReader::new(r);
+            let mut line = Vec::new();
+            while r.read_until(0, &mut line).await.is_ok_and(|n| n > 0) {
+                line.pop();
+                let m: Value = serde_json::from_slice(&line).unwrap();
+                line.clear();
+                for (method, params) in &events {
+                    let event = json!({"sessionId": "s1", "method": method, "params": params});
+                    send(&mut w, &event).await;
+                }
+                send(&mut w, &json!({"id": m["id"], "result": {}})).await;
+            }
+        });
+        (page, engine)
+    }
+
+    fn navigation(frame: &str, id: &str) -> Value {
+        json!({"frameId": frame, "navigationId": id, "errorText": "NS_BINDING_ABORTED", "url": "u"})
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_is_given_up_says_why_instead_of_waiting() {
+        let (page, _engine) = page(vec![
+            ("Page.navigationStarted", navigation("main", "n2")),
+            ("Page.navigationAborted", navigation("main", "n2")),
+        ]);
+        let error = tokio::time::timeout(LIMIT, page.reload(Duration::from_secs(60)))
+            .await
+            .expect("the abort was not seen")
+            .unwrap_err();
+        assert!(error.to_string().contains("NS_BINDING_ABORTED"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_older_load_a_reload_cancels_does_not_fail_it() {
+        let (page, _engine) = page(vec![
+            ("Page.navigationStarted", navigation("main", "n2")),
+            ("Page.navigationAborted", navigation("main", "n1")),
+            ("Page.navigationCommitted", navigation("main", "n2")),
+            (
+                "Page.eventFired",
+                json!({"frameId": "main", "name": "load"}),
+            ),
+        ]);
+        tokio::time::timeout(LIMIT, page.reload(Duration::from_secs(60)))
+            .await
+            .expect("the commit was not seen")
+            .unwrap();
+    }
+
+    #[test]
+    fn child_frames_neither_grow_the_history_nor_push_out_the_main_frame() {
+        let state = Mutex::new(State::default());
+        let report = |method: &str, frame: &str| {
+            apply(
+                &state,
+                &Event {
+                    session_id: "s1".into(),
+                    method: method.into(),
+                    params: Arc::new(json!({"frameId": frame, "name": "load"})),
+                },
+            );
+        };
+        report("Page.navigationCommitted", "main");
+        report("Page.eventFired", "main");
+        for i in 0..10_000 {
+            let frame = format!("child{i}");
+            report("Page.navigationCommitted", &frame);
+            report("Page.eventFired", &frame);
+        }
+        {
+            let s = state.lock().unwrap();
+            assert_eq!(s.commits.len(), MAX_COMMITS);
+            assert_eq!(s.lifecycle.len(), MAX_LIFECYCLE);
+            assert_eq!(s.commits[0].1, "main");
+            assert_eq!(s.lifecycle[0].1, "main");
+        }
+        // The main frame alone is bounded too, and keeps its newest.
+        for _ in 0..10_000 {
+            report("Page.navigationCommitted", "main");
+        }
+        let s = state.lock().unwrap();
+        assert_eq!(s.commits.len(), MAX_COMMITS);
+        assert_eq!(s.commits.last().unwrap().0, s.seq);
     }
 }

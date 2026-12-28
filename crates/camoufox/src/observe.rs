@@ -24,20 +24,26 @@ fn text(v: &Value, key: &str) -> String {
 
 /// Header names whose values are credentials; they are never recorded.
 fn secret_header(name: &str) -> bool {
-    let n = name.to_ascii_lowercase();
+    // Without separators: `x-api-key`, `apikey` and `X_Api_Key` are one name.
+    let n: String = name
+        .chars()
+        .filter(|c| !matches!(c, '-' | '_'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
     matches!(
         n.as_str(),
-        "authorization"
-            | "proxy-authorization"
-            | "cookie"
-            | "set-cookie"
-            | "x-api-key"
-            | "x-auth-token"
-            | "x-csrf-token"
-            | "x-xsrf-token"
-    ) || n.contains("token")
-        || n.contains("secret")
-        || n.contains("api-key")
+        "authorization" | "proxyauthorization" | "cookie" | "setcookie"
+    ) || [
+        "token",
+        "secret",
+        "apikey",
+        "authkey",
+        "password",
+        "signature",
+        "session",
+    ]
+    .iter()
+    .any(|part| n.contains(part))
 }
 
 /// An address without its query and fragment, where sign-in codes, reset links and signatures travel.
@@ -313,13 +319,17 @@ mod tests {
             "Network.requestWillBeSent",
             &json!({"requestId": "1", "method": "GET", "url": "https://a.test/x",
                 "headers": [{"name": "Authorization", "value": "Bearer s3cr3t"}, {"name": "Accept", "value": "*/*"},
-                            {"name": "X-Custom-Token", "value": "t"}, {"name": "Cookie", "value": "a=b"}]}),
+                            {"name": "X-Custom-Token", "value": "t"}, {"name": "Cookie", "value": "a=b"},
+                            {"name": "apikey", "value": "k3y-1"}, {"name": "X-ApiKey", "value": "k3y-2"},
+                            {"name": "x-auth-key", "value": "k3y-3"}, {"name": "X_Password", "value": "k3y-4"},
+                            {"name": "X-Amz-Signature", "value": "k3y-5"}]}),
         );
         assert_eq!(o.inflight(), 1);
         o.apply(
             "Network.responseReceived",
             &json!({"requestId": "1", "status": 200, "statusText": "OK",
-                "headers": [{"name": "Set-Cookie", "value": "sid=1"}, {"name": "Content-Type", "value": "text/html"}]}),
+                "headers": [{"name": "Set-Cookie", "value": "sid=1"}, {"name": "Content-Type", "value": "text/html"},
+                            {"name": "X-Session-Id", "value": "k3y-6"}]}),
         );
         o.apply(
             "Network.requestFinished",
@@ -330,7 +340,10 @@ mod tests {
         assert_eq!(all.len(), 1);
         let dump = all[0].to_string();
         assert!(
-            !dump.contains("s3cr3t") && !dump.contains("sid=1") && !dump.contains("a=b"),
+            !dump.contains("s3cr3t")
+                && !dump.contains("sid=1")
+                && !dump.contains("a=b")
+                && !dump.contains("k3y-"),
             "{dump}"
         );
         assert_eq!(all[0]["requestHeaders"]["accept"], "*/*");

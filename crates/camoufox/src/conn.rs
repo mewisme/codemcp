@@ -3,8 +3,8 @@
 use crate::error::{Error, Result};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
@@ -16,8 +16,8 @@ pub struct Event {
     pub session_id: String,
     /// Event name, e.g. `Page.navigationCommitted`.
     pub method: String,
-    /// Event payload.
-    pub params: Value,
+    /// Event payload, shared by every subscriber: a screencast frame is large.
+    pub params: Arc<Value>,
 }
 
 /// A page target the browser attached to, with a receiver that has seen nothing the target reported yet.
@@ -36,7 +36,7 @@ type Pending = StdMutex<Option<HashMap<i64, oneshot::Sender<Result<Value>>>>>;
 
 /// Request/response correlation and event fan-out for one browser.
 pub struct Connection {
-    writer: Mutex<Box<dyn AsyncWrite + Send + Unpin>>,
+    writer: Arc<Mutex<Box<dyn AsyncWrite + Send + Unpin>>>,
     pending: std::sync::Arc<Pending>,
     next_id: AtomicI64,
     /// Weak: the reader task owns the channel, so the end of the pipe closes it for every subscriber.
@@ -46,6 +46,8 @@ pub struct Connection {
 
 /// Largest accepted frame; a larger one means a broken peer.
 const MAX_FRAME: usize = 64 * 1024 * 1024;
+/// Time [`Connection::send_close`] gives a browser that may have stopped reading; the caller ends the process then.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 impl Connection {
     /// Starts the reader task on `read` and keeps `write` for requests.
@@ -60,7 +62,7 @@ impl Connection {
         let watcher = Watcher::default();
         tokio::spawn(read_loop(read, pending.clone(), events, watcher.clone()));
         Self {
-            writer: Mutex::new(Box::new(write)),
+            writer: Arc::new(Mutex::new(Box::new(write))),
             pending,
             next_id: AtomicI64::new(1),
             events: weak,
@@ -83,7 +85,8 @@ impl Connection {
             .map_or_else(|| broadcast::channel(1).1, |events| events.subscribe())
     }
 
-    /// Sends one command and waits for its result.
+    /// Sends one command and waits for its result; `timeout` covers both, so a browser that stopped reading cannot
+    /// hold the caller.
     pub async fn call(
         &self,
         session_id: Option<&str>,
@@ -108,18 +111,19 @@ impl Connection {
         }
         let mut bytes = serde_json::to_vec(&frame).map_err(|e| Error::Protocol(e.to_string()))?;
         bytes.push(0);
-        let written = {
-            let mut writer = self.writer.lock().await;
-            match writer.write_all(&bytes).await {
-                Ok(()) => writer.flush().await,
-                Err(error) => Err(error),
+        let deadline = tokio::time::Instant::now() + timeout;
+        match tokio::time::timeout_at(deadline, self.write(bytes)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                self.forget(id);
+                return Err(Error::Closed(error.to_string()));
             }
-        };
-        if let Err(error) = written {
-            self.forget(id);
-            return Err(Error::Closed(error.to_string()));
+            Err(_) => {
+                self.forget(id);
+                return Err(Error::Timeout(method.to_owned()));
+            }
         }
-        match tokio::time::timeout(timeout, rx).await {
+        match tokio::time::timeout_at(deadline, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(Error::Closed("the pipe closed before the reply".into())),
             Err(_) => {
@@ -134,10 +138,20 @@ impl Connection {
         let frame = json!({"id": -9999, "method": "Browser.close", "params": {}});
         if let Ok(mut bytes) = serde_json::to_vec(&frame) {
             bytes.push(0);
-            let mut writer = self.writer.lock().await;
-            let _ = writer.write_all(&bytes).await;
-            let _ = writer.flush().await;
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, self.write(bytes)).await;
         }
+    }
+
+    /// Writes one whole frame. A caller that gives up while another frame is being written sends nothing; once its
+    /// own write began, a task of its own finishes it, so a frame is never left cut in the pipe.
+    async fn write(&self, bytes: Vec<u8>) -> std::io::Result<()> {
+        let mut writer = self.writer.clone().lock_owned().await;
+        tokio::spawn(async move {
+            writer.write_all(&bytes).await?;
+            writer.flush().await
+        })
+        .await
+        .map_err(std::io::Error::other)?
     }
 
     fn forget(&self, id: i64) {
@@ -165,11 +179,17 @@ async fn read_loop(
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
+        // What was read before holds no end of a frame: only the new bytes are searched.
+        let mut scanned = buffer.len();
+        let mut start = 0;
         buffer.extend_from_slice(&chunk[..n]);
-        while let Some(end) = buffer.iter().position(|b| *b == 0) {
-            let frame: Vec<u8> = buffer.drain(..=end).collect();
-            dispatch(&frame[..frame.len() - 1], &pending, &events, &watcher);
+        while let Some(found) = buffer[scanned..].iter().position(|b| *b == 0) {
+            let end = scanned + found;
+            dispatch(&buffer[start..end], &pending, &events, &watcher);
+            start = end + 1;
+            scanned = start;
         }
+        buffer.drain(..start);
         if buffer.len() > MAX_FRAME {
             break;
         }
@@ -201,7 +221,7 @@ fn announce(params: &Value, events: &broadcast::Sender<Event>, watcher: &Watcher
 }
 
 fn dispatch(frame: &[u8], pending: &Pending, events: &broadcast::Sender<Event>, watcher: &Watcher) {
-    let Ok(message) = serde_json::from_slice::<Value>(frame) else {
+    let Ok(mut message) = serde_json::from_slice::<Value>(frame) else {
         return;
     };
     if let Some(id) = message.get("id").and_then(Value::as_i64) {
@@ -225,9 +245,13 @@ fn dispatch(frame: &[u8], pending: &Pending, events: &broadcast::Sender<Event>, 
         }
         return;
     }
+    let params = message
+        .get_mut("params")
+        .map(Value::take)
+        .unwrap_or_default();
     if let Some(method) = message.get("method").and_then(Value::as_str) {
         if method == "Browser.attachedToTarget" {
-            announce(&message["params"], events, watcher);
+            announce(&params, events, watcher);
         }
         let _ = events.send(Event {
             session_id: message
@@ -236,7 +260,7 @@ fn dispatch(frame: &[u8], pending: &Pending, events: &broadcast::Sender<Event>, 
                 .unwrap_or_default()
                 .to_owned(),
             method: method.to_owned(),
-            params: message.get("params").cloned().unwrap_or(Value::Null),
+            params: Arc::new(params),
         });
     }
 }
