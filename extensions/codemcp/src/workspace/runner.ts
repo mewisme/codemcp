@@ -15,6 +15,8 @@ export type ShellBackend = "native" | "embedded";
 const WORKER_CANCEL_GRACE_MS = 1500;
 /** How long the members of an embedded run may take to be listed before its worker is asked to stop anyway. */
 const MEMBERS_WAIT_MS = 1500;
+/** How long that listing itself may take; it goes on while the worker winds down. */
+const MEMBERS_LIST_MS = 4000;
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
 
@@ -197,15 +199,22 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       killing = true;
       // An embedded run is asked to stop first so the engine ends its own children; the tree is then terminated and verified either way.
       // Who belongs to it is asked before that: a process left behind by a worker and parents that have ended cannot be traced any more.
-      const windDown = async (): Promise<readonly TreeMember[]> => {
-        const seen = await Promise.race([treeMembers(root, MEMBERS_WAIT_MS), sleep(MEMBERS_WAIT_MS)]);
+      const windDown = async (): Promise<readonly TreeMember[] | undefined> => {
+        const seen = treeMembers(root, MEMBERS_LIST_MS).catch(() => undefined);
+        await Promise.race([seen, sleep(MEMBERS_WAIT_MS)]);
         send(Kind.Cancel, JSON.stringify({ requestId: "cancel" }));
         await Promise.race([exited, sleep(WORKER_CANCEL_GRACE_MS)]);
-        return seen ?? [];
+        return seen;
       };
       // A termination that itself failed is reported as an unverified end, never as silence: the run must not settle looking clean.
       const failed: Termination = { outcome: "unknown", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" };
-      const terminate = async (): Promise<Termination> => terminateTree(root, undefined, embedded ? await windDown() : []);
+      const terminate = async (): Promise<Termination> => {
+        if (!embedded) return terminateTree(root);
+        const seen = await windDown();
+        const t = await terminateTree(root, undefined, seen);
+        // Without the members from before the cancel nothing tells what the worker left behind, so its own end proves nothing.
+        return seen === undefined && t.outcome === "gone" ? { ...t, outcome: "unknown" } : t;
+      };
       void terminate().catch(() => failed).then(async (t) => {
         // Normally the pipes closed with the tree. When something keeps them open the run is settled anyway, with the outcome
         // stated, instead of waiting for a process that was not stopped; and a tree whose output is still held is not gone.

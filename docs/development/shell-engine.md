@@ -99,7 +99,8 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
 - A function is compiled from its own text, also inside `{ }` or `if`. `${x@P}` and `$(< file)` accept command
   substitutions, and `((a[2]=1))` on an unset array makes no element 0.
 - A cancelled one-shot run ends everything its programs started before the worker exits: what still runs one second after the
-  cancel is killed, also a detached process of a program that has finished. Only `nohup` commands are left. A run that ends
+  cancel is killed, on Windows also a detached process of a program that has finished (on Linux and macOS nothing links a
+  process in a session of its own to a parent that has ended). Only `nohup` commands are left. A run that ends
   by itself ends its background jobs, but not what a finished program left running.
 
 ## Updating from upstream

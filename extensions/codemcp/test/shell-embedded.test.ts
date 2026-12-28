@@ -132,7 +132,8 @@ describe.skipIf(!existsSync(bin))("embedded shell: no replay and command resolut
 describe.skipIf(!existsSync(bin))("embedded shell: the end of a cancelled run", () => {
   const node = process.execPath.replace(/\\/g, "/");
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-  it.each([["still runs", "setTimeout(() => {}, 30000);", ""], ["has finished", "", "; sleep 30"]])("a detached child of a program that %s does not outlive it unseen", async (_, then, after) => {
+  // On Unix nothing links a process in a session of its own to a parent that has ended.
+  it.each([["still runs", "setTimeout(() => {}, 30000);", ""], ...(process.platform === "win32" ? [["has finished", "", "; sleep 30"]] : [])])("a detached child of a program that %s does not outlive it unseen", async (_, then, after) => {
     const dir = mkdtempSync(join(tmpdir(), "codemcp-detached-"));
     const beat = join(dir, "beat");
     const size = (): number => statSync(beat, { throwIfNoEntry: false })?.size ?? 0;
@@ -151,7 +152,7 @@ describe.skipIf(!existsSync(bin))("embedded shell: the end of a cancelled run", 
     const left = size() > before;
     writeFileSync(join(dir, "stop"), "");
     await sleep(100);
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
     expect({ left, outcome }).toEqual({ left: false, outcome: "gone" });
   }, 60_000);
 });

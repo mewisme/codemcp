@@ -31,7 +31,7 @@ interface Proc {
   start: number;
 }
 
-/** A process of a tree: its pid and, on Windows, the creation time that tells it from a later process with the same pid. */
+/** A process of a tree: its pid and the creation time that tells it from a later process with the same pid. */
 export type TreeMember = { pid: number; start?: number };
 
 /**
@@ -241,12 +241,16 @@ const membersOf = (tree: ReadonlyMap<number, number>): TreeMember[] => [...tree]
 
 /**
  * The members of a tree right now, for a later {@link terminateTree}: asked for before a root is told to wind down, because
- * a process whose parents have all ended cannot be traced to the root any more. Empty where the listing is unavailable or not needed.
+ * a process whose parents have all ended cannot be traced to the root any more. Undefined when the tree could not be looked at:
+ * the listing failed or, on Unix, the root had ended already, which hands its children to another parent.
  */
-export async function treeMembers(root: TreeRoot, timeoutMs: number): Promise<readonly TreeMember[]> {
-  if (process.platform !== "win32") return [];
-  const procs = await listWindowsBatched(timeoutMs);
-  return procs ? membersOf(treeOf(root, procs)) : [];
+export async function treeMembers(root: TreeRoot, timeoutMs: number): Promise<readonly TreeMember[] | undefined> {
+  if (process.platform === "win32") {
+    const procs = await listWindowsBatched(timeoutMs);
+    return procs && membersOf(treeOf(root, procs));
+  }
+  const procs = await listPosixTree(timeoutMs);
+  return root.exitedAt === undefined && procs?.some((p) => p.pid === root.pid) ? membersOf(descendantsOf(root.pid, procs)) : undefined;
 }
 
 /** `seen`: members identified earlier. `rootToo` is false for a retry, which looks only at those and never at the root's pid. */
@@ -303,6 +307,32 @@ function listPosixDescendants(pid: number): Promise<number[]> {
   });
 }
 
+/** Every process but zombies (pid, parent, creation time in whole seconds) from `ps`; undefined when it cannot be listed. */
+function listPosixTree(timeoutMs: number): Promise<Proc[] | undefined> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-Ao", "pid=,ppid=,stat=,lstart="], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } }, (err, stdout) => {
+      if (err) return resolve(undefined);
+      const out: Proc[] = [];
+      for (const line of stdout.split("\n")) {
+        const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
+        const start = m ? Date.parse(m[4] as string) : NaN;
+        if (m && !(m[3] as string).startsWith("Z") && !Number.isNaN(start)) out.push({ pid: Number(m[1]), ppid: Number(m[2]), start });
+      }
+      resolve(out.length > 0 ? out : undefined);
+    });
+  });
+}
+
+/** `ps` derives a creation time from the boot time, which two calls may round differently. */
+const PS_START_SLACK_MS = 2000;
+
+/** The pids in `seen` that are still the same processes. */
+async function stillThere(seen: readonly TreeMember[]): Promise<number[]> {
+  if (seen.length === 0) return [];
+  const now = new Map((await listPosixTree(3000))?.map((p) => [p.pid, p.start]));
+  return seen.filter((m) => Math.abs((now.get(m.pid) ?? NaN) - (m.start ?? NaN)) <= PS_START_SLACK_MS).map((m) => m.pid);
+}
+
 /** `pid` → `{pgid, zombie}` for every process, from `ps` (the same field names on procps and BSD/Darwin); undefined when it cannot be listed. */
 function listPosixStates(): Promise<Map<number, { pgid: number; zombie: boolean }> | undefined> {
   return new Promise((resolve) => {
@@ -346,10 +376,10 @@ async function probePosix(pid: number, group: boolean, known: readonly number[])
   return "gone";
 }
 
-async function terminatePosix(pid: number, deadline: number): Promise<Termination> {
+async function terminatePosix(pid: number, deadline: number, seen: readonly TreeMember[]): Promise<Termination> {
   // Programs that put themselves in their own session or group (the embedded shell's externals do) are not reached by
   // the group signal, so the descendants are listed first and signalled by pid as well.
-  const known = await listPosixDescendants(pid);
+  const known = [...new Set([...(await listPosixDescendants(pid)), ...(await stillThere(seen.filter((m) => m.pid !== pid)))])];
   let group = true;
   try {
     process.kill(-pid, "SIGKILL");
@@ -394,7 +424,7 @@ async function terminatePosix(pid: number, deadline: number): Promise<Terminatio
 export function terminateTree(target: number | TreeRoot, deadlineMs = TERMINATE_DEADLINE_MS, seen: readonly TreeMember[] = []): Promise<Termination> {
   const deadline = Date.now() + deadlineMs;
   if (process.platform === "win32") return terminateWindows(target, deadline, seen, true);
-  return terminatePosix(typeof target === "number" ? target : target.pid, deadline);
+  return terminatePosix(typeof target === "number" ? target : target.pid, deadline, seen);
 }
 
 /**

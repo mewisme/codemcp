@@ -59,7 +59,7 @@ Hành vi đã sửa so với upstream (giữ lại khi cập nhật; test nằm 
 - Hủy hoặc hết giờ dừng được cả một phép khớp mẫu bash và một phép mở rộng đường dẫn đang chạy, vốn trước đây là một bước liền (`ControlHandle::watch`). `**` và `*/` lấy loại tệp từ kết quả liệt kê thư mục.
 - `${#x}`, `${x:o:l}` và phép đổi hoa thường tính theo byte khi `LC_ALL`, `LC_CTYPE` hoặc `LANG` chỉ một locale không phải UTF-8. Khi không đặt các biến này, chúng tính theo ký tự UTF-8, còn bash tính theo byte. Byte không phải UTF-8 được giữ nguyên.
 - Hàm được biên dịch từ chính văn bản của nó, kể cả khi nằm trong `{ }` hoặc `if`. `${x@P}` và `$(< file)` nhận command substitution, và `((a[2]=1))` trên mảng chưa gán không tạo phần tử 0.
-- Khi một lần chạy đơn bị hủy, mọi thứ do chương trình của nó khởi động đều bị dừng trước khi worker thoát: tiến trình còn chạy một giây sau lệnh hủy bị kill, kể cả tiến trình detached của chương trình đã kết thúc. Chỉ lệnh `nohup` được giữ lại. Lần chạy tự kết thúc sẽ dừng các job nền, nhưng không dừng tiến trình mà một chương trình đã kết thúc để lại.
+- Khi một lần chạy đơn bị hủy, mọi thứ do chương trình của nó khởi động đều bị dừng trước khi worker thoát: tiến trình còn chạy một giây sau lệnh hủy bị kill; trên Windows, điều này gồm cả tiến trình detached của chương trình đã kết thúc (trên Linux và macOS, không có gì liên kết một tiến trình có session riêng với tiến trình cha đã kết thúc). Chỉ lệnh `nohup` được giữ lại. Lần chạy tự kết thúc sẽ dừng các job nền, nhưng không dừng tiến trình mà một chương trình đã kết thúc để lại.
 
 ## Cập nhật từ upstream
 
