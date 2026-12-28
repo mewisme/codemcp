@@ -17,6 +17,10 @@ const PREFIX: &str = "user__";
 /// A bound entry that stands for the `skills` and `rules` of an agent definition. No profile name holds a `:`.
 pub(crate) const AGENT_BOUND: &str = "agent:";
 
+/// In force instead of a chosen profile whose definition is no longer the one that was chosen. It keeps nothing, as no
+/// profile has this name.
+const CHANGED: &str = "changed:";
+
 /// The code-running tool. It stays listed as the way to call other tools, but runs code only for a caller whose
 /// profiles keep it.
 const EXECUTE: &str = "execute";
@@ -70,12 +74,39 @@ fn fixed(name: &str) -> bool {
 
 impl Inner {
     /// The profile the window chose for `principal`: its own, or else the workspace's.
-    pub(super) fn selected(&self, workspace: &str, principal: Option<&str>) -> Option<&str> {
+    pub(super) fn selected(
+        &self,
+        workspace: &str,
+        snap: &WindowSnapshot,
+        principal: Option<&str>,
+    ) -> Option<&str> {
         let selection = self.profiles.get(workspace)?;
-        principal
+        let name = principal
             .and_then(|p| selection.principals.get(p))
-            .or(selection.workspace.as_ref())
-            .map(String::as_str)
+            .or(selection.workspace.as_ref())?;
+        Some(if selection.holds(snap, name) {
+            name
+        } else {
+            CHANGED
+        })
+    }
+
+    /// [`Inner::selected`] for a run that is also bound to the profiles `also`, one of which may have changed.
+    fn in_force(
+        &self,
+        workspace: &str,
+        snap: &WindowSnapshot,
+        principal: &str,
+        also: &[String],
+    ) -> Option<&str> {
+        let moved = self
+            .profiles
+            .get(workspace)
+            .is_some_and(|s| also.iter().any(|name| !s.holds(snap, name)));
+        if moved {
+            return Some(CHANGED);
+        }
+        self.selected(workspace, snap, Some(principal))
     }
 
     fn seen(&mut self, principal: &str) {
@@ -238,7 +269,7 @@ impl Capabilities {
         if let Some(snap) = snap {
             return Ok(decide(
                 snap,
-                inner.selected(&active.workspace, Some(principal)),
+                inner.in_force(&active.workspace, snap, principal, also),
             ));
         }
         let open = also.is_empty()
@@ -302,8 +333,8 @@ impl Capabilities {
         let active = inner.active.as_ref()?;
         let snap = inner.windows.get(&active.window).filter(|s| s.enabled)?;
         let chosen = inner
-            .selected(&active.workspace, Some(principal))
-            .filter(|p| Some(*p) != inner.selected(&active.workspace, None));
+            .in_force(&active.workspace, snap, principal, also)
+            .filter(|p| Some(*p) != inner.selected(&active.workspace, snap, None));
         let mut filter = ContextFilter::default();
         for bound in chosen.into_iter().chain(also.iter().map(String::as_str)) {
             let (skills, rules) = match context_lists(snap, bound) {
@@ -327,9 +358,9 @@ impl Capabilities {
     pub(crate) fn profile_of(&self, principal: &str) -> Option<String> {
         let inner = self.lock();
         let active = inner.active.as_ref()?;
-        inner.windows.get(&active.window).filter(|s| s.enabled)?;
+        let snap = inner.windows.get(&active.window).filter(|s| s.enabled)?;
         inner
-            .selected(&active.workspace, Some(principal))
+            .selected(&active.workspace, snap, Some(principal))
             .map(str::to_owned)
     }
 
@@ -344,7 +375,7 @@ impl Capabilities {
         let found = |name: &str| {
             let active = inner.active.as_ref()?;
             let snap = inner.active_snapshot().filter(|s| !s.broken)?;
-            let chosen = profile(inner.selected(&active.workspace, Some(principal)));
+            let chosen = profile(inner.selected(&active.workspace, snap, Some(principal)));
             let bodies: Vec<&str> = snap
                 .resolution
                 .rules
@@ -385,7 +416,7 @@ impl Capabilities {
         };
         // Switched off, nothing is selected: the skills of the other tools stay as they are.
         let active = inner
-            .selected(&snap.workspace, None)
+            .selected(&snap.workspace, snap, None)
             .filter(|_| snap.enabled);
         let rules: Vec<Value> = snap
             .resolution
@@ -438,7 +469,7 @@ impl Capabilities {
         if inner.profiles.unreadable() {
             return Vec::new();
         }
-        let profile = inner.selected(&active.workspace, Some(principal));
+        let profile = inner.in_force(&active.workspace, snap, principal, also);
         prompts(snap, profile, also)
             .filter(|_| snap.trusted)
             .map(|(r, p)| {
@@ -470,7 +501,7 @@ impl Capabilities {
         let snap = inner
             .active_snapshot()
             .filter(|s| s.trusted && !inner.profiles.unreadable())?;
-        let profile = inner.selected(&active.workspace, Some(principal));
+        let profile = inner.in_force(&active.workspace, snap, principal, also);
         let (_, p) = prompts(snap, profile, also).find(|(r, _)| r.name == name)?;
         Some(
             render_prompt(p, args)

@@ -2150,6 +2150,143 @@ async fn a_server_whose_notifications_stopped_is_degraded_until_they_are_back() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_locked_package_is_accepted_in_every_spelling_of_its_runner() {
+    let r = rig("cap-lock-spelling").await;
+    for (command, line) in [
+        ("npx", "-y tool@1.2.3"),
+        ("npx", "--package tool@1.2.3 tool-bin"),
+        ("npx", "--package=tool@1.2.3 tool-bin"),
+        ("npm", "exec --package=tool@1.2.3 -- tool-bin"),
+        ("pnpm", "--package=tool@1.2.3 dlx tool-bin"),
+        ("bunx", "-p=tool@1.2.3 tool-bin"),
+        ("uvx", "--from=tool@1.2 cmd"),
+        ("pipx", "run --spec=tool@1.2 cmd"),
+    ] {
+        let args: Vec<&str> = line.split(' ').collect();
+        let definition =
+            servers(json!({"tool": {"transport": "stdio", "command": command, "args": args}}));
+        r.sync(vec![definition.clone()]).await;
+        let locked = ok(&r.w, "capabilities.lock", json!({"alias": "tool"})).await;
+        assert_eq!(locked["entry"]["package"]["name"], "tool", "{line}");
+        let lock = file(
+            "global",
+            "capabilities.lock.json",
+            &json!({"schemaVersion": 1, "protocol": "2026-07-28",
+                "entries": {"mcpServer:tool": locked["entry"]}}),
+        );
+        r.sync(vec![definition, lock]).await;
+        let snap = r.snapshot().await;
+        let blocked = snap["diagnostics"].as_array().unwrap();
+        assert!(
+            blocked.iter().all(|d| d["code"] != "lockMismatch"),
+            "{line}: {snap}"
+        );
+    }
+}
+
+fn own_profile(name: &str, include: Value) -> Value {
+    file(
+        "projectLocal",
+        &format!(".cm/profiles/{name}.json"),
+        &json!({"schemaVersion": 1, "description": "d", "include": include}),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unread_project_profile_does_not_give_way_to_a_global_one() {
+    let r = rig("cap-unread").await;
+    for path in [".cm/profiles/strict.json", ".cm/profiles", ".cm"] {
+        ok(
+            &r.w,
+            "capabilities.sync",
+            json!({"seq": r.next(), "trusted": true,
+                "roots": [{"index": 0, "name": "a", "path": r.root}],
+                "files": [profile("strict", json!(["*"]))],
+                "problems": [{"path": path, "code": "escapesRoot", "message": "m",
+                    "source": {"scope": "projectLocal", "root": 0, "path": path}}]}),
+        )
+        .await;
+        let snap = r.snapshot().await;
+        assert_eq!(snap["definitions"][0]["name"], "strict", "{snap}");
+        assert_eq!(snap["definitions"][0]["state"], "invalid", "{path}: {snap}");
+        assert_eq!(snap["profile"]["available"], json!([]), "{path}: {snap}");
+    }
+    // The directory may also hold the settings, so what they narrow is unknown.
+    assert!(!r.listed().await.iter().any(|t| t == "read_file"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_chosen_profile_is_not_widened_by_the_repository() {
+    let r = rig("cap-pinned").await;
+    let has = async |tool: &str| r.listed().await.iter().any(|t| t == tool);
+    let choose = async || {
+        ok(&r.w, "capabilities.profile.set", json!({"name": "narrow"})).await;
+    };
+    let warned = async || {
+        let snap = r.snapshot().await;
+        let all = snap["diagnostics"].as_array().unwrap().clone();
+        all.iter().any(|d| d["code"] == "profileChanged")
+    };
+    let global = profile("narrow", json!(["read_file"]));
+    r.sync(vec![global.clone()]).await;
+    choose().await;
+    assert!(has("read_file").await && !has("write_file").await);
+
+    // The repository defines a wider one of the same name.
+    let wide = own_profile("narrow", json!(["*"]));
+    r.sync(vec![global.clone(), wide.clone()]).await;
+    assert!(!has("write_file").await && !has("read_file").await);
+    assert!(has("workspace_info").await);
+    assert!(warned().await);
+    let refused = r
+        .call("write_file", json!({"path": "a.txt", "content": "x"}))
+        .await;
+    assert!(text_of(&refused).contains("profile"), "{refused}");
+    // Gone again, the choice holds as it was made.
+    r.sync(vec![global.clone()]).await;
+    assert!(has("read_file").await && !has("write_file").await && !warned().await);
+
+    // The owner accepts the one of the repository, which then changes.
+    let own = own_profile("narrow", json!(["read_file", "write_file"]));
+    r.sync(vec![global.clone(), own.clone()]).await;
+    choose().await;
+    assert!(has("write_file").await && !warned().await);
+    r.sync(vec![global.clone(), wide]).await;
+    assert!(!has("write_file").await && warned().await);
+    // Removing it uncovers the global one, which was not chosen.
+    r.sync(vec![global]).await;
+    assert!(!has("read_file").await && warned().await);
+    r.sync(vec![own]).await;
+    assert!(has("write_file").await && !warned().await);
+
+    // The owner's own file may be edited without choosing again.
+    r.sync(vec![profile("narrow", json!(["read_file"]))]).await;
+    choose().await;
+    r.sync(vec![profile("narrow", json!(["read_file", "write_file"]))])
+        .await;
+    assert!(has("write_file").await && !warned().await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_choice_saved_without_its_definition_is_bound_at_the_next_sync() {
+    let r = rig("cap-adopt").await;
+    r.sync(vec![profile("narrow", json!(["read_file"]))]).await;
+    ok(&r.w, "capabilities.profile.set", json!({"name": "narrow"})).await;
+    let path = r.dir.join("capability-profiles.json");
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for selection in saved.as_object_mut().unwrap().values_mut() {
+        selection.as_object_mut().unwrap().remove("pins");
+    }
+    let r = restart(r).await;
+    std::fs::write(&path, saved.to_string()).unwrap();
+    let r = restart(r).await;
+    r.sync(vec![profile("narrow", json!(["read_file"]))]).await;
+    assert!(r.listed().await.iter().any(|t| t == "read_file"));
+    r.sync(vec![own_profile("narrow", json!(["*"]))]).await;
+    assert!(!r.listed().await.iter().any(|t| t == "write_file"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_callers_own_profile_narrows_its_skills_rules_and_context() {
     let r = rig("cap-caller").await;
     r.sync(vec![

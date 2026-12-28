@@ -98,6 +98,9 @@ global của bạn bằng cách định nghĩa lại profile. Tên không có pr
   được máy chủ bằng một định nghĩa đầy đủ có `"enabled": true`.
 - Định nghĩa bị từ chối vẫn thay thế các định nghĩa bên dưới. Khi không đọc được cả tệp, các máy chủ
   mà nó có thể ghi đè bị chặn cho đến khi tệp được sửa.
+- Tệp định nghĩa có tồn tại nhưng không được đọc (liên kết trỏ ra ngoài thư mục, không phải UTF-8, quá
+  lớn, hoặc vượt giới hạn được gửi) cũng thay thế các định nghĩa cùng tên bên dưới. Khi một thư mục
+  định nghĩa không được đọc trọn vẹn, mọi định nghĩa bên dưới mà nó có thể ghi đè đều không hợp lệ.
 - Với nhiều thư mục gốc workspace, định nghĩa dự án thuộc về thư mục gốc của nó. Cùng một id ở chỗ
   thứ hai được hiển thị là `<id>-r<chỉ số gốc>`. Máy chủ global bị một thư mục gốc tắt thì tắt cho
   cả cửa sổ.
@@ -132,7 +135,9 @@ Khi tên phải đổi, rút ngắn hoặc bị trùng, nó kết thúc bằng s
 
 `package` và `tools` (digest mô tả của từng công cụ) là tùy chọn. Máy chủ không được kích hoạt cho
 đến khi mục khóa được phân giải lại nếu digest định nghĩa khác với mục khóa, hoặc mục khóa có
-`package` mà `args` không chứa đúng `name@version` (ở đây là `shadcn@4.0.0`). Vì vậy gói bị khóa
+`package` mà `args` không nêu đúng `name@version` (ở đây là `shadcn@4.0.0`), dưới dạng một đối số riêng
+hoặc tùy chọn chỉ gói của trình chạy (`npx --package=shadcn@4.0.0`, `uvx --from=pkg@1.2`,
+`pipx run --spec=pkg@1.2`). Vì vậy gói bị khóa
 cần một máy chủ stdio có đối số ghim phiên bản. `package.integrity` chỉ để tham khảo: CodeMCP không
 tải gói về và không xác minh giá trị này. Lockfile không chứa đường dẫn hay bí mật, và không cấp
 quyền tin cậy.
@@ -253,6 +258,10 @@ Bộ chọn là tên chính xác hoặc `prefix*`. `include` và `exclude` lọc
 Profile không bao giờ lấy đi `search`, `execute`, `wait` hay `workspace_info`. Loại `execute` ra thì công cụ vẫn được liệt kê để còn gọi được công cụ khác, nhưng không chạy mã nữa.
 Sau khi gateway khởi động lại, caller có thể bị thu hẹp bởi lựa chọn đã lưu hoặc profile mặc định sẽ nhận
 "capabilities not synced yet" cho tới khi cửa sổ gửi lại các file.
+
+Lựa chọn gắn với đúng định nghĩa bạn đã chọn, không chỉ với tên. Khi dự án định nghĩa một profile cùng tên, hoặc profile
+dự án đã chọn thay đổi hay bị xóa, chỉ còn các công cụ cố định và phần chẩn đoán nêu rõ điều đó, cho tới khi bạn chọn lại
+hoặc định nghĩa trở lại như cũ. Profile toàn cục vẫn được chọn khi bạn sửa nó, vì chỉ bạn ghi tệp đó.
 
 ### Bundle
 

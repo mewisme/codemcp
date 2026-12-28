@@ -9,9 +9,13 @@ fn server(command: &str) -> codemcp_capability_config::ResolvedServer {
 }
 
 fn launching(command: &str, arg: &str) -> codemcp_capability_config::ResolvedServer {
-    let content = format!(
-        r#"{{"schemaVersion":1,"servers":{{"a":{{"transport":"stdio","command":"{command}","args":["{arg}"]}}}}}}"#
-    );
+    running(command, &[arg])
+}
+
+fn running(command: &str, args: &[&str]) -> codemcp_capability_config::ResolvedServer {
+    let content = serde_json::json!({"schemaVersion": 1, "servers": {
+        "a": {"transport": "stdio", "command": command, "args": args}}})
+    .to_string();
     let file = SourceFile {
         scope: Scope::Global,
         root: None,
@@ -103,6 +107,44 @@ fn a_locked_package_must_be_launched_at_exactly_that_version() {
         // The digest matches, so only the package pin can block.
         lock.entries.values_mut().next().unwrap().definition_digest = server.digest.clone();
         assert_eq!(lock.verify(&server), LockStatus::Mismatch, "{arg}");
+    }
+}
+
+#[test]
+fn a_package_a_runner_names_is_pinned_in_every_spelling() {
+    for (runner, line, package) in [
+        ("npx", "-y tool@1.2.3 mcp", Some("tool@1.2.3")),
+        ("npx", "-p tool@1.2.3 tool-bin", Some("tool@1.2.3")),
+        ("npx", "-p=tool@1.2.3 tool-bin", Some("tool@1.2.3")),
+        ("npx", "--package=tool@1.2.3 tool-bin", Some("tool@1.2.3")),
+        ("npx.cmd", "--package=@a/b@1.2.3 b", Some("@a/b@1.2.3")),
+        ("npm", "exec --package=tool@1.2.3 -- x", Some("tool@1.2.3")),
+        ("pnpm", "dlx tool@1.2.3", Some("tool@1.2.3")),
+        ("yarn", "dlx --package=tool@1.2.3 x", Some("tool@1.2.3")),
+        ("bunx", "--package=tool@1.2.3 x", Some("tool@1.2.3")),
+        ("uvx", "--from pkg@1.2 cmd", Some("pkg@1.2")),
+        ("uvx", "--from=pkg@1.2 cmd", Some("pkg@1.2")),
+        ("pipx", "run --spec=pkg@1.2 cmd", Some("pkg@1.2")),
+        // Not the package the runner runs, or not an exact one.
+        ("npx", "some-server admin@10.0.0.1", None),
+        ("npm", "start admin@10.0.0.1", None),
+        ("npx", "tool@latest", None),
+        ("node", "--package=tool@1.2.3", None),
+    ] {
+        let args: Vec<&str> = line.split(' ').collect();
+        let server = running(runner, &args);
+        let found = LockPackage::launched_by(server.spec.as_ref().unwrap());
+        let text = found.as_ref().map(|p| format!("{}@{}", p.name, p.version));
+        assert_eq!(text.as_deref(), package, "{runner} {line}");
+        let mut lock = lock();
+        let entry = lock.entries.values_mut().next().unwrap();
+        entry.definition_digest = server.digest.clone();
+        entry.package = found;
+        assert_eq!(lock.verify(&server), LockStatus::Locked, "{runner} {line}");
+        if let Some(p) = &mut lock.entries.values_mut().next().unwrap().package {
+            p.version.push('0');
+            assert_eq!(lock.verify(&server), LockStatus::Mismatch, "{line}");
+        }
     }
 }
 

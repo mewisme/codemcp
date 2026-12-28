@@ -24,7 +24,7 @@ pub(crate) use route::{Failure, Route};
 use crate::hub::Hub;
 use codemcp_capability_config::{
     Auth, LockStatus, Lockfile, Resolution, ResolvedServer, Scope, ServerState, Severity,
-    SourceFile, ToolCategory, Transport, canonical_json, exposed_tool_name, sha256_digest,
+    SourceFile, ToolCategory, Transport, Unread, canonical_json, exposed_tool_name, sha256_digest,
 };
 use codemcp_mcp::{RegistryHandle, ToolDef};
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
@@ -57,6 +57,9 @@ struct Problem {
     code: String,
     #[serde(default)]
     message: String,
+    /// The file or directory that exists and was not read.
+    #[serde(default)]
+    source: Option<Unread>,
 }
 
 #[derive(Deserialize)]
@@ -793,10 +796,10 @@ impl Capabilities {
                             lease_generation: active.generation,
                             timeout_ms: s.timeout_ms,
                             conn: Arc::clone(conn),
+                            session: s.session.clone(),
                             slots: Arc::clone(&s.slots),
                             secrets: Arc::clone(&s.secrets),
                         })),
-                            session: s.session.clone(),
                     );
                 }
             }
@@ -891,10 +894,23 @@ fn decides_upstream(path: &str) -> bool {
     matches!(name, Some("mcp.json" | "capabilities.json"))
 }
 
+/// Whether a problem covers a whole configuration directory, so any file of it may be missing.
+fn whole_directory(p: &Problem) -> bool {
+    p.source
+        .as_ref()
+        .is_some_and(|s| matches!(&*s.path, "" | ".agents" | ".cm"))
+}
+
 /// The resolution of a window's sources with its session overlay on top (a `Session` scope file that only disables).
-fn resolve(files: &mut Vec<SourceFile>, folders: &[String], off: Option<&Overlay>) -> Resolution {
+fn resolve(
+    files: &mut Vec<SourceFile>,
+    problems: &[Problem],
+    folders: &[String],
+    off: Option<&Overlay>,
+) -> Resolution {
+    let unread: Vec<Unread> = problems.iter().filter_map(|p| p.source.clone()).collect();
     let Some(off) = off.filter(|o| !o.is_empty()) else {
-        return codemcp_capability_config::resolve_in(files, folders);
+        return codemcp_capability_config::resolve_in(files, &unread, folders);
     };
     let disabled: Vec<&String> = off.keys().collect();
     files.push(SourceFile {
@@ -905,7 +921,7 @@ fn resolve(files: &mut Vec<SourceFile>, folders: &[String], off: Option<&Overlay
             .to_string(),
         digest: String::new(),
     });
-    let resolution = codemcp_capability_config::resolve_in(files, folders);
+    let resolution = codemcp_capability_config::resolve_in(files, &unread, folders);
     files.pop();
     resolution
 }
@@ -923,7 +939,7 @@ fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
         .unwrap_or(0)
         .min(64);
     let folders: Vec<String> = (0..roots).map(|i| folder_tag(&p.roots, i)).collect();
-    let resolution = resolve(&mut p.files, &folders, None);
+    let resolution = resolve(&mut p.files, &p.problems, &folders, None);
     let locks = p
         .files
         .iter()
@@ -940,7 +956,8 @@ fn window_snapshot(mut p: SyncPayload) -> WindowSnapshot {
         )
         .collect();
     let settings_broken = p.problems.iter().any(|p| {
-        Path::new(&p.path).file_name().and_then(|n| n.to_str()) == Some("capabilities.json")
+        whole_directory(p)
+            || Path::new(&p.path).file_name().and_then(|n| n.to_str()) == Some("capabilities.json")
     }) || resolution
         .diagnostics
         .iter()

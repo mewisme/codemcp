@@ -1,7 +1,7 @@
 // Sends the definition files of this window's roots and of the global directory to the gateway (`capabilities.sync`).
 // Only files are read: nothing here starts a process or touches the network.
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
-import { discoverSources, type DiscoveryRoot, type SourceFile, type SourceProblem, type Sources } from "../workspace/capabilities/discovery.js";
+import { discoverSources, type DiscoveryRoot, type SourceFile, type SourceProblem, type Sources, type UnreadSource } from "../workspace/capabilities/discovery.js";
 import type { GlobalDir } from "../workspace/capabilities/layout.js";
 import { parseEffective } from "../workspace/capabilities/effective.js";
 
@@ -18,14 +18,43 @@ export interface SyncPayload {
 /** Total size of the payload as JSON; the IPC frame itself is limited to 1 MiB. */
 export const MAX_PAYLOAD_BYTES = 768 * 1024;
 const MAX_PROBLEMS = 200;
+/** Files that did not fit and are named one by one. */
+const MAX_OMITTED = 50;
 export const SYNC_DEBOUNCE_MS = 300;
+
+/** `items` as one problem per directory above them. What is not named still has to count as overriding. */
+function perDirectory(items: readonly UnreadSource[], code: string): SourceProblem[] {
+  const found = new Map<string, { source: UnreadSource; count: number }>();
+  for (const { scope, root, path } of items) {
+    const dir = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+    const key = JSON.stringify([scope, root, dir]);
+    const entry = found.get(key);
+    if (entry) entry.count++;
+    else found.set(key, { source: { scope, ...(root === undefined ? {} : { root }), path: dir }, count: 1 });
+  }
+  return [...found.values()].map(({ source, count }) => ({ path: source.path, code, message: `${source.root === undefined ? "" : `root ${source.root}: `}${count} more files or directories in ${source.path || "the global configuration"} (${source.scope}) could not be used`, source }));
+}
+
+/**
+ * At most `max` problems named one by one, then the directories of the rest: a definition directory, or, when even those
+ * are too many, the configuration directory.
+ */
+function boundProblems(problems: readonly SourceProblem[], max: number, code: string): SourceProblem[] {
+  if (problems.length <= max) return [...problems];
+  const rest = problems.slice(max).flatMap((p) => (p.source ? [p.source] : []));
+  const definition = (s: UnreadSource): boolean => s.path.split("/").length > (s.scope === "global" ? 1 : 2);
+  const directories = perDirectory(rest.filter(definition), code);
+  const named = problems.slice(max).filter((p) => p.source && !definition(p.source));
+  if (directories.length + named.length <= max) return [...problems.slice(0, max), ...directories, ...named];
+  return [...problems.slice(0, max), ...perDirectory([...directories, ...named].map((p) => p.source!), code)];
+}
 
 /**
  * Fits the sources into the payload budget. Server, settings and lock files go in before other definitions; whatever does
  * not fit is named in `problems`, never cut.
  */
 export function buildPayload(seq: number, trusted: boolean, roots: DiscoveryRoot[], sources: Sources, enabled = true): SyncPayload {
-  const problems = sources.problems.slice(0, MAX_PROBLEMS);
+  const problems = boundProblems(sources.problems, MAX_PROBLEMS, "tooManyProblems");
   const payload: SyncPayload = { seq, trusted, enabled, roots, files: [], problems };
   const size = (value: unknown): number => Buffer.byteLength(JSON.stringify(value)) + 1;
   let used = size(payload);
@@ -42,14 +71,12 @@ export function buildPayload(seq: number, trusted: boolean, roots: DiscoveryRoot
       payload.files.push(file);
     }
   }
-  for (const [i, f] of omitted.entries()) {
-    const where = f.root === undefined ? f.path : `root ${f.root}: ${f.path}`;
-    const problem = i < 50
-      ? { path: f.path, code: "payloadTooLarge", message: `${where} (${f.scope}) was not sent: the definitions exceed ${MAX_PAYLOAD_BYTES} bytes` }
-      : { path: "", code: "payloadTooLarge", message: `${omitted.length - i} more files were not sent` };
-    problems.push(problem);
-    if (i >= 50) break;
-  }
+  problems.push(...boundProblems(omitted.map(({ scope, root, path }) => ({
+    path,
+    code: "payloadTooLarge",
+    message: `${root === undefined ? path : `root ${root}: ${path}`} (${scope}) was not sent: the definitions exceed ${MAX_PAYLOAD_BYTES} bytes`,
+    source: { scope, ...(root === undefined ? {} : { root }), path },
+  })), MAX_OMITTED, "payloadTooLarge"));
   return payload;
 }
 

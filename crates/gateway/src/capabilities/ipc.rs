@@ -12,7 +12,7 @@ use super::{
 use crate::hub::Hub;
 use codemcp_capability_config::{
     Auth, LockEntry, LockPackage, Lockfile, Provenance, Resolved, ResolvedServer, Scope,
-    ServerSpec, ServerState, Severity, Transport,
+    ServerState, Severity, Transport,
 };
 use codemcp_mcp::ToolDef;
 use codemcp_protocol::{ErrorCode, ProtocolError};
@@ -225,73 +225,6 @@ fn reviewed(snap: &WindowSnapshot, kind: &str, name: &str, root: Option<u32>) ->
     }
 }
 
-/// The exactly versioned package a registry runner's command line names, when it names one.
-fn launched_package(spec: &ServerSpec) -> Option<LockPackage> {
-    let Transport::Stdio { command, args, .. } = &spec.transport else {
-        return None;
-    };
-    let runner = std::path::Path::new(command)
-        .file_stem()?
-        .to_str()?
-        .to_ascii_lowercase();
-    // npm reads `name@1` as a range; only a full version is exact there.
-    let (registry, parts) = match runner.as_str() {
-        "npx" | "npm" | "pnpm" | "yarn" | "bunx" => ("npm", 3),
-        "uvx" | "pipx" => ("pypi", 2),
-        _ => return None,
-    };
-    let package = package_argument(&runner, args)?;
-    let (name, version) = package.rsplit_once('@')?;
-    (!name.is_empty()
-        && version.starts_with(|c: char| c.is_ascii_digit())
-        && version.split('.').count() >= parts)
-        .then(|| LockPackage {
-            integrity: None,
-            name: name.to_owned(),
-            registry: registry.to_owned(),
-            version: version.to_owned(),
-        })
-}
-
-/// The argument a registry runner reads as the package to run: the value of its package option, or else its first
-/// operand. Anything after that belongs to the program.
-fn package_argument<'a>(runner: &str, args: &'a [String]) -> Option<&'a str> {
-    let subcommands: &[&str] = match runner {
-        "npm" => &["exec", "x"],
-        "pnpm" | "yarn" => &["dlx"],
-        "pipx" => &["run"],
-        _ => &[],
-    };
-    let options: &[&str] = match runner {
-        "uvx" => &["--from"],
-        "pipx" => &["--spec"],
-        _ => &["-p", "--package"],
-    };
-    let mut args = args.iter().map(String::as_str).peekable();
-    let mut in_subcommand = subcommands.is_empty();
-    while let Some(arg) = args.next() {
-        if options.contains(&arg) {
-            return args.peek().copied();
-        }
-        if let Some((option, value)) = arg.split_once('=')
-            && options.contains(&option)
-        {
-            return Some(value);
-        }
-        if arg.starts_with('-') {
-            continue;
-        }
-        if in_subcommand {
-            return Some(arg);
-        }
-        if !subcommands.contains(&arg) {
-            return None;
-        }
-        in_subcommand = true;
-    }
-    None
-}
-
 fn entry_key(
     snap: &WindowSnapshot,
     workspace: &str,
@@ -390,7 +323,7 @@ fn catalogue_entry(inner: &Inner, window: &str, tool: &ToolDef) -> Option<Value>
     let visible = inner
         .windows
         .get(window)
-        .is_none_or(|s| shown(s, inner.selected(&s.workspace, None), &[], name));
+        .is_none_or(|s| shown(s, inner.selected(&s.workspace, s, None), &[], name));
     entry["exposed"] = json!(name);
     entry["category"] = json!(tool.category.as_str());
     entry["description"] = json!(tool.description);
@@ -473,7 +406,16 @@ impl Capabilities {
                     "pointer": s.source.pointer, "message": format!("`{}`: {m}", s.alias)})
             })
         });
+        let selection = inner.profiles.get(&workspace);
+        let moved = selection.into_iter().flat_map(|s| {
+            let chosen = s.chosen().into_iter();
+            chosen.filter(|name| snap.enabled && !s.holds(snap, name)).map(|name| {
+                json!({"severity": "warning", "code": "profileChanged", "path": "",
+                    "message": format!("the profile `{name}` is no longer the definition that was chosen; only the fixed tools are kept until it is chosen again")})
+            })
+        });
         let diagnostics: Vec<Value> = problems
+            .chain(moved)
             .chain(unusable)
             .chain(locked)
             .chain(rejected)
@@ -489,7 +431,6 @@ impl Capabilities {
             .map(|p| p.name.as_str())
             .collect();
         let mut profile = json!({"available": available, "principals": inner.principals});
-        let selection = inner.profiles.get(&workspace);
         if let Some(active) = selection.and_then(|s| s.workspace.as_ref()) {
             profile["active"] = json!(active);
         }
@@ -523,7 +464,7 @@ impl Capabilities {
         let mut inner = self.lock();
         let off = inner.session.get(window).filter(|o| !o.is_empty());
         if next.enabled && off.is_some() {
-            next.resolution = resolve(&mut next.files, &next.folders, off);
+            next.resolution = resolve(&mut next.files, &next.problems, &next.folders, off);
         }
         let old = inner.windows.get(window);
         if old.is_some_and(|o| o.seq >= seq) {
@@ -563,7 +504,10 @@ impl Capabilities {
             if !workspace.is_empty() {
                 inner
                     .profiles
-                    .update(&workspace, |s| s.defaulted = defaulted)
+                    .update(&workspace, |s| {
+                        s.defaulted = defaulted;
+                        s.adopt(&next);
+                    })
                     .map_err(unsaved)?;
             }
             if !next.settings_broken {
@@ -831,7 +775,7 @@ impl Capabilities {
         let key = Lockfile::server_key(&server.id);
         let entry = LockEntry {
             definition_digest: server.digest.clone(),
-            package: launched_package(spec),
+            package: LockPackage::launched_by(spec),
             source: scope,
             tools: (!tools.is_empty()).then_some(tools),
             files: None,
@@ -877,17 +821,14 @@ impl Capabilities {
         {
             return Err(invalid("too many callers have a profile of their own"));
         }
-        inner
-            .profiles
-            .update(&workspace, |selection| match (principal, name) {
-                (None, name) => selection.workspace = name.map(str::to_owned),
-                (Some(p), None) => {
-                    selection.principals.remove(p);
-                }
-                (Some(p), Some(name)) => {
-                    selection.principals.insert(p.to_owned(), name.to_owned());
-                }
-            })
+        let Inner {
+            windows, profiles, ..
+        } = &mut *inner;
+        let snap = windows
+            .get(window)
+            .ok_or_else(|| invalid("nothing was synced"))?;
+        profiles
+            .update(&workspace, |s| s.choose(snap, principal, name))
             .map_err(|_| {
                 ProtocolError::new(ErrorCode::Internal, "the profile choice could not be saved")
             })?;
@@ -948,7 +889,8 @@ impl Capabilities {
             windows, session, ..
         } = &mut *inner;
         if let Some(snap) = windows.get_mut(window) {
-            snap.resolution = resolve(&mut snap.files, &snap.folders, session.get(window));
+            let off = session.get(window);
+            snap.resolution = resolve(&mut snap.files, &snap.problems, &snap.folders, off);
         }
         self.reconcile(&mut inner);
         self.announce(hub, inner);
@@ -1008,29 +950,5 @@ impl Hub {
                 "unknown method",
             )),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::package_argument;
-
-    #[test]
-    fn only_the_runners_package_position_names_the_package() {
-        let read = |runner: &str, line: &str| {
-            let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
-            package_argument(runner, &args).map(str::to_owned)
-        };
-        for (runner, line, package) in [
-            ("npx", "-y shadcn@4.0.0 mcp", "shadcn@4.0.0"),
-            ("npx", "some-server admin@10.0.0.1", "some-server"),
-            ("npx", "-p tool@1.2.3 tool-bin", "tool@1.2.3"),
-            ("pnpm", "dlx tool@1.2.3", "tool@1.2.3"),
-            ("uvx", "--from pkg@1.2 cmd", "pkg@1.2"),
-            ("pipx", "run pkg@1.2", "pkg@1.2"),
-        ] {
-            assert_eq!(read(runner, line).as_deref(), Some(package), "{line}");
-        }
-        assert_eq!(read("npm", "start admin@10.0.0.1"), None);
     }
 }

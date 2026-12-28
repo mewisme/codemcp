@@ -10,7 +10,7 @@ use crate::names::is_definition_name;
 use crate::resolve::{LayerKey, Sink, layer_key, scope_directory, viewers};
 use crate::{
     Agent, Bundle, CustomTool, DiagnosticCode as Code, Plugin, Profile, Prompt, Provenance, Rule,
-    Scope, Selectable, ServerState, Severity, SourceFile, Workflow,
+    Scope, Selectable, ServerState, Severity, SourceFile, Unread, Workflow,
 };
 
 /// A definition after scope precedence.
@@ -82,15 +82,22 @@ struct Location<'a> {
     placed: bool,
 }
 
-fn location(file: &SourceFile) -> Option<Location<'_>> {
-    let (directory, name) = file.path.rsplit_once('/')?;
+fn location(scope: Scope, path: &str) -> Option<Location<'_>> {
+    let (directory, name) = path.rsplit_once('/')?;
     let (base, kind_directory) = directory.rsplit_once('/').unwrap_or(("", directory));
     let kind = Kind::of(kind_directory)?;
     Some(Location {
         kind,
         stem: name.strip_suffix(kind.extension())?,
-        placed: base == scope_directory(file.scope),
+        placed: base == scope_directory(scope),
     })
+}
+
+/// Whether an unread path is the directory of `kind`, or the configuration directory above it.
+fn covers(unread: &Unread, kind: Kind) -> bool {
+    let base = scope_directory(unread.scope);
+    let (parent, name) = unread.path.rsplit_once('/').unwrap_or(("", &unread.path));
+    unread.path == base || (parent == base && Kind::of(name) == Some(kind))
 }
 
 struct Definition<T> {
@@ -98,11 +105,28 @@ struct Definition<T> {
     source: Provenance,
 }
 
-type Layers<T> = BTreeMap<LayerKey, BTreeMap<String, Definition<T>>>;
+/// The definitions of one kind in one directory.
+struct Layer<T> {
+    definitions: BTreeMap<String, Definition<T>>,
+    /// The directory may hold more than `definitions`, so what it overrides is unknown.
+    partial: Option<String>,
+}
 
-/// Parses the files of one kind into layers.
+impl<T> Default for Layer<T> {
+    fn default() -> Self {
+        Self {
+            definitions: BTreeMap::new(),
+            partial: None,
+        }
+    }
+}
+
+type Layers<T> = BTreeMap<LayerKey, Layer<T>>;
+
+/// Parses the files of one kind into layers. An unread file claims its name like a rejected one.
 fn read<T>(
     candidates: &[Candidate],
+    unread: &[Unread],
     kind: Kind,
     roots: u32,
     parse: fn(&str) -> Parsed<T>,
@@ -112,7 +136,7 @@ fn read<T>(
     let mut counts: BTreeMap<LayerKey, usize> = BTreeMap::new();
     for candidate in candidates {
         let file = candidate.file;
-        let Some(at) = location(file).filter(|l| l.kind == kind) else {
+        let Some(at) = location(file.scope, &file.path).filter(|l| l.kind == kind) else {
             continue;
         };
         let (root, path) = (file.root, file.path.as_str());
@@ -131,7 +155,7 @@ fn read<T>(
             continue;
         }
         let key = layer_key(file.scope, root);
-        let layer = layers.entry(key).or_default();
+        let layer = &mut layers.entry(key).or_default().definitions;
         let count = counts.entry(key).or_default();
         *count += 1;
         let case_conflict = name != at.stem || layer.contains_key(&name);
@@ -174,40 +198,98 @@ fn read<T>(
             },
         );
     }
+    for file in unread
+        .iter()
+        .filter(|u| crate::resolve::root_fits(u.scope, u.root, roots))
+    {
+        let key = layer_key(file.scope, file.root);
+        if covers(file, kind) {
+            layers.entry(key).or_default().partial = Some(file.path.clone());
+            continue;
+        }
+        let Some(at) = location(file.scope, &file.path).filter(|l| l.kind == kind && l.placed)
+        else {
+            continue;
+        };
+        let name = at.stem.to_ascii_lowercase();
+        if is_definition_name(&name) {
+            let source = Provenance {
+                scope: file.scope,
+                root: file.root,
+                path: file.path.clone(),
+                pointer: String::new(),
+                digest: String::new(),
+            };
+            let rejected = Definition {
+                value: None,
+                source,
+            };
+            layers
+                .entry(key)
+                .or_default()
+                .definitions
+                .insert(name, rejected);
+        }
+    }
     layers
 }
 
-/// A winning definition and the files it replaced.
-type Winner<'a, T> = (&'a Definition<T>, BTreeSet<&'a Provenance>);
+/// A definition as seen from one workspace root.
+struct View<'a, T> {
+    definition: &'a Definition<T>,
+    /// A higher directory that is not fully known may replace it.
+    blocked: bool,
+    shadowed: Vec<&'a Provenance>,
+}
+
+/// A winning definition, whether some root blocks it, and the files it replaced.
+type Winner<'a, T> = (&'a Definition<T>, bool, BTreeSet<&'a Provenance>);
 
 /// Higher layers replace lower ones by name. Sorted by `(name, root)`.
-fn merge<T: Clone + Serialize>(layers: &Layers<T>, roots: u32) -> Vec<Resolved<T>> {
+fn merge<T: Clone + Serialize>(
+    layers: &Layers<T>,
+    roots: u32,
+    sink: &mut Sink,
+) -> Vec<Resolved<T>> {
     let mut entries: BTreeMap<(&str, Option<u32>), Winner<T>> = BTreeMap::new();
     for viewer in viewers(layers.keys(), roots) {
-        let mut seen: BTreeMap<&str, (&Definition<T>, Vec<&Provenance>)> = BTreeMap::new();
-        for (_, layer) in layers
+        let mut seen: BTreeMap<&str, View<T>> = BTreeMap::new();
+        for (key, layer) in layers
             .iter()
             .filter(|(k, _)| k.2.is_none() || k.2 == viewer)
         {
-            for (name, definition) in layer {
-                let slot = seen.entry(name).or_insert((definition, Vec::new()));
-                if !std::ptr::eq(slot.0, definition) {
-                    slot.1.push(&slot.0.source);
-                    slot.0 = definition;
+            if let Some(path) = &layer.partial
+                && !seen.is_empty()
+            {
+                seen.values_mut().for_each(|view| view.blocked = true);
+                let message = "not fully read: the definitions it could override are blocked";
+                let code = Code::UnreadableOverride;
+                sink.push(Severity::Error, code, key.2, path, None, message);
+            }
+            for (name, definition) in &layer.definitions {
+                let view = seen.entry(name).or_insert(View {
+                    definition,
+                    blocked: false,
+                    shadowed: Vec::new(),
+                });
+                if !std::ptr::eq(view.definition, definition) {
+                    view.shadowed.push(&view.definition.source);
+                    view.definition = definition;
+                    view.blocked = false;
                 }
             }
         }
-        for (name, (definition, shadowed)) in seen {
-            entries
-                .entry((name, definition.source.root))
-                .or_insert((definition, BTreeSet::new()))
-                .1
-                .extend(shadowed);
+        for (name, view) in seen {
+            let entry = entries
+                .entry((name, view.definition.source.root))
+                .or_insert((view.definition, false, BTreeSet::new()));
+            entry.1 |= view.blocked;
+            entry.2.extend(view.shadowed);
         }
     }
     entries
         .into_iter()
-        .map(|((name, root), (definition, shadowed))| {
+        .map(|((name, root), (definition, blocked, shadowed))| {
             let value = definition.value.as_ref().map(|(v, _)| v.clone());
             let digest = value.as_ref().map_or_else(String::new, |v| {
                 // Definitions hold only strings, numbers and string-keyed maps.
@@ -218,6 +300,7 @@ fn merge<T: Clone + Serialize>(layers: &Layers<T>, roots: u32) -> Vec<Resolved<T
                 name: name.to_owned(),
                 root,
                 state: match definition.value {
+                    _ if blocked => ServerState::Invalid,
                     None => ServerState::Invalid,
                     Some((_, false)) => ServerState::Disabled,
                     Some(_) => ServerState::Effective,
@@ -234,12 +317,15 @@ fn merge<T: Clone + Serialize>(layers: &Layers<T>, roots: u32) -> Vec<Resolved<T
 /// The profile named by a settings file, looked up only in layers that file may rely on.
 fn default_profile(layers: &Layers<Profile>, name: &str, source: &Provenance) -> Option<Profile> {
     let limit = layer_key(source.scope, source.root);
-    let definition = layers
+    let mut found = None;
+    for (_, layer) in layers
         .iter()
         .filter(|(k, _)| **k <= limit && (k.2.is_none() || k.2 == source.root))
-        .filter_map(|(_, layer)| layer.get(name))
-        .next_back()?;
-    definition
+    {
+        let below = found.filter(|_| layer.partial.is_none());
+        found = layer.definitions.get(name).or(below);
+    }
+    found?
         .value
         .as_ref()
         .filter(|(_, enabled)| *enabled)
@@ -249,16 +335,25 @@ fn default_profile(layers: &Layers<Profile>, name: &str, source: &Provenance) ->
 /// Resolves every definition directory. `defaults` are the `defaultProfile` settings.
 pub(crate) fn resolve(
     candidates: &[Candidate],
+    unread: &[Unread],
     roots: u32,
     mut defaults: Vec<(String, Provenance)>,
     sink: &mut Sink,
 ) -> Definitions {
     macro_rules! kind {
-        ($kind:ident, $parse:path) => {
-            merge(&read(candidates, Kind::$kind, roots, $parse, sink), roots)
-        };
+        ($kind:ident, $parse:path) => {{
+            let layers = read(candidates, unread, Kind::$kind, roots, $parse, sink);
+            merge(&layers, roots, sink)
+        }};
     }
-    let profile_layers = read(candidates, Kind::Profile, roots, kinds::profile, sink);
+    let profile_layers = read(
+        candidates,
+        unread,
+        Kind::Profile,
+        roots,
+        kinds::profile,
+        sink,
+    );
     defaults.sort_by(|a, b| a.1.cmp(&b.1));
     let settings = Settings {
         default_profiles: defaults
@@ -283,7 +378,7 @@ pub(crate) fn resolve(
         agents: kind!(Agent, kinds::agent),
         tools: kind!(Tool, kinds::custom_tool),
         workflows: kind!(Workflow, kinds::workflow),
-        profiles: merge(&profile_layers, roots),
+        profiles: merge(&profile_layers, roots, sink),
         bundles: kind!(Bundle, kinds::bundle),
         plugins: kind!(Plugin, kinds::plugin),
         settings,

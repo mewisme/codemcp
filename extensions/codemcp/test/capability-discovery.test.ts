@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildPayload, MAX_PAYLOAD_BYTES } from "../src/ui/capability-sync.js";
+import { buildPayload, MAX_PAYLOAD_BYTES, type SyncPayload } from "../src/ui/capability-sync.js";
 import { discoverSources, type DiscoveryRoot } from "../src/workspace/capabilities/discovery.js";
 import { globalConfigDir } from "../src/workspace/capabilities/layout.js";
 
@@ -72,6 +72,9 @@ describe("discoverSources", () => {
     expect(out.problems.map((p) => [p.path, p.code]).sort()).toEqual([[".agents/mcp.json", "tooLarge"], [".agents/prompts", "tooManyFiles"], [".cm/mcp.json", "notUtf8"]]);
     expect(out.files).toHaveLength(64);
     expect(out.files.at(-1)!.path).toBe(".agents/prompts/p063.md");
+    // What was not sent still overrides lower scopes, so the gateway is told where it is.
+    expect(out.problems.find((p) => p.code === "tooManyFiles")!.source).toEqual({ scope: "project", root: 0, path: ".agents/prompts" });
+    expect(out.problems.find((p) => p.code === "tooLarge")!.source).toEqual({ scope: "project", root: 0, path: ".agents/mcp.json" });
   });
 
   it("never follows a configuration or definition directory out of its root", async () => {
@@ -113,5 +116,21 @@ describe("buildPayload", () => {
     expect(payload.files[0]!.path).toBe(".agents/mcp.json");
     expect(payload.files.length + payload.problems.length).toBe(4);
     expect(payload.problems.every((p) => p.code === "payloadTooLarge")).toBe(true);
+    expect(payload.problems[0]!.source).toEqual({ scope: "project", root: 0, path: payload.problems[0]!.path });
+  });
+
+  it("tells about every file it leaves out, by its directory when there are many", () => {
+    const covered = (payload: SyncPayload, file: { scope: string; root?: number; path: string }): boolean =>
+      payload.problems.some(({ source: s }) => s !== undefined && s.scope === file.scope && s.root === file.root && (s.path === file.path || s.path === "" || file.path.startsWith(`${s.path}/`)));
+    const files = Array.from({ length: 200 }, (_, i) => ({ scope: "project" as const, root: i % 64, path: `.agents/${i % 2 ? "rules" : "agents"}/f${i}.md`, content: "x".repeat(40 * 1024), digest: "sha256:x" }));
+    const omitted = buildPayload(1, true, roots("p1"), { files, problems: [] });
+    const sent = new Set(omitted.files.map((f) => `${f.root}${f.path}`));
+    expect(files.filter((f) => !sent.has(`${f.root}${f.path}`) && !covered(omitted, f))).toEqual([]);
+
+    const unread = Array.from({ length: 2000 }, (_, i) => ({ scope: i % 2 ? "project" as const : "projectLocal" as const, root: i % 64, path: `${i % 2 ? ".agents" : ".cm"}/${["rules", "tools", "agents", "profiles", "prompts", "workflows"][i % 6]}/f${i}.json` }));
+    const problems = unread.map((source) => ({ path: source.path, code: "tooLarge", message: "m", source }));
+    const many = buildPayload(1, true, roots("p1"), { files: [], problems });
+    expect(many.problems.length).toBeLessThan(512);
+    expect(unread.filter((f) => !covered(many, f))).toEqual([]);
   });
 });

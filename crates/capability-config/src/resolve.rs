@@ -14,7 +14,7 @@ use crate::names::{is_definition_name, is_server_id};
 use crate::spec::{self, RunOn, ServerSpec, shown};
 use crate::{
     Diagnostic, DiagnosticCode as Code, MAX_SERVERS, Provenance, Resolution, ResolvedServer,
-    SCHEMA_VERSION, Scope, ServerState, Severity, SourceFile,
+    SCHEMA_VERSION, Scope, ServerState, Severity, SourceFile, Unread,
 };
 
 const MAX_DIAGNOSTICS: usize = 1000;
@@ -113,12 +113,15 @@ pub(crate) fn root_fits(scope: Scope, root: Option<u32>, roots: u32) -> bool {
 /// The result depends only on the set of files, not on their order.
 pub fn resolve(files: &[SourceFile], roots: u32) -> Resolution {
     let folders: Vec<String> = (0..roots).map(|i| i.to_string()).collect();
-    resolve_in(files, &folders)
+    resolve_in(files, &[], &folders)
 }
 
 /// [`resolve`] for a window whose folders are named: `folders[i]` identifies folder `i` whatever its
 /// position, and is what a duplicated server alias is suffixed with.
-pub fn resolve_in(files: &[SourceFile], folders: &[String]) -> Resolution {
+///
+/// Definitions in `unread` still replace those of lower scopes, as rejected ones do. Unread
+/// `mcp.json` and `capabilities.json` files are the caller's to act on.
+pub fn resolve_in(files: &[SourceFile], unread: &[Unread], folders: &[String]) -> Resolution {
     let roots = u32::try_from(folders.len()).unwrap_or(u32::MAX);
     let mut ordered: Vec<&SourceFile> = files.iter().collect();
     ordered.sort_by(|a, b| {
@@ -128,7 +131,7 @@ pub fn resolve_in(files: &[SourceFile], folders: &[String]) -> Resolution {
         .iter()
         .map(|f| json::sha256_digest(f.content.as_bytes()))
         .collect();
-    let revision = revision(&ordered, &digests, roots);
+    let revision = revision(&ordered, &digests, unread, roots);
 
     let mut sink = Sink::default();
     let mut layers: BTreeMap<LayerKey, Layer> = BTreeMap::new();
@@ -190,7 +193,7 @@ pub fn resolve_in(files: &[SourceFile], folders: &[String]) -> Resolution {
     }
 
     let servers = merge(&layers, folders, &mut sink);
-    let definitions = definitions::resolve(&candidates, roots, defaults, &mut sink);
+    let definitions = definitions::resolve(&candidates, unread, roots, defaults, &mut sink);
 
     let mut diagnostics = sink.0;
     diagnostics.sort_by(|a, b| {
@@ -214,13 +217,14 @@ pub fn resolve_in(files: &[SourceFile], folders: &[String]) -> Resolution {
     }
 }
 
-fn revision(files: &[&SourceFile], digests: &[String], roots: u32) -> String {
+fn revision(files: &[&SourceFile], digests: &[String], unread: &[Unread], roots: u32) -> String {
     let list: Vec<Value> = files
         .iter()
         .zip(digests)
         .map(|(f, d)| serde_json::json!([f.scope, f.root, f.path, d]))
         .collect();
-    let value = serde_json::json!([roots, list]);
+    let unread: BTreeSet<&Unread> = unread.iter().collect();
+    let value = serde_json::json!([roots, list, unread]);
     json::sha256_digest(json::canonical_json(&value).as_bytes())
 }
 

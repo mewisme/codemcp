@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use codemcp_capability_config::{
     DiagnosticCode as Code, MAX_RENDERED_BYTES, Resolution, Scope, Selectable,
-    ServerState as State, SourceFile, Template, TemplateError, canonical_json, render_arguments,
-    render_prompt, resolve, sha256_digest,
+    ServerState as State, SourceFile, Template, TemplateError, Unread, canonical_json,
+    render_arguments, render_prompt, resolve, resolve_in, sha256_digest,
 };
 use serde_json::{Value, json};
 
@@ -109,6 +109,87 @@ fn a_higher_scope_replaces_by_name_and_a_bad_one_does_not_revive() {
     assert_eq!((r.rules.len(), r.rules[0].state), (1, State::Invalid));
     let off = project("rules/a.md", "---\nenabled: false\n---\nx");
     assert_eq!(resolve(&[low, off], 1).rules[0].state, State::Disabled);
+}
+
+#[test]
+fn an_unread_definition_still_replaces_the_ones_below_it() {
+    let files = [
+        global("profiles/x.json", &profile(r#""*""#)),
+        global("profiles/other.json", &profile(r#""*""#)),
+        global("rules/x.md", "global"),
+    ];
+    let folders = ["a".to_owned()];
+    let unread = |scope, path: &str| {
+        let root = (scope != Scope::Global).then_some(0);
+        let path = path.to_owned();
+        resolve_in(&files, &[Unread { scope, root, path }], &folders)
+    };
+    let states = |r: &Resolution| -> Vec<(String, State)> {
+        let all = r.profiles.iter().map(|p| (p.name.clone(), p.state));
+        all.chain(r.rules.iter().map(|p| (p.name.clone(), p.state)))
+            .collect()
+    };
+    let is = |x, other, rule| {
+        [
+            ("other".to_owned(), other),
+            ("x".to_owned(), x),
+            ("x".to_owned(), rule),
+        ]
+    };
+    let (ok, bad) = (State::Effective, State::Invalid);
+    assert_eq!(states(&resolve(&files, 1)), is(ok, ok, ok));
+
+    // One file claims its own name only.
+    let r = unread(Scope::ProjectLocal, ".cm/profiles/X.json");
+    assert_eq!(states(&r), is(bad, ok, ok));
+    assert!(!r.allows(Some("x"), Selectable::Tool, "read"));
+    assert_eq!(r.profiles[1].shadowed[0].scope, Scope::Global);
+    assert_ne!(r.revision, resolve(&files, 1).revision);
+
+    // A directory that is not known completely may hold any name.
+    let r = unread(Scope::Project, ".agents/profiles");
+    assert_eq!(states(&r), is(bad, bad, ok));
+    assert!(has(&r, Code::UnreadableOverride));
+    let r = unread(Scope::Project, ".agents");
+    assert_eq!(states(&r), is(bad, bad, bad));
+    // It hides nothing of its own scope, and a directory of the lowest scope has nothing below it.
+    let r = unread(Scope::Global, "profiles");
+    assert_eq!(states(&r), is(ok, ok, ok));
+
+    // A definition above the unread directory is known.
+    let mut above = files.to_vec();
+    above.push(file(
+        Scope::ProjectLocal,
+        ".cm/profiles/x.json",
+        &profile(r#""read""#),
+    ));
+    let directory = Unread {
+        scope: Scope::Project,
+        root: Some(0),
+        path: ".agents/profiles".into(),
+    };
+    let r = resolve_in(&above, &[directory], &folders);
+    assert!(r.allows(Some("x"), Selectable::Tool, "read"));
+    assert!(!r.allows(Some("other"), Selectable::Tool, "read"));
+}
+
+#[test]
+fn a_default_profile_an_unread_directory_may_replace_allows_nothing() {
+    let files = [
+        global("profiles/x.json", &profile(r#""*""#)),
+        file(Scope::ProjectLocal, ".cm/capabilities.json", &settings("x")),
+    ];
+    let folders = ["a".to_owned()];
+    assert!(resolve(&files, 1).allows(None, Selectable::Tool, "read"));
+    for path in [".agents/profiles", ".agents/profiles/x.json"] {
+        let unread = Unread {
+            scope: Scope::Project,
+            root: Some(0),
+            path: path.into(),
+        };
+        let r = resolve_in(&files, &[unread], &folders);
+        assert!(!r.allows(None, Selectable::Tool, "read"), "{path}");
+    }
 }
 
 #[test]

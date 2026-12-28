@@ -99,6 +99,9 @@ default by redefining the profile. A name with no usable profile allows nothing.
   server back only with a full definition that says `"enabled": true`.
 - A rejected definition still replaces the ones below it. When a whole file cannot be read, the
   servers it could override are blocked until it is fixed.
+- A definition file that exists but is not read (a link out of the folder, not UTF-8, too large, or
+  past the limit of what is sent) also replaces the ones of its name. When a definition directory is
+  not read completely, every definition below it that it could override is invalid.
 - With several workspace roots, a project definition belongs to its root. The same id in a second
   place is exposed as `<id>-r<root index>`. A global server switched off by one root is off for the
   window.
@@ -134,7 +137,9 @@ the original name.
 
 `package` and `tools` (descriptor digest per tool) are optional. A server must not be activated
 until its entry is resolved again when its definition digest differs from the entry, or when the
-entry has a `package` and `args` do not contain exactly `name@version` (`shadcn@4.0.0` here). So a
+entry has a `package` and `args` do not name exactly `name@version` (`shadcn@4.0.0` here), as an
+argument of its own or as the runner's package option (`npx --package=shadcn@4.0.0`,
+`uvx --from=pkg@1.2`, `pipx run --spec=pkg@1.2`). So a
 locked package needs a stdio server with a pinned argument. `package.integrity` is informational:
 CodeMCP does not download the package and does not verify it. A lockfile holds no paths or secrets,
 and it does not grant trust.
@@ -254,6 +259,10 @@ and `rules` filter those only when present; an empty list removes all.
 A profile never takes away `search`, `execute`, `wait` or `workspace_info`. Leaving `execute` out keeps the tool listed, so that it can still call other tools, but it no longer runs code.
 After a gateway restart, a caller that a saved choice or a default profile may narrow is answered "capabilities not
 synced yet" until the window has sent its files again.
+
+A choice is for the definition you chose, not only its name. When a project defines a profile of the same name, or the
+chosen project profile changes or goes away, only the fixed tools are kept and the diagnostics say so, until you choose
+again or the definition is back as it was. A global profile stays chosen when you edit it, as only you write that file.
 
 ### Bundles
 

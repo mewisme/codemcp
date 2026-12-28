@@ -52,6 +52,36 @@ fn has(r: &Resolution, code: Code) -> bool {
     r.diagnostics.iter().any(|d| d.code == code)
 }
 
+/// The same cases are read by `extensions/codemcp/test/capability-secrets.test.ts`: what the editor would write must be
+/// what is accepted here.
+#[test]
+fn plaintext_secrets_are_found_where_the_editor_finds_them() {
+    let cases: serde_json::Value =
+        serde_json::from_str(include_str!("plaintext-secrets.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let content = serde_json::json!({"schemaVersion": 1, "servers": {"a": case["server"]}});
+        let r = resolve(&[global(&content.to_string())], 0);
+        let mut found: Vec<&str> = r
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == Code::PlaintextSecret)
+            .map(|d| {
+                d.pointer
+                    .as_deref()
+                    .unwrap()
+                    .trim_start_matches("/servers/a")
+            })
+            .collect();
+        found.sort_unstable();
+        assert_eq!(
+            serde_json::json!(found),
+            case["secrets"],
+            "{}",
+            case["name"]
+        );
+    }
+}
+
 #[test]
 fn higher_scope_replaces_atomically_with_provenance() {
     let low = r#""a":{"transport":"stdio","command":"old","env":{"MODE":"x"},"args":["1"]}"#;
@@ -134,7 +164,7 @@ fn a_duplicated_alias_follows_its_folder_through_a_reorder() {
             project(1, &mcp(&stdio("a", second.1))),
         ];
         let folders = [first.0.to_owned(), second.0.to_owned()];
-        let mut got: Vec<(String, String)> = resolve_in(&files, &folders)
+        let mut got: Vec<(String, String)> = resolve_in(&files, &[], &folders)
             .servers
             .iter()
             .map(|s| (command(s).to_owned(), s.alias.clone()))

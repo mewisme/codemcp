@@ -78,10 +78,82 @@ pub struct LockPackage {
     pub version: String,
 }
 
+/// The package options of a registry runner, and the subcommands that run a package.
+fn package_syntax(runner: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match runner {
+        "npm" => (&["-p", "--package"], &["exec", "x"]),
+        "pnpm" | "yarn" => (&["-p", "--package"], &["dlx"]),
+        "uvx" => (&["--from"], &[]),
+        "pipx" => (&["--spec"], &["run"]),
+        _ => (&["-p", "--package"], &[]),
+    }
+}
+
+/// The argument a registry runner reads as the package to run: the value of its package option, or
+/// else its first operand. Anything after that belongs to the program.
+fn package_argument<'a>(runner: &str, args: &'a [String]) -> Option<&'a str> {
+    let (options, subcommands) = package_syntax(runner);
+    let mut args = args.iter().map(String::as_str).peekable();
+    let mut in_subcommand = subcommands.is_empty();
+    while let Some(arg) = args.next() {
+        if options.contains(&arg) {
+            return args.peek().copied();
+        }
+        if let Some((option, value)) = arg.split_once('=')
+            && options.contains(&option)
+        {
+            return Some(value);
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        if in_subcommand {
+            return Some(arg);
+        }
+        if !subcommands.contains(&arg) {
+            return None;
+        }
+        in_subcommand = true;
+    }
+    None
+}
+
 impl LockPackage {
-    /// Whether `spec` launches exactly this package: a stdio server with the argument
-    /// `name@version`.
+    /// The exactly versioned package a registry runner's command line names, when it names one.
+    pub fn launched_by(spec: &ServerSpec) -> Option<Self> {
+        let Transport::Stdio { command, args, .. } = &spec.transport else {
+            return None;
+        };
+        let runner = std::path::Path::new(command)
+            .file_stem()?
+            .to_str()?
+            .to_ascii_lowercase();
+        // npm reads `name@1` as a range; only a full version is exact there.
+        let (registry, parts) = match runner.as_str() {
+            "npx" | "npm" | "pnpm" | "yarn" | "bunx" => ("npm", 3),
+            "uvx" | "pipx" => ("pypi", 2),
+            _ => return None,
+        };
+        let (name, version) = package_argument(&runner, args)?.rsplit_once('@')?;
+        (!name.is_empty()
+            && version.starts_with(|c: char| c.is_ascii_digit())
+            && version.split('.').count() >= parts)
+            .then(|| Self {
+                integrity: None,
+                name: name.to_owned(),
+                registry: registry.to_owned(),
+                version: version.to_owned(),
+            })
+    }
+
+    /// Whether `spec` launches exactly this package: a stdio server whose runner names it in any
+    /// spelling the runner has, or that has the argument `name@version`.
     pub fn pinned_by(&self, spec: &ServerSpec) -> bool {
+        if Self::launched_by(spec).is_some_and(|p| {
+            (&p.name, &p.version, &p.registry) == (&self.name, &self.version, &self.registry)
+        }) {
+            return true;
+        }
         let Transport::Stdio { args, .. } = &spec.transport else {
             return false;
         };

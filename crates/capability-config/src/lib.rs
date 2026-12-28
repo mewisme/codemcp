@@ -80,6 +80,20 @@ pub struct SourceFile {
     pub digest: String,
 }
 
+/// A definition file that exists and could not be sent, or a directory whose files are not all known.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Unread {
+    /// Scope it belongs to.
+    pub scope: Scope,
+    /// Workspace root index, for project scopes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<u32>,
+    /// As [`SourceFile::path`]: a definition file (`.cm/profiles/x.json`), a definition directory
+    /// (`.cm/profiles`), or the configuration directory itself (`.cm`; empty for the global one).
+    pub path: String,
+}
+
 /// Where a definition was found.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -217,7 +231,7 @@ pub struct ResolvedServer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resolution {
-    /// Digest of the root count and every source file.
+    /// Digest of the root count, every source file and every unread one.
     pub revision: String,
     /// Sorted by id, then root (root-independent first).
     pub servers: Vec<ResolvedServer>,
