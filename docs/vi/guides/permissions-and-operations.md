@@ -104,13 +104,26 @@ Client MCP tự bỏ một lời gọi sau một thời gian, thường nhanh h�
 
 1. Client nhận `status: pending_approval` kèm `approvalId`. Prompt vẫn mở trong VS Code (và trên Telegram nếu bạn dùng) trong 10 phút.
 2. Client gọi `wait` với `action: "approval"` (ở [code mode](../reference/mcp-modes.md) thì qua `execute`) cho đến khi bạn quyết định. Khi bạn cho phép, gateway chạy lời gọi đúng một lần và client lấy kết quả.
-3. Client gọi lại lời gọi cũ thì nhận đúng ticket đó: một prompt, một lần chạy. Client mất kết nối không làm prompt biến mất; client hủy request thì có. Khi workspace đổi hoặc kết nối bị thu hồi, ticket kết thúc và không có gì chạy.
+3. Client gọi lại lời gọi cũ thì nhận đúng ticket đó: một prompt, một lần chạy. Client mất kết nối không làm prompt biến mất; client hủy request thì có, kéo theo mọi prompt của code mà request đó đang chạy. Khi workspace đổi hoặc kết nối bị thu hồi, ticket kết thúc và không có gì chạy.
 
 Ticket thuộc về client đã gọi; mỗi client có tối đa 8 ticket đang mở, lời gọi thêm sẽ chờ trong request. Ticket chỉ nằm trong bộ nhớ: gateway khởi động lại thì id không còn được nhận ra và client được nhắc kiểm tra kết quả trước. Client chưa lấy danh sách tool hiện tại không biết `wait`, nên lời gọi của nó chờ trong request theo thời gian đặt ở `codemcp.timeouts.waitSeconds`: hãy làm mới danh sách tool. Lời gọi do code trong `execute` thực hiện không sống lâu hơn cell, nên prompt đóng theo `timeoutMs` của cell.
 
 **Chuyển kết nối.** Kết nối OAuth thuộc workspace đã được duyệt. Khi client gọi tool sau khi bạn kích hoạt workspace khác, lời gọi bị từ chối và bạn được hỏi, trong VS Code và trên Telegram, kết nối có được chuyển theo không. Client chờ bằng `wait`; lời gọi bị từ chối không bao giờ được chạy hộ, vì đường dẫn của nó thuộc workspace cũ.
 
 **Chuyển workspace từ Telegram.** Owner có quyền *Chuyển sang workspace khác đang mở* kích hoạt được mọi cửa sổ VS Code đang mở từ `/workspace`. Mọi kết nối được chuyển theo mà không hỏi. Việc chuyển bị từ chối khi còn việc đang chạy hoặc phê duyệt đang chờ. Mọi client đã biết lúc đó đều được báo: kết quả đọc kèm ghi chú, và lời gọi thay đổi đầu tiên bị trả lại một lần với `WorkspaceChanged` mà không chạy. Các chat dùng chung một kết nối được tính là một client, nên chỉ chat đầu tiên bị chặn.
+
+**Chuyển workspace trong VS Code.** Client đi theo workspace đang hoạt động (OpenAI tunnel và bearer token) cũng được báo như vậy khi bạn kích hoạt workspace khác trong editor. Client OAuth ở lại với workspace của nó và bị từ chối như mô tả ở trên. Giải phóng rồi kích hoạt lại đúng workspace đó thì không báo gì.
+
+### Khi client hủy, mất kết nối hoặc mất quyền truy cập
+
+| Sự kiện | Lời gọi đang chờ bạn | Lời gọi đang chạy | Thứ mà lời gọi để lại đang chạy |
+| --- | --- | --- | --- |
+| Client hủy request (`notifications/cancelled` trong phiên MCP của nó) | prompt được gỡ và không có gì chạy | bị dừng như khi dừng từ trang Operations | chạy tiếp |
+| Mất kết nối | tiếp tục theo ticket | chạy tiếp. Nếu client biết `wait`, gọi lại đúng lời gọi đó sẽ tìm thấy lần đang chạy, hoặc kết quả trong 10 phút, và không khởi động gì thêm | chạy tiếp |
+| Token hoặc grant bị thu hồi hay hết hạn, hoặc cách đăng nhập đó bị tắt | prompt được gỡ và không có gì chạy | bị dừng | process, test run, debug session, shell, code kernel và phiên trình duyệt của client bị kết thúc. Thứ gì không chứng minh được là đã kết thúc vẫn nằm trên trang Operations |
+| Cell `execute` tạo lời gọi kết thúc hoặc bỏ lời gọi đó | prompt được gỡ và không có gì chạy | bị dừng | chạy tiếp |
+
+Client không có phiên MCP thì không hủy được request: nó chỉ có thể ngắt kết nối.
 
 ### Plan mode và work plan
 
@@ -156,6 +169,8 @@ Log chỉ chứa text đã mask secrets (kể cả secret băng qua nhiều chun
 ## Lượt chạy subagent
 
 [Lượt chạy subagent](subagent.md) là công việc của client đã khởi động nó, trong đúng activation của workspace mà nó bắt đầu. Trong `operations.list` nó là một row loại `subagent` với công cụ `subagent_start`, và hủy được khi đang chờ hoặc đang chạy.
+
+Khi một lượt chạy bị hủy, thất bại hoặc bị ngắt, lệnh gọi đang dở của nó bị dừng, các process và test run nó đã khởi động cũng vậy. Lượt chạy đã hoàn tất để lại process cho client của nó, client đó liệt kê và dừng được chúng. Shell và code kernel của lượt chạy luôn kết thúc cùng nó.
 
 Lượt chạy không bao giờ block Deactivate. Nó kết thúc là `interrupted` khi workspace thật sự được giải phóng, hoặc `unknown` khi một lệnh gọi có tác động đang dở và không xác minh được kết quả; handoff mới chỉ đang chờ thì không kết thúc nó. Nó không bao giờ chuyển sang workspace khác, tiếp tục lại hay chạy lại. Lệnh gọi công cụ mà lượt chạy đã gửi đi là một row riêng và block như mọi lệnh gọi khác.
 

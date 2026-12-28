@@ -14,7 +14,7 @@ Cây trạng thái phân biệt `connected`, `reconnecting` (kèm loại lỗi k
 
 ## Cách hoạt động
 
-- **Gateway sở hữu kết nối:** tunnel vẫn duy trì khi chuyển VS Code window và dùng cùng dispatcher với local listener. Window gửi key đến gateway chỉ qua IPC đã xác thực; gateway giữ trong RAM, không ghi ra disk, log hoặc trạng thái trả về. Sau khi gateway restart, UI gửi lại key.
+- **Gateway sở hữu kết nối:** tunnel vẫn duy trì khi chuyển VS Code window và dùng cùng dispatcher với local listener. Sau khi bạn kích hoạt workspace khác, client được báo: kết quả đọc kèm ghi chú, và lời gọi thay đổi đầu tiên bị trả lại một lần với `WorkspaceChanged` mà không chạy. Window gửi key đến gateway chỉ qua IPC đã xác thực; gateway giữ trong RAM, không ghi ra disk, log hoặc trạng thái trả về. Sau khi gateway restart, UI gửi lại key.
 - **Không tự kích hoạt workspace:** tunnel vẫn có thể connected dù không có workspace active; lúc này tool trả `NotActive`. Mỗi cuộc gọi ràng buộc với workspace tại thời điểm được chấp nhận; workspace thay đổi trong lúc chạy làm lời gọi thất bại, không tự chuyển sang workspace khác.
 - **Wire protocol:** `2026-08-25`, nguồn cố định tại `crates/openai-tunnel/fixtures/SOURCE.md`. Header `X-Tunnel-MCP-Server-Info` công bố kênh `main` duy nhất, `stateless` cho request hiện đại và `proc_affinity` cho phiên legacy được giữ trong gateway. Không công bố `wrong-cluster-v1` và `trace-context-v1` vì chưa triển khai.
 - **Deadline:** `response_timeout` bắt đầu từ lúc monotonic clock nhận poll response. Công việc quá hạn bị bỏ mà không gửi response; nếu quá hạn trong khi tool chạy, tool và response bị hủy. Timeout sai định dạng mặc định thành không deadline theo giao thức.

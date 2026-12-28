@@ -216,6 +216,8 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         Arc::clone(&hub.local_none),
     ));
     hub.set_local_http(Arc::clone(&local_http));
+    // An activation the last gateway did not live to tell the clients about.
+    hub.move_lease(|_| ());
     hub.set_info(serde_json::json!({
         "mcpVersions": mcp.supported_versions(),
         "toolCount": mcp.registry().tools().count(),

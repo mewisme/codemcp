@@ -407,7 +407,8 @@ async fn an_approval_given_after_revocation_runs_nothing() {
                     "decision": "allowOnce",
                 })))
             }
-            Some("host.exec") => {
+            // Ending what the caller has running is the gateway's own request.
+            Some("host.exec") if e.payload["tool"] != "operations_end" => {
                 executed.store(true, Ordering::SeqCst);
                 Some(Ok(json!({})))
             }
@@ -501,7 +502,8 @@ async fn leaving_no_auth_ends_what_anonymous_callers_started() {
                     "decision": "allowOnce",
                 })))
             }
-            Some("host.exec") => {
+            // Ending what the caller has running is the gateway's own request.
+            Some("host.exec") if e.payload["tool"] != "operations_end" => {
                 executed.store(true, Ordering::SeqCst);
                 Some(Ok(json!({})))
             }

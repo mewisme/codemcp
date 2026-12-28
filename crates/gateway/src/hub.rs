@@ -134,8 +134,8 @@ pub struct Hub {
     pub(crate) capabilities: crate::capabilities::Capabilities,
     /// Calls that wait for a person outside their request.
     pub(crate) tickets: crate::pending::Tickets,
-    /// Requests that wait in `wait`.
-    pub(crate) waits: crate::wait::Waits,
+    /// Calls in progress, by who made them.
+    pub(crate) calls: Arc<crate::calls::Calls>,
     /// Bumped at every broadcast, which every lease change ends with.
     lease_moves: tokio::sync::watch::Sender<()>,
     /// Workspace switches made outside the editor.
@@ -244,7 +244,7 @@ impl Hub {
             ops: crate::operations::Operations::default(),
             capabilities: crate::capabilities::Capabilities::open(&capability_state),
             tickets: crate::pending::Tickets::default(),
-            waits: crate::wait::Waits::default(),
+            calls: Arc::default(),
             lease_moves: tokio::sync::watch::Sender::new(()),
             switches,
             roots: Mutex::default(),
@@ -896,7 +896,7 @@ impl Hub {
     }
 
     fn activate(self: &Arc<Self>, window: &str) -> Result<Value, ProtocolError> {
-        let t = self.lock().coord.activate(window).map_err(perr)?;
+        let t = self.move_lease(|c| c.activate(window)).map_err(perr)?;
         if let Transfer::Waiting { .. } = t {
             self.schedule_deadline();
         }
@@ -912,14 +912,16 @@ impl Hub {
         let hub = Arc::clone(self);
         tokio::spawn(async move {
             tokio::time::sleep(hub.cfg.transfer_deadline).await;
-            {
-                let mut g = hub.lock();
-                if !matches!(g.coord.pending_handoff(), Ok(Some(now)) if now == handoff) {
-                    return;
+            let ended = hub.move_lease(|c| {
+                let mine = matches!(c.pending_handoff(), Ok(Some(now)) if now == handoff);
+                if mine {
+                    let _ = c.settle_transfer(true);
                 }
-                let _ = g.coord.settle_transfer(true);
+                mine
+            });
+            if ended {
+                hub.broadcast();
             }
-            hub.broadcast();
         });
     }
 
@@ -1072,12 +1074,12 @@ impl Hub {
 
     /// After operations finish, a pending handoff may be able to complete.
     fn maybe_settle(&self) {
-        let mut g = self.lock();
-        if g.coord
+        if self
             .lease()
             .is_ok_and(|l: Lease| l.state == State::Transferring)
         {
-            let _ = g.coord.settle_transfer(false);
+            // Refused when the handoff ended meanwhile.
+            let _ = self.move_lease(|c| c.settle_transfer(false));
         }
     }
 
@@ -1199,7 +1201,7 @@ impl Hub {
             },
             () = stop.notified() => Err(ProtocolError::new(
                 ErrorCode::Cancelled,
-                "stopped at the person's request",
+                "the call was stopped",
             )),
         };
         self.ops.unregister_cancel(&keep.operation_id);

@@ -12,6 +12,7 @@ mod local_http;
 mod multiroot;
 mod operations;
 mod process;
+mod stopping;
 mod telemetry;
 mod tokens;
 mod trace;

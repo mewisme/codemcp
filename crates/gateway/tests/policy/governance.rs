@@ -246,9 +246,13 @@ async fn a_grant_does_not_survive_a_handoff_to_another_workspace() {
     call(&m, "edit_file", EDIT()).await;
     assert_eq!(ca.load(Relaxed), 1);
     b.activate().await;
+    // The first change after a switch is returned once, so that the client learns of it.
+    call(&m, "edit_file", EDIT()).await;
+    assert_eq!(cb.load(Relaxed), 0);
     call(&m, "edit_file", EDIT()).await;
     assert_eq!(cb.load(Relaxed), 1, "workspace B must ask on its own");
     a.activate().await;
+    call(&m, "edit_file", EDIT()).await;
     call(&m, "edit_file", EDIT()).await;
     assert_eq!(
         ca.load(Relaxed),

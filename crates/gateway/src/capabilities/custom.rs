@@ -7,7 +7,7 @@
 use super::route::Doubt;
 use super::{Active, Failure, Route, Trust, TrustStore, WindowSnapshot, clip};
 use crate::backend::HubBackend;
-use crate::hub::{Hub, now_ms};
+use crate::hub::now_ms;
 use crate::nested::{LiveEval, is_bridge_refused};
 use crate::pending::Ticket;
 use codemcp_capability_config::{
@@ -20,7 +20,6 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 /// What a composite does when called.
 pub(crate) enum Body {
@@ -296,10 +295,6 @@ pub(super) fn register(
 /// What the request that makes a composite call is tied to.
 pub(crate) struct Link {
     pub(crate) ticket: Option<Arc<Ticket>>,
-    /// The `execute` whose code makes the call.
-    pub(crate) outer: Option<Arc<LiveEval>>,
-    /// Cancelled when the request that waits for the answer is dropped.
-    pub(crate) gone: CancellationToken,
     /// Set when a call of the run handled content that must not be traced.
     pub(crate) withheld: Arc<AtomicBool>,
 }
@@ -341,19 +336,6 @@ impl Called {
 
 pub(super) fn cancelled_before_dispatch() -> ProtocolError {
     ProtocolError::new(ErrorCode::Cancelled, "cancelled before it ran")
-}
-
-async fn stop(hub: &Arc<Hub>, env: &ExecutionEnvelope, operation: &str) {
-    if !hub.ops.cancel_local(operation) {
-        let _ = hub
-            .request_window(
-                &env.window_instance_id,
-                "host.cancel",
-                json!({"operationId": operation, "generation": env.activation_generation}),
-                Duration::from_secs(5),
-            )
-            .await;
-    }
 }
 
 /// Makes one call of a composite through the ordinary pipeline, as a child of the composite's operation.
@@ -400,6 +382,7 @@ pub(super) async fn call_target(
         run.ticket.clone(),
         run.composite().name.clone(),
         Arc::clone(&run.route),
+        cancel,
     );
     let mut call =
         Box::pin(
@@ -411,18 +394,11 @@ pub(super) async fn call_target(
         r = &mut call => r,
         () = cancel.cancelled() => {
             // Not dispatched yet: dropping the call withdraws its prompt and nothing ran.
-            let Some(operation) = live.dispatched() else {
+            if live.dispatched().is_none() {
                 return Called::refused(cancelled_before_dispatch());
-            };
-            loop {
-                tokio::select! {
-                    r = &mut call => break r,
-                    () = async {
-                        stop(hub, &run.env, operation).await;
-                        tokio::time::sleep(Duration::from_millis(500)).await;
-                    } => {}
-                }
             }
+            // The call stops by itself, and says how it ended.
+            call.await
         }
     };
     let unknown = tool.category.is_effectful()
@@ -502,8 +478,7 @@ async fn custom(
     }
 }
 
-/// Runs a composite call that was admitted: under `cancel` (deadline and the person's stop) and what `link` ties it to:
-/// the life of the `execute` call for a call made by code, else the caller's ticket, else the request itself.
+/// Runs a composite call that was admitted, until `cancel`: its deadline, a stop, or the end of what the call belongs to.
 pub(crate) fn run(
     backend: Arc<HubBackend>,
     ctx: CallCtx,
@@ -513,12 +488,7 @@ pub(crate) fn run(
     cancel: CancellationToken,
 ) -> BoxFuture<'static, Result<Value, Failure>> {
     Box::pin(async move {
-        let Link {
-            ticket,
-            outer,
-            gone,
-            withheld,
-        } = link;
+        let Link { ticket, withheld } = link;
         let run = Arc::new(Run {
             backend,
             ctx,
@@ -527,29 +497,11 @@ pub(crate) fn run(
             ticket,
             withheld,
         });
-        let body = async {
-            let empty = Map::new();
-            let args = run.env.args.as_object().unwrap_or(&empty);
-            match &run.composite().body {
-                Body::Custom(tool) => custom(&run, tool, args, &cancel).await,
-                Body::Workflow(w) => super::workflow::execute(&run, w, args, &cancel).await,
-            }
-        };
-        let abandoned = async {
-            // A call made by code follows its cell; a direct one, the request the client may cancel.
-            match (&outer, &run.ticket) {
-                (Some(p), _) => p.parent_ended().await,
-                (None, Some(t)) => t.cancelled().await,
-                (None, None) => gone.cancelled().await,
-            }
-        };
-        let mut body = std::pin::pin!(body);
-        tokio::select! {
-            r = &mut body => r,
-            () = abandoned => {
-                cancel.cancel();
-                body.await
-            }
+        let empty = Map::new();
+        let args = run.env.args.as_object().unwrap_or(&empty);
+        match &run.composite().body {
+            Body::Custom(tool) => custom(&run, tool, args, &cancel).await,
+            Body::Workflow(w) => super::workflow::execute(&run, w, args, &cancel).await,
         }
     })
 }

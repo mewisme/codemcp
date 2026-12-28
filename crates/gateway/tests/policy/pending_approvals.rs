@@ -60,6 +60,22 @@ impl Person {
                         .unwrap();
                     (*g)?
                 };
+                // The window took the prompt down by itself: when time ran out, or for a reason it gives.
+                if d == "lapses" {
+                    let ends = e.payload["expiresAtUnixMs"].as_u64().unwrap();
+                    while now_ms() < ends {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                if let Some(why) = (d == "lapses")
+                    .then_some("the approval request expired")
+                    .or_else(|| d.strip_prefix("error: "))
+                {
+                    return Some(Err((
+                        codemcp_protocol::ErrorCode::ApprovalDenied,
+                        why.to_owned(),
+                    )));
+                }
                 Some(Ok(
                     json!({"approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": d}),
                 ))
@@ -78,6 +94,13 @@ impl Person {
             _ => Some(Ok(json!({}))),
         })
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
 }
 
 struct Rig {
@@ -331,6 +354,46 @@ async fn a_change_of_workspace_ends_the_ticket() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(h.person.runs("write_file"), 0);
     other.close();
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_the_window_took_down_is_not_a_denial_by_the_owner() {
+    let h = Rig::new("pend-taken").await;
+    let m = h.listed().await;
+    // What the editor does as soon as another window is activated.
+    let id = ticket(&m, "a.txt").await;
+    let other = Client::connect(&h.dir, "wb", Arc::new(Person::default()).responder()).await;
+    other.register("/proj/b").await;
+    other.activate().await;
+    h.person.decide("error: the approval request was cancelled");
+    let r = wait(&m, &id, 8_000).await;
+    assert_eq!(structured(&r)["status"], "failed", "{r}");
+    assert_eq!(structured(&r)["error"]["code"], "WorkspaceChanged");
+    other.close();
+    h.end().await;
+
+    let h = rig("pend-lapse", Duration::from_millis(1_500)).await;
+    let m = h.listed().await;
+    h.person.decide("lapses");
+    let id = ticket(&m, "a.txt").await;
+    let r = wait(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "expired", "{r}");
+    h.end().await;
+
+    // Anything else stays a refusal, with the reason instead of a guess.
+    let h = Rig::new("pend-auto").await;
+    let m = h.listed().await;
+    h.person
+        .decide("error: refused automatically: the details\ncould not be read");
+    let r = m.call("write_file", write("a.txt")).await;
+    assert!(is_error(&r) && text(&r).contains("ApprovalDenied"), "{r}");
+    assert!(
+        text(&r).contains("nobody was able to decide")
+            && text(&r).contains("the detailscould not be read"),
+        "{r}"
+    );
+    assert_eq!(h.person.runs("write_file"), 0);
     h.end().await;
 }
 

@@ -129,7 +129,7 @@ for about 20 seconds only. After that:
 1. The client gets `status: pending_approval` with an `approvalId`. The prompt stays open in VS Code (and on Telegram, if you use it) for 10 minutes.
 2. The client calls `wait` with `action: "approval"` (in [code mode](../reference/mcp-modes.md) through `execute`) until you decided. When you allow the call, the gateway runs it once and the client collects the result.
 3. A client that repeats the call instead gets the same ticket: one prompt, one run. A client that disconnects does not take the prompt down;
-   a client that cancels the request does. When the workspace changes or the connection is revoked, the ticket ends and nothing runs.
+   a client that cancels the request does, and with it every prompt of the code that request runs. When the workspace changes or the connection is revoked, the ticket ends and nothing runs.
 
 A ticket belongs to the client that made the call; at most 8 are open per client, further calls wait
 inside their request. Tickets are kept in memory: after a gateway restart an id is unknown and the client is told to check the effect first.
@@ -144,6 +144,21 @@ the refused call is never run for it, because its paths belong to the old worksp
 connections follow without being asked about. It is refused while anything runs or waits for an approval. Every client known at that moment
 is told: its reads carry a notice, and its first call that changes something is returned once with `WorkspaceChanged` without running. Chats that share one
 connection count as one client, so only the first of them is stopped.
+
+**Switching in VS Code.** Clients that follow the active workspace (the OpenAI tunnel and bearer tokens) are told in the same way when you
+activate another workspace in the editor. An OAuth client stays with its workspace and is refused, as described above. Releasing a workspace and
+activating the same one again tells nobody anything.
+
+### When a client cancels, disconnects or loses its access
+
+| Event | A call that waits for you | A call that runs | What a call left running |
+| --- | --- | --- | --- |
+| The client cancels the request (`notifications/cancelled` in its MCP session) | the prompt is taken down and nothing runs | it is stopped like from the Operations page | goes on |
+| The connection is lost | goes on under its ticket | goes on. If the client knows `wait`, the same call made again finds the running one, or its result for 10 minutes, and starts nothing | goes on |
+| Its token or grant is revoked or expires, or its way of signing in is turned off | the prompt is taken down and nothing runs | it is stopped | its processes, test runs, debug sessions, shells, code kernels and browser sessions are ended. What cannot be proven ended stays on the Operations page |
+| The `execute` cell that made the call ends or gives up on it | the prompt is taken down and nothing runs | it is stopped | goes on |
+
+A client without an MCP session cannot cancel a request: it can only disconnect.
 
 ### Plan mode and work plans
 
@@ -208,6 +223,9 @@ log never touches a run or a terminal.
 A [subagent run](subagent.md) is work of the client that started it, inside the workspace activation it was started in. In
 `operations.list` it is a row of kind `subagent` with the tool `subagent_start`, and it can be cancelled while it is queued or
 running.
+
+When a run is cancelled, fails or is interrupted, the call it has in flight is stopped, and so are the processes and test runs it started.
+A run that completed leaves its processes to its client, which can list and stop them. Shells and code kernels of a run end with it either way.
 
 A run never blocks Deactivate. It ends as `interrupted` when the workspace is really released, or as `unknown` when a call with
 effects was in flight and its outcome could not be verified; a handoff that only waits does not end it. It is never moved to

@@ -37,8 +37,8 @@ Every call has a deadline: 30 seconds for ordinary tools, the command timeout pl
 A call that needs the owner's approval waits for it inside the request for about 20 seconds. After that it returns `status` `pending_approval` with an `approvalId`: the call is kept by CodeMCP, stays open for 10 minutes and runs once, by itself, when the owner approves it.
 
 1. Call `wait` with `action` `approval` and that `approvalId` (in code mode through `execute` with action `call`; `next` in the answer is the exact call), and again while `status` is `pending` or `running`. Do not end your turn: the owner may just be away.
-2. `done` carries the original result in `result`. `denied` is final. `expired` means nobody answered: say so, and ask before trying again. `cancelled` and `failed` say why in `error`.
-3. Do not make the original call again while it is open. If you do, or if your client lost the answer, you get the same ticket back and nothing runs twice.
+2. `done` carries the original result in `result`. `denied` is final. `expired` means nobody answered: say so, and ask before trying again. `cancelled` and `failed` say why in `error`; a `failed` call of an MCP server or workflow that ran and reported the failure itself carries it in `result`.
+3. Do not make the original call again while it is open. If you do, or if your client lost the answer, you get the same ticket back and nothing runs twice. That also holds for a call that needed no approval: `status` `running` means your earlier, identical call still runs.
 
 A ticket of `kind` `workspace` is different: your connection belongs to a workspace the owner left, and the owner is asked to let it follow. Nothing runs by itself after `done`: read again what you rely on, then make your call again.
 
@@ -50,7 +50,7 @@ An unknown `approvalId` was collected long ago, belongs to someone else, or the 
 
 ## Cancellation and stop states
 
-You can stop your own resources: `process_cancel`, `test_cancel`, `debug_control` with `terminate`, and the owner tools of subagents, code cells and the browser. The user can also stop anything from the Operations page, which ends a call with `Cancelled` ("stopped at the person's request"). A stop has stages:
+You can stop your own resources: `process_cancel`, `test_cancel`, `debug_control` with `terminate`, and the owner tools of subagents, code cells and the browser. The user can also stop anything from the Operations page, which ends a call with `Cancelled`. A client that cancels its request (`notifications/cancelled` in its session) stops the call too; losing the connection does not. A stop has stages:
 
 | State | Meaning |
 | --- | --- |
@@ -70,7 +70,7 @@ Never describe `requested`, `signal_sent` or `unknown` as "stopped". Re-check wi
 | `RemoteDisconnected` / `TransportUnavailable` | The window, remote host or a transport dropped. Effects may be unknown. | Same as an unknown outcome. |
 | `Cancelled` | The call was stopped, usually by the user. | Stop the plan; do not rerun it. |
 | `RateLimited` | Too many requests for your credential (reads: bursts of 60 refilling at 30 per second; everything else: bursts of 10 refilling at 2 per second), or a capacity limit such as 8 running processes or the browser or subagent limits. | Wait and slow down, batch work, cancel something you no longer need. |
-| `ApprovalDenied` | The user or the permission mode refused, or the prompt timed out or had no window to appear in (`pending_approval` is not this error: see above). | Do not repeat the same request. Explain what you needed or propose a narrower step. |
+| `ApprovalDenied` | The user or the permission mode refused, or nobody could decide: the prompt timed out, had no window to appear in, or CodeMCP refused to show it. The message says which (`pending_approval` is not this error: see above). | Do not repeat the same request. Explain what you needed or propose a narrower step. |
 | `UntrustedWorkspace` | The workspace is not trusted. | Only `workspace_info` works; ask the user. |
 | `Conflict` | The target changed since you last saw it, or an `idempotencyKey` was already used. | Re-read, then decide. A reused key is refused, never rerun. |
 | `InvalidRequest` | Bad arguments or an id that is unknown, expired or not yours. | Fix the call or list what exists. |

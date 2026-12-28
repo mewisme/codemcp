@@ -21,6 +21,9 @@ struct Host {
     /// How long an execution takes, and how many ran at once at most.
     takes_ms: Mutex<u64>,
     running: Mutex<(usize, usize)>,
+    /// `host.cancel` ends an `execute` call.
+    stopped: Mutex<bool>,
+    withdrawn: Mutex<usize>,
 }
 
 fn responder(h: Arc<Host>) -> Responder {
@@ -47,6 +50,18 @@ fn responder(h: Arc<Host>) -> Responder {
                 return Some(Ok(json!({"structuredContent": {"resources": []}})));
             }
             h.execs.lock().unwrap().push(e.payload.clone());
+            if e.payload["tool"] == "execute" {
+                for _ in 0..500 {
+                    if *h.stopped.lock().unwrap() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                return Some(Err((
+                    codemcp_protocol::ErrorCode::Cancelled,
+                    "ended".into(),
+                )));
+            }
             let takes = *h.takes_ms.lock().unwrap();
             {
                 let mut running = h.running.lock().unwrap();
@@ -67,6 +82,14 @@ fn responder(h: Arc<Host>) -> Responder {
                 // `pointer.txt` answers with the name of a credential file.
                 "structuredContent": {"path": if path == "pointer.txt" { ".env" } else { path }},
             })))
+        }
+        Some("host.cancel") => {
+            *h.stopped.lock().unwrap() = true;
+            Some(Ok(json!({"cancelRequested": true})))
+        }
+        Some("ui.approve.withdraw") => {
+            *h.withdrawn.lock().unwrap() += 1;
+            Some(Ok(json!({})))
         }
         _ => Some(Ok(json!({}))),
     })
@@ -100,6 +123,59 @@ async fn rig(name: &str) -> Rig {
         host,
         seq: std::sync::atomic::AtomicU64::new(1),
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_an_execute_request_ends_the_workflow_its_code_called() {
+    let r = rig("wf-req-cancel").await;
+    let steps = json!([
+        step("look", "read_file", &[]),
+        step("change", "write_file", &["look"])
+    ]);
+    r.sync(vec![workflow("both", steps)]).await;
+    r.trust(&["workflow__both"]).await;
+    let sid = r.session().await;
+    let eval = r.call_in(
+        Some(&sid),
+        "execute",
+        json!({"language": "py", "code": "1"}),
+    );
+    let from_code = async {
+        let ran = |tool: &str| {
+            let all = r.host.execs.lock().unwrap();
+            all.iter().find(|p| p["tool"] == tool).cloned()
+        };
+        eventually(|| ran("execute").is_some(), "the cell to run").await;
+        *r.host.hold.lock().unwrap() = true;
+        let call = json!({"parentOperationId": ran("execute").unwrap()["operationId"], "requestId": "c",
+            "tool": "workflow__both", "args": {"path": "a.txt"}});
+        let cancel = async {
+            let asked = || {
+                let all = r.host.prompts.lock().unwrap();
+                all.iter().any(|p| p["tool"] == "write_file")
+            };
+            eventually(asked, "the second step to ask").await;
+            r.rpc(
+                Some(&sid),
+                "notifications/cancelled",
+                None,
+                json!({"requestId": 1}),
+            )
+            .await;
+        };
+        let (answer, ()) = tokio::join!(r.w.request("eval.toolCall", call), cancel);
+        assert!(answer.error.is_some(), "{answer:?}");
+        eventually(
+            || *r.host.withdrawn.lock().unwrap() == 1,
+            "the prompt to be withdrawn",
+        )
+        .await;
+        // Allowing it now runs nothing.
+        *r.host.hold.lock().unwrap() = false;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(ran("read_file").is_some() && ran("write_file").is_none());
+    };
+    tokio::join!(eval, from_code);
 }
 
 fn file(path: &str, content: &Value) -> Value {

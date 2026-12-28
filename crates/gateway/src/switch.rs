@@ -1,16 +1,19 @@
-//! Switching the active workspace on the owner's word from outside the editor (the Telegram `/workspace` screen).
+//! Changes of the active workspace, and telling the clients about them.
 //!
-//! The owner chose the new workspace, so the connections follow: every OAuth grant is moved with the activation and no
-//! client is refused for belonging to the old one. The clients themselves do not know yet that their paths and file
-//! contents are those of another project, so every client known before the switch owes a **notice**: its reads carry
-//! it, and its first call that changes something is returned once, without running, until it was told.
+//! A client whose connection follows the active workspace does not know that its paths and file contents are those of
+//! another project now. So every client known before the change is owed a **notice**, whichever way the workspace
+//! changed: its reads carry it, and its first call that changes something is returned once, without running, until it was
+//! told. An OAuth connection that stays with the old workspace is refused anyway and owed nothing.
 //!
-//! No call can be bound between the activation and the notices: binding takes the gate shared, a switch takes it
-//! exclusively.
+//! The owner can also switch from outside the editor (the Telegram `/workspace` screen). The connections follow then:
+//! every OAuth grant is moved with the activation and no client is refused for belonging to the old workspace.
+//!
+//! No call can be bound between the activation and the notices: binding takes the gate shared, whatever may grant the
+//! lease takes it exclusively.
 
 use crate::endpoint::write_json_private;
 use crate::hub::{Hub, now_ms, perr};
-use codemcp_coordinator::{State, Transfer};
+use codemcp_coordinator::{Coordinator, State, Transfer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap};
@@ -20,12 +23,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 /// Clients remembered as seen in this run.
 const MAX_SEEN: usize = 1024;
 
-/// Who still has to be told about the switch that produced `generation`.
+/// The workspace that was active last, and who still has to be told about the switch to it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Notice {
     generation: i64,
+    /// Its name.
     workspace: String,
+    /// Its identity; absent until an activation was seen.
+    identity: Option<String>,
     owing: BTreeSet<String>,
 }
 
@@ -66,6 +72,21 @@ impl Switches {
     fn set(&self, n: Notice) {
         let _ = write_json_private(&self.path, &n);
         *lock(&self.notice) = n;
+    }
+
+    /// Whether the activation of `identity` as `generation` is one the clients have to be told about. Another activation
+    /// of the same workspace is not, but keeps what is owed.
+    fn is_change(&self, identity: &str, generation: i64) -> bool {
+        let mut n = lock(&self.notice);
+        match n.identity.as_deref() {
+            Some(last) if last != identity => return true,
+            Some(_) if n.generation == generation => return false,
+            _ => {}
+        }
+        n.identity = Some(identity.to_owned());
+        n.generation = generation;
+        let _ = write_json_private(&self.path, &*n);
+        false
     }
 
     /// Notes a call of this client.
@@ -142,6 +163,47 @@ pub(crate) struct OpenWindow {
 }
 
 impl Hub {
+    /// Makes a change that may grant the lease. When it leaves another workspace active than the last one, every client
+    /// that may remember that one is owed a notice before any call can be bound to the new one.
+    pub(crate) fn move_lease<T>(&self, change: impl FnOnce(&mut Coordinator) -> T) -> T {
+        let _gate = self
+            .switches
+            .gate
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let out = change(&mut self.lock().coord);
+        self.note_workspace();
+        out
+    }
+
+    /// Records the active workspace and who has to be told about it. The caller holds the gate.
+    fn note_workspace(&self) {
+        let Ok(lease) = self.lease() else { return };
+        let (State::Active, Some(identity)) = (lease.state, lease.workspace_identity) else {
+            return;
+        };
+        if !self.switches.is_change(&identity, lease.generation) {
+            return;
+        }
+        let mut owing = self.known_clients();
+        owing.retain(|p| {
+            !p.starts_with(crate::auth::OAUTH_PREFIX)
+                || self.check_oauth_workspace(p, &identity).is_ok()
+        });
+        let workspace = self
+            .open_windows()
+            .into_iter()
+            .find(|w| w.active)
+            .map(|w| w.label)
+            .unwrap_or_default();
+        self.switches.set(Notice {
+            generation: lease.generation,
+            workspace,
+            identity: Some(identity),
+            owing,
+        });
+    }
+
     /// The connected editor windows, by name.
     pub(crate) fn open_windows(&self) -> Vec<OpenWindow> {
         let connected = self.connected_windows();
@@ -215,8 +277,7 @@ impl Hub {
                     .then_some(w.label)
                     .ok_or("the window has no folder, or its workspace host is not running")
             })?;
-        let known = self.known_clients();
-        self.activate_and_notify(target, &label, &before, known)?;
+        self.activate_and_notify(target, &before)?;
         self.broadcast();
         Ok(label)
     }
@@ -225,9 +286,7 @@ impl Hub {
     fn activate_and_notify(
         self: &Arc<Self>,
         target: &str,
-        label: &str,
         before: &codemcp_coordinator::Lease,
-        known: BTreeSet<String>,
     ) -> Result<(), String> {
         let _gate = self
             .switches
@@ -237,7 +296,6 @@ impl Hub {
         if self.ops.prompts() > 0 || self.tickets.open_calls() > 0 {
             return Err("a call is waiting for an approval; decide it first".into());
         }
-        let kept = lock(&self.switches.notice).clone();
         let generation = {
             let mut g = self.lock();
             let now = g.coord.lease().map_err(|e| perr(e).message)?;
@@ -251,18 +309,10 @@ impl Hub {
             if open > 0 {
                 return Err(format!("{open} operation(s) are still running"));
             }
-            // Written before the activation: a crash in between leaves a notice for a generation that does not exist,
-            // never an activation nobody is told about.
-            self.switches.set(Notice {
-                generation: now.generation + 1,
-                workspace: label.to_owned(),
-                owing: known,
-            });
             match g.coord.activate(target) {
                 Ok(Transfer::Completed { generation }) => generation,
                 other => {
                     drop(g);
-                    self.switches.set(kept);
                     return Err(match other {
                         Err(e) => perr(e).message,
                         Ok(_) => {
@@ -280,6 +330,8 @@ impl Hub {
         ) {
             o.move_grants(&identity, generation);
         }
+        // A crash before this is made up for at the next start, which finds another workspace active than the last one.
+        self.note_workspace();
         Ok(())
     }
 }
@@ -296,6 +348,7 @@ mod tests {
         s.set(Notice {
             generation: 4,
             workspace: "api".into(),
+            identity: Some("ws-api".into()),
             owing: ["a".to_owned(), "b".to_owned()].into(),
         });
         assert_eq!(
@@ -311,8 +364,11 @@ mod tests {
         assert!(s.owed("a", 4, true).is_some());
         let again = Switches::open(&dir);
         assert_eq!(again.owed("a", 4, true), None);
-        assert!(again.owed("b", 4, true).is_some());
-        assert_eq!(again.owed("c", 4, true), None);
+        // The same workspace, released and activated again, still owes it; another one is a change.
+        assert!(!again.is_change("ws-api", 5));
+        assert!(again.is_change("ws-web", 6));
+        assert!(again.owed("b", 5, true).is_some());
+        assert_eq!(again.owed("c", 5, true), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

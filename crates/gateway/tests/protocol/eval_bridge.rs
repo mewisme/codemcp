@@ -40,6 +40,8 @@ struct Host {
     /// The state an eval call that ends normally reports.
     state: Mutex<&'static str>,
     wake: Condvar,
+    /// Tools whose call runs until `host.cancel` names it.
+    slow: Mutex<Vec<&'static str>>,
 }
 
 impl Default for Host {
@@ -54,6 +56,7 @@ impl Default for Host {
             ended: Mutex::default(),
             state: Mutex::new("completed"),
             wake: Condvar::new(),
+            slow: Mutex::default(),
         }
     }
 }
@@ -65,6 +68,10 @@ impl Host {
     fn finish_eval(&self, cancelled: bool) {
         *self.ended.lock().unwrap() = Some(cancelled);
         self.wake.notify_all();
+    }
+    fn stopped(&self, operation: &Value) -> bool {
+        let all = self.cancels.lock().unwrap();
+        all.iter().any(|c| c["operationId"] == *operation)
     }
     fn prompted(&self, tool: &str) -> Vec<Value> {
         self.prompts
@@ -120,7 +127,12 @@ fn responder(h: Arc<Host>) -> Responder {
         }
         Some("host.cancel") => {
             h.cancels.lock().unwrap().push(e.payload.clone());
-            h.finish_eval(true);
+            if h.ran("execute")
+                .iter()
+                .any(|x| x["operationId"] == e.payload["operationId"])
+            {
+                h.finish_eval(true);
+            }
             Some(Ok(json!({"cancelRequested": true})))
         }
         _ => {
@@ -129,6 +141,15 @@ fn responder(h: Arc<Host>) -> Responder {
                 return Some(Ok(json!({"structuredContent": {"resources": []}})));
             }
             h.execs.lock().unwrap().push(e.payload.clone());
+            if h.slow.lock().unwrap().iter().any(|t| *t == tool) {
+                for _ in 0..400 {
+                    if h.stopped(&e.payload["operationId"]) {
+                        return Some(Err((ErrorCode::Cancelled, "stopped".into())));
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                return None;
+            }
             if tool == "execute" {
                 // The eval call keeps running (its code is "making calls") until the test ends it.
                 let mut g = h.ended.lock().unwrap();
@@ -627,6 +648,156 @@ async fn stopping_the_eval_call_ends_a_child_that_waits_for_the_person_without_a
     let out = eval.await.unwrap();
     assert_eq!(out["isError"], true);
     eventually(|| w.g.hub.nested.is_empty(), "the registration to end").await;
+}
+
+/// The rows of the call history for `tool`, once `n` of them are finished.
+async fn finished(w: &Client, tool: &str, n: usize) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for _ in 0..100 {
+        let l = w
+            .request("trace.list", json!({"scope": "all", "limit": 50}))
+            .await
+            .payload;
+        rows = l["calls"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{l}"))
+            .iter()
+            .filter(|c| c["tool"] == tool)
+            .cloned()
+            .collect();
+        if rows.iter().filter(|c| !c["finishedMs"].is_null()).count() >= n {
+            return rows;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("{tool} is still open in the history: {rows:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_call_given_up_while_it_waits_is_closed_in_the_history_and_audited() {
+    let r = rig_with("br-given-up", |c| {
+        c.approval_timeout = Duration::from_secs(30);
+        c.approval_inline = Duration::from_secs(30);
+    })
+    .await;
+    let (eval, op) = start_eval(&r).await;
+    r.host.answer("write_file", Answer::Hang);
+    let give_up = async {
+        eventually(|| !r.host.prompted("write_file").is_empty(), "the prompt").await;
+        let id = json!({"parentOperationId": op, "requestId": "c1"});
+        r.w.request("eval.toolCancel", id).await
+    };
+    let (res, _) = tokio::join!(tool_call(&r, &op, "c1", "write_file", WRITE()), give_up);
+    assert_eq!(code(&res), "Cancelled");
+    let rows = finished(&r.w, "write_file", 1).await;
+    assert_eq!(rows[0]["status"], "cancelled", "{rows:?}");
+    let audit = r.w.request("audit.list", json!({})).await.payload;
+    let audited = audit["events"].as_array().unwrap();
+    assert!(
+        audited
+            .iter()
+            .any(|e| e["tool"] == "write_file" && e["outcome"] == "Cancelled"),
+        "{audit}"
+    );
+    r.host.finish_eval(false);
+    eval.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn calls_a_cell_left_running_are_stopped_when_it_gives_up_or_ends() {
+    let (h, _api, host) = subagent_rig("br-left", vec![Reply::Hang], &["read"]).await;
+    let mcp = Arc::new(h.local_mcp().init().await);
+    // A run of the client itself, which the end of the cell does not end.
+    let (_, id) = start_run(&mcp, "Summarise", json!({"scopes": ["read"]})).await;
+    let (eval, op) = eval_as(mcp, &host).await;
+    host.slow.lock().unwrap().push("run_command");
+    let run = |id: &'static str| {
+        let args = json!({"command": "make"});
+        tool_call_on(&h.win, &op, id, "run_command", args)
+    };
+
+    // The cell gives up on a command that already runs.
+    let give_up = async {
+        eventually(|| host.ran("run_command").len() == 1, "the command").await;
+        let id = json!({"parentOperationId": op, "requestId": "r1"});
+        h.win.request("eval.toolCancel", id).await
+    };
+    let (res, _) = tokio::join!(run("r1"), give_up);
+    assert_eq!(code(&res), "Cancelled");
+    let first = host.ran("run_command")[0]["operationId"].clone();
+    eventually(|| host.stopped(&first), "the command to be stopped").await;
+
+    // The cell ends without waiting for a command of the host and a wait of the gateway.
+    let wait = json!({"runIds": [id], "timeoutMs": 60_000});
+    let end = async {
+        eventually(|| host.ran("run_command").len() == 2, "the command").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        host.finish_eval(false);
+    };
+    tokio::join!(
+        run("r2"),
+        tool_call_on(&h.win, &op, "w", "subagent_wait", wait),
+        end
+    );
+    eval.await.unwrap();
+    let second = host.ran("run_command")[1]["operationId"].clone();
+    eventually(|| host.stopped(&second), "the command to be stopped").await;
+    for (tool, n) in [("run_command", 2), ("subagent_wait", 1)] {
+        for row in finished(&h.win, tool, n).await {
+            assert_eq!(row["status"], "cancelled", "{row}");
+        }
+    }
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancelling_the_execute_request_takes_down_the_prompts_of_its_code() {
+    let r = rig_with("br-req-cancel", |c| {
+        c.approval_timeout = Duration::from_secs(30);
+        c.approval_ticket_ttl = Duration::from_secs(30);
+    })
+    .await;
+    let endpoint: Value =
+        serde_json::from_slice(&std::fs::read(r.dir.join("mcp-endpoint.json")).unwrap()).unwrap();
+    let m = support::Mcp::new(
+        endpoint["url"].as_str().unwrap(),
+        Some(endpoint["token"].as_str().unwrap().to_owned()),
+    );
+    m.request("tools/list", json!({})).await;
+    let m = Arc::new(
+        support::Mcp::new(
+            endpoint["url"].as_str().unwrap(),
+            Some(endpoint["token"].as_str().unwrap().to_owned()),
+        )
+        .init()
+        .await,
+    );
+    let (eval, op) = eval_as(m.clone(), &r.host).await;
+    r.host.answer("write_file", Answer::Hang);
+    let cancel = async {
+        eventually(|| !r.host.prompted("write_file").is_empty(), "the prompt").await;
+        // The request is answered with a ticket by now: the call goes on without it.
+        let pending = eval.await.unwrap();
+        assert_eq!(structured(&pending)["status"], "pending_approval");
+        assert!(
+            m.notify("notifications/cancelled", json!({"requestId": 2}))
+                .await
+        );
+    };
+    let (res, ()) = tokio::join!(tool_call(&r, &op, "c1", "write_file", WRITE()), cancel);
+    assert_eq!(code(&res), "Cancelled", "{:?}", res.error);
+    let asked = r.host.prompted("write_file")[0]["approvalId"].clone();
+    eventually(
+        || {
+            let all = r.host.withdrawn.lock().unwrap();
+            all.iter().any(|x| x["approvalId"] == asked)
+        },
+        "the prompt to be withdrawn",
+    )
+    .await;
+    eventually(|| r.host.stopped(&json!(op)), "the cell to be stopped").await;
+    eventually(|| r.g.hub.nested.is_empty(), "the call to end").await;
+    assert!(r.host.ran("write_file").is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

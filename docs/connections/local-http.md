@@ -37,8 +37,9 @@ Creating a token never changes that switch.
   would get nothing is not created.
 * **Edit.** Rename it, or change permissions, connections and expiry. Reducing them applies at once to open sessions.
   Adding a permission or connection, or moving the expiry later (also reviving an expired token), asks you to confirm.
-* **Revoke and delete.** Revoking works at once: open sessions end and further calls, including approved ones not yet
-  started, are refused. It cannot be undone or edited. Only an expired or revoked record can be deleted; audit and call
+* **Revoke and delete.** Revoking works at once: open sessions end, further calls, including approved ones not yet
+  started, are refused, and [what the client has running](../guides/permissions-and-operations.md#when-a-client-cancels-disconnects-or-loses-its-access)
+  is stopped. The same happens when a token expires. It cannot be undone or edited. Only an expired or revoked record can be deleted; audit and call
   history stay.
 * Every request is checked against the record (secret, not revoked or expired, connection allowed, Bearer switched on).
   No credential gets `401` with `WWW-Authenticate: Bearer`; a wrong, expired, revoked or disallowed one gets

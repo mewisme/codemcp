@@ -21,6 +21,8 @@ or why the tunnel is not running.
 ## Behaviour
 
 * The gateway owns the connection, so it survives window switches and uses the same dispatcher as the local listener.
+  After you activate another workspace the client is told: its reads carry a notice, and its first call that changes
+  something is returned once with `WorkspaceChanged`, without running.
   Windows only hand the key to the gateway over the authenticated local IPC; the gateway keeps it in memory and
   never writes it to disk, logs it or returns it in status. After a gateway restart the UI pushes it again.
 * The tunnel can be connected with no active workspace: calls then fail with `NotActive`. Connecting never activates a

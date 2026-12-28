@@ -7,6 +7,7 @@ use super::port::{Port, offered};
 use super::request::{self, parse_options};
 use super::run::{End, Run, State, now_ms};
 use super::view::{reply, run_text, several, task_view};
+use crate::calls::Worker;
 use crate::governance::audit_args_fingerprint;
 use crate::hub::Hub;
 use crate::model_api::ModelApiService;
@@ -482,11 +483,27 @@ impl SubagentService {
                     detail: "the run ended unexpectedly".to_owned(),
                 });
                 run.finish(end);
+                me.end_work(&run);
                 me.pump();
                 me.changed();
             });
         }
         self.changed();
+    }
+
+    /// Ends what the code of a finished run left running. Its calls ended with it.
+    fn end_work(&self, run: &Run) {
+        if !run.authority.scopes.contains(&Category::Execute) {
+            return;
+        }
+        if let Some(hub) = self.tools.get().and_then(|t| t.hub.upgrade()) {
+            hub.end_work(Worker::Run {
+                principal: run.ctx.caller.clone(),
+                id: run.id.clone(),
+                generation: run.authority.generation,
+                completed: run.state() == State::Completed,
+            });
+        }
     }
 
     /// The loop of one run.

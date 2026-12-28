@@ -19,7 +19,7 @@ CodeMCP có thể công khai MCP endpoint qua **OAuth 2.1** để ChatGPT, Claud
 3. Chọn **Run discovery check** (IPC `oauth.test`). Nó kiểm tra metadata công khai, issuer/resource, hỗ trợ PKCE `S256`, và `/mcp` không token trả `401` với challenge `resource_metadata`. **Không chứng minh client ChatGPT thực sự đăng nhập được.**
 4. Chọn **Copy MCP URL** và đưa URL này vào MCP client. Client tự discovery authorization server.
 5. Lần kết nối đầu mở trang browser **Waiting for approval in VS Code** và consent trong cửa sổ active. Trang cho biết tên client, cách nhận diện, địa chỉ redirect và các scope được yêu cầu. Khi Approve, grant xuất hiện tại **Authentication → Authorized clients**.
-6. Có thể **Revoke** một grant hoặc **Revoke all** ngay lập tức; request tiếp theo sẽ bị từ chối.
+6. Có thể **Revoke** một grant hoặc **Revoke all** ngay lập tức; request tiếp theo sẽ bị từ chối và [những gì client đang chạy](../guides/permissions-and-operations.md#khi-client-hủy-mất-kết-nối-hoặc-mất-quyền-truy-cập) bị dừng.
 
 ## Scopes
 

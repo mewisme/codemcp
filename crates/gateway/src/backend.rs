@@ -1,6 +1,7 @@
 //! Connects the MCP dispatcher to the hub: binds every call to the lease that is current when the request is admitted
 //! and sends it to exactly that window. Handoffs after this point fail the call; they never redirect it.
 
+use crate::calls::cancelled_before_it_ran;
 use crate::capabilities::Route;
 use crate::governance::{
     AuditEvent, Decision, RateLimiter, approval_preview, approval_subject, args_digest,
@@ -18,6 +19,7 @@ use codemcp_mcp::{
     ToolDef, ToolFailure, ToolOutput, is_dynamic_name,
 };
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
+use codemcp_upstream::CancellationToken;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -238,8 +240,9 @@ impl HubBackend {
         parent: Option<&LiveEval>,
         ticket: Option<&Ticket>,
         route: Option<&Route>,
+        stop: &CancellationToken,
     ) -> Result<&'static str, ProtocolError> {
-        let answer = self.ask_owner(ctx, env, parent, ticket, route).await;
+        let answer = self.ask_owner(ctx, env, parent, ticket, route, stop).await;
         // A call a standing grant covers shows no prompt, so there is nothing to count.
         if !matches!(answer, Ok("grant")) {
             self.hub
@@ -256,6 +259,7 @@ impl HubBackend {
         parent: Option<&LiveEval>,
         ticket: Option<&Ticket>,
         route: Option<&Route>,
+        stop: &CancellationToken,
     ) -> Result<&'static str, ProtocolError> {
         // No session grant is ever offered for a dynamic tool, so none can cover one.
         if route.is_none() && self.hub.grants.covers(env) {
@@ -370,19 +374,14 @@ impl HubBackend {
             self.hub
                 .request_window(&env.window_instance_id, "ui.approve", payload, ttl);
         let _waiting = ticket.map(|t| t.waiting(expires_ms));
-        // Only the call itself can be cancelled this way; the calls of a cell end with their cell.
-        let given_up = async {
+        let moved = async {
             match ticket {
-                Some(t) if parent.is_none() => tokio::select! {
-                    () = t.cancelled() => ProtocolError::new(
-                        ErrorCode::Cancelled,
-                        "this call was cancelled before it was approved; nothing ran",
-                    ),
-                    () = self.lease_moved(env) => ProtocolError::new(
-                        ErrorCode::WorkspaceChanged,
-                        "the active workspace changed before this call was approved; nothing ran",
-                    ),
-                },
+                Some(_) if parent.is_none() => {
+                    while !self.lease_moved(env) {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                    workspace_moved()
+                }
                 // A prompt whose target folders moved is taken down, not left to be answered.
                 _ => {
                     while !self.roots_changed(env) {
@@ -393,6 +392,15 @@ impl HubBackend {
                         "the workspace folders changed before this call was approved; nothing ran",
                     )
                 }
+            }
+        };
+        let given_up = async {
+            tokio::select! {
+                () = stop.cancelled() => ProtocolError::new(
+                    ErrorCode::Cancelled,
+                    "this call was cancelled before it was approved; nothing ran",
+                ),
+                e = moved => e,
             }
         };
         let _attention = self
@@ -429,14 +437,33 @@ impl HubBackend {
         drop(offer);
         let answer = match asked {
             Ok(a) => a,
-            Err(e) if e.code == ErrorCode::UntrustedWorkspace => return Err(e),
-            Err(e) if e.code == ErrorCode::DeadlineExceeded => {
-                if let (Some(t), None) = (ticket, parent) {
-                    t.expired();
-                }
-                return Err(denied("the approval prompt timed out"));
+            Err(e) => {
+                // The window takes the prompt down by itself when the workspace moves or time runs out, often before the
+                // gateway looks. Nobody decided then, so what the gateway knows says how it ended.
+                return Err(match e.code {
+                    ErrorCode::UntrustedWorkspace => e,
+                    ErrorCode::RemoteDisconnected | ErrorCode::TransportUnavailable => {
+                        denied("no approval UI is available in the active window")
+                    }
+                    ErrorCode::WorkspaceChanged => workspace_moved(),
+                    _ if self.lease_moved(env) => workspace_moved(),
+                    _ if e.code == ErrorCode::DeadlineExceeded || now_ms() >= expires_ms => {
+                        if let (Some(t), None) = (ticket, parent) {
+                            t.expired();
+                        }
+                        denied("the approval prompt timed out")
+                    }
+                    _ => {
+                        let why: String = e
+                            .message
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(200)
+                            .collect();
+                        denied(&format!("nobody was able to decide: {why}"))
+                    }
+                });
             }
-            Err(_) => return Err(denied("no approval UI is available in the active window")),
         };
         // The permission mode may have changed while the prompt was open: a mode that now refuses wins over an old
         // "allow"; a mode that now asks or allows never turns an unanswered prompt into an approval.
@@ -470,19 +497,13 @@ impl HubBackend {
         })
     }
 
-    /// Resolves when the workspace activation the call is bound to is no longer the active one.
-    async fn lease_moved(&self, env: &ExecutionEnvelope) {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            if self.roots_changed(env)
-                || self.hub.lease().is_ok_and(|l| {
-                    l.state != State::Active
-                        || u64::try_from(l.generation).ok() != Some(env.activation_generation)
-                })
-            {
-                return;
-            }
-        }
+    /// Whether the workspace activation (or folder list) the call is bound to is no longer the active one.
+    fn lease_moved(&self, env: &ExecutionEnvelope) -> bool {
+        self.roots_changed(env)
+            || self.hub.lease().is_ok_and(|l| {
+                l.state != State::Active
+                    || u64::try_from(l.generation).ok() != Some(env.activation_generation)
+            })
     }
 
     async fn run(
@@ -639,11 +660,29 @@ impl HubBackend {
         let started = Instant::now();
         let parent_id = parent.map(|p| p.operation_id.clone());
         let fp = audit_args_fingerprint(&args);
+        // What ends the call besides its deadline: see `crate::calls`.
+        let caller_run = self.hub.subagents.caller(ctx).ok().flatten();
+        let stop = match (parent, &caller_run, ticket) {
+            (Some(p), _, _) => p.stop.child_token(),
+            (None, Some(r), _) => r.cancel.child_token(),
+            (None, None, Some(t)) => t.cancel.child_token(),
+            (None, None, None) => CancellationToken::new(),
+        };
+        let open_call = self
+            .hub
+            .calls
+            .open(ctx, caller_run.as_ref().map(|r| r.id.as_str()), &stop);
         // What `wait` returns for an approval is the result of another call: that call's record has (or withholds) it.
         let sensitive = withholds(&tool.name, &args)
             || (tool.is_dynamic() && self.hub.capabilities.sensitive(&tool.name));
         // Looked up before any gate, so that a call refused by one is still traced as what it was bound to.
         let bound = tool.is_dynamic().then(|| self.hub.capabilities.route(tool));
+        // Code that gave up on its call, and a composite nobody waits for, leave nothing running. The request of a direct
+        // call may go away and the call goes on.
+        let _given_up = (parent.is_some()
+            || (ticket.is_none()
+                && matches!(&bound, Some(Ok(r)) if matches!(**r, Route::Composite(_)))))
+        .then(|| stop.clone().drop_guard());
         // Dynamic names carry the user's server and tool names, which stay on this machine.
         let telemetry_name: &str = if tool.is_dynamic() { "mcp" } else { &tool.name };
         // The trace sees the call as it arrives, before any gate: a call refused later still has its record.
@@ -674,12 +713,23 @@ impl HubBackend {
                 },
             );
         }
-        let mut approval = "none";
-        let mut operation = String::new();
-        let mut generation = 0;
-        let mut policy_mode = "";
-        let mut recorded = false;
-        let mut agent: Option<(String, i64)> = None;
+        let mut record = Record {
+            hub: &self.hub,
+            tool,
+            telemetry_name,
+            principal: &ctx.caller,
+            started,
+            span: span.clone(),
+            sensitive,
+            args_fingerprint: fp.clone(),
+            parent: parent_id.clone(),
+            approval: "none",
+            operation: String::new(),
+            generation: 0,
+            mode: "",
+            agent: None,
+            done: false,
+        };
         let mut plan_gate: Option<crate::plan_mode::Admit> = None;
         let result = async {
             // A token revoked, expired or cut back since the request was admitted stops it here.
@@ -699,7 +749,7 @@ impl HubBackend {
             let upstream = bound.transpose()?;
             let mut args = args;
             let run = self.hub.subagents.caller(ctx)?;
-            agent = run.as_ref().map(|r| (r.id.clone(), 1));
+            record.agent = run.as_ref().map(|r| (r.id.clone(), 1));
             self.in_profile(ctx, &tool.name, run.as_deref())?;
             // Skills are asked of the window only for a caller that may go on, so note the named ones before the
             // definition is applied.
@@ -758,7 +808,13 @@ impl HubBackend {
             }
             // What is waited for is the gateway's own: it must work while the workspace is the thing decided on.
             if tool.name == WAIT_TOOL {
-                return crate::wait::run(&self.hub, ctx, &args).await;
+                return tokio::select! {
+                    r = crate::wait::run(&self.hub, ctx, &args) => r,
+                    () = stop.cancelled() => Err(ProtocolError::new(
+                        ErrorCode::Cancelled,
+                        "the wait was cancelled",
+                    )),
+                };
             }
             // The tool catalogue is the gateway's own data: it needs no workspace and goes through no host.
             if tool.name == "resource_read"
@@ -852,8 +908,8 @@ impl HubBackend {
             {
                 o.insert("sessionHandle".to_owned(), json!(h));
             }
-            operation.clone_from(&env.operation_id);
-            generation = env.activation_generation;
+            record.operation.clone_from(&env.operation_id);
+            record.generation = env.activation_generation;
             if let Some((t, id)) = &span {
                 t.mark(
                     id,
@@ -862,8 +918,8 @@ impl HubBackend {
                         operation_id: Some(env.operation_id.clone()),
                         workspace: Some(env.workspace_identity.clone()),
                         generation: Some(env.activation_generation),
-                        agent_id: agent.as_ref().map(|a| a.0.clone()),
-                        attempt: agent.as_ref().and_then(|a| u64::try_from(a.1).ok()),
+                        agent_id: record.agent.as_ref().map(|a| a.0.clone()),
+                        attempt: record.agent.as_ref().and_then(|a| u64::try_from(a.1).ok()),
                         trace_id: parent.is_none().then(|| format!("tr-{}", env.operation_id)),
                         detail: json!({}),
                         ..codemcp_trace::Mark::default()
@@ -879,15 +935,15 @@ impl HubBackend {
                 // A composite does nothing itself: every call it makes is asked about on its own. Only a mode that
                 // refuses its most restricted target refuses it as a whole.
                 let mode = self.hub.policy.mode(&env.workspace_identity);
-                policy_mode = mode.id();
+                record.mode = mode.id();
                 if mode.verdict(tool.category) == crate::policy::Verdict::Deny {
-                    approval = "denied";
+                    record.approval = "denied";
                     return Err(ProtocolError::new(
                         ErrorCode::ApprovalDenied,
                         format!("denied by the permission mode ({})", mode.id()),
                     ));
                 }
-                approval = "steps";
+                record.approval = "steps";
             } else if needs_approval(tool.category, &tool.name) {
                 match &upstream {
                     // Refused here, before anything is asked, when it cannot be shown completely.
@@ -896,9 +952,9 @@ impl HubBackend {
                         .map_err(|m| ProtocolError::new(ErrorCode::InvalidRequest, m))?,
                 }
                 let mode = self.hub.policy.mode(&env.workspace_identity);
-                policy_mode = mode.id();
-                approval = "denied";
-                approval = match mode.verdict(tool.category) {
+                record.mode = mode.id();
+                record.approval = "denied";
+                record.approval = match mode.verdict(tool.category) {
                     crate::policy::Verdict::Deny => {
                         return Err(ProtocolError::new(
                             ErrorCode::ApprovalDenied,
@@ -926,6 +982,7 @@ impl HubBackend {
                             parent.map(Arc::as_ref),
                             ticket.map(Arc::as_ref),
                             upstream.as_deref(),
+                            &stop,
                         )
                         .await?
                     }
@@ -981,18 +1038,25 @@ impl HubBackend {
             if let Some(r) = &run {
                 self.hub.subagents.call_dispatched(r, tool.category)?;
             }
+            // Nor a request that was cancelled, or a cell that ended.
+            if stop.is_cancelled() {
+                return Err(cancelled_before_it_ran());
+            }
             // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
             // coordinator nor skip the audit record.
-            recorded = true;
+            record.done = true;
+            if let (Some(t), None) = (ticket, parent) {
+                t.dispatched();
+            }
             if let Some((t, id)) = &span {
                 t.mark(
                     id,
                     codemcp_trace::Mark {
                         event: "call.dispatched",
                         status: Some("dispatched".into()),
-                        approval: Some(approval.to_owned()),
-                        mode: (!policy_mode.is_empty()).then(|| policy_mode.to_owned()),
+                        approval: Some(record.approval.to_owned()),
+                        mode: (!record.mode.is_empty()).then(|| record.mode.to_owned()),
                         detail: json!({}),
                         ..codemcp_trace::Mark::default()
                     },
@@ -1005,23 +1069,17 @@ impl HubBackend {
             let subagent = upstream.is_none() && tool.name.starts_with("subagent_");
             let ctx_task = ctx.clone();
             let started_by = parent.cloned();
-            let agent_audit = agent.clone();
+            let agent_audit = record.agent.clone();
             // A running `execute` is what the calls of its cells are bound to; the registration ends with the call, whatever
             // the way out.
             let live = (tool.name == "execute" && parent.is_none())
-                .then(|| self.hub.nested.begin(&env, ctx, ticket.cloned()));
+                .then(|| self.hub.nested.begin(&env, ctx, ticket.cloned(), &stop));
             let parent_audit = parent_id.clone();
-            // Dropping this future (the client went away) stops a composite run that nothing else is waiting for.
-            let mut abandon = None;
             let withheld = Arc::new(AtomicBool::new(false));
             let composite = match &upstream {
                 Some(r) if matches!(**r, Route::Composite(_)) => {
-                    let gone = codemcp_upstream::CancellationToken::new();
-                    abandon = Some(gone.clone().drop_guard());
                     let link = crate::capabilities::Link {
                         ticket: ticket.cloned(),
-                        outer: parent.cloned(),
-                        gone,
                         withheld: Arc::clone(&withheld),
                     };
                     Some((
@@ -1042,18 +1100,20 @@ impl HubBackend {
             } else {
                 tool.name.clone()
             };
-            let (name, category, principal, op, generation, approval, fp) = (
+            let (name, category, principal, op, generation, approval, policy_mode, fp) = (
                 tool.name.clone(),
                 tool.category.as_str(),
                 ctx.caller.clone(),
-                operation.clone(),
-                generation,
-                approval,
+                record.operation.clone(),
+                record.generation,
+                record.approval,
+                record.mode,
                 fp.clone(),
             );
+            let (running, bound_to) = (Arc::clone(&self.hub), env.clone());
             let task = tokio::spawn(async move {
-                let live = live;
-                let r = if let Some(route) = upstream {
+                let (live, _open_call) = (live, open_call);
+                let work = async { if let Some(route) = upstream {
                     let refused = Arc::clone(&hub);
                     hub.execute_upstream(env, move |env, cancel| async move {
                         match (&*route, composite) {
@@ -1110,7 +1170,8 @@ impl HubBackend {
                     r
                 } else {
                     hub.execute(env).await
-                };
+                } };
+                let r = running.until_ended(&bound_to, &stop, work).await;
                 // The runs the code of an `execute` call started end with it.
                 if let Some(g) = live {
                     hub.subagents.cancel_runs(&ctx_task, &g.end());
@@ -1140,23 +1201,24 @@ impl HubBackend {
                 });
                 r
             });
-            let answer = task.await.unwrap_or_else(|_| {
+            task.await.unwrap_or_else(|_| {
                 Err(ProtocolError::new(
                     ErrorCode::Internal,
                     "the call ended unexpectedly",
                 ))
-            });
-            drop(abandon);
-            answer
+            })
         }
         .await;
         let mut result = result;
         // The result of a dynamic tool is the upstream's: nothing of the gateway is written into it.
         if parent.is_none()
-            && generation != 0
+            && record.generation != 0
             && !tool.is_dynamic()
             && let Ok(v) = &mut result
-            && let Some(w) = self.hub.switches.owed(&ctx.caller, generation, false)
+            && let Some(w) = self
+                .hub
+                .switches
+                .owed(&ctx.caller, record.generation, false)
         {
             crate::switch::annotate(v, &w);
         }
@@ -1173,38 +1235,86 @@ impl HubBackend {
                 json!("Plan mode for this session ended (idle too long or ended by the owner); the usual permissions apply again."),
             );
         }
-        if !recorded {
-            trace_finish(&span, &tool.name, started, sensitive, &result);
-            self.hub.telemetry.operation(
-                telemetry_name,
-                tool.category.as_str(),
-                result.as_ref().map(|_| ()).map_err(|e| e.code),
-                started.elapsed(),
-            );
-            let outcome = match &result {
-                Ok(_) => "ok".to_owned(),
-                Err(e) => e.code.to_string(),
-            };
-            self.hub.audit.record(AuditEvent {
-                seq: 0,
-                at_unix_ms: now_ms(),
-                tool: tool.name.to_string(),
-                category: tool.category.as_str(),
-                principal: ctx.caller.clone(),
-                operation_id: operation,
-                generation,
-                approval,
-                mode: policy_mode,
-                outcome,
-                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                args_fingerprint: fp,
-                agent_id: agent.as_ref().map(|a| a.0.clone()),
-                attempt: agent.as_ref().and_then(|a| u64::try_from(a.1).ok()),
-                parent_operation_id: parent_id,
-            });
-        }
+        record.finish(&result);
         result
     }
+}
+
+/// What is recorded about a call that was not dispatched, once: when it is refused or answered by the gateway itself, or
+/// when it is dropped while it still waits for something. So no call stays open in the history.
+struct Record<'a> {
+    hub: &'a Hub,
+    tool: &'a ToolDef,
+    telemetry_name: &'a str,
+    principal: &'a str,
+    started: Instant,
+    span: Span,
+    sensitive: bool,
+    args_fingerprint: String,
+    parent: Option<String>,
+    approval: &'static str,
+    operation: String,
+    generation: u64,
+    mode: &'static str,
+    agent: Option<(String, i64)>,
+    /// Recorded, or dispatched: the task that runs the call records it then.
+    done: bool,
+}
+
+impl Record<'_> {
+    fn finish(&mut self, result: &Result<Value, ProtocolError>) {
+        if std::mem::replace(&mut self.done, true) {
+            return;
+        }
+        trace_finish(
+            &self.span,
+            &self.tool.name,
+            self.started,
+            self.sensitive,
+            result,
+        );
+        self.hub.telemetry.operation(
+            self.telemetry_name,
+            self.tool.category.as_str(),
+            result.as_ref().map(|_| ()).map_err(|e| e.code),
+            self.started.elapsed(),
+        );
+        self.hub.audit.record(AuditEvent {
+            seq: 0,
+            at_unix_ms: now_ms(),
+            tool: self.tool.name.to_string(),
+            category: self.tool.category.as_str(),
+            principal: self.principal.to_owned(),
+            operation_id: std::mem::take(&mut self.operation),
+            generation: self.generation,
+            approval: self.approval,
+            mode: self.mode,
+            outcome: match result {
+                Ok(_) => "ok".to_owned(),
+                Err(e) => e.code.to_string(),
+            },
+            duration_ms: u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            args_fingerprint: std::mem::take(&mut self.args_fingerprint),
+            agent_id: self.agent.as_ref().map(|a| a.0.clone()),
+            attempt: self.agent.as_ref().and_then(|a| u64::try_from(a.1).ok()),
+            parent_operation_id: self.parent.take(),
+        });
+    }
+}
+
+impl Drop for Record<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.finish(&Err(cancelled_before_it_ran()));
+        }
+    }
+}
+
+fn workspace_moved() -> ProtocolError {
+    ProtocolError::new(
+        ErrorCode::WorkspaceChanged,
+        "the active workspace changed before this call was approved; nothing ran",
+    )
 }
 
 /// Whether nothing of a call's content may be stored.
@@ -1319,7 +1429,7 @@ impl Drop for Withdraw {
 }
 
 /// The request of a ticketed call. When it is dropped before it was answered, a call that is (or was) in front of a
-/// person goes on under its ticket; any other call ends as it did before there were tickets.
+/// person or runs goes on under its ticket, where a retry finds it; a call that did neither ends.
 struct Request {
     hub: Arc<Hub>,
     ticket: Arc<Ticket>,
@@ -1332,7 +1442,7 @@ impl Drop for Request {
         if !self.open {
             return;
         }
-        if self.ticket.asked() {
+        if self.ticket.outlives_request() {
             self.hub.tickets.detach(&self.ticket, true);
         } else {
             self.task.abort();
@@ -1575,7 +1685,7 @@ fn deadline_ms(tool: &str, args: &Value) -> u64 {
     }
 }
 
-fn sanitize_id(raw: &str, fallback: &str) -> String {
+pub(crate) fn sanitize_id(raw: &str, fallback: &str) -> String {
     // Unsupported characters (e.g. the '@' of an e-mail principal) become '_' rather than vanishing, so distinct
     // principals do not silently merge into one id.
     let cleaned: String = raw
@@ -1675,8 +1785,9 @@ impl Backend for HubBackend {
     }
 
     fn request_cancelled(&self, caller: &str, session: &str, request_id: &str) {
+        // The ticket first: it also makes a repeated call a new one.
         self.hub.tickets.cancel_request(caller, session, request_id);
-        self.hub.waits.cancel_request(caller, session, request_id);
+        self.hub.calls.cancel_request(caller, session, request_id);
     }
 
     fn tools_listed(&self, ctx: &CallCtx, fingerprint: &str, mode: codemcp_mcp::McpMode) {
@@ -1712,7 +1823,9 @@ impl Backend for HubBackend {
                 .filter(|_| !dynamic)
                 .and_then(|s| s.as_object_mut())
                 .and_then(|o| o.remove("_task"));
-            let is_error = dynamic && payload.get("isError") == Some(&Value::Bool(true));
+            // `wait` hands out the result of another call with that call's flag.
+            let is_error = (dynamic || tool.name == WAIT_TOOL)
+                && payload.get("isError") == Some(&Value::Bool(true));
             Ok(ToolOutput {
                 content,
                 structured,

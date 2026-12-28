@@ -12,10 +12,7 @@ use codemcp_coordinator::{Lease, State};
 use codemcp_mcp::{CallCtx, EXECUTE_TOOL, McpMode};
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde_json::{Map, Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tokio::sync::watch;
 
 /// The tool's name.
 pub const WAIT_TOOL: &str = "wait";
@@ -141,27 +138,17 @@ pub(crate) fn approval_call(mode: McpMode, id: &str) -> Value {
 /// Runs a `wait` call.
 pub(crate) async fn run(hub: &Hub, ctx: &CallCtx, args: &Value) -> Result<Value, ProtocolError> {
     let (action, limit) = parse(args)?;
-    let request = hub.waits.open(ctx);
-    let wait = async {
-        match action.name {
-            APPROVAL => {
-                // Only a client of its own waits for approvals, never a subagent run, so there is no agent to name.
-                let owner = Owner {
-                    principal: ctx.caller.clone(),
-                    agent: None,
-                };
-                let id = args.get("approvalId").and_then(Value::as_str);
-                hub.tickets.wait(&owner, id, limit, ctx.mode).await
-            }
-            _ => workspace(hub, ctx, args, limit).await,
+    match action.name {
+        APPROVAL => {
+            // Only a client of its own waits for approvals, never a subagent run, so there is no agent to name.
+            let owner = Owner {
+                principal: ctx.caller.clone(),
+                agent: None,
+            };
+            let id = args.get("approvalId").and_then(Value::as_str);
+            hub.tickets.wait(&owner, id, limit, ctx.mode).await
         }
-    };
-    tokio::select! {
-        r = wait => r,
-        () = request.cancelled() => Err(ProtocolError::new(
-            ErrorCode::Cancelled,
-            "the client cancelled the wait",
-        )),
+        _ => workspace(hub, ctx, args, limit).await,
     }
 }
 
@@ -237,6 +224,12 @@ fn workspace_answer(hub: &Hub, ctx: &CallCtx, args: &Value, now: &Lease, seen: S
             .is_some_and(|w| hub.check_oauth_workspace(&ctx.caller, w).is_ok());
     let text = match seen {
         Seen::Changed if told => {
+            // Told here, so its next change is not refused just to tell it.
+            let _ = hub.switches.owed(
+                &ctx.caller,
+                u64::try_from(now.generation).unwrap_or(0),
+                true,
+            );
             view["generation"] = json!(now.generation);
             "The active workspace changed. Call workspace_info, and read again what you rely on: paths and files are those of the workspace that is active now."
         }
@@ -266,77 +259,6 @@ fn workspace_answer(hub: &Hub, ctx: &CallCtx, args: &Value, now: &Lease, seen: S
         }
     };
     json!({"content": [{"type": "text", "text": text}], "structuredContent": view})
-}
-
-/// The requests that wait now, so that a client's cancellation ends the right one.
-#[derive(Default)]
-pub(crate) struct Waits {
-    open: Mutex<Vec<Arc<Entry>>>,
-    seq: AtomicU64,
-}
-
-struct Entry {
-    seq: u64,
-    principal: String,
-    session: Option<String>,
-    request_id: String,
-    cancel: watch::Sender<bool>,
-}
-
-/// One waiting request; forgotten when dropped.
-struct Request<'a> {
-    all: &'a Waits,
-    entry: Arc<Entry>,
-}
-
-impl Request<'_> {
-    async fn cancelled(&self) {
-        let _ = self.entry.cancel.subscribe().wait_for(|c| *c).await;
-    }
-}
-
-impl Drop for Request<'_> {
-    fn drop(&mut self) {
-        self.all.list().retain(|e| e.seq != self.entry.seq);
-    }
-}
-
-impl Waits {
-    fn list(&self) -> MutexGuard<'_, Vec<Arc<Entry>>> {
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn open(&self, ctx: &CallCtx) -> Request<'_> {
-        let entry = Arc::new(Entry {
-            seq: self.seq.fetch_add(1, Ordering::Relaxed),
-            principal: ctx.caller.clone(),
-            session: ctx.session.clone(),
-            request_id: ctx.request_id.clone(),
-            cancel: watch::Sender::new(false),
-        });
-        self.list().push(Arc::clone(&entry));
-        Request { all: self, entry }
-    }
-
-    /// The client cancelled a request of its session.
-    pub fn cancel_request(&self, principal: &str, session: &str, request_id: &str) {
-        self.end(|e| {
-            e.principal == principal
-                && e.session.as_deref() == Some(session)
-                && e.request_id == request_id
-        });
-    }
-
-    /// The credential of these principals ended.
-    pub fn revoke(&self, prefix: &str) {
-        self.end(|e| e.principal.starts_with(prefix));
-    }
-
-    fn end(&self, which: impl Fn(&Entry) -> bool) {
-        for e in self.list().iter().filter(|e| which(e)) {
-            e.cancel.send_replace(true);
-        }
-    }
 }
 
 #[cfg(test)]

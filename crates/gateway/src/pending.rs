@@ -7,13 +7,15 @@
 //!
 //! * A ticket belongs to its principal (and, for a subagent, to that run). Another caller's id looks unknown.
 //! * Repeating the same call while its ticket is open, or before its result was collected, returns the same ticket: the
-//!   action never runs twice because a client retried.
+//!   action never runs twice because a client retried. That includes a call that asked nobody and whose client went away
+//!   while it ran, but not one the client cancelled.
 //! * Tickets live in memory only. After a restart an id is unknown and its caller is told to check the effect.
 
 use crate::hub::now_ms;
 use crate::wait::approval_call;
-use codemcp_mcp::McpMode;
+use codemcp_mcp::{McpMode, is_dynamic_name};
 use codemcp_protocol::{ErrorCode, ProtocolError};
+use codemcp_upstream::CancellationToken;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -64,6 +66,8 @@ struct St {
     waited: Duration,
     /// The caller was given the id, or its request is gone: only `wait` can deliver the result now.
     detached: bool,
+    /// The call left the gateway.
+    dispatched: bool,
     expired: bool,
     collected: bool,
     outcome: Option<Result<Value, ProtocolError>>,
@@ -83,7 +87,13 @@ pub(crate) struct Ticket {
     expires_ms: AtomicU64,
     st: Mutex<St>,
     changed: watch::Sender<()>,
-    cancel: watch::Sender<bool>,
+    /// Stops the call; the stop tokens of all it does descend from it.
+    pub cancel: CancellationToken,
+}
+
+/// Whether the finished call of a tool reports its own failure. In what a native tool returns the flag means nothing.
+fn tool_failed(tool: &str, result: &Value) -> bool {
+    is_dynamic_name(tool) && result.get("isError") == Some(&Value::Bool(true))
 }
 
 /// Marks a prompt of the ticket's call as open until dropped.
@@ -121,10 +131,15 @@ impl Ticket {
         Waiting(self)
     }
 
-    /// Whether the call was ever put in front of a person.
-    pub fn asked(&self) -> bool {
+    /// The call left the gateway.
+    pub fn dispatched(&self) {
+        self.st().dispatched = true;
+    }
+
+    /// Whether the call goes on without its request: it was put in front of a person, or it runs.
+    pub fn outlives_request(&self) -> bool {
         let s = self.st();
-        s.waiting > 0 || s.waited > Duration::ZERO
+        s.dispatched || s.waiting > 0 || s.waited > Duration::ZERO
     }
 
     /// Takes the outcome of a call that ended inside its request.
@@ -135,12 +150,6 @@ impl Ticket {
     /// The prompt of the call itself ran out (as opposed to being denied).
     pub fn expired(&self) {
         self.st().expired = true;
-    }
-
-    /// Resolves when the caller cancelled the request.
-    pub async fn cancelled(&self) {
-        let mut rx = self.cancel.subscribe();
-        let _ = rx.wait_for(|c| *c).await;
     }
 
     /// Resolves once the call is waiting for a person and has done so for `limit` in total.
@@ -181,6 +190,7 @@ impl Ticket {
         match &s.outcome {
             None if s.waiting > 0 => "pending",
             None => "running",
+            Some(Ok(v)) if tool_failed(&self.tool, v) => "failed",
             Some(Ok(_)) => "done",
             Some(Err(_)) if s.expired => "expired",
             Some(Err(e)) => match e.code {
@@ -226,7 +236,17 @@ impl Ticket {
             next["tool"].as_str().unwrap_or_default(),
             next["arguments"]
         );
+        let state = self.state();
         let text = match self.kind {
+            // Only a repeated call gets here: it finds the first one, which waits for nobody (any more).
+            Kind::Tool if state == "running" => format!(
+                "Your earlier, identical call of `{tool}` is still running, so it was not started again. Next: {call}, and again while its status is \"running\".",
+                tool = self.tool,
+            ),
+            Kind::Tool if state != "pending" => format!(
+                "Your earlier, identical call of `{tool}` has ended and its result was not collected, so it was not started again. Next: {call} for the result. Repeat the call after that if you want it to run again.",
+                tool = self.tool,
+            ),
             Kind::Tool => format!(
                 "Waiting for the owner to approve `{tool}`. The call is kept and runs by itself once approved. Next: {call}, and again while its status is \"pending\" or \"running\". Do not repeat the original call, and do not end your turn while it is pending.",
                 tool = self.tool,
@@ -236,7 +256,9 @@ impl Ticket {
             ),
         };
         let mut v = self.view();
-        v["status"] = json!("pending_approval");
+        if state == "pending" || self.kind == Kind::Rebind {
+            v["status"] = json!("pending_approval");
+        }
         v["next"] = next;
         json!({"content": [{"type": "text", "text": text}], "structuredContent": v})
     }
@@ -249,6 +271,7 @@ impl Ticket {
         let mut s = self.st();
         s.collected = s.outcome.is_some();
         let line = |t: String| json!({"type": "text", "text": t});
+        let mut failed = false;
         let content = match &s.outcome {
             None => {
                 view["next"] = approval_call(mode, &self.id);
@@ -266,8 +289,12 @@ impl Ticket {
                         o.remove("_task");
                     }
                 }
+                failed = tool_failed(tool, v);
                 let mut c = match self.kind {
-                    Kind::Tool => vec![line(format!("`{tool}` was approved and ran. Its result:"))],
+                    Kind::Tool if failed => {
+                        vec![line(format!("`{tool}` ran and reported a failure:"))]
+                    }
+                    Kind::Tool => vec![line(format!("`{tool}` ran. Its result:"))],
                     Kind::Rebind => Vec::new(),
                 };
                 c.extend(
@@ -287,7 +314,12 @@ impl Ticket {
                 ))]
             }
         };
-        json!({"content": content, "structuredContent": view})
+        let mut out = json!({"content": content, "structuredContent": view});
+        // The flag of the call itself, as its own request would have carried it.
+        if failed {
+            out["isError"] = json!(true);
+        }
+        out
     }
 }
 
@@ -333,7 +365,7 @@ impl Tickets {
             expires_ms: AtomicU64::new(n.expires_ms),
             st: Mutex::new(St::default()),
             changed: watch::Sender::new(()),
-            cancel: watch::Sender::new(false),
+            cancel: CancellationToken::new(),
         });
         self.map().insert(id, Arc::clone(&t));
         self.prune();
@@ -367,6 +399,7 @@ impl Tickets {
                 t.kind == Kind::Tool
                     && t.tool == tool
                     && t.owner == *owner
+                    && !t.cancel.is_cancelled()
                     && {
                         let s = t.st();
                         s.detached && !s.collected
@@ -392,7 +425,7 @@ impl Tickets {
             .count()
     }
 
-    /// The client cancelled a request of its session: its prompt is withdrawn.
+    /// The client cancelled a request of its session: its prompt is withdrawn, or what it runs is stopped.
     pub fn cancel_request(&self, principal: &str, session: &str, request_id: &str) {
         for t in self.map().values() {
             if t.owner.principal == principal
@@ -400,7 +433,7 @@ impl Tickets {
                 && t.request_id == request_id
                 && t.open()
             {
-                t.cancel.send_replace(true);
+                t.cancel.cancel();
             }
         }
     }
@@ -409,7 +442,7 @@ impl Tickets {
     pub fn revoke(&self, prefix: &str) {
         for t in self.map().values() {
             if t.owner.principal.starts_with(prefix) && t.open() {
-                t.cancel.send_replace(true);
+                t.cancel.cancel();
             }
         }
     }
@@ -591,9 +624,17 @@ mod tests {
         let v = all.wait(&owner("a"), id, limit, mode).await.unwrap();
         assert_eq!(v["structuredContent"]["status"], "running");
         all.cancel_request("a", "other", "7");
-        assert!(!*t.cancel.borrow());
+        assert!(!t.cancel.is_cancelled());
+        assert!(
+            all.same_call(&owner("a"), "run_command", &key()).is_some(),
+            "a repeated call finds the running one"
+        );
         all.cancel_request("a", "s", "7");
-        assert!(*t.cancel.borrow());
+        assert!(t.cancel.is_cancelled());
+        assert!(
+            all.same_call(&owner("a"), "run_command", &key()).is_none(),
+            "what the client cancelled is not what it asks for now"
+        );
     }
 
     #[test]

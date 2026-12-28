@@ -29,8 +29,9 @@ Tạo token không bao giờ đổi công tắc này.
   được.
 * **Sửa.** Đổi tên, hoặc đổi quyền, kết nối và thời hạn. Việc thu hẹp áp dụng ngay cho phiên đang mở. Thêm quyền hoặc kết
   nối, hay lùi hạn ra xa hơn (kể cả hồi sinh token đã hết hạn), sẽ hỏi xác nhận.
-* **Thu hồi và xóa.** Thu hồi có hiệu lực ngay: phiên đang mở bị đóng và mọi lời gọi sau đó, kể cả lời gọi đã duyệt nhưng
-  chưa chạy, bị từ chối. Không hoàn tác và không sửa được nữa. Chỉ xóa được bản ghi đã hết hạn hoặc đã thu hồi; lịch sử
+* **Thu hồi và xóa.** Thu hồi có hiệu lực ngay: phiên đang mở bị đóng, mọi lời gọi sau đó, kể cả lời gọi đã duyệt nhưng
+  chưa chạy, bị từ chối, và [những gì client đang chạy](../guides/permissions-and-operations.md#khi-client-hủy-mất-kết-nối-hoặc-mất-quyền-truy-cập)
+  bị dừng. Token hết hạn cũng vậy. Không hoàn tác và không sửa được nữa. Chỉ xóa được bản ghi đã hết hạn hoặc đã thu hồi; lịch sử
   audit và lời gọi vẫn còn.
 * Mỗi request được đối chiếu với bản ghi (bí mật đúng, chưa thu hồi hay hết hạn, kết nối được phép, Bearer đang bật).
   Không có credential trả `401` kèm `WWW-Authenticate: Bearer`; token sai, hết hạn, bị thu hồi hoặc không được phép trả

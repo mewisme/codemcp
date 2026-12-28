@@ -11,6 +11,7 @@ use crate::tokens::{Connection, PRINCIPAL_PREFIX, QUICK_PRINCIPAL};
 use codemcp_protocol::{ErrorCode, ProtocolError};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 /// Start of every OAuth principal.
@@ -350,7 +351,7 @@ impl Hub {
     }
 
     /// `auth.apply`: nothing changes unless every part of it did.
-    async fn auth_apply(&self, p: &Value) -> Result<Value, ProtocolError> {
+    async fn auth_apply(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
         let _gate = self.auth_gate.lock().await;
         if p.get("revision").and_then(Value::as_u64)
             != Some(self.auth_revision.load(Ordering::SeqCst))
@@ -422,7 +423,7 @@ impl Hub {
     }
 
     /// Ends what every OAuth client holds open. Grants are kept: they work again when OAuth is turned back on.
-    pub(crate) fn end_oauth_access(&self) {
+    pub(crate) fn end_oauth_access(self: &Arc<Self>) {
         if let Ok(mcp) = self.mcp_server() {
             for owner in mcp.session_owners() {
                 if owner.starts_with(OAUTH_PREFIX) {
@@ -433,7 +434,7 @@ impl Hub {
         self.on_principal_revoked(OAUTH_PREFIX);
     }
 
-    fn end_bearer_access(&self) {
+    fn end_bearer_access(self: &Arc<Self>) {
         for t in self.tokens.list(&[]) {
             if let Some(id) = t["id"].as_str() {
                 self.end_token_access(&format!("{PRINCIPAL_PREFIX}{id}"));
@@ -445,7 +446,7 @@ impl Hub {
 
     /// Dispatches the `auth.*` methods (window only, never MCP tools).
     pub(crate) async fn auth_call(
-        &self,
+        self: &Arc<Self>,
         window: &str,
         method: &str,
         p: &Value,

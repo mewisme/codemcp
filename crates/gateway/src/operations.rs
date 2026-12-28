@@ -786,26 +786,15 @@ impl Hub {
         }
         match kind {
             "call" => {
-                let tool = view["tool"].as_str().unwrap_or_default();
                 let marked = self.lock().coord.set_cancel_requested(&id).map_err(|_| {
                     ProtocolError::new(ErrorCode::Internal, "coordination storage error")
                 })?;
                 if !marked {
                     return Err(bad("it is no longer running"));
                 }
-                // Browser tools and dynamic tools run inside the gateway; the window has nothing to cancel.
-                if tool.starts_with("browser_") || codemcp_mcp::is_dynamic_name(tool) {
-                    self.ops.cancel_local(&id);
-                } else if let Some(w) = &s.window {
-                    let _ = self
-                        .request_window(
-                            w,
-                            "host.cancel",
-                            json!({"operationId": id, "generation": s.generation}),
-                            Duration::from_secs(5),
-                        )
-                        .await;
-                }
+                let generation = u64::try_from(s.generation).unwrap_or(0);
+                self.stop_operation(s.window.as_deref().unwrap_or_default(), generation, &id)
+                    .await;
                 Ok(json!({"state": "cancel_requested", "confirmed": false}))
             }
             "browser" => {

@@ -74,12 +74,16 @@ async fn rig(name: &str) -> Rig {
 }
 
 async fn rig_with(name: &str, transfer_deadline: Duration) -> Rig {
+    rig_cfg(name, |c| c.transfer_deadline = transfer_deadline).await
+}
+
+async fn rig_cfg(name: &str, change: impl FnOnce(&mut codemcp_gateway::config::Config)) -> Rig {
     let dir = temp_state_dir(name);
     let root = temp_state_dir(&format!("{name}-root"));
     let mut config = cfg(&dir);
     config.approval_timeout = Duration::from_secs(10);
     config.approval_inline = Duration::from_secs(10);
-    config.transfer_deadline = transfer_deadline;
+    change(&mut config);
     let g = start(config).await.unwrap();
     let host = Arc::new(Host::default());
     let w = Client::connect(&dir, "wa", responder(host.clone())).await;
@@ -710,6 +714,30 @@ async fn a_call_is_asked_about_in_full_and_carried_out_unchanged() {
     let denied = r.call("mcp__fake_echo", json!({})).await;
     assert!(text_of(&denied).contains("denied"), "{denied}");
     assert_eq!(calls(&fake), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failure_collected_with_wait_is_still_a_failure() {
+    let r = rig_cfg("cap-late-fail", |c| {
+        c.approval_inline = Duration::from_millis(400);
+    })
+    .await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    r.ready("fake", http(&fake.url)).await;
+    r.listed().await;
+    // Longer than a call waits inside its request.
+    *r.host.delay_ms.lock().unwrap() = 1_500;
+    for (tool, failed, status) in [("fail", true, "failed"), ("echo", false, "done")] {
+        let pending = r.call(&format!("mcp__fake_{tool}"), json!({})).await;
+        let ticket = &pending["structuredContent"];
+        assert_eq!(ticket["status"], "pending_approval", "{pending}");
+        let got = r.call("wait", ticket["next"]["arguments"].clone()).await;
+        assert_eq!(got["isError"], failed, "{got}");
+        assert_eq!(got["structuredContent"]["status"], status, "{got}");
+        if failed {
+            assert!(got["content"].to_string().contains("nope"), "{got}");
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

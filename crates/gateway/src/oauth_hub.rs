@@ -1,6 +1,7 @@
 //! Hub entry points of the OAuth feature: the `oauth.*` IPC methods, the no-auth switch of the local endpoint and the
 //! per-grant workspace rule. The heavy lifting lives in [`crate::oauth_manager`].
 
+use crate::calls::Worker;
 use crate::hub::Hub;
 use crate::oauth_manager::OAuthManager;
 use codemcp_protocol::{ErrorCode, ProtocolError};
@@ -49,7 +50,10 @@ impl Hub {
     }
 
     /// `ingress.setLocalAuth {mode, acknowledge?}`.
-    pub(crate) async fn set_local_auth(&self, p: &Value) -> Result<Value, ProtocolError> {
+    pub(crate) async fn set_local_auth(
+        self: &Arc<Self>,
+        p: &Value,
+    ) -> Result<Value, ProtocolError> {
         let _gate = self.auth_gate.lock().await;
         match p.get("mode").and_then(Value::as_str) {
             Some("bearer") => {
@@ -125,7 +129,11 @@ impl Hub {
     }
 
     /// Dispatches the `oauth.*` methods.
-    pub(crate) async fn oauth_call(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
+    pub(crate) async fn oauth_call(
+        self: &Arc<Self>,
+        method: &str,
+        p: &Value,
+    ) -> Result<Value, ProtocolError> {
         let o = self.oauth()?;
         match method {
             "oauth.status" => Ok(self.oauth_status(o).await),
@@ -170,11 +178,11 @@ impl Hub {
 
     /// Called after OAuth grants were revoked: everything owned by principals starting with `principal_prefix`
     /// (`oauth:` for all grants, the full id for one) must not outlive them.
-    pub fn on_principal_revoked(&self, principal_prefix: &str) {
+    pub fn on_principal_revoked(self: &Arc<Self>, principal_prefix: &str) {
         self.subagents.end_access_prefix(principal_prefix);
         self.catalogs.forget(principal_prefix);
         self.tickets.revoke(principal_prefix);
-        self.waits.revoke(principal_prefix);
+        self.end_work(Worker::Prefix(principal_prefix.to_owned()));
     }
 
     /// The same check for a call that waited after it was bound: the owner may have revoked the grant, or moved it to

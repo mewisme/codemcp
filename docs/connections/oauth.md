@@ -36,7 +36,8 @@ and none of those credentials is accepted on it (nor is an OAuth token accepted 
 5. The first connection opens a browser page ("Waiting for approval in VS Code") and a prompt in the active window. It
    names the client, how it identified itself, where the result will be sent and the scopes. Approve once; the grant is then
    listed under *Authentication → Authorized clients*.
-6. **Revoke** one connection or all of them at any time. Revocation is immediate: the very next request is refused.
+6. **Revoke** one connection or all of them at any time. Revocation is immediate: the very next request is refused, and
+   [what the client has running](../guides/permissions-and-operations.md#when-a-client-cancels-disconnects-or-loses-its-access) is stopped.
 
 ## Scopes
 

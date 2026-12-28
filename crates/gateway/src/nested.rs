@@ -10,7 +10,8 @@
 //!   workspace identity, the activation generation and the deadline. A child takes all of them from there; the cell
 //!   never names a principal, an agent, a root or a window;
 //! * a child is refused when its parent is unknown, belongs to another window, has ended, or when the lease moved;
-//! * a child is cancelled when its parent ends (cancelled, timed out, window gone) and is bounded by the parent's deadline;
+//! * a child is stopped, also after it was dispatched, when its parent ends (cancelled, timed out, window gone) and is
+//!   bounded by the parent's deadline;
 //! * `execute` and the eval management tools cannot be called from a cell (no recursion, no waiting cycles).
 //!
 //! Nothing here takes a lock across an await: the registry is a short critical section, and the wait for the person's
@@ -18,10 +19,10 @@
 
 use codemcp_mcp::CallCtx;
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
+use codemcp_upstream::CancellationToken;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::watch;
 
 /// Tools a cell can never call through the bridge: `execute` itself (a cell waiting on a cell of the same kernel is a
 /// deadlock) and the tools that manage eval sessions (a cell could end its own kernel, or inspect its siblings).
@@ -68,8 +69,9 @@ pub struct LiveEval {
     pub ctx: CallCtx,
     /// When the `execute` call ends, in ms since the epoch; a child never outlives it.
     pub deadline_unix_ms: u64,
-    ended: watch::Sender<bool>,
-    children: Mutex<HashMap<String, watch::Sender<bool>>>,
+    /// Cancelled when the call ends or is told to; the stop tokens of its children descend from it.
+    pub(crate) stop: CancellationToken,
+    children: Mutex<HashMap<String, CancellationToken>>,
     total: AtomicU64,
     agent_starts: AtomicU64,
     agents: Mutex<Vec<String>>,
@@ -98,27 +100,16 @@ pub(crate) struct CompositeStep {
     dispatched: std::sync::OnceLock<String>,
 }
 
-/// Waits until the flag turns true or its sender is gone (both mean: stop).
-async fn flagged(mut rx: watch::Receiver<bool>) {
-    loop {
-        if *rx.borrow_and_update() {
-            return;
-        }
-        if rx.changed().await.is_err() {
-            return;
-        }
-    }
-}
-
 impl LiveEval {
     /// The parent of one call of the composite that runs as `env`: the call is bound to the same window, workspace and
-    /// generation, never outlives it and is recorded as its child.
+    /// generation, never outlives it (or `stop`, the composite's own) and is recorded as its child.
     pub(crate) fn step(
         env: &ExecutionEnvelope,
         ctx: &CallCtx,
         ticket: Option<Arc<crate::pending::Ticket>>,
         name: String,
         route: Arc<crate::capabilities::Route>,
+        stop: &CancellationToken,
     ) -> Arc<Self> {
         Arc::new(Self {
             operation_id: env.operation_id.clone(),
@@ -127,7 +118,7 @@ impl LiveEval {
             generation: env.activation_generation,
             ctx: ctx.clone(),
             deadline_unix_ms: env.deadline_unix_ms,
-            ended: watch::channel(false).0,
+            stop: stop.child_token(),
             children: Mutex::default(),
             total: AtomicU64::new(0),
             agent_starts: AtomicU64::new(0),
@@ -160,12 +151,12 @@ impl LiveEval {
 
     /// Resolves when the parent has ended (or was cancelled).
     pub async fn parent_ended(&self) {
-        flagged(self.ended.subscribe()).await;
+        self.stop.cancelled().await;
     }
 
-    /// True once the parent has ended.
+    /// True once the parent has ended (or was cancelled).
     pub fn is_ended(&self) -> bool {
-        *self.ended.borrow()
+        self.stop.is_cancelled()
     }
 
     /// Admits one child. `request_id` is the host's name for the request, used to cancel exactly this child.
@@ -179,7 +170,7 @@ impl LiveEval {
                 "this execute call has made too many tool calls",
             ));
         }
-        let (tx, rx) = watch::channel(false);
+        let cancelled = CancellationToken::new();
         {
             let mut g = lock(&self.children);
             if g.len() >= MAX_CHILDREN_IN_FLIGHT {
@@ -194,20 +185,21 @@ impl LiveEval {
                     "this request id is already in use",
                 ));
             }
-            g.insert(request_id.to_owned(), tx);
+            g.insert(request_id.to_owned(), cancelled.clone());
         }
         Ok(Child {
             parent: Arc::clone(self),
             request_id: request_id.to_owned(),
-            cancelled: rx,
+            cancelled,
         })
     }
 
     /// Cancels one child (the cell gave up on it). False when no such child is in flight.
     pub fn cancel_child(&self, request_id: &str) -> bool {
-        lock(&self.children)
-            .get(request_id)
-            .is_some_and(|tx| tx.send(true).is_ok())
+        lock(&self.children).get(request_id).is_some_and(|c| {
+            c.cancel();
+            true
+        })
     }
 
     /// Admits one more subagent start (a cell may start at most [`MAX_AGENTS_STARTED`] per `execute` call).
@@ -244,13 +236,13 @@ impl LiveEval {
 pub struct Child {
     parent: Arc<LiveEval>,
     request_id: String,
-    cancelled: watch::Receiver<bool>,
+    cancelled: CancellationToken,
 }
 
 impl Child {
     /// Resolves when this child was cancelled.
     pub async fn cancelled(&self) {
-        flagged(self.cancelled.clone()).await;
+        self.cancelled.cancelled().await;
     }
 }
 
@@ -276,15 +268,15 @@ pub struct LiveEvals {
 }
 
 impl LiveEvals {
-    /// Records a dispatched `execute` call. The returned guard removes it (and cancels its children) when dropped, whatever
-    /// the path out.
+    /// Records a dispatched `execute` call, which `stop` ends. The returned guard removes it (and stops its children) when
+    /// dropped, whatever the path out.
     pub(crate) fn begin(
         self: &Arc<Self>,
         env: &ExecutionEnvelope,
         ctx: &CallCtx,
         ticket: Option<Arc<crate::pending::Ticket>>,
+        stop: &CancellationToken,
     ) -> EvalGuard {
-        let (ended, _) = watch::channel(false);
         let live = Arc::new(LiveEval {
             operation_id: env.operation_id.clone(),
             window: env.window_instance_id.clone(),
@@ -292,7 +284,7 @@ impl LiveEvals {
             generation: env.activation_generation,
             ctx: ctx.clone(),
             deadline_unix_ms: env.deadline_unix_ms,
-            ended,
+            stop: stop.child_token(),
             children: Mutex::new(HashMap::new()),
             total: AtomicU64::new(0),
             agent_starts: AtomicU64::new(0),
@@ -343,8 +335,7 @@ impl EvalGuard {
 
     fn close(&self) -> Option<Arc<LiveEval>> {
         let live = lock(&self.registry.map).remove(&self.operation_id)?;
-        // Not `send`: that keeps the old value when no child is listening.
-        live.ended.send_replace(true);
+        live.stop.cancel();
         Some(live)
     }
 }

@@ -1,5 +1,6 @@
 //! Owner methods `tokens.*`: managing bearer tokens from an editor window. They are never MCP tools.
 
+use crate::calls::Worker;
 use crate::http::{LOCAL_NONE_PRINCIPAL, LOCAL_PRINCIPAL};
 use crate::hub::Hub;
 use crate::tokens::{ALL_SCOPES, Change, Connection, PRINCIPAL_PREFIX, QUICK_PRINCIPAL, now_ms};
@@ -7,6 +8,7 @@ use codemcp_coordinator::State;
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 const HOUR_MS: u64 = 3_600_000;
 
@@ -110,15 +112,16 @@ impl Hub {
         self.tokens.authorize(&ctx.caller, &ctx.transport, category)
     }
 
-    /// Ends what a principal of the bearer ingresses holds open: MCP sessions, calls waiting for approval, its
+    /// Ends what a principal of the bearer ingresses holds open: MCP sessions, its calls and what they left running, its
     /// tool-list record and the agents it controls.
-    pub(crate) fn end_token_access(&self, principal: &str) {
+    pub(crate) fn end_token_access(self: &Arc<Self>, principal: &str) {
         if let Ok(mcp) = self.mcp_server() {
             mcp.end_sessions_for(principal);
         }
         self.tickets.revoke(principal);
         self.catalogs.forget(principal);
         self.subagents.end_access(principal);
+        self.end_work(Worker::Principal(principal.to_owned()));
     }
 
     /// The permission mode of the active workspace with the scopes it denies and asks for.
@@ -147,7 +150,7 @@ impl Hub {
 
     /// Handles one `tokens.*` request from `window`.
     pub(crate) async fn tokens_call(
-        &self,
+        self: &Arc<Self>,
         window: &str,
         method: &str,
         p: &Value,
