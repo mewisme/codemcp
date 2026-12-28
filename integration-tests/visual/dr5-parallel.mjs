@@ -15,7 +15,7 @@
 //   MCP editor, capability pages, trust, key cancel: node integration-tests/visual/dr5-round2.mjs --out <dir> [--only mcp,key,pages,trust]
 //
 // Results: <dir>/<worker>/{index.md,report.json,run.log,screens/}. Entry points and field filling per editor are ENTRIES in
-// dr5-kit.mjs (mcp-server is left out of KINDS until the host registers it). Lifecycle measures bytes on disk (gateway state, profile settings, workspace) and the probe marker, not UI
+// dr5-kit.mjs . Lifecycle measures bytes on disk (gateway state, profile settings, workspace) and the probe marker, not UI
 // text; a text file in the same window is the control for the auto save mode. Not covered here: lost workspace trust, one-time
 // result after the tab closed, conflict and expiry (unit tests).
 import { spawn } from "node:child_process";
@@ -49,6 +49,7 @@ const run = ([name, [script, ...args]]) => new Promise((done) => {
 
 const only = arg("--only") ? new RegExp(arg("--only")) : undefined;
 const chosen = Object.entries(WORKERS).filter(([name]) => !only || only.test(name));
+if (chosen.length === 0) throw new Error(`no worker matches --only ${arg("--only")}`);
 // A window that loses the OS focus changes what the others measure: that worker never overlaps them.
 const alone = (name) => realFocus && name === "lifecycle-onWindowChange";
 const results = await Promise.all(chosen.filter(([name]) => !alone(name)).map(run));

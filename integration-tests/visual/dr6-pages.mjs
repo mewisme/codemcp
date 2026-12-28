@@ -83,8 +83,9 @@ try {
       await clickTabClose(ed);
     }
     await tokensPage();
-    const text = await mainText();
-    log.check("drafts: listed with both names", long.every((n) => text.includes(n.slice(-5))), text.slice(0, 600));
+    // The draft rows only: the token rows below carry the same names.
+    const drafts = await cc(`[...document.querySelectorAll('main [data-id^="draft:"]')].map((e) => e.innerText)`);
+    log.check("drafts: listed with both names", drafts.length === 2 && long.every((n) => drafts.some((d) => d.includes(n.slice(-5)))), drafts);
     const after = await tabBarTop();
     log.check("drafts: the tab bar does not move", before === after, { before, after });
     const titles = await cc(`[...document.querySelectorAll('main [data-key], main .cc-row-title')].map((e) => e.textContent.trim()).filter((x) => x.includes('dr6'))`);

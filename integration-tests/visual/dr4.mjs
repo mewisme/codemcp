@@ -62,6 +62,8 @@ delete base.trace;
 delete base.endpoints;
 
 const evidence = createEvidence(OUT, "DR4 evidence");
+// The index keeps earlier runs of this directory: only the failures of this one decide its exit code.
+const earlierFailures = evidence.index.failures.length;
 // The fixture provider and its endpoints exist only for the pages that show them.
 const needsEndpoints = RUN.flows || SURFACES.some((s) => s.surface === "subagent");
 const provider = needsEndpoints ? await startProvider() : undefined;
@@ -275,3 +277,4 @@ try {
 }
 const failed = evidence.index.checks.filter((c) => !c.ok).length;
 console.log(`${evidence.index.images.length} images, ${failed} failed checks, ${evidence.index.failures.length} failures, index in ${OUT}`);
+if (failed || evidence.index.failures.length > earlierFailures) process.exitCode = 1;

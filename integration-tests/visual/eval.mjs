@@ -25,7 +25,7 @@ const check = async (name, fn) => {
   try { report.push({ name, pass: true, evidence: await fn() }); process.stdout.write(`PASS ${name}\n`); }
   catch (e) { report.push({ name, pass: false, evidence: String(e.message ?? e).slice(0, 600) }); process.stdout.write(`FAIL ${name}: ${String(e.message ?? e).slice(0, 400)}\n`); await shot(`fail-${report.length}`).catch(() => undefined); }
 };
-const skip = (name, why) => { report.push({ name, pass: true, evidence: `skipped: ${why}` }); process.stdout.write(`SKIP ${name}: ${why}\n`); };
+const skip = (name, why) => { report.push({ name, skipped: true, evidence: why }); process.stdout.write(`SKIP ${name}: ${why}\n`); };
 
 /** Starts a call without awaiting it; `box.done` is set when it settled. */
 const call = (name, args) => { const box = { done: undefined }; const p = mcp(ed, name, args).then((r) => { box.done = r; return r; }); return { p, box }; };
@@ -185,4 +185,8 @@ try {
   writeFileSync(join(out, "eval-report.json"), JSON.stringify(report, null, 2));
   await close(ed);
 }
-process.exit(report.every((r) => r.pass) ? 0 : 1);
+const skipped = report.filter((r) => r.skipped);
+const failed = report.filter((r) => !r.skipped && !r.pass);
+process.stdout.write(`${report.length - skipped.length - failed.length} passed, ${failed.length} failed, ${skipped.length} skipped\n`);
+// A part that did not run was not verified: only the caller may leave the JavaScript runtime out.
+process.exit(failed.length > 0 || (wantBun && skipped.length > 0) ? 1 : 0);

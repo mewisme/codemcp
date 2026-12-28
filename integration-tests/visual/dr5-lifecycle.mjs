@@ -2,7 +2,7 @@
 // The framework is shared by every editor, so one secret-free, prerequisite-free kind drives it (--kind, default gateway).
 // usage: node integration-tests/visual/dr5-lifecycle.mjs --out <dir> --mode off|afterDelay|onFocusChange|onWindowChange
 //        [--kind gateway] [--real-focus] [--only <scenario regex>] [--version 1.151.1] [--vsix <file>]
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { evaluate, key, rectOf, click, root, sleep, typeText, waitFor } from "./harness.mjs";
@@ -266,5 +266,6 @@ try {
   await log.shot(ed, "failed-setup").catch(() => undefined);
 } finally {
   await close(ed);
+  rmSync(second, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   log.done();
 }

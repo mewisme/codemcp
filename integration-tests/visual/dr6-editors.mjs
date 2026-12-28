@@ -9,7 +9,9 @@ import { oauthSeed, freePort } from "./oauth-client.mjs";
 import { arg, close, command, escape, LOCALE, measure, openWindow, setWebviewSize, clearWebviewSize, sleep, start, step, surfaceDialog, t, title, typeAt, center, pressAction, focusTab, withCC } from "./dr6-kit.mjs";
 
 const log = start("editors");
-const kinds = [...KINDS, "mcp-server"];
+const kinds = KINDS;
+/** Editors that save without asking: every other one must show a review before writing. */
+const NO_REVIEW = new Set(["gateway", "profile", "model", "routing"]);
 const only = arg("--only")?.split(",");
 const want = (n) => !only || only.includes(n);
 // Authentication remembers its tab, so "Manage tokens" is only there on the first visit.
@@ -44,7 +46,8 @@ async function makeNeeds(kind) {
 /** Submits and stops at the review (or a dialog), which is measured, then left without confirming. */
 async function toReview(kind) {
   const before = (await formState(ed))?.heading;
-  if (!await pressKey(ed, "submit")) return log.skip(`${kind} review`, { state: await formState(ed) });
+  const missing = async (detail) => (NO_REVIEW.has(kind) ? log.note(`${kind}: no review`, detail) : log.check(`${kind}: a review is shown before writing`, false, detail));
+  if (!await pressKey(ed, "submit")) return missing({ state: await formState(ed) });
   await sleep(1500);
   const state = await formState(ed);
   if (state?.review) {
@@ -54,7 +57,7 @@ async function toReview(kind) {
   }
   const dialog = await dialogText(ed).catch(() => null);
   if (dialog) { log.note(`${kind}: dialog before writing`, dialog.split("\n")[0]); await log.shot(ed, `editor-${kind}-dialog__${LOCALE}`); await escape(ed); return; }
-  log.note(`${kind}: no review`, { applied: state?.heading !== before, banner: state?.banner });
+  await missing({ applied: state?.heading !== before, banner: state?.banner });
 }
 
 try {

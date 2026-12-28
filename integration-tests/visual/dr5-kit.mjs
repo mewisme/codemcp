@@ -3,8 +3,7 @@
 // moves. Labels are l10n keys resolved for the window's locale.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ccPage, click, close, evaluate, key, launch, navTo, openActivity, pageSession, pressText, root, screenshot, setSidebarWidth, sleep, typeText, vscodeExePath, webviewRect } from "./harness.mjs";
 
@@ -36,19 +35,18 @@ export const ENTRIES = {
   routing: { cc: "subagent", tab: ["presentation.subagent_page.routing_and_limits"], press: ["presentation.model_api_page.edit_models"], needs: ["model"] },
   named: { cc: "connections", tab: ["presentation.connections_page.cloudflare_named"], press: ["presentation.connections_page.edit"] },
   "oauth-client": { cmd: "CodeMCP: Create OAuth Client for a Connector" },
-  // Not registered in the host yet (panels.ts): left out of KINDS until it is wired.
   "mcp-server": { cmd: "CodeMCP: Capabilities: Add MCP Server" },
 };
-export const KINDS = Object.keys(ENTRIES).filter((k) => k !== "mcp-server");
+export const KINDS = Object.keys(ENTRIES);
 
 /** A new isolated window: own user data, extensions, gateway state, workspace, global
  * configuration directory (never the real ~/.cm) and debug port. */
 export async function openWindow({ locale = "en", theme = "dark", settings = {}, width = 1900, height = 1000, seed } = {}) {
   const vsix = arg("--vsix");
-  const config = mkdtempSync(join(tmpdir(), "codemcp-dr5-config-"));
-  const ed = await launch({ vscodeExe: vscodeExePath(arg("--version", "1.151.1")), ...(vsix ? { vsix } : { extensionDevelopmentPath: join(root, "extensions/codemcp") }), width, height, theme, seed, env: { CODEMCP_CONFIG_DIR: config }, settings: { "codemcp.language": locale, "files.simpleDialog.enable": true, ...settings } });
+  const ed = await launch({ vscodeExe: vscodeExePath(arg("--version", "1.151.1")), ...(vsix ? { vsix } : { extensionDevelopmentPath: join(root, "extensions/codemcp") }), width, height, theme, seed, settings: { "codemcp.language": locale, "files.simpleDialog.enable": true, ...settings } });
   ed.locale = locale;
-  ed.config = config;
+  // The window's own global configuration directory, inside its work folder (harness.mjs).
+  ed.config = join(ed.work, "config");
   try {
     await sleep(5000);
     await openActivity(ed, "CodeMCP");
@@ -382,7 +380,12 @@ export function report(dir, title) {
     fail: (name, error) => add("fail", name, String(error?.message ?? error).slice(0, 600)),
     skip: (name, why) => add("skip", name, why),
     async shot(ed, name, clip) { const file = join(dir, "screens", `${name}.png`); await screenshot(ed, file, clip); add("note", `screenshot ${name}`, relative(dir, file)); },
-    done() { flush(); process.exitCode = rows.some((r) => r.status === "fail") ? 1 : 0; },
+    done() {
+      // Notes, skips and screenshots prove nothing: a pass that checked nothing is not a pass.
+      if (!rows.some((r) => r.status === "pass" || r.status === "fail")) add("fail", "no check ran");
+      flush();
+      process.exitCode = rows.some((r) => r.status === "fail") ? 1 : 0;
+    },
   };
 }
 

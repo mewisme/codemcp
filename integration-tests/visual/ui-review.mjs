@@ -32,6 +32,10 @@ const build = { head: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, en
 const manifestPath = join(OUT, "manifest.json");
 const manifest = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : { screen: { workArea: { x: workX, y: workY, height: workH }, dpi }, captures: [], failures: [] };
 manifest.skipped ??= [];
+manifest.geometry ??= [];
+manifest.behaviour ??= [];
+// The manifest keeps earlier runs: the exit code counts only what this one adds.
+const earlier = { failures: manifest.failures.length, geometry: manifest.geometry.length, behaviour: manifest.behaviour.length };
 const fail = (what, error) => { console.log("FAIL", what, String(error?.message ?? error)); manifest.failures.push({ what, error: String(error?.message ?? error) }); };
 const save = () => { mkdirSync(OUT, { recursive: true }); writeFileSync(manifestPath, JSON.stringify(manifest, null, 1)); };
 
@@ -206,7 +210,6 @@ async function overlayPass() {
 async function geometry(at) {
   const found = await inPage(GEOMETRY);
   found.push(...await inPage(CSP));
-  manifest.geometry ??= [];
   manifest.geometry.push(...found.map((problem) => ({ ...at, problem, theme: ctx.theme, locale: ctx.locale })));
 }
 
@@ -260,7 +263,7 @@ async function narrowPass(widths) {
 /** The behaviours a still page cannot show: the unsaved header, menus and link hover. */
 async function behaviourPass() {
   const shot = async (state, route) => { await capturePage({ surface: "behaviour", route, tab: "main", state, source: "real VS Code + fixture" }); };
-  const check = async (name, problem) => { manifest.behaviour ??= []; manifest.behaviour.push({ name, ok: !problem, ...(problem ? { problem } : {}), theme: ctx.theme, locale: ctx.locale }); if (problem) console.log("FAIL behaviour", name, problem); };
+  const check = async (name, problem) => { manifest.behaviour.push({ name, ok: !problem, ...(problem ? { problem } : {}), theme: ctx.theme, locale: ctx.locale }); if (problem) console.log("FAIL behaviour", name, problem); };
   await setWebviewSize(ed, 850, 700);
   try {
     await goto("settings");
@@ -609,4 +612,8 @@ for (const locale of LOCALES) {
     }
   } finally { await close(ed); save(); }
 }
-console.log(`${manifest.captures.length} images, ${manifest.failures.length} failures, ${dirname(manifestPath)}`);
+const failures = manifest.failures.length - earlier.failures;
+const geometryProblems = manifest.geometry.length - earlier.geometry;
+const behaviourFailed = manifest.behaviour.slice(earlier.behaviour).filter((b) => !b.ok).length;
+console.log(`${manifest.captures.length} images, ${failures} failures, ${geometryProblems} layout problems, ${behaviourFailed} failed behaviour checks, ${dirname(manifestPath)}`);
+if (failures || geometryProblems || behaviourFailed) process.exitCode = 1;

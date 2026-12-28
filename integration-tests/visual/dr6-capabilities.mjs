@@ -48,7 +48,7 @@ async function confirm(name) {
     // A long change opens as a read-only document with its question in a notification.
     await sleep(3000);
     const toast = await messages();
-    if (!toast.length) return log.note(`${name}: no confirmation`, null);
+    if (!toast.length) return log.check(`${name}: asks for confirmation`, false);
     log.note(`${name}: confirmation`, toast);
     await log.shot(ed, `${name}__${LOCALE}`);
     await evaluate(ed, "(() => { const b = [...document.querySelectorAll('.notifications-toasts .monaco-button')].find((e) => e.getBoundingClientRect().width > 0); setTimeout(() => b?.click(), 30); return !!b; })()");
@@ -310,7 +310,7 @@ try {
     await sleep(3000);
     const after = await formState(ed);
     const text = await withForm(ed, (p) => p.eval("document.querySelector('.cm-editor').innerText")).catch(() => "");
-    log.check("disabled: the change is explained (saved only, or asked again)", /disabled|turned off|tắt|enable|bật/i.test(text) || !after, { after, text: text.slice(0, 600), file: read() });
+    log.check("disabled: the change is explained (saved only, or asked again)", /disabled|turned off|tắt|enable|bật/i.test(text), { after, text: text.slice(0, 600), file: read() });
     await log.shot(ed, `disabled-after-review__${LOCALE}`);
     await closeAll(ed);
     await capTab("servers");

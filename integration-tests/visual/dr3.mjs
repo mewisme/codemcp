@@ -37,6 +37,8 @@ delete base.trace;
 delete base.endpoints;
 
 const evidence = createEvidence(OUT);
+// The index keeps earlier runs of this directory: only the failures of this one decide its exit code.
+const earlierFailures = evidence.index.failures.length;
 const provider = await startProvider();
 const wanted = (s) => !ONLY || ONLY.test(s.surface);
 
@@ -163,3 +165,4 @@ try {
 }
 const failed = evidence.index.checks.filter((c) => !c.ok).length;
 console.log(`${evidence.index.images.length} images, ${failed} failed checks, ${evidence.index.failures.length} failures, index in ${OUT}`);
+if (failed || evidence.index.failures.length > earlierFailures) process.exitCode = 1;

@@ -131,30 +131,6 @@ const bigRows = Array.from({ length: 72 }, (_, i) => bigCall(i));
 const bigHealth = { available: true, state: "ok", calls: 1284, events: 5130, indexBytes: 6_400_000, payloadBytes: 31_000_000, head: 1284, epoch: 1, aclVerified: true, policy: { mode: "safe_full", debugExpiresMs: null, ttlDays: 30, maxBytes: 268_435_456, maxCalls: 50_000, maxPayloadBytes: 262_144 } };
 export const bigTrace = { stream: "live", paused: false, newCount: 0, scope: "workspace", text: "", status: "all", rows: bigRows, total: 1284, counts: traceCounts(bigRows, 1284), hasMore: true, loaded: true, tab: "overview", excerpts: {}, health: bigHealth };
 
-/** The same history with one call chosen: its details (overview tab) and stored input/output. */
-export const bigTraceSelected = (() => {
-  const call = bigRows[4];
-  const child = bigCall(5);
-  return {
-    ...bigTrace, selected: call.spanId, tab: "input",
-    detail: {
-      call,
-      events: [
-        { seq: 1, type: "received", atMs: call.startedMs, status: "received", detail: null },
-        { seq: 2, type: "approval", atMs: call.startedMs + 400, status: "awaiting_approval", detail: { result: "allowOnce" } },
-        { seq: 3, type: "dispatched", atMs: call.startedMs + 900, status: "dispatched", detail: null },
-        { seq: 4, type: "finished", atMs: call.finishedMs, status: call.status, detail: { outcome: call.outcome } },
-      ],
-      payloads: [{ kind: "input", state: "redacted", bytes: 412, originalBytes: 430, redactions: 2 }, { kind: "output", state: "captured", bytes: 5_120, originalBytes: 5_120, redactions: 0 }],
-      children: [child],
-    },
-    excerpts: {
-      input: { text: JSON.stringify({ command: "pnpm run build:ts", cwd: "extensions/codemcp", timeoutMs: 120000, env: { TOKEN: "[masked]" } }, null, 2), truncated: false, state: "redacted", totalBytes: 412, originalBytes: 430, redactions: 2 },
-      output: { text: "tsc -b\nesbuild bundle: dist/extension.js 1.9 MB\nDone in 7.4 s\n".repeat(6), truncated: true, state: "captured", totalBytes: 5_120, originalBytes: 5_120, redactions: 0 },
-    },
-  };
-})();
-
 // ---- operations and logs ---------------------------------------------------------------------------------------------------------------------
 const OP_KINDS = ["call", "process", "test", "debug", "browser", "subagent", "eval_kernel", "eval_cell", "asset"];
 const OP_STATES = ["running", "completed", "completed", "failed", "pending", "completed", "cancelled", "cancel_requested", "completed", "terminating", "unknown", "reconciled", "completed", "running"];

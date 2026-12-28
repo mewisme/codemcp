@@ -159,3 +159,5 @@ try {
   writeFileSync(join(out, "plans-report.json"), JSON.stringify(report, null, 2));
   await close(ed);
 }
+const broken = report.filter((r) => r.issues?.length > 0 || r.metrics?.sw > r.metrics?.cw);
+if (broken.length > 0) { note(`FAILED layout: ${broken.map((r) => r.label).join(", ")}`); process.exitCode = 1; }

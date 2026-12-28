@@ -45,7 +45,7 @@ const blocks = () => [
   { t: "tabs", label: "Tabs", items: actions.map((b, i) => ({ label: b.label, route: "overview", active: i === 0 })) },
   { t: "copy", label: "Address", text: "https://example.invalid/api/with-a-very-long-url-for-copy" },
 ];
-const shell = { headline: "Layout audit", tone: "neutral", chips: [], nav: [] };
+const shell = { headline: "Layout audit", tone: "neutral", workspace: { name: "demo-project", status: "Active", tone: "ok", icon: "folder" }, activity: { trigger: { status: "Ready", tone: "ok", icon: "pass" }, rows: [], links: [] }, nav: [], find: [] };
 const ed = await launch({ vscodeExe: vscodeExePath("1.149.1"), extensionDevelopmentPath: join(root, "extensions/codemcp"), width: 1800, height: 1000, theme, settings: { "codemcp.language": locale } });
 const report = [];
 let sequence = 100_000;
@@ -59,14 +59,18 @@ try {
       const model = { type: "state", seq: ++sequence, shell, page: { route, title: route, blocks: blocks() } };
       const p = await pageSession(ed);
       assert(p, "Webview not available");
-      let r;
+      let r, title;
       try {
         // The page draws what the host sends; a synthetic state exercises every action surface with long translated labels.
         await p.eval(`(() => { window.dispatchEvent(new window.MessageEvent("message", { data: ${JSON.stringify(model)} })); return true; })()`);
         await sleep(500);
+        title = await p.eval(`document.querySelector("#page-title")?.textContent ?? null`);
         r = await p.eval(auditExpression({ wrapInCellsOver: 48 }));
       } finally { p.close(); }
       const failures = r.issues.map((i) => `${i.kind} ${i.el}: ${i.detail}`);
+      // A page that did not draw has nothing to measure and would pass.
+      if (title !== route) failures.push(`render: the page title is ${JSON.stringify(title)}, not ${route}`);
+      if (r.controls === 0) failures.push("render: no control was measured");
       report.push({ locale, theme, width, route, pass: failures.length === 0, failures });
       process.stdout.write(`${failures.length ? "FAIL" : "PASS"} ${locale} ${theme} ${width} ${route}${failures.length ? ` ${[...new Set(failures)].slice(0, 6).join(" | ")}` : ""}\n`);
       if (failures.length) await screenshot(ed, join(out, `failure-${route.replaceAll(".", "-")}-${width}.png`));

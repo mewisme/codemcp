@@ -37,6 +37,7 @@ const run = ([name, [script, ...args]]) => new Promise((done) => {
 
 const only = arg("--only") ? new RegExp(arg("--only")) : undefined;
 const queue = Object.entries(PASSES).filter(([name]) => !only || only.test(name));
+if (queue.length === 0) throw new Error(`no pass matches --only ${arg("--only")}`);
 const results = [];
 await Promise.all(Array.from({ length: Math.min(jobs, queue.length) }, async () => {
   for (let next = queue.shift(); next; next = queue.shift()) results.push(await run(next));
