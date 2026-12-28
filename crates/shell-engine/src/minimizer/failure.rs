@@ -83,6 +83,26 @@ fn states_failure(line: &str) -> bool {
 		&& (!PROGRESS.is_match(&line) || line.contains("failed") || line.contains("error:"))
 }
 
+/// What a `go test -json` event says, and whether that states a failure: the
+/// line it printed, or the name of what failed. The filters show the event's
+/// text, never the event. `None` for any other line.
+fn go_event(line: &str) -> Option<(String, bool)> {
+	if !line.starts_with('{') || !line.contains("\"Action\"") {
+		return None;
+	}
+	let event: serde_json::Value = serde_json::from_str(line).ok()?;
+	let field = |name| event.get(name).and_then(serde_json::Value::as_str);
+	let unit = field("Package").or_else(|| field("ImportPath"))?;
+	Some(match field("Action")? {
+		"output" | "build-output" => {
+			let text = field("Output")?.trim_end();
+			(text.to_owned(), states_failure(text))
+		},
+		"fail" | "build-fail" => (field("Test").unwrap_or(unit).to_owned(), true),
+		_ => (String::new(), false),
+	})
+}
+
 fn words(line: &str) -> impl Iterator<Item = &str> {
 	line
 		.split(|c: char| !c.is_alphanumeric())
@@ -153,7 +173,11 @@ pub(super) fn keep_cause<'a>(captured: &'a str, condensed: Cow<'a, str>) -> Cow<
 	};
 	let mut seen = HashSet::new();
 	let mut causes: Vec<&str> = lines()
-		.filter(|line| states_failure(line) && seen.insert(*line))
+		.filter(|line| {
+			states_failure(line)
+				&& go_event(line).is_none_or(|(_, failure)| failure)
+				&& seen.insert(*line)
+		})
 		.collect();
 	if causes.is_empty() {
 		causes = lines().rev().take(PLAIN_LINES).collect();
@@ -166,12 +190,16 @@ pub(super) fn keep_cause<'a>(captured: &'a str, condensed: Cow<'a, str>) -> Cow<
 		Cow::Borrowed(condensed.as_ref())
 	};
 	let shown = Condensed::new(&shown);
+	let missing = |line: &str| match go_event(line) {
+		Some((text, _)) => !shown.has(&text),
+		None => !shown.has(line),
+	};
 	let mut first = Vec::new();
 	let mut rest = causes.iter();
 	while first.len() < FIRST_LINES
 		&& let Some(line) = rest.next()
 	{
-		if !shown.has(line) {
+		if missing(line) {
 			first.push(*line);
 		}
 	}
@@ -179,11 +207,11 @@ pub(super) fn keep_cause<'a>(captured: &'a str, condensed: Cow<'a, str>) -> Cow<
 	while last.len() < LAST_LINES
 		&& let Some(line) = rest.next_back()
 	{
-		if !shown.has(line) {
+		if missing(line) {
 			last.push(*line);
 		}
 	}
-	let more = rest.any(|line| !shown.has(line));
+	let more = rest.any(|line| missing(line));
 	if first.is_empty() {
 		return condensed;
 	}

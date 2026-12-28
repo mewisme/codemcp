@@ -499,6 +499,15 @@ fn go_test_json_keeps_the_diff_of_interleaved_packages() {
             Some("--- PASS: TestLoad (0.00s)\n"),
         )
         + &event("ex/b", "pass", "TestLoad", None)
+        // A passed test is no failure, whatever its name says.
+        + &event("ex/b", "run", "TestGet/no_such_file: not found", None)
+        + &event(
+            "ex/b",
+            "output",
+            "TestGet/no_such_file: not found",
+            Some("    --- PASS: TestGet/no_such_file: not found (0.00s)\n"),
+        )
+        + &event("ex/b", "pass", "TestGet/no_such_file: not found", None)
         + &event(
             "ex/a",
             "output",
