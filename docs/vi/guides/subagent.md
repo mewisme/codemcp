@@ -33,7 +33,7 @@ Một **profile** là một địa chỉ API cùng các tài khoản và model c
 6. Chọn model cho từng loại công việc trong **Định tuyến & giới hạn** (xem [Định tuyến](#định-tuyến)).
 7. Bấm **Bật**, ở phần **Lượt chạy** hoặc trong **Giới hạn của mọi lượt chạy**, và xem lại các [giới hạn](#giới-hạn). Khi chưa có endpoint, phần **Lượt chạy** đưa ra nút **Thêm endpoint mô hình** thay vào đó.
 
-Với nhiều tài khoản trên một profile, request đi vào tài khoản khỏe đầu tiên còn chỗ (mỗi tài khoản có giới hạn request đồng thời riêng, được hỏi cùng tên khi thêm tài khoản). Rate limit đưa tài khoản đó vào cooldown, trang có hiển thị. Thay đổi cùng một profile từ hai tab hoặc hai cửa sổ được kết hợp nếu không đụng cùng một chỗ; nếu không thì không ghi gì, hãy so sánh rồi lưu lại. Profile đã bị xóa không được tạo lại. **Remove profile** liệt kê trước các tài khoản, key, model nhập tay và mục định tuyến bị ảnh hưởng; provider đã lưu được giữ, và bí mật không xóa được khỏi editor sẽ được liệt kê kèm nút thử lại.
+Với nhiều tài khoản trên một profile, request đi vào tài khoản khỏe đầu tiên còn chỗ (mỗi tài khoản có giới hạn request đồng thời riêng, được hỏi cùng tên khi thêm tài khoản). Rate limit đưa tài khoản đó vào cooldown, trang có hiển thị. Xem [Khi nhà cung cấp giới hạn hoặc từ chối request](#khi-nhà-cung-cấp-giới-hạn-hoặc-từ-chối-request). Thay đổi cùng một profile từ hai tab hoặc hai cửa sổ được kết hợp nếu không đụng cùng một chỗ; nếu không thì không ghi gì, hãy so sánh rồi lưu lại. Profile đã bị xóa không được tạo lại. **Remove profile** liệt kê trước các tài khoản, key, model nhập tay và mục định tuyến bị ảnh hưởng; provider đã lưu được giữ, và bí mật không xóa được khỏi editor sẽ được liệt kê kèm nút thử lại.
 
 **Khi nâng cấp.** Endpoint, key và định tuyến của bản trước được tiếp nhận ở lần khởi động đầu tiên; xem [Lưu trữ](../reference/storage.md#model-endpoint-của-các-bản-trước) trước khi xóa file cũ.
 
@@ -44,6 +44,19 @@ Mỗi loại công việc (`light`, `coding`, `reasoning`, `multimodal`) có tab
 - `workload` của lượt chạy chọn danh sách (mặc định `coding`). `model` và `effort` của nó thì chọn trực tiếp.
 - Danh sách trống nghĩa là gateway chọn: model bạn đã định tuyến cho loại việc khác, model thêm bằng tay, rồi model trong danh sách được biết là nhận tools.
 - **Effort** mặc định là **Auto** và chỉ đưa ra các mức model được biết là có. Effort mặc định chỉ áp dụng cho model nhận nó; còn lại provider tự quyết. Mức đã lưu mà model không có, hoặc chưa rõ model có hỗ trợ không, bị gắn cờ để xem lại và không được gửi.
+
+### Khi nhà cung cấp giới hạn hoặc từ chối request
+
+| Nhà cung cấp trả lời | Lượt chạy làm gì |
+| --- | --- |
+| rate limit (429) | dùng tài khoản khác của cùng model, rồi đến model kế tiếp trong danh sách. Khi tất cả đều bị giới hạn, lượt chạy chờ đến lúc cái đầu tiên thử lại được (theo thời gian nhà cung cấp đưa ra, nếu có) rồi làm tiếp. Nội dung của lượt chạy cho biết nó đang chờ và vì sao. Nếu thời gian còn lại không đủ để chờ thì lượt chạy kết thúc ngay |
+| key bị từ chối, không có quyền, hết hạn mức hoặc hết tiền (401, 402, 403) | bỏ tài khoản đó cho đến hết lượt chạy và dùng tài khoản khác |
+| không có model (404) | bỏ model đó cho đến hết lượt chạy và dùng model kế tiếp trong danh sách |
+| quá tải, lỗi server hoặc lỗi mạng | thử lại vài lần, ở model kế tiếp trong danh sách nếu có |
+
+Model mà client đã nêu tên không bao giờ bị thay bằng model khác. Khi không còn gì để dùng, lượt chạy kết thúc với `provider_<class>`, còn `detail` nêu mã trạng thái và thông báo của nhà cung cấp và, với rate limit, khi nào thử lại được. Gửi lại request không bao giờ chạy lại một lệnh gọi công cụ.
+
+Câu trả lời chạm giới hạn đầu ra của model được viết tiếp một lần, với giới hạn cao hơn nếu biết model cho phép. Câu trả lời thứ hai liên tiếp bị cắt sẽ kết thúc lượt chạy với `output_limit`: hãy đặt **Câu trả lời tối đa** lớn hơn trong chi tiết của model, hoặc yêu cầu ít việc hơn mỗi lần.
 
 ## Giới hạn
 
@@ -121,7 +134,7 @@ Một lượt chạy không bao giờ có nhiều quyền hơn client đã khở
 | `queued` | đang chờ chỗ trống |
 | `running` | model đang làm việc, hoặc một lệnh gọi của lượt chạy đang chờ bạn phê duyệt |
 | `completed` | model đã đưa ra báo cáo |
-| `failed` | lượt chạy kết thúc mà không có báo cáo; `reason` cho biết vì sao |
+| `failed` | lượt chạy kết thúc mà không có báo cáo; `reason` cho biết vì sao và `detail` nói rõ hơn |
 | `cancelled` | client hoặc bạn đã hủy |
 | `interrupted` | workspace đã được giải phóng hoặc gateway đang dừng |
 | `unknown` | một lệnh gọi có tác động đang dở và không xác minh được kết quả. Không có gì được chạy lại: hãy kiểm tra workspace trước khi khởi động lại tác vụ |
@@ -132,8 +145,9 @@ Một lượt chạy không bao giờ có nhiều quyền hơn client đã khở
 | `no_route` | không model đã cấu hình nào nhận được lượt chạy |
 | `no_completion` | model dừng mà không đưa ra báo cáo |
 | `budget_exhausted`, `context_exceeded` | lượt chạy dùng hết budget, hoặc hết context window của model |
+| `output_limit` | hai câu trả lời liên tiếp bị cắt ở giới hạn đầu ra của model |
 | `invalid_model`, `invalid_budget` | yêu cầu nêu model hoặc budget không được chấp nhận |
-| `provider_<class>` | nhà cung cấp từ chối hoặc gặp lỗi; phần class cho biết lỗi gì |
+| `provider_<class>` | nhà cung cấp từ chối hoặc gặp lỗi; phần class cho biết lỗi gì, `detail` nêu mã trạng thái, thông báo và khi nào thử lại được |
 | `tool_fate_unknown` | không biết kết quả của một lệnh gọi có tác động |
 | `internal` | lỗi bên trong gateway |
 

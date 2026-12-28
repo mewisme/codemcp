@@ -873,7 +873,7 @@ function runView(raw: unknown, id: string): RunView {
   const state = s["state"];
   if (s["runId"] !== id || typeof state !== "string" || !(RUN_ACTIVE.has(state) || RUN_ENDED.has(state))) throw new ToolError("Internal", "the gateway did not return the state of the run");
   const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
-  return { id, title: text(s["title"]), state, done: RUN_ENDED.has(state), ok: state === "completed", reason: text(s["reason"]), progress: s["progress"] ?? null, route: s["route"] ?? null, usage: s["usage"] ?? null };
+  return { id, title: text(s["title"]), state, done: RUN_ENDED.has(state), ok: state === "completed", reason: text(s["reason"]), detail: text(s["detail"]), progress: s["progress"] ?? null, route: s["route"] ?? null, usage: s["usage"] ?? null };
 }
 
 const asObject = (v: unknown): Record<string, unknown> => (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
@@ -891,7 +891,7 @@ const errRow = (e: unknown): { code: string; message: string } => ({ code: e ins
 /** The error of a run that ended without completing: SubagentFailed, SubagentCancelled, SubagentInterrupted or SubagentUnknown. */
 function outcomeError(v: RunView): ToolError {
   const why = v.reason === null ? "" : ` (${v.reason})`;
-  const what = v.state === "unknown" ? `the outcome of a call with effects could not be verified${why}; nothing was repeated, so check what it changed before starting it again` : `the run ended as ${v.state}${why}`;
+  const what = v.state === "unknown" ? `the outcome of a call with effects could not be verified${why}; nothing was repeated, so check what it changed before starting it again` : `the run ended as ${v.state}${why}${v.detail === null ? "" : `: ${v.detail}`}`;
   return new ToolError(`Subagent${v.state[0]!.toUpperCase()}${v.state.slice(1)}`, what);
 }
 
@@ -927,8 +927,11 @@ async function askRuns(ids: string[], timeoutMs: number, until: number | undefin
   const timer = until === undefined ? undefined : setTimeout(onAbort, Math.max(0, until - performance.now()));
   try {
     try {
-      const runs = (await runCall("subagent_wait", { runIds: ids, timeoutMs }, stop.signal))["runs"];
-      return Array.isArray(runs) ? (runs as unknown[]) : [];
+      const answer = (await runCall("subagent_wait", { runIds: ids, timeoutMs }, stop.signal))["runs"];
+      const runs = Array.isArray(answer) ? (answer as unknown[]) : [];
+      // A result the answer had no room for is read on its own.
+      for (const [i, r] of runs.entries()) if (asObject(r)["resultOmitted"] === true) runs[i] = await runCall("subagent_get", { runId: asObject(r)["runId"] }, stop.signal);
+      return runs;
     } catch (e) {
       if (!(e instanceof ToolError) || e.code !== "PayloadTooLarge" || ids.length === 1) throw e;
       // Several long results together do not fit into one answer: read them one by one.
@@ -1009,7 +1012,7 @@ class Subagent {
     return this.#last;
   }
 
-  /** The run's current state: { id, title, state, done, ok, reason, progress, route, usage }. */
+  /** The run's current state: { id, title, state, done, ok, reason, detail, progress, route, usage }. */
   async status(): Promise<RunView> {
     return this.see(await runCall("subagent_get", { runId: this.id }));
   }

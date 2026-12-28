@@ -65,8 +65,11 @@ pub fn window(allow: Arc<AtomicBool>) -> (Responder, Arc<Log>) {
             if l.silent.lock().unwrap().contains(&about) {
                 return None;
             }
-            // The client runs every answer on a thread of its own.
-            while l.is_held(e.payload["tool"].as_str().unwrap_or("")) {
+            // The client runs every answer on a thread of its own, which a test that fails before the release waits for.
+            let given_up = std::time::Instant::now() + Duration::from_secs(30);
+            while l.is_held(e.payload["tool"].as_str().unwrap_or(""))
+                && std::time::Instant::now() < given_up
+            {
                 std::thread::sleep(Duration::from_millis(5));
             }
             let d = if allow.load(Ordering::SeqCst) {

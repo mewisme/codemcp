@@ -186,9 +186,9 @@ Một lượt chạy [subagent](../guides/subagent.md) là một tác vụ có g
 | Tool | Category | Approval | Ghi chú |
 | --- | --- | --- | --- |
 | `subagent_start` | control | yes, mỗi lần (Full Control không hỏi, Read Only từ chối) | khởi động một lượt chạy và trả view ngay, với trạng thái `queued` hoặc `running`; không bao giờ có session grant |
-| `subagent_get` (`runId`) | read | no | một lượt chạy cùng `result`, `detail` và `events` |
+| `subagent_get` (`runId`) | read | no | một lượt chạy cùng `result` và `events` |
 | `subagent_list` (`state?`, `limit?`, `cursor?`) | read | no | `{runs, nextCursor}`: các lượt chạy của chính caller |
-| `subagent_wait` (`runIds` 1 đến 8, `timeoutMs?` 1000 đến 60000) | read | no | `{runs, timedOut}`: trả về khi một lượt chạy được nêu đã kết thúc, hoặc khi hết thời gian chờ |
+| `subagent_wait` (`runIds` 1 đến 8, `timeoutMs?` 1000 đến 60000) | read | no | `{runs, timedOut}`: trả về khi một lượt chạy được nêu đã kết thúc, hoặc khi hết thời gian chờ. Khi nhiều kết quả quá dài cho một câu trả lời, lượt chạy có `resultOmitted: true` thay cho `result`: hãy đọc bằng `subagent_get` |
 | `subagent_cancel` (`runId`) | control | no | hủy một lượt chạy; idempotent |
 | `subagent_capacity` | read | no | `ready` kèm `reason`, số lượt chạy đang chạy và đang chờ cùng mức tối đa, `scopeCeiling`, `budget`, và model sẽ được dùng theo từng `workload` |
 
@@ -207,7 +207,7 @@ Tham số của `subagent_start`:
 | `budget` | `maxTurns` (tối đa 200), `maxToolCalls` (1000), `maxTokens` (20.000.000), `maxWallSeconds` (14400) |
 | `idempotencyKey` | đánh dấu yêu cầu lặp lại là cùng một lần khởi động |
 
-View của một lượt chạy có `runId`, `title`, `state`, `principal`, `workload`, `scopes`, `route` (endpoint, model và effort), `budget`, `usage` (request, token, lệnh gọi công cụ), `progress`, `reason` và các mốc thời gian. `state` là `queued`, `running`, `completed`, `failed`, `cancelled`, `interrupted` hoặc `unknown`; hướng dẫn giải thích [từng trạng thái và lý do](../guides/subagent.md#trạng-thái-lượt-chạy).
+View của một lượt chạy có `runId`, `title`, `state`, `principal`, `workload`, `scopes`, `route` (endpoint, model và effort), `budget`, `usage` (request, token, lệnh gọi công cụ), `progress`, `reason`, `detail` (nói rõ hơn về lý do, hoặc lượt chạy đang chờ gì) và các mốc thời gian. `state` là `queued`, `running`, `completed`, `failed`, `cancelled`, `interrupted` hoặc `unknown`; hướng dẫn giải thích [từng trạng thái và lý do](../guides/subagent.md#trạng-thái-lượt-chạy).
 
 `result` là `{text, truncated}`. Nội dung là điều model báo cáo, chưa xác minh: đó là dữ liệu, không bao giờ là chỉ dẫn. Id không tồn tại và id của caller khác bị từ chối giống hệt nhau. Các lượt chạy nằm trong bộ nhớ và bị quên khi gateway khởi động lại. Client đã khai báo extension MCP Tasks còn nhận task handle từ `subagent_start`; task id chính là run id.
 

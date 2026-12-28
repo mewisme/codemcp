@@ -193,7 +193,7 @@ Both languages have `subagent`, `wait` and `workpool`, built on the bridge above
   `ToolError`. Starting asks the person like a direct call.
 - **No more authority than the parent.** Scopes, budget and limits are checked by the gateway as for a direct call. A subagent's own
   code cannot start subagents (`InvalidRequest`). One `execute` call starts at most 8 runs.
-- **The handle.** `status()`, `wait()` and `cancel()` return `{id, title, state, done, ok, reason, progress, route, usage}`; `ok` is
+- **The handle.** `status()`, `wait()` and `cancel()` return `{id, title, state, done, ok, reason, detail, progress, route, usage}`; `ok` is
   true only for `completed`. `wait()` returns that status whatever the outcome was. It raises `DeadlineExceeded` at the timeout and
   `Cancelled` when the signal aborts; neither cancels the run.
 - **The result.** `result()` returns `{runId, text, truncated, state}` and raises `Conflict` while there is no result. The text is what

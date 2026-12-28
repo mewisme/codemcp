@@ -167,6 +167,7 @@ pub struct RecSink {
     pub usage: Mutex<Vec<Usage>>,
     pub routed: Mutex<Vec<RouteLabel>>,
     pub events: Mutex<Vec<(String, String)>>,
+    pub waits: Mutex<Vec<Option<Duration>>>,
 }
 
 impl RunSink for RecSink {
@@ -178,6 +179,9 @@ impl RunSink for RecSink {
     }
     fn routed(&self, r: &RouteLabel) {
         self.routed.lock().unwrap().push(r.clone());
+    }
+    fn waiting(&self, limit: Option<(&ApiError, Duration)>) {
+        self.waits.lock().unwrap().push(limit.map(|(_, d)| d));
     }
     fn event(&self, kind: &str, note: &str) {
         self.events.lock().unwrap().push((kind.into(), note.into()));
@@ -317,7 +321,6 @@ pub fn fast_cfg() -> LoopConfig {
     LoopConfig {
         backoff_base: Duration::from_millis(1),
         backoff_cap: Duration::from_millis(4),
-        max_retry_after: Duration::from_millis(5),
         ..LoopConfig::default()
     }
 }

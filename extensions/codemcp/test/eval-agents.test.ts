@@ -110,6 +110,9 @@ async def one(h):
 J(await asyncio.gather(*[one(h) for h in hs]))`,
       large: `hs = [await subagent("large%d" % n) for n in range(3)]
 J([[r["ok"], len(r["text"] or "")] for r in await wait(hs)])`,
+      omitted: `hs = [await subagent(t) for t in ("left out", "limited")]
+rows = await wait(hs)
+J([rows[0]["text"], rows[1]["error"]["message"], (await hs[1].status())["detail"]])`,
       forgotten: `a = await subagent("gone")
 b = await subagent("fast")
 rows = await wait([a, b])
@@ -294,6 +297,9 @@ J((await wait(hs)).map((r) => r.ok));`,
       separate: `const hs = [];
 for (const t of ["slow", "slow", "slow", "fast"]) hs.push(await subagent(t));
 J(await Promise.all(hs.map((h) => h.wait({ timeoutMs: 1500 }).then((v) => v.state, (e) => e.code))));`,
+      omitted: `const hs = [await subagent("left out"), await subagent("limited")];
+const rows = await wait(hs);
+J([rows[0].text, rows[1].error.message, (await hs[1].status()).detail]);`,
       large: `const hs = [];
 for (let n = 0; n < 3; n++) hs.push(await subagent("large" + n));
 J((await wait(hs)).map((r) => [r.ok, (r.text ?? "").length]));`,
@@ -397,6 +403,8 @@ for (const L of LANGS) {
       if (t === "unknown") return { end: "unknown", reason: "tool_fate_unknown", result: "partly", workMs: 50 };
       if (t === "interrupted") return { end: "interrupted", reason: "shutdown", workMs: 50 };
       if (t === "slow") return { workMs: 60_000 };
+      if (t === "left out") return { omitted: true };
+      if (t === "limited") return { end: "failed", reason: "provider_rate_limited", detail: "try again in 5 min", result: null };
       if (t.startsWith("large")) return { result: "x".repeat(100_000) };
       return { workMs: t.startsWith("task") ? 150 : t.startsWith("ms") ? Number(t.slice(2)) : 100 };
     };
@@ -511,6 +519,11 @@ for (const L of LANGS) {
     it("reads long results one by one when they do not fit into one answer", async () => {
       const { run } = rig();
       expect(await run(L.s["large"]!)).toEqual([[[true, 100_000], [true, 100_000], [true, 100_000]]]);
+    }, T);
+
+    it("reads a result that an answer about several runs left out, and says why a run failed", async () => {
+      const { run } = rig();
+      expect(await run(L.s["omitted"]!)).toEqual([["done: left out", "the run ended as failed (provider_rate_limited): try again in 5 min", "try again in 5 min"]]);
     }, T);
 
     it("does not let one unknown id spoil the wait for the others", async () => {

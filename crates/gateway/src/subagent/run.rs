@@ -3,18 +3,21 @@
 use super::authority::RunAuthority;
 use super::request::Options;
 use codemcp_agent_runtime::{BudgetKind, RouteLabel, RunOutcome, Stop, ToolInfo};
-use codemcp_llm_api::{CancellationToken, Usage};
+use codemcp_llm_api::{ApiError, CancellationToken, ErrorClass, Usage};
 use codemcp_mcp::CallCtx;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 /// Longest result kept, in bytes.
 pub const MAX_RESULT_BYTES: usize = 64 * 1024;
 /// Events kept of one run.
 const MAX_EVENTS: usize = 40;
-/// Longest text of a failure or an event, in bytes.
+/// Longest text of an event, in bytes.
 const MAX_NOTE: usize = 400;
+/// Longest text about a failure or a wait, in bytes.
+const MAX_DETAIL: usize = 800;
 
 /// Where a run is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +85,7 @@ pub struct Live {
     pub stopped: Option<(State, &'static str)>,
     /// Why it ended.
     pub reason: Option<String>,
-    /// More about the reason.
+    /// More about the reason; while the run works, what it waits for.
     pub detail: Option<String>,
     /// The report and whether it was cut.
     pub result: Option<(String, bool)>,
@@ -229,7 +232,7 @@ impl Run {
         };
         l.state = state;
         l.reason = reason;
-        l.detail = detail.map(|d| cut(&d, MAX_NOTE).0);
+        l.detail = detail.map(|d| cut(&d, MAX_DETAIL).0);
         l.finished_ms = Some(now_ms());
         l.offered = Vec::new();
     }
@@ -266,6 +269,7 @@ impl Run {
             },
             "progress": l.progress,
             "reason": l.reason,
+            "detail": l.detail,
             "createdAtMs": self.created_ms,
             "startedAtMs": l.started_ms,
             "finishedAtMs": l.finished_ms,
@@ -276,7 +280,7 @@ impl Run {
         v
     }
 
-    /// The run with its result, failure and events.
+    /// The run with its result and events.
     pub fn detail(&self, owner: bool) -> Value {
         let mut v = self.view(owner);
         let l = self.live();
@@ -284,7 +288,6 @@ impl Run {
             .result
             .as_ref()
             .map_or(Value::Null, |(t, c)| json!({"text": t, "truncated": c}));
-        v["detail"] = json!(l.detail);
         v["events"] = l
             .events
             .iter()
@@ -315,6 +318,51 @@ pub enum End {
     },
 }
 
+/// A time as people say it, rounded up.
+fn span(d: Duration) -> String {
+    let secs = d.as_secs() + u64::from(d.subsec_nanos() > 0);
+    match secs {
+        0..=119 => format!("{secs} s"),
+        120..=7199 => format!("{} min", secs.div_ceil(60)),
+        _ => format!("{} h", secs.div_ceil(3600)),
+    }
+}
+
+fn status_text(e: &ApiError) -> String {
+    e.status
+        .map_or_else(String::new, |s| format!(" (HTTP {s})"))
+}
+
+/// What a run waits for while the provider limits its requests.
+pub(super) fn waiting_text(e: &ApiError, wait: Duration) -> String {
+    cut(
+        &format!(
+            "Waiting {} because the provider limits the rate{}: {}",
+            span(wait),
+            status_text(e),
+            e.message
+        ),
+        MAX_DETAIL,
+    )
+    .0
+}
+
+/// Why the provider's answer ended a run. The time to retry comes first: a long message is cut.
+fn provider_text(e: &ApiError) -> String {
+    let again = match &e.class {
+        ErrorClass::RateLimited {
+            retry_after: Some(d),
+        } => format!(" It can be tried again in {}.", span(*d)),
+        _ => String::new(),
+    };
+    let what = match (&e.class, e.status) {
+        (ErrorClass::RateLimited { .. }, _) => "the provider limits the requests",
+        (_, Some(_)) => "the provider refused or failed",
+        (_, None) => "the request to the provider failed",
+    };
+    format!("{what}{}.{again} It says: {}", status_text(e), e.message)
+}
+
 impl End {
     /// A failure.
     pub fn failed(reason: &str, detail: impl Into<String>) -> Self {
@@ -331,6 +379,12 @@ impl End {
             Stop::NoCompletion => Self::failed(
                 "no_completion",
                 "the model ended its turn twice without reporting a result",
+            ),
+            Stop::OutputLimit { limit } => Self::failed(
+                "output_limit",
+                format!(
+                    "two answers in a row were cut off at the output limit of {limit} tokens; ask for a shorter result or smaller steps, or let the owner set a larger answer for the model"
+                ),
             ),
             Stop::BudgetExhausted(k) => Self::failed(
                 "budget_exhausted",
@@ -353,7 +407,7 @@ impl End {
             Stop::InvalidBudget(m) => Self::failed("invalid_budget", m.clone()),
             Stop::Provider(e) => Self::failed(
                 &format!("provider_{}", crate::model_api::state::class_name(&e.class)),
-                e.message.clone(),
+                provider_text(e),
             ),
             Stop::ToolFateUnknown { tool, message } => Self::Unknown {
                 reason: "tool_fate_unknown".to_owned(),

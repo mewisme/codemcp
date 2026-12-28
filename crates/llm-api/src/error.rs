@@ -144,8 +144,8 @@ impl ApiError {
         {
             class = ErrorClass::Auth;
         }
-        let message = match (&detail.message, parsed.is_some()) {
-            (Some(m), _) => secrets.clean(m),
+        let message = match (detail.text(secrets), parsed.is_some()) {
+            (Some(m), _) => m,
             (None, true) => format!("HTTP {status} without an error message"),
             (None, false) => format!("HTTP {status} with a non-JSON body"),
         };
@@ -178,9 +178,7 @@ impl ApiError {
             class = ErrorClass::ContextLength;
         }
         let message = detail
-            .message
-            .as_deref()
-            .map(|m| secrets.clean(m))
+            .text(secrets)
             .unwrap_or_else(|| "error event without a message".to_owned());
         let mut retryable = default_retryable(&class);
         if matches!(class, ErrorClass::RateLimited { .. }) && is_hard_limit(&detail) {
@@ -230,6 +228,18 @@ struct ErrorDetail {
 }
 
 impl ErrorDetail {
+    /// The provider's message without credentials. A message of one word (some answer only
+    /// "Error") says little, so the kind of the error goes with it.
+    fn text(&self, secrets: &Redactor) -> Option<String> {
+        let said = secrets.clean(self.message.as_deref()?);
+        let kind = self.code.as_deref().or(self.kind.as_deref());
+        Some(match kind {
+            Some(k) if said.split_whitespace().nth(1).is_none() && said != k => {
+                format!("{said} ({})", secrets.clean(k))
+            }
+            _ => said,
+        })
+    }
     /// Reads the shapes `{"error":{"message","type","code"}}` (OpenAI; Gemini wraps it in a
     /// one-element list), `{"type":"error","error":{"type","message","details":{"error_code"}}}`
     /// (Anthropic) and `{"detail": "..."}` or `{"detail":[{"msg"}]}` (Mistral).
@@ -599,6 +609,25 @@ mod tests {
         let e = ApiError::from_response(429, &HeaderMap::new(), q, &r);
         assert!(matches!(e.class, ErrorClass::RateLimited { .. }));
         assert!(!e.retryable);
+    }
+
+    #[test]
+    fn a_message_of_one_word_goes_with_the_kind_of_the_error() {
+        let r = Redactor::default();
+        let said = |body: &str| {
+            ApiError::from_response(429, &HeaderMap::new(), body.as_bytes(), &r).message
+        };
+        let kind = r#""type":"rate_limit_error""#;
+        let e = said(&format!(r#"{{"error":{{"message":"Error",{kind}}}}}"#));
+        assert_eq!(e, "Error (rate_limit_error)");
+        let e = said(&format!(r#"{{"error":{{"message":"Slow down",{kind}}}}}"#));
+        assert_eq!(e, "Slow down");
+        assert_eq!(said(r#"{"error":{"message":"Error"}}"#), "Error");
+        let e = ApiError::from_stream_error(
+            &serde_json::json!({"type": "overloaded_error", "message": "Error"}),
+            &r,
+        );
+        assert_eq!(e.message, "Error (overloaded_error)");
     }
 
     #[test]

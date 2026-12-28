@@ -78,18 +78,25 @@ fn is_loopback(url: &str) -> bool {
     }
 }
 
+fn client_config(def: &EndpointDef, key: Secret, headers: BTreeMap<String, Secret>) -> Config {
+    let mut cfg = Config::new(def.base_url.clone(), key);
+    cfg.headers = headers;
+    cfg.timeout = Duration::from_millis(def.timeout_ms);
+    // A slow model may also be silent for as long as the owner lets it take to answer.
+    cfg.idle_timeout = cfg.idle_timeout.max(cfg.timeout);
+    cfg.api_version = def.anthropic_version.clone();
+    // A proxy is never wanted between the gateway and a server on this machine.
+    cfg.use_system_proxy = !is_loopback(&def.base_url);
+    cfg
+}
+
 /// A client for one account of an endpoint.
 pub fn build_client(
     def: &EndpointDef,
     key: Secret,
     headers: BTreeMap<String, Secret>,
 ) -> Result<Arc<dyn ModelClient>, ApiError> {
-    let mut cfg = Config::new(def.base_url.clone(), key);
-    cfg.headers = headers;
-    cfg.timeout = Duration::from_millis(def.timeout_ms);
-    cfg.api_version = def.anthropic_version.clone();
-    // A proxy is never wanted between the gateway and a server on this machine.
-    cfg.use_system_proxy = !is_loopback(&def.base_url);
+    let cfg = client_config(def, key, headers);
     Ok(match def.family {
         FamilyId::OpenAiChat => Arc::new(OpenAiChat::new(cfg)?),
         FamilyId::OpenAiResponses => Arc::new(OpenAiResponses::new(cfg)?),
@@ -1240,6 +1247,19 @@ mod tests {
         set_key(&s, "main", "a", "k2").unwrap();
         assert!(!cooling(&s));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_model_may_be_silent_as_long_as_the_owner_lets_it_take_to_answer() {
+        let mut slow = def("Slow");
+        let idle = |d: &EndpointDef| {
+            client_config(d, Secret::new("k"), BTreeMap::new())
+                .idle_timeout
+                .as_secs()
+        };
+        assert_eq!(idle(&slow), 120, "a short timeout does not shorten it");
+        slow.timeout_ms = 600_000;
+        assert_eq!(idle(&slow), 600);
     }
 
     #[test]

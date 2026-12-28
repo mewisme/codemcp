@@ -4,7 +4,7 @@
 // a fact CodeMCP vouches for.
 import { WORKLOADS, parseBudget, parseFault, type Budget, type BudgetKey, type Fault, type Workload } from "./model-api.js";
 import { t } from "../i18n.js";
-import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, str, time } from "./wire.js";
+import { bad, bool, count, field, list, oneOf, optStr, optTime, parseOr, record, shownStr, str, time } from "./wire.js";
 
 /** The id of a run exactly as the gateway mints it; also what a Control Center button may carry as a target. */
 export const RUN_ID = /^sub-[0-9a-f]{32}$/;
@@ -102,7 +102,7 @@ export function parseRunDetail(raw: unknown): RunDetail | undefined {
     return {
       ...readRun(o),
       result: x === null ? null : { text: str(field(x, "text"), 2_000_000, "result.text"), truncated: bool(field(x, "truncated"), "result.truncated") },
-      detail: optStr(field(o, "detail"), 8000, "detail"),
+      detail: shownStr(field(o, "detail"), 8000, "detail"),
       events: list(field(o, "events"), 1000, "events", (e) => { const y = record(e, "event"); return { atMs: time(field(y, "atMs"), "event.atMs"), kind: str(field(y, "kind"), 64, "event.kind"), note: optStr(field(y, "note"), 4000, "event.note") }; }),
     };
   });
@@ -170,6 +170,7 @@ export function reasonText(code: string): string {
     case "shutdown": return t("ui.subagent.reason_shutdown");
     case "no_route": return t("ui.subagent.reason_no_route");
     case "no_completion": return t("ui.subagent.reason_no_completion");
+    case "output_limit": return t("ui.subagent.reason_output_limit");
     case "budget_exhausted": return t("ui.subagent.reason_budget_exhausted");
     case "context_exceeded": return t("ui.subagent.reason_context_exceeded");
     case "invalid_model": return t("ui.subagent.reason_invalid_model");

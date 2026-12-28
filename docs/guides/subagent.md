@@ -61,6 +61,7 @@ written until you press the tab's main button.
 
 With several accounts on one profile, requests go to the first healthy account with room (each has its own limit of requests at
 once, asked together with its name when you add it). A rate limit puts that account on a cooldown, which the page shows.
+See [When a provider limits or refuses a request](#when-a-provider-limits-or-refuses-a-request).
 Changes to one profile from two tabs or windows are combined when they do not touch the same thing; otherwise nothing is
 written and you save again after comparing. A removed profile is not re-created. **Remove profile** first lists the accounts, keys,
 manual models and routing entries it affects; saved providers are kept, and secrets that could not be deleted from the editor are
@@ -82,6 +83,21 @@ difference.
 - **Effort** defaults to **Auto** and offers only the levels the model is known to have. The default effort is applied only to
   models that take it; otherwise the provider decides. A saved level the model does not offer, or whose support is unknown, is
   flagged for review and is not sent.
+
+### When a provider limits or refuses a request
+
+| The provider answers | What the run does |
+| --- | --- |
+| rate limit (429) | uses another account of the same model, then the next model of the list. When every one is limited it waits until the first can be tried again (the provider's own time when it gives one) and goes on. The run's text says that it waits and why. A wait that does not fit in the time left ends the run at once |
+| key refused, no permission, quota or credit used up (401, 402, 403) | leaves that account for the rest of the run and uses another one |
+| model not found (404) | leaves that model for the rest of the run and uses the next one of the list |
+| overloaded, server or network error | tries again a few times, on the next model of the list when there is one |
+
+A model the client named is never replaced by another. When nothing is left the run ends with `provider_<class>`, and `detail` gives the
+provider's status and message and, for a rate limit, when to try again. A repeated request never repeats a tool call.
+
+An answer that reaches the output limit of the model is continued once, with a higher limit when the model is known to allow one. A
+second one in a row ends the run with `output_limit`: set a larger **Largest answer** in the model's details, or ask for less at once.
 
 ## Limits
 
@@ -169,7 +185,7 @@ privileges and is not confined to those paths ([Security](../concepts/security.m
 | `queued` | waiting for a free place |
 | `running` | the model is working, or a call of the run waits for your approval |
 | `completed` | the model gave its report |
-| `failed` | the run ended without a report; `reason` says why |
+| `failed` | the run ended without a report; `reason` says why and `detail` says more |
 | `cancelled` | the client or you cancelled it |
 | `interrupted` | the workspace was released or the gateway is stopping |
 | `unknown` | a call with effects was in flight and its outcome could not be verified. Nothing was repeated: check the workspace before you start the task again |
@@ -180,8 +196,9 @@ privileges and is not confined to those paths ([Security](../concepts/security.m
 | `no_route` | no configured model could take the run |
 | `no_completion` | the model stopped without giving a report |
 | `budget_exhausted`, `context_exceeded` | the run used up its budget, or the model's context window |
+| `output_limit` | two answers in a row were cut off at the model's output limit |
 | `invalid_model`, `invalid_budget` | the request named a model or a budget that is not accepted |
-| `provider_<class>` | the provider refused or failed; the class says how |
+| `provider_<class>` | the provider refused or failed; the class says how, `detail` gives its status, its message and when to try again |
 | `tool_fate_unknown` | the outcome of a call with effects is not known |
 | `internal` | an error inside the gateway |
 

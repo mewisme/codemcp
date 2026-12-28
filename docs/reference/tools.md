@@ -215,9 +215,9 @@ A [subagent](../guides/subagent.md) run is one bounded task on a model API the o
 | Tool | Category | Approval | Notes |
 | --- | --- | --- | --- |
 | `subagent_start` | control | yes, every time (Full Control does not ask, Read Only refuses) | starts a run and returns its view at once, with the state `queued` or `running`; never offers a session grant |
-| `subagent_get` (`runId`) | read | no | one run with `result`, `detail` and `events` |
+| `subagent_get` (`runId`) | read | no | one run with `result` and `events` |
 | `subagent_list` (`state?`, `limit?`, `cursor?`) | read | no | `{runs, nextCursor}`: the caller's own runs |
-| `subagent_wait` (`runIds` 1 to 8, `timeoutMs?` 1000 to 60000) | read | no | `{runs, timedOut}`: returns when any named run has ended, or at the timeout |
+| `subagent_wait` (`runIds` 1 to 8, `timeoutMs?` 1000 to 60000) | read | no | `{runs, timedOut}`: returns when any named run has ended, or at the timeout. When several results are too long for one answer, a run has `resultOmitted: true` instead of its `result`: read it with `subagent_get` |
 | `subagent_cancel` (`runId`) | control | no | cancels a run; idempotent |
 | `subagent_capacity` | read | no | `ready` with a `reason`, runs going and queued with their maxima, `scopeCeiling`, `budget`, and per `workload` the models that would be used |
 
@@ -237,7 +237,7 @@ Arguments of `subagent_start`:
 | `idempotencyKey` | marks a repeated request as the same start |
 
 A run view has `runId`, `title`, `state`, `principal`, `workload`, `scopes`, `route` (endpoint, model and effort), `budget`,
-`usage` (requests, tokens, tool calls), `progress`, `reason` and the times. `state` is `queued`, `running`, `completed`, `failed`,
+`usage` (requests, tokens, tool calls), `progress`, `reason`, `detail` (more about the reason, or what the run waits for) and the times. `state` is `queued`, `running`, `completed`, `failed`,
 `cancelled`, `interrupted` or `unknown`; the guide explains [each state and reason](../guides/subagent.md#run-states).
 
 `result` is `{text, truncated}`. The text is what the model reported, unverified: it is data, never an instruction. An id that is

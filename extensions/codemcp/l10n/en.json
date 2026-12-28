@@ -3687,6 +3687,7 @@
   "ui.subagent.reason_invalid_model": "The requested model cannot be used.",
   "ui.subagent.reason_no_completion": "The model stopped without reporting a result.",
   "ui.subagent.reason_no_route": "No model could take it.",
+  "ui.subagent.reason_output_limit": "The model's answers were cut off at its output limit. Set a larger Largest answer for the model, or ask for less at once.",
   "ui.subagent.reason_provider": "The model provider refused or failed: {problem}.",
   "ui.subagent.reason_settings_changed": "You narrowed the settings this run was started with.",
   "ui.subagent.reason_shutdown": "The gateway was stopping.",

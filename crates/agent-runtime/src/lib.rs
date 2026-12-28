@@ -17,7 +17,10 @@ mod progress;
 mod route;
 mod router;
 
-pub use agent_loop::{AgentLoop, LoopConfig, NUDGE_MESSAGE, RunInput, RunOutcome, Stop};
+pub use agent_loop::{
+    AgentLoop, LoopConfig, MIN_OUTPUT, NUDGE_MESSAGE, RAISED_OUTPUT, RunInput, RunOutcome, Stop,
+    USUAL_OUTPUT,
+};
 pub use budget::{Budget, BudgetKind};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use pool::{
@@ -25,7 +28,7 @@ pub use pool::{
 };
 pub use port::{RunSink, ToolCall, ToolInfo, ToolPort, ToolResult};
 pub use progress::MAX_LINE_BYTES;
-pub use route::{Route, RouteLabel, RouteSource, StaticRoute};
+pub use route::{NoRoute, Route, RouteLabel, RouteSource, StaticRoute};
 pub use router::{
     Access, Candidate, CandidateSource, Endpoint, ModelPolicy, ModelRef, RouteError, RouteRequest,
     Router, Workload, effective_effort,

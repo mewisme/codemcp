@@ -3628,6 +3628,7 @@
   "ui.subagent.reason_invalid_model": "Không dùng được mô hình đã yêu cầu.",
   "ui.subagent.reason_no_completion": "Mô hình dừng mà không báo cáo kết quả.",
   "ui.subagent.reason_no_route": "Không có mô hình nào nhận được.",
+  "ui.subagent.reason_output_limit": "Câu trả lời của mô hình bị cắt ở giới hạn đầu ra. Hãy đặt Câu trả lời tối đa lớn hơn cho mô hình, hoặc yêu cầu ít việc hơn mỗi lần.",
   "ui.subagent.reason_provider": "Nhà cung cấp mô hình từ chối hoặc gặp lỗi: {problem}.",
   "ui.subagent.reason_settings_changed": "Bạn đã thu hẹp cài đặt mà lượt chạy này dùng khi bắt đầu.",
   "ui.subagent.reason_shutdown": "Gateway đang dừng.",

@@ -80,7 +80,12 @@ async fn all_cooling_reports_the_earliest_time_and_recovers() {
     p.acquire().await.unwrap().failure(&rl(Some(30)));
     p.acquire().await.unwrap().failure(&rl(Some(20)));
     match p.acquire().await {
-        Err(PoolError::AllCooling { earliest }) => {
+        Err(PoolError::AllCooling { earliest, cause }) => {
+            assert_eq!(
+                cause,
+                rl(Some(20)),
+                "the error of the account that is first again"
+            );
             assert_eq!(earliest - start, Duration::from_secs(20));
         }
         _ => panic!("expected AllCooling"),
@@ -135,7 +140,12 @@ async fn auth_failure_disables_until_reset() {
         .unwrap()
         .failure(&api_err(ErrorClass::Auth));
     assert!(p.is_fully_disabled());
-    assert_eq!(p.acquire().await.err(), Some(PoolError::AllDisabled));
+    assert_eq!(
+        p.acquire().await.err(),
+        Some(PoolError::AllDisabled {
+            cause: Some(api_err(ErrorClass::Auth))
+        })
+    );
     clock.advance(Duration::from_secs(10_000));
     assert!(p.acquire().await.is_err());
     assert!(p.reset("acc0"));

@@ -6,7 +6,7 @@ use super::policy::RunPolicy;
 use super::port::{Port, offered};
 use super::request::{self, parse_options};
 use super::run::{End, Run, State, now_ms};
-use super::view::{quoted_run_text, reply, run_text, task_view};
+use super::view::{reply, run_text, several, task_view};
 use crate::governance::audit_args_fingerprint;
 use crate::hub::Hub;
 use crate::model_api::ModelApiService;
@@ -34,7 +34,7 @@ pub const WAIT_MAX_MS: u64 = 60_000;
 pub const WAIT_DEFAULT_MS: u64 = 30_000;
 /// Every session of a run starts with this; no transport mints such a session.
 const SESSION: &str = "subagent:";
-/// Output cap of a request when no model says better.
+/// Output cap of a request to a model whose own limit is not known.
 const DEFAULT_MAX_OUTPUT: u32 = 8192;
 /// How long changes are gathered before the windows are told.
 const TELL_AFTER: Duration = Duration::from_millis(200);
@@ -499,13 +499,10 @@ impl SubagentService {
             return End::failed("shutdown", "the gateway is shutting down");
         };
         let endpoints = self.api.endpoints();
-        let (max_output, source) = match request::held(endpoints, &run.options) {
+        let source = match request::held(endpoints, &run.options) {
             Ok(r) => r,
             Err(why) => return End::failed("no_route", why),
         };
-        let max_output_tokens = max_output.map_or(DEFAULT_MAX_OUTPUT, |n| {
-            u32::try_from(n.clamp(256, 16_384)).unwrap_or(DEFAULT_MAX_OUTPUT)
-        });
         let offer = offered(&run.authority, &run.ctx, &registry, backend.as_ref());
         run.live().offered = offer;
         let port = Port {
@@ -525,7 +522,7 @@ impl SubagentService {
             // Each route carries the effort its model accepts; the caller's own is part of the request above.
             effort: None,
             thinking: None,
-            max_output_tokens,
+            max_output_tokens: DEFAULT_MAX_OUTPUT,
             history: Vec::new(),
         };
         let runner = AgentLoop::new(Arc::new(SystemClock));
@@ -771,14 +768,10 @@ impl SubagentService {
             }
         })
         .await;
-        let views: Vec<Value> = runs.iter().map(|r| r.detail(false)).collect();
+        let mut views: Vec<Value> = runs.iter().map(|r| r.detail(false)).collect();
         let text = match views.as_slice() {
             [one] => run_text(one),
-            several => several
-                .iter()
-                .map(quoted_run_text)
-                .collect::<Vec<_>>()
-                .join("\n\n"),
+            _ => several(&mut views),
         };
         Ok(reply(
             text,

@@ -1,15 +1,16 @@
 //! Owner policy to ordered candidates, and the [`RouteSource`] that walks them.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use async_trait::async_trait;
-use codemcp_llm_api::{ApiError, ModelInfo};
+use codemcp_llm_api::{ApiError, ErrorClass, ModelInfo};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::pool::KeyPool;
-use crate::route::{Route, RouteLabel, RouteSource};
+use crate::pool::{KeyPool, PoolError};
+use crate::route::{NoRoute, Route, RouteLabel, RouteSource, is_refusal};
 
 /// What a run needs a model for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -116,6 +117,8 @@ pub struct Candidate {
     pub accounts: Option<Vec<String>>,
     /// Context window when known.
     pub context_window: Option<u64>,
+    /// Largest output when known.
+    pub max_output: Option<u64>,
 }
 
 /// Why nothing matched.
@@ -217,6 +220,7 @@ impl Router {
                 pool: ep.pool.clone(),
                 accounts,
                 context_window: info.and_then(|i| i.context_window),
+                max_output: info.and_then(|i| i.max_output),
             });
         }
         if out.is_empty() {
@@ -233,12 +237,25 @@ impl Router {
     }
 }
 
-/// A [`RouteSource`] over an ordered candidate list. `first` starts at the best candidate;
-/// `next` moves to the following one and wraps around, so a lone candidate is retried. A
-/// candidate whose pool cannot lease an account (all cooling, all disabled, none) is skipped.
+/// A [`RouteSource`] over an ordered candidate list, for one run. `first` starts at the best
+/// candidate; `next` moves to the following one and wraps around, so a lone candidate is
+/// retried. A candidate whose pool cannot lease an account (all cooling, all disabled, none) is
+/// skipped. What the provider refused is not asked again: an account whose key, permission or
+/// quota failed, or a model it does not have.
 pub struct CandidateSource {
     candidates: Vec<Candidate>,
-    cursor: Mutex<usize>,
+    walk: Mutex<Walk>,
+}
+
+#[derive(Default)]
+struct Walk {
+    /// The candidate and account handed out last.
+    at: usize,
+    account: String,
+    /// `(endpoint, account)` pairs this run no longer uses.
+    refused_accounts: Vec<(String, String)>,
+    /// Candidates whose model the endpoint does not have.
+    refused_models: Vec<usize>,
 }
 
 impl CandidateSource {
@@ -246,25 +263,58 @@ impl CandidateSource {
     pub fn new(candidates: Vec<Candidate>) -> Self {
         Self {
             candidates,
-            cursor: Mutex::new(0),
+            walk: Mutex::default(),
         }
     }
 
-    async fn from(&self, start: usize) -> Option<Route> {
+    fn walk(&self) -> MutexGuard<'_, Walk> {
+        self.walk.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    async fn from(&self, start: usize) -> Result<Route, NoRoute> {
         let n = self.candidates.len();
+        let mut cooling: Option<(Instant, ApiError)> = None;
+        let mut refusal = None;
         for step in 0..n {
             let i = (start + step) % n;
             let c = &self.candidates[i];
+            let refused: Vec<String> = {
+                let w = self.walk();
+                if w.refused_models.contains(&i) {
+                    continue;
+                }
+                w.refused_accounts
+                    .iter()
+                    .filter(|(e, _)| *e == c.endpoint)
+                    .map(|(_, a)| a.clone())
+                    .collect()
+            };
             let allowed = |label: &str| {
-                c.accounts
-                    .as_ref()
-                    .is_none_or(|a| a.iter().any(|x| x == label))
+                !refused.iter().any(|x| x == label)
+                    && c.accounts
+                        .as_ref()
+                        .is_none_or(|a| a.iter().any(|x| x == label))
             };
-            let Ok(lease) = c.pool.acquire_where(allowed).await else {
-                continue;
+            let lease = match c.pool.acquire_where(allowed).await {
+                Ok(lease) => lease,
+                Err(PoolError::AllCooling { earliest, cause }) => {
+                    if cooling.as_ref().is_none_or(|(t, _)| earliest < *t) {
+                        cooling = Some((earliest, cause));
+                    }
+                    continue;
+                }
+                Err(PoolError::AllDisabled { cause }) => {
+                    refusal = refusal.or(cause);
+                    continue;
+                }
+                Err(PoolError::NoAccounts) => continue,
             };
-            *self.cursor.lock().unwrap_or_else(|e| e.into_inner()) = i;
-            return Some(Route {
+            {
+                let mut w = self.walk();
+                w.at = i;
+                w.account = lease.label().to_owned();
+            }
+            return Ok(Route {
                 label: RouteLabel {
                     endpoint: c.endpoint.clone(),
                     account: lease.label().to_owned(),
@@ -273,21 +323,45 @@ impl CandidateSource {
                 },
                 client: lease.client(),
                 context_window: c.context_window,
+                max_output: c.max_output,
                 lease: Some(lease),
             });
         }
-        None
+        Err(match cooling {
+            Some((until, cause)) => NoRoute::Cooling { until, cause },
+            None => NoRoute::Exhausted(refusal),
+        })
     }
 }
 
 #[async_trait]
 impl RouteSource for CandidateSource {
-    async fn first(&self) -> Option<Route> {
+    async fn first(&self) -> Result<Route, NoRoute> {
         self.from(0).await
     }
 
-    async fn next(&self, _failed: &ApiError) -> Option<Route> {
-        let cur = *self.cursor.lock().unwrap_or_else(|e| e.into_inner());
-        self.from(cur + 1).await
+    async fn next(&self, failed: &ApiError) -> Result<Route, NoRoute> {
+        let start = {
+            let mut w = self.walk();
+            let at = w.at;
+            if is_refusal(failed)
+                && let Some(c) = self.candidates.get(at)
+            {
+                if failed.class == ErrorClass::NotFound {
+                    w.refused_models.push(at);
+                } else {
+                    let pair = (c.endpoint.clone(), w.account.clone());
+                    w.refused_accounts.push(pair);
+                }
+            }
+            match failed.class {
+                // Another account of the same model comes before another model.
+                ErrorClass::Auth
+                | ErrorClass::PermissionDenied
+                | ErrorClass::RateLimited { .. } => at,
+                _ => at + 1,
+            }
+        };
+        self.from(start).await
     }
 }

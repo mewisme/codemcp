@@ -1650,6 +1650,7 @@ def _run_view(raw, run_id):
         "done": state in _RUN_ENDED,
         "ok": state == "completed",
         "reason": s.get("reason"),
+        "detail": s.get("detail"),
         "progress": s.get("progress"),
         "route": s.get("route"),
         "usage": s.get("usage"),
@@ -1662,7 +1663,7 @@ def _outcome_error(v):
     if v["state"] == "unknown":
         what = "the outcome of a call with effects could not be verified%s; nothing was repeated, so check what it changed before starting it again" % why
     else:
-        what = "the run ended as %s%s" % (v["state"], why)
+        what = "the run ended as %s%s%s" % (v["state"], why, ": " + v["detail"] if v["detail"] else "")
     return ToolError("Subagent" + v["state"].capitalize(), what)
 
 
@@ -1723,7 +1724,9 @@ def _install_subagents(kernel, bridge, tool):
         """One `subagent_wait` for these runs."""
         try:
             runs = (await call("subagent_wait", {"runIds": ids, "timeoutMs": timeout_ms}, signal, until)).get("runs")
-            return runs if isinstance(runs, list) else []
+            runs = runs if isinstance(runs, list) else []
+            # A result the answer had no room for is read on its own.
+            return [await call("subagent_get", {"runId": r["runId"]}, signal, until) if isinstance(r, dict) and r.get("resultOmitted") is True else r for r in runs]
         except ToolError as e:
             if e.code != "PayloadTooLarge" or len(ids) == 1:
                 raise
@@ -1816,7 +1819,7 @@ def _install_subagents(kernel, bridge, tool):
             return self._see(await call(name, {"runId": self._id}))
 
         def status(self):
-            """The run's current state: {id, title, state, done, ok, reason, progress, route, usage}."""
+            """The run's current state: {id, title, state, done, ok, reason, detail, progress, route, usage}."""
             return _Op(lambda: self._ask("subagent_get"))
 
         def wait(self, timeout_ms=None, signal=None):

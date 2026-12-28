@@ -11,8 +11,12 @@ export interface RunScript {
   /** The final state (default `completed`). */
   end?: "completed" | "failed" | "interrupted" | "unknown";
   reason?: string;
+  /** More about the reason. */
+  detail?: string;
   /** The text it reports; null: it ends without a result. */
   result?: string | null;
+  /** An answer about several runs has no room for its result. */
+  omitted?: boolean;
 }
 
 export interface FakeSubagentsOptions {
@@ -32,6 +36,8 @@ interface Run {
   title: string | null;
   state: string;
   reason: string | null;
+  detail: string | null;
+  omitted: boolean;
   result: string | null;
   timer?: NodeJS.Timeout;
   waiters: Set<() => void>;
@@ -59,8 +65,9 @@ export function fakeSubagents(gw: GatewayDouble, o: FakeSubagentsOptions = {}): 
   const ready = o.ready ?? true;
   const ceiling = o.ceiling ?? ["read", "write", "execute", "network"];
   const fake: FakeSubagents = { runs: [], starts: [], waits: [], cancelled: [], toolCancels: 0, maxWorking: 0, forget: (id) => void (fake.runs = fake.runs.filter((r) => r.id !== id)) };
-  const view = (r: Run): Record<string, unknown> => ({ runId: r.id, title: r.title, state: r.state, reason: r.reason, progress: null, route: null, usage: { requests: 1 } });
-  const detail = (r: Run): Record<string, unknown> => ({ ...view(r), result: r.result === null ? null : { text: r.result, truncated: false }, detail: null, events: [] });
+  const view = (r: Run): Record<string, unknown> => ({ runId: r.id, title: r.title, state: r.state, reason: r.reason, detail: r.detail, progress: null, route: null, usage: { requests: 1 } });
+  const detail = (r: Run): Record<string, unknown> => ({ ...view(r), result: r.result === null ? null : { text: r.result, truncated: false }, events: [] });
+  const among = (r: Run, n: number): Record<string, unknown> => (n > 1 && r.omitted && !active(r) ? { ...detail(r), result: null, resultOmitted: true } : detail(r));
   const settle = (r: Run, state: string, reason: string | null, result: string | null): void => {
     if (!active(r)) return;
     clearTimeout(r.timer);
@@ -90,10 +97,10 @@ export function fakeSubagents(gw: GatewayDouble, o: FakeSubagentsOptions = {}): 
         if (scopes.some((s) => !ceiling.includes(s))) throw new ProtocolError("InvalidRequest", "a requested scope is above the owner's ceiling");
         const task = String(args["task"]);
         const script = o.script?.(task) ?? {};
-        const r: Run = { id: `run-${fake.starts.length}`, title: (args["title"] as string | undefined) ?? null, state: "running", reason: null, result: null, waiters: new Set() };
+        const r: Run = { id: `run-${fake.starts.length}`, title: (args["title"] as string | undefined) ?? null, state: "running", reason: null, detail: null, omitted: script.omitted ?? false, result: null, waiters: new Set() };
         fake.runs.push(r);
         fake.maxWorking = Math.max(fake.maxWorking, fake.runs.filter(active).length);
-        r.timer = setTimeout(() => settle(r, script.end ?? "completed", script.reason ?? null, script.result === undefined ? `done: ${task}` : script.result), script.workMs ?? 100);
+        r.timer = setTimeout(() => { r.detail = script.detail ?? null; settle(r, script.end ?? "completed", script.reason ?? null, script.result === undefined ? `done: ${task}` : script.result); }, script.workMs ?? 100);
         r.timer.unref();
         return out(`Started ${r.id}`, view(r));
       }
@@ -115,7 +122,7 @@ export function fakeSubagents(gw: GatewayDouble, o: FakeSubagentsOptions = {}): 
             };
             for (const r of runs) r.waiters.add(wake);
           });
-        return out("runs", { runs: runs.map(detail), timedOut: runs.every(active) });
+        return out("runs", { runs: runs.map((r) => among(r, runs.length)), timedOut: runs.every(active) });
       }
       case "subagent_cancel": {
         const r = find(args["runId"]);

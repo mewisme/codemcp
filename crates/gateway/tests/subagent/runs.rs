@@ -150,7 +150,7 @@ async fn a_run_reads_through_the_pipeline_as_its_caller_and_reports_a_result() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_rate_limited_endpoint_fails_over_and_an_auth_error_does_not() {
+async fn a_rate_limited_endpoint_fails_over_and_a_refused_key_without_another_is_final() {
     let first = Double::start(vec![rate_limited()]).await;
     let second = Double::start(vec![result_turn("done")]).await;
     let (h, mcp) = setup(

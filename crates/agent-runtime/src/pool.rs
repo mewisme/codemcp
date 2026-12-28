@@ -94,15 +94,22 @@ pub enum PoolError {
     AllCooling {
         /// When the first account becomes usable again.
         earliest: Instant,
+        /// The rate limit that account answered with.
+        cause: ApiError,
     },
-    /// Every account is disabled.
+    /// Every account is disabled, or none may be used.
     #[error("every account is disabled")]
-    AllDisabled,
+    AllDisabled {
+        /// The refusal that disabled the first of them.
+        cause: Option<ApiError>,
+    },
 }
 
 struct State {
     health: Health,
     consecutive_rate_limits: u32,
+    /// The error behind a health other than healthy.
+    cause: Option<ApiError>,
 }
 
 struct Account {
@@ -124,6 +131,11 @@ impl Account {
             Health::Cooling { until } if *until <= now => Health::Healthy,
             h => h.clone(),
         }
+    }
+
+    fn cause(&self) -> Option<ApiError> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.cause.clone()
     }
 }
 
@@ -154,6 +166,7 @@ impl KeyPool {
                     state: Mutex::new(State {
                         health: Health::Healthy,
                         consecutive_rate_limits: 0,
+                        cause: None,
                     }),
                 }
             })
@@ -186,7 +199,8 @@ impl KeyPool {
         loop {
             let now = inner.clock.now();
             let mut usable: Vec<(usize, usize)> = Vec::new();
-            let mut earliest: Option<Instant> = None;
+            let mut earliest: Option<(Instant, usize)> = None;
+            let mut disabled: Option<usize> = None;
             for (i, a) in inner.accounts.iter().enumerate() {
                 if !allowed(&a.label) {
                     continue;
@@ -194,15 +208,27 @@ impl KeyPool {
                 match a.effective(now) {
                     Health::Healthy => usable.push((a.in_flight(), i)),
                     Health::Cooling { until } => {
-                        earliest = Some(earliest.map_or(until, |e| e.min(until)));
+                        earliest = Some(earliest.map_or((until, i), |e| e.min((until, i))));
                     }
-                    Health::Disabled(_) => {}
+                    Health::Disabled(_) => {
+                        disabled.get_or_insert(i);
+                    }
                 }
             }
             if usable.is_empty() {
                 return Err(match earliest {
-                    Some(earliest) => PoolError::AllCooling { earliest },
-                    None => PoolError::AllDisabled,
+                    Some((earliest, i)) => PoolError::AllCooling {
+                        earliest,
+                        cause: inner.accounts[i].cause().unwrap_or_else(|| {
+                            ApiError::new(
+                                ErrorClass::RateLimited { retry_after: None },
+                                "rate limited",
+                            )
+                        }),
+                    },
+                    None => PoolError::AllDisabled {
+                        cause: disabled.and_then(|i| inner.accounts[i].cause()),
+                    },
                 });
             }
             usable.sort_unstable();
@@ -242,6 +268,7 @@ impl KeyPool {
                 let mut s = a.state.lock().unwrap_or_else(|e| e.into_inner());
                 s.health = Health::Healthy;
                 s.consecutive_rate_limits = 0;
+                s.cause = None;
                 true
             }
             None => false,
@@ -339,8 +366,9 @@ impl Lease {
                 s.health = Health::Cooling { until: now + cd };
             }
             ErrorClass::Auth => s.health = Health::Disabled(err.message.clone()),
-            _ => {}
+            _ => return,
         }
+        s.cause = Some(err.clone());
     }
 }
 

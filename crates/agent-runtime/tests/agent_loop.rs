@@ -561,20 +561,22 @@ struct TwoRoutes {
 
 #[async_trait::async_trait]
 impl RouteSource for TwoRoutes {
-    async fn first(&self) -> Option<Route> {
-        Some(Route {
+    async fn first(&self) -> Result<Route, NoRoute> {
+        Ok(Route {
             label: label("A"),
             client: self.a.clone(),
             context_window: None,
+            max_output: None,
             lease: None,
         })
     }
-    async fn next(&self, _f: &codemcp_llm_api::ApiError) -> Option<Route> {
+    async fn next(&self, _f: &codemcp_llm_api::ApiError) -> Result<Route, NoRoute> {
         self.served.fetch_add(1, Ordering::SeqCst);
-        Some(Route {
+        Ok(Route {
             label: label("B"),
             client: self.b.clone(),
             context_window: None,
+            max_output: None,
             lease: None,
         })
     }

@@ -3,11 +3,11 @@
 //! approvals, audit and fencing are the ones of any other call. Nothing here reaches the workspace host.
 
 use super::authority::{Delegation, PathClass, RunAuthority, classify, path_class};
-use super::run::{MAX_RESULT_BYTES, Run, cut};
+use super::run::{MAX_RESULT_BYTES, Run, cut, waiting_text};
 use super::service::SubagentService;
 use async_trait::async_trait;
 use codemcp_agent_runtime::{RouteLabel, RunSink, ToolCall, ToolInfo, ToolPort, ToolResult};
-use codemcp_llm_api::{CancellationToken, ToolSpec, Usage};
+use codemcp_llm_api::{ApiError, CancellationToken, ToolSpec, Usage};
 use codemcp_mcp::{Backend, RegistryHandle, Surface, ToolOutput};
 use codemcp_protocol::{Category, ErrorCode};
 use serde_json::{Value, json};
@@ -211,6 +211,15 @@ impl RunSink for Port {
 
     fn routed(&self, route: &RouteLabel) {
         self.run.live().route = Some(route.clone());
+        self.changed();
+    }
+
+    fn waiting(&self, limit: Option<(&ApiError, Duration)>) {
+        let why = limit.map(|(e, wait)| waiting_text(e, wait));
+        if let Some(why) = &why {
+            self.run.event("waiting", why);
+        }
+        self.run.live().detail = why;
         self.changed();
     }
 

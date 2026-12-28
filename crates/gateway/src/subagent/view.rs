@@ -63,9 +63,51 @@ pub(super) fn run_text(v: &Value) -> String {
     out
 }
 
+/// Most bytes the results take in an answer about several runs, as JSON: what the MCP server sends at most, less room
+/// for everything else about eight runs.
+const MAX_REPORTS: usize = 640 * 1024;
+
+fn json_len(text: &str) -> usize {
+    serde_json::to_string(text).map_or(usize::MAX, |s| s.len())
+}
+
+/// The text of an answer about several runs. A result is in the structured content for programs and in the text for
+/// clients that read only that; where the answer has no room for both, or for either, it names the call that has it.
+pub(super) fn several(views: &mut [Value]) -> String {
+    let mut room = MAX_REPORTS;
+    let mut fits = |text: &str| {
+        let n = json_len(text);
+        let ok = n <= room;
+        room -= if ok { n } else { 0 };
+        ok
+    };
+    for v in views.iter_mut() {
+        if v["result"]["text"].as_str().is_some_and(|t| !fits(t)) {
+            v["result"] = Value::Null;
+            v["resultOmitted"] = json!(true);
+        }
+    }
+    let texts: Vec<String> = views
+        .iter()
+        .map(|v| {
+            let text = quoted_run_text(v);
+            if v["resultOmitted"] != true && (v["result"].is_null() || fits(&text)) {
+                return text;
+            }
+            let mut short = v.clone();
+            short["result"] = Value::Null;
+            format!(
+                "{}\nIts result is too long to repeat here: read it with subagent_get.",
+                run_text(&short)
+            )
+        })
+        .collect();
+    texts.join("\n\n")
+}
+
 /// [`run_text`] for an answer that names several runs: the lines of a result are marked, so none can pass for the
 /// state of another run.
-pub(super) fn quoted_run_text(v: &Value) -> String {
+fn quoted_run_text(v: &Value) -> String {
     let Some(t) = v["result"]["text"].as_str() else {
         return run_text(v);
     };

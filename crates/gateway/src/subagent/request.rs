@@ -103,8 +103,6 @@ pub struct Candidate {
     pub model: String,
     /// Effort, when one is set.
     pub effort: Option<String>,
-    /// Largest output the model allows, when known.
-    pub max_output: Option<u64>,
 }
 
 fn host_of(base_url: &str) -> String {
@@ -181,22 +179,13 @@ pub fn plan(state: &ModelEndpoints, opts: &Options) -> Result<Vec<Candidate>, St
     let found = state.router().plan(&req).map_err(|e| e.to_string())?;
     Ok(found
         .into_iter()
-        .map(|c| {
-            let def = doc.endpoint(&c.endpoint);
-            let max_output = def.and_then(|d| {
-                state
-                    .models(d)
-                    .into_iter()
-                    .find(|(m, _)| m.id == c.model)
-                    .and_then(|(m, _)| m.max_output)
-            });
-            Candidate {
-                host: def.map_or_else(String::new, |d| host_of(&d.base_url)),
-                endpoint: c.endpoint,
-                model: c.model,
-                effort: c.effort,
-                max_output,
-            }
+        .map(|c| Candidate {
+            host: doc
+                .endpoint(&c.endpoint)
+                .map_or_else(String::new, |d| host_of(&d.base_url)),
+            endpoint: c.endpoint,
+            model: c.model,
+            effort: c.effort,
         })
         .collect())
 }
@@ -221,10 +210,7 @@ pub fn pin(
 
 /// What a run uses when it leaves the queue: the candidates of now that it was admitted with. A key or a model list
 /// that arrived meanwhile never adds a destination the owner was not shown.
-pub fn held(
-    state: &ModelEndpoints,
-    opts: &Options,
-) -> Result<(Option<u64>, CandidateSource), String> {
+pub fn held(state: &ModelEndpoints, opts: &Options) -> Result<CandidateSource, String> {
     let shown = |endpoint: &str, model: &str| {
         opts.routes.iter().any(|p| {
             p.endpoint == endpoint
@@ -232,11 +218,6 @@ pub fn held(
                 && host_now(state, endpoint).as_deref() == Some(p.host.as_str())
         })
     };
-    let max_output = plan(state, opts)?
-        .iter()
-        .filter(|c| shown(&c.endpoint, &c.model))
-        .filter_map(|c| c.max_output)
-        .min();
     let mut found = state
         .router()
         .plan(&route_request(state, opts)?)
@@ -245,7 +226,7 @@ pub fn held(
     if found.is_empty() {
         return Err("the models this run was started with are not available any more".to_owned());
     }
-    Ok((max_output, CandidateSource::new(found)))
+    Ok(CandidateSource::new(found))
 }
 
 /// Why no route resolves for a request, in words for the caller; `None` when one does.

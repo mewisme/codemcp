@@ -3631,6 +3631,7 @@ export interface Messages {
   "ui.subagent.reason_invalid_model": undefined;
   "ui.subagent.reason_no_completion": undefined;
   "ui.subagent.reason_no_route": undefined;
+  "ui.subagent.reason_output_limit": undefined;
   "ui.subagent.reason_provider": { problem: Arg };
   "ui.subagent.reason_settings_changed": undefined;
   "ui.subagent.reason_shutdown": undefined;

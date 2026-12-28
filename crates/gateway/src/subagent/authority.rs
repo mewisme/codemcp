@@ -658,6 +658,31 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_list_also_decides_about_the_resources_of_its_tools() {
+        let lists = |allow: Option<Vec<String>>, deny: &[&str]| {
+            with_policy(
+                vec![Category::Read],
+                RunPolicy {
+                    tools_allow: allow,
+                    tools_deny: deny.iter().map(|t| (*t).to_owned()).collect(),
+                    ..RunPolicy::default()
+                },
+            )
+        };
+        let allowed = ["resource_read", "git_status"].map(str::to_owned).to_vec();
+        for a in [lists(None, &["git_diff"]), lists(Some(allowed), &[])] {
+            for (uri, may) in [
+                ("codemcp://git/diff", false),
+                ("codemcp://git/roots/r/diff", false),
+                ("codemcp://git/status", true),
+                ("codemcp://help/index", true),
+            ] {
+                assert_eq!(read_uri(&a, uri).is_ok(), may, "{uri}: {:?}", a.policy);
+            }
+        }
+    }
+
+    #[test]
     fn every_registered_tool_has_a_path_class_and_the_table_has_no_strangers() {
         let tools = crate::tools::tools();
         let registered: Vec<&str> = tools.iter().map(|t| &*t.name).collect();
