@@ -11,6 +11,48 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - **One Subagent page** in the Control Center, with **Runs**, **Models & Providers** and **Routing & Limits**.
 - **Delete the old sign-in profile**: the Browser page lists the browser profile that earlier versions used for ChatGPT and Gemini sign-ins, and can delete it.
 
+#### Files and search
+
+- `search_text` and `ast_search` report `filesTruncated` when the glob holds more files than they search, and `ast_rewrite` reports `truncated`, `filesTruncated`, skipped files and missing grammars, so a partial result is no longer taken for a complete one.
+- `project_context` in `delta` mode lists sources that have become empty in `emptied`.
+- Edit results carry `revisionAfter`, and `changedOnSave` when saving (for example format on save) changed more than the edit.
+
+#### Git and reviews
+
+- `git_hunks` and `review_diff` name the files whose editor text is not saved and therefore not part of the result (`unsaved`).
+- Reviews have two more verdicts: `outdated`, when the line of a P0 or P1 finding changed or moved since the review, and `incomplete`, when something was not reviewed. `problems` says what.
+
+#### Embedded shell
+
+- `rg --sort` and `--sortr` order files by `modified`, `accessed` or `created` time, over all operands together. An unknown key is an error.
+- `rg --no-ignore-files`.
+
+#### `execute` and runtimes
+
+- Resources: `sourceTruncated: true` in a `resource_read` result (`codemcp/sourceTruncated` in the `_meta` of a native read) says that the tool behind a resource cut its answer, so its text is only the beginning. `changes_list` reports `truncated` when older changes were left out.
+
+#### Approvals and calls
+
+- A client that cancels a request in its MCP session now stops the call when it is already running, not only while it waits for approval.
+- After you activate another workspace in VS Code, OpenAI tunnel and bearer clients are told: their reads carry a notice and their first call that changes something is returned once without running. Until now only a switch from Telegram did this.
+
+#### Windows, gateway and connections
+
+- Before you switch the active workspace to another window, CodeMCP names the processes, debug sessions, browser sessions, kernels and subagent runs that the switch ends.
+- **Reconcile** also works on an active workspace: it clears calls whose outcome is unknown so that the workspace can be released. Calls that still run are not touched.
+- The browser page that waits for your approval and the approval page in VS Code show the same short code, so you can tell your own OAuth request from one somebody else started. The approval page also shows when the request started and where it came from.
+- Diagnostics lists when each MCP client last connected and last asked for the tool list, and what it was refused.
+- **Use my own HTTPS URL** also asks for the local port, so a port another program uses can be changed.
+
+#### Activity, plans and memory
+
+- The review page of a work plan lists what changed in the ledger since the approved version, next to the changes of the text.
+- **Activity & Approvals** has **Show the newest calls** to return from far back in the history.
+
+#### Packages
+
+- Each package now contains `THIRD_PARTY_LICENSES.txt`, with the licence text of every npm package and Rust crate built into it.
+
 ### Changed
 
 - **Breaking: `agent_*` tools are replaced by `subagent_*`**, without aliases. A run takes one task and returns one result: there are no follow-ups, fan-out, claims or child agents. Clients that keep the tool list must fetch it again.
@@ -20,6 +62,90 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - **One waiting time**: the new setting `codemcp.timeouts.waitSeconds` (120 by default, 10 to 600) is how long CodeMCP waits for an approval and for running calls in a workspace handoff. It replaces `codemcp.approvals.timeoutSeconds`; a value you set there is moved. It applies when the gateway next starts.
 - **Code mode lists two tools**: the tool that waits for approvals is no longer public beside `search` and `execute`. Like every other native tool it is called with `execute` and `action: "call"`, and a `pending_approval` answer names that exact call in `next`. Direct mode is unchanged. Refresh the tool list of your client: until then its calls wait for your decision inside the request.
 - **Resources of the code runner are named after `execute`**: `codemcp://eval/kernels` is now `codemcp://execute/kernels`, and the guides `codemcp://help/eval/...` are `codemcp://help/execute/...`. The old addresses no longer work; the `codemcp.eval.*` settings are unchanged.
+
+#### Files and search
+
+- Files that are not UTF-8 are read with `lossy: true`, and `edit_file`, `edit_lines`, `ast_rewrite` and `lsp_rename` refuse them. Before, an edit replaced every other character of the file.
+- `ast_rewrite` refuses a replacement that uses `$X` for a `$$$X` capture or the reverse. Before, it deleted the captured code.
+
+#### Git and reviews
+
+- `git_diff` and `git_show` no longer show the content of tracked credential files: the files are named in `withheld`, and text that looks like a secret is masked in the rest of the patch.
+- `git_show` and `review_commit` accept a single commit only; ranges and ids of other objects are refused.
+- In a workspace folder that lies inside a larger repository, the Git tools show and commit only changes of that folder, with paths relative to it.
+- `review_diff` also reviews new files that Git does not track yet (except with `against: "staged"`).
+- Every label of an experiment starts without the ignored build output of earlier labels.
+
+#### Commands and output
+
+- `run_command` with `session`: a call that names `cwd` now runs there, also when the session already exists. Before, the directory was ignored after the first call. A call without `cwd` runs where the session is; its approval says so instead of naming the workspace root, and its result has no `cwd`.
+- With `shell: native` on Windows, a command with several lines is refused, because cmd.exe ran only the first line and reported success.
+- `cat` on a source file or manifest returns the whole text up to 16 KiB. A longer source file keeps its beginning and end with a marker, instead of an outline that could leave out declarations.
+- Setting a breakpoint with a condition or a log message asks for approval every time, because the debugged program evaluates both; a session permission for breakpoints covers plain ones only.
+
+#### Embedded shell
+
+- On Windows: `ls` without `-a` hides `.env`, `.git` and other names that start with a dot, as on every other platform, and lists files that only carry the hidden attribute.
+- `rg` finds the files ripgrep finds. `.gitignore` applies only inside a Git repository and stops at a nested one, `.rgignore` and the `.ignore` files of all parent directories are read, `-g` globs outrank ignore files and hidden names, and `--hidden` includes `.git`. The `--no-ignore-*` and `--no-require-git` options now work.
+- Text is UTF-8 when `LC_ALL`, `LC_CTYPE` and `LANG` are all unset, as on Windows, so `grep -i`, `.`, `[...]` and `-w` handle Vietnamese and other non-ASCII letters. `LC_ALL=C` still selects bytes.
+- `${#x}` and `${x:offset:length}` count bytes when `LC_ALL`, `LC_CTYPE` or `LANG` names a locale that is not UTF-8, for example `LC_ALL=C`. Without these variables they still count characters.
+
+#### `execute` and runtimes
+
+- A tool of an MCP server or a workflow that reports an error now raises `ToolError` with the code `ToolFailed` in an `execute` cell. Until now the script went on as if the call had succeeded.
+- Python integers beyond ±(2^53 - 1) are refused as tool arguments of a cell instead of being rounded, and are shown as strings with every digit in results.
+- `pool.subagent` in a JavaScript cell refuses unknown options and `signal` at once.
+- Resources: `codemcp://git/diff`, `codemcp://git/commits/<sha>` and `codemcp://changes` return as much as their tools can give (1 MiB, 1 MB, 100 changes) instead of the tools' smaller defaults.
+- Runtimes & Assets: an interrupted download of Bun, Python or Camoufox is kept and continued later, also after the window was closed. Retries are only counted while a download makes no progress. **Cancel download** deletes what was fetched; a part nobody continues is deleted after 7 days.
+- A kernel starts on the installed Bun or Python while an update downloads, in this window or another, instead of waiting for it.
+
+#### Approvals and calls
+
+- Tool schemas and help pages now state the sizes an approval can show, so clients no longer lose a call to a limit nobody told them: commands up to 1500 characters and 30 lines, working directory 512 characters, 10 edits per call with 400 characters each, 300 characters per `browser_type` call, 1500 characters per debug expression and 4000 characters per subagent task. The limits themselves did not change.
+- A call with an argument over its size limit is answered with the argument's name and the limit, without repeating the whole text.
+- Revoking a client, or its token or grant expiring, now also stops what it has running: calls, processes, test runs, debug sessions, shells, code kernels and browser sessions.
+- A subagent run that is cancelled, fails or is interrupted stops its command in flight and the processes it started. A completed run leaves its processes to the client that started it.
+- A client that lost its connection during a call that needed no approval and repeats the call gets the running call or its result instead of starting a second one.
+
+#### Windows, gateway and connections
+
+- Processes, debug sessions and kernels of the active workspace keep running when the window that started the gateway is closed or reloaded, and when the gateway is restarted. They stop if the workspace is not active again afterwards, or if no gateway is back after 20 seconds.
+- `codemcp.openai.enabled` is now a user setting. A workspace's `.vscode/settings.json` can no longer turn the OpenAI tunnel on or off; a value set there is ignored.
+- VS Code Stable, Insiders and VS Code profiles that share the gateway no longer overwrite each other. A window that connects sends only what you set in that editor, and it does not replace what another open editor set. The Connections page shows a connection that is on because of another editor, with a button to turn it off.
+- OAuth no longer leaves the address of your Named Tunnel by itself while clients are authorized for it. When the tunnel is stopped, refused or gets another hostname, OAuth waits and says so; **Use another address…** moves it after you confirm that every client must connect again.
+- The reminder to refresh a client's tool list says only what CodeMCP saw: that the client has not fetched the current list, or that it connected without asking for it.
+
+#### MCP servers and capabilities
+
+- A chosen capability profile stands for the definition you chose, not only its name. When a project defines a profile of the same name, or changes the project profile you chose, only the fixed tools are kept and the diagnostics tell you, until you choose again. Editing your own global profile needs no new choice.
+- A project definition that exists but cannot be read (a link out of the folder, not UTF-8, too large, or too many files) is invalid. The global definition of the same name no longer takes its place without a word.
+
+#### Subagent
+
+- A subagent run whose key is refused, whose account has no permission, quota or credit left, or whose model does not exist goes on with another account or the next model of the list. Only when nothing is left does it fail.
+- `subagent_start`, `subagent_get`, `subagent_list`, `subagent_wait` and `subagent_cancel` show `detail`: why a run ended, or what it waits for. The `subagent()` helper of `execute` cells has it too.
+
+#### Browser
+
+- `browser_images` returns at most 600 KB of image data in one answer (and per image, `maxBytes`), and says which images were left out and why. The earlier limits were larger than any answer could carry.
+- `browser_extract` reads a number only when the element's name holds exactly one. A range, `5 of 10` or a date gives null, and so does a value with a fraction read as an integer.
+- Several live views of the same browser tab share one capture, so closing one no longer freezes the others.
+
+#### Telegram
+
+- Confirming a stop, a workspace release or switch, or a browser action answers the tap at once and shows the result in the same message when it is done. One such action runs at a time per account.
+
+#### Activity, plans and memory
+
+- An export of the call history holds every matching call, without the former limit of 4,000 calls or 8 MiB. The manifest is at the end of the file and no longer has `truncated`.
+
+#### Documentation
+
+- The descriptions of the Auto Execute and Trusted Workspace permission modes now say that code cells and scripts in web pages also start without asking.
+
+#### Packages
+
+- The Linux package now runs on x64 systems with glibc 2.17 or newer. Before, it needed glibc 2.38, which Debian 12 and Ubuntu 22.04 do not have.
 
 ### Removed
 
@@ -41,6 +167,243 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - **Embedded shell, wrong results**: output of `>(...)` is complete in pipelines, subshells and nested scripts. `$_` holds the last argument of the previous command. `sed` writes the text of `c` for ranges that end at a line, `+N` or `~N`.
 - **Installing Camoufox, Bun or Python on Windows no longer fails at the last step** with "the installation failed unexpectedly" when a page or another window reads the install state at that moment. A state file that cannot be read for a moment is no longer set aside as damaged.
 - The Visual Studio Marketplace page no longer shows the header image markup as text.
+
+#### Files and search
+
+- `read_file`, searches and edits no longer use old editor text after a command changed a file on disk: reads take the new text, and an edit waits briefly for the editor or is refused.
+- A file with a byte order mark has the same revision open and closed, and `edit_file` accepts the revision `read_file` returned.
+- Edits that insert several lines into a CRLF file are reported as verified and count as the caller's own in commit drafts.
+- Lines changed by format on save are no longer counted as the caller's own in commit drafts, and the reported revision is the one of the saved text.
+- The built-in outline lists declarations inside include guards, `extern "C"` blocks, C++ and TypeScript namespaces and Rust modules, and C function prototypes.
+
+#### Git and reviews
+
+- Committing selected hunks could put a change into another, similar block of the file. Hunks now always go to the line their diff names.
+- Equal hunks of one file split over several commits of a plan went to the wrong place or stopped the plan half way.
+- Committing by hunk lost carriage returns, failed for CRLF files and damaged text that is not UTF-8. Content is now committed byte for byte.
+- A changed file with a space or an unusual name no longer makes `git_hunks` and `git_draft` fail; names the tools cannot take are listed as not selectable.
+- The Git settings `diff.noprefix`, `diff.mnemonicPrefix` and other diff settings no longer break hunks and commit plans.
+- Commit, draft and review tools work in repositories with a very large index.
+- `includeStaged` no longer leaves an older staged version behind that would undo the new commit; a hunk selection where that cannot be avoided is refused with `prestaged-differs`.
+- Hooks that call `git diff` no longer fail when CodeMCP makes the commit.
+- Reviews of files with CRLF line endings no longer mark every finding stale and answer `clean`.
+- Reviews no longer fail on, or skip, files with spaces, quotes or non-ASCII letters in their names, also when `diff.noprefix` or `diff.mnemonicPrefix` is set. Experiments accept patches of such files, and drafts recognise your lines in files with non-ASCII names.
+- Reviews of a commit, a branch or the staged changes are judged by what they contain, not by the file open in the editor, and merge commits are reviewed too.
+- `git_commit_plan` and `git_commit_apply` refuse files with unsaved changes in the editor instead of committing the older text on disk.
+- Drafts and `changes_list` recognise edits in a workspace folder that lies inside another open one.
+- Preparing the isolated copy of an experiment no longer freezes the editor window, and stops when the call is cancelled.
+- The isolated copy of an experiment uses the line-ending settings of the machine's Git configuration.
+
+#### Commands and output
+
+- Persistent shell sessions keep changes to `PATH` and other exported variables between calls (for example after activating a virtual environment).
+- `run_command` tells the caller when processes may still run after a timeout: the result has `termination` with the outcome and the number of survivors, and the text says it.
+- On Windows, programs left running by a shell that had already ended are found and stopped after a timeout or cancellation. If something still holds the command's output, the stop is reported as unverified, not as done.
+- On Windows, stopping a command, kernel or shell session no longer risks ending an unrelated program that got the same process id.
+- Closing or reloading the window waits a few seconds until running commands, processes and kernels have stopped.
+- Secrets are masked in very long output lines, in values with spaces or line breaks, and in private keys that follow a name such as `secret:`, wherever the output is split.
+- A printed prompt such as "Enter token" is shown at once instead of being held until more output arrives. A line is held only when `:` or `=` follows the word.
+- A cancelled or failed `run_command` no longer uses up the space for stored outputs.
+- A window that stays open for more than a day can still store long outputs.
+- Execution logs work on Windows in every display language.
+- Condensed output of a failed command keeps the lines that say why it failed, and is never empty. Long output keeps its end as well as its start, so `make`, `just`, `turbo`, `ansible`, `gcc` and `terraform` show their final error.
+- A failed `brew`, `composer` or `rails db:migrate` run is no longer condensed to an "ok" message.
+- Condensed output keeps the errors of a nested `make`, the journal in `systemctl status`, the notes and labels of a failed `rustc`, and the plan after a long `terraform` or `tofu` refresh.
+- Condensed `iptables`, `ansible` and `helm repo update` output keeps the chain, host or repository its lines belong to.
+- Condensed output of a failed run keeps its cause: Gradle script, dependency and compile errors, pytest internal errors, usage errors and missed coverage limits, rspec files that fail to load, Go diffs and linker errors, and the names of `cargo nextest` tests that time out or crash.
+- A failed `cargo build`, `check`, `clippy`, `doc`, `run` or `install` keeps its errors when many warnings surround them.
+- `cargo bench` keeps its measurements, `cargo test -- --nocapture` keeps what the tests print, and `cargo run` returns the program's output complete and in order.
+- Failed JavaScript tests keep the whole assertion diff, and failures of `node --test` keep the test name.
+- The approval prompt for a breakpoint shows its condition and log message.
+- `debug_launch` no longer fails after 20 seconds while a `preLaunchTask` is running. A session that starts after the call's deadline belongs to the client that launched it, and is stopped if the call was cancelled or the workspace changed; launching the same name again meanwhile is refused.
+- `debug_launch` no longer takes over a debug session you start at the same moment, and it owns every session of a compound.
+- A debug session is no longer reported as stopped after continuing or stepping when its debug adapter sends no `continued` event.
+
+#### Embedded shell
+
+- `ln -f`, `ln -i` and `ln -sfn` keep the existing file or link when the new link cannot be made.
+- On Windows: `mv dir target/` no longer replaces a file named `target/dir`; it fails, as on other systems.
+- `mv Foo.txt foo.txt` and `mv Src src` work on file systems that ignore case.
+- `cp -a` and `cp -d` report links they could not copy and exit with 1 instead of leaving them out silently.
+- On Windows: `cp -a` can copy over an existing link to a directory.
+- `rm --one-file-system` leaves other file systems mounted below the directory alone. It was accepted and ignored.
+- `touch -d '2020-01-02 03:04:05'` uses the local time zone, and `touch -d` honours an offset after a time without seconds.
+- `date +%3N` prints three digits, so `date +%s%3N` is the time in milliseconds.
+- On Windows: symbolic links to a relative target in another directory, such as `ln -s ../lib sub/lib`, can be followed.
+- On Windows: `xargs`, `find -exec ... +` and `fd -X` no longer build command lines that Windows refuses, so no files are left out.
+- Cancelling a command, or its timeout, also ends detached processes and programs that ignore the request to stop. When that cannot be verified, the result says so instead of reporting that everything ended.
+- On Windows: scripts started by path (`./tool`) run with the interpreter their `#!` line names instead of always as bash. A missing interpreter is an error (126) and nothing runs.
+- On Windows: `PATH="dir:$PATH"` and `PATH="$PATH:dir"` work, also with `/c/...` entries, and programs receive a valid Windows `PATH`.
+- On Windows: `cd`, `pushd` and `CDPATH` accept `/tmp`, `/usr/bin` and other Git for Windows directories.
+- On Windows: native programs read a process substitution without output as an empty file.
+- On Windows: `grep`, `cat`, `cmp`, `comm` and other bundled utilities accept `/dev/null` as an operand.
+- Waiting for the same job again (`wait -n` then `wait PID`, or `wait PID` twice) returns its exit status instead of 127.
+- Zsh scripts: `zstyle`, `zformat`, `zparseopts` and `zregexparse` work; `mkdir`, `rm`, `rmdir`, `mv`, `ln`, `chmod` and `stat` run without such programs on `PATH`; `command -v`, `whence` and `which` find the bundled utilities; `TRAPEXIT`, `TRAPTERM` and other trap functions run in nested shells and subshells and catch signals.
+- `rg`, `fd`, `find` and `grep -r` no longer skip network mounts below the start directory (Linux, macOS), nor cloud-synced or deduplicated files (Windows).
+- `grep` with a back-reference, such as `grep '\(.\)\1'` or `grep -E '(.)\1'`, matches as GNU grep does instead of finding nothing or failing.
+- `grep -r` prints `/` in file names on Windows, so `grep -rl x src | xargs ...` works.
+- `grep -r x` without a file searches the working directory even with `--exclude-dir='.*'` and prints names without `./`; `--exclude-dir=node_modules/` leaves the directory out.
+- `find -daystart -mtime` and `-mmin` select the days and minutes GNU find selects; before, `-mtime 0` and `-mtime -1` also matched yesterday's files.
+- `sed`: `\<` and `\>` match at the edges of a word also when the pattern has no other special character. Before, they matched `<` and `>`.
+- `sed`: a range that starts at a line number (`2,5p`) also starts when an earlier command took that line, and `first~step` no longer depends on it.
+- `sed` and `grep -o`: of several alternatives the longest match is taken (`s/foo|foobar/X/`), as in GNU tools and `awk`.
+- Embedded shell, `sort -n`: lines with a leading `+` no longer give an order that depends on the input or stop the shell, and `-k` keys count also when the whole line is a number (`sort -n -t. -k2` on `3.10` and `3.9`).
+- `awk`: `print c ? "a" : "b" > file` writes the file, and `x && "cmd" | getline` runs `cmd`.
+- `jq`: `reduce` and `foreach` continue with `null` after an update without output and with the last of several, as jq does.
+- `jq`: `strptime` with `%z` or `%Z` no longer shifts the time by the time zone of the machine, and `TZ` and `HOME` set in the shell apply to local times and `~/.jq`.
+- `$(< file)` returns the file when its name comes from a command or process substitution, instead of nothing.
+- `${x@P}`, `${!x}` and name references whose value holds a command substitution no longer end the shell.
+- Extglob patterns such as `+([0-9])` match values of any length instead of ending the shell after a few thousand characters. A pattern with too many nested groups is reported as an error.
+- Replacing a character class, as in `${x//[^a-z]/_}`, is fast on large values.
+- Cancelling a command or its timeout also ends a running pattern match or pathname expansion.
+- `((a[2]=1))`, `((count[n]++))` and `let` on an unset array no longer add an empty element 0.
+- `**` and `*/` are fast in directories with many entries.
+- Libraries that define hundreds of functions inside `{ }` or `if` load and run as fast as when they define them at the top level.
+- `${x:offset:length}`, `${x^}`, `${x^^}`, `${x,,}` and `${x@U}` keep bytes that are not valid UTF-8.
+
+#### `execute` and runtimes
+
+- `execute`: a first cell now waits for a runtime that has to be downloaded, and a stopped cell no longer cancels the download.
+- `execute_interrupt` and `execute_reset` also stop a cell whose kernel is still starting or that waits for a place to run.
+- `execute_status` with `waitMs` up to 30000 reports `running` for a long job instead of ending in `DeadlineExceeded`.
+- A second window no longer removes the working files of a window that has been open for more than a day.
+- Python on Linux and macOS: child processes started with fork can print and log without ending the kernel.
+- Very long log messages, errors and deeply nested log data no longer end the kernel and lose its variables.
+- `pool.join()` works for pools with more than 64 jobs.
+- `%pip list`, `show`, `freeze` and `check` show their output, and package installs are shown in the notes of the result.
+- `execute`: processes left behind by a kernel that exits on its own are stopped, also on Windows, and the result says what became of them.
+- Stopping a Python kernel no longer hangs when a busy machine does not finish ending its processes in time.
+- Bun, Python and Camoufox: an installed version keeps working when GitHub answers a version check with 404, 403, a proxy's or sign-in page, or a prerelease.
+- Opening or refreshing the Runtimes & Assets page no longer downloads Bun, which could restart a download right after it was cancelled.
+- A cell that needs Bun or Python now installs it when it is missing, instead of being refused because it is not there yet.
+- On Linux, downloads no longer block the extension host with a system inspection for every chunk.
+- A lock or lease left behind by a crash no longer blocks installs or keeps old versions when its process id was reused or the machine's name changed.
+- Reinstalling Camoufox while it is running on Windows is refused before the download starts, with a message that says what to close.
+- `codemcp://git/commits/<sha>` includes the commit's header and message, as documented.
+- A skill file cut at 256 KiB no longer ends in the middle of a character.
+
+#### Approvals and calls
+
+- Approvals for browser clicks and typing now name what they act on when the client uses a selector or coordinates, with the tab and the role and name the click expects. Mouse wheel and drag approvals show the coordinates and distances, and long selectors are shown whole.
+- Allowing a non-recursive delete for the session no longer covers a recursive delete of the same path.
+- Experiment patches close to 6000 characters, imports for 20 sites and other long approvals are now shown instead of being refused as if no window were open. A request that really is too large is refused before anyone is asked, and says so.
+- A call that was waiting for approval no longer runs when the OAuth connection that made it was revoked before the answer.
+- "Allow this exact command for the session" now compares the full SHA-256 of the arguments.
+- Calls that the code of an `execute` cell started no longer run on after the cell ended or gave up on them.
+- Cancelling an `execute` request takes down the approval prompts of its code; until now they could still be allowed and would run.
+- The failure of an MCP server tool or workflow that was approved late is reported as a failure by `wait`, no longer as `done`.
+- An approval prompt that closed because the workspace changed or time ran out is reported as such, not as a refusal by you or a missing approval window. When CodeMCP refuses a prompt by itself, the client is told so with the reason.
+- Activity no longer keeps calls open that were given up while they waited, or whose end could not be stored in time.
+
+#### Windows, gateway and connections
+
+- **Restart Gateway** works from every window. In a window that did not start the gateway it used to drop that window's connection, and with it the active workspace; after a failed start or a version mismatch it did nothing. A restart that fails now says why.
+- A window that was updated before the others connects by itself once the windows with the other version are reloaded or closed.
+- A tool result that was cut in the middle of an emoji is returned instead of making the call wait until its deadline. `process_output` and `search_text` no longer split such characters.
+- A folder with a percent sign in its name, such as `100% done`, can be activated, and `a%41` is no longer taken for `aA`.
+- A window that stopped reading for a long time is disconnected, so that its workspace is released and it can connect again.
+- Reconcile no longer reports success when nothing was reconciled.
+- A Cloudflare tunnel that takes long to connect is shown as still connecting instead of refused, and the token you entered is kept. A Quick Tunnel that starts too late to show its token is stopped.
+- **Stop eligible & Deactivate** and stopping one operation no longer report a failure while the gateway is still waiting for the work to end. Several slow operations are stopped at the same time.
+- Exporting and importing a memory store larger than 1 MiB works.
+- Turning off the local endpoint, removing or changing a tunnel, or revoking a token now also ends "Allow for session" approvals, waiting calls and subagents of that connection. The next client no longer inherits them. Reconnecting the same tunnel ends nothing.
+- Requests through a Cloudflare Access tunnel are no longer refused when several arrive while the signing keys are being fetched, or after a request was abandoned during the fetch.
+- **Reconnect** of the Named Tunnel now connects again although no setting changed, and says why when it is refused.
+- The OpenAI tunnel keeps showing what is missing (tunnel ID or API key) instead of "Connecting", and Test Connection reports it at once.
+- In code mode an OAuth client approved for reading can call the reading tools through `execute`, and a call that needs another permission asks for exactly that permission.
+- A Named Tunnel that Cloudflare refused, or that was stopped for a while, no longer revokes every authorized client.
+- OAuth published through a Quick Tunnel comes back by itself after the tunnel gave up (sleep, VPN change, lost network), and is no longer shown as Ready meanwhile.
+- OAuth can be turned on from the Sign-in tab after its address changed; when clients would lose access you are told how many and asked first.
+- Handing the OAuth address back to CodeMCP asks before every client loses access, and a Quick Tunnel address can no longer be saved as your own URL.
+- A revocation that cannot be saved is reported instead of being called done, and cuts the client off all the same.
+- A client beyond the newest 100 authorizations can be revoked on its own.
+- OAuth through a Named or Quick Tunnel starts even when another program has taken its saved local port.
+
+#### MCP servers and capabilities
+
+- Renewing the sign-in of an MCP server no longer closes and reopens its connection. Calls that were running and approvals that were waiting go on.
+- A refused access token is renewed by itself when that is possible, also when the gateway starts. One call fails; you no longer have to authorize the server again.
+- Tool changes of an HTTP MCP server are still noticed after its notification stream was cut several times. While the stream cannot be opened again, the server is shown as degraded.
+- An HTTP MCP server that cannot be reached is no longer shown as ready, and it is found again when its address changed.
+- Locking a server whose runner names the package as `--package=name@version`, `--from=name@version` or `--spec=name@version` no longer stops that server.
+- Importing or editing an MCP server no longer copies passwords in database URLs or GitLab tokens into the definition.
+- Connecting, refreshing or authorizing a slow MCP server no longer reports a failure after 10 seconds while it goes on, and the first sign-in is saved even when the answer comes late.
+
+#### Subagent
+
+- A subagent run no longer fails on a short rate limit when only one account or model can serve it: it waits until the provider allows another try, within the time of the run, and says that it waits. No tool call is repeated.
+- A run that a provider ended says what the provider answered (status and message) and, for a rate limit, when to try again, instead of only "Error" or an invalid model.
+- An answer that reaches the output limit of the model is continued once, with a higher limit when the model allows one. A second one in a row ends the run with `output_limit` instead of `no_completion`.
+- A slow model endpoint may stay silent as long as its request timeout allows; it was cut off after two minutes.
+- `subagent_wait` no longer fails when several runs report long results: a result that does not fit is marked `resultOmitted` and read with `subagent_get`.
+- A long error message of a provider no longer makes the list of model endpoints unreadable and stops keys from being sent.
+
+#### Browser
+
+- A browser that was still starting when its call was stopped or timed out kept one of the places for open sessions until the gateway restarted, and left its temporary profile on disk. Both are given back at once, and the browser is ended.
+- A large screenshot failed without returning anything. It is now sent as a JPEG that fits, or the call says what to do instead.
+- Pages a website opens itself (links that open a new tab, pop-up windows) are now tabs of the session. They can be listed, used and closed, the click that opened one names it, and they count towards the limit of 10 tabs.
+- `browser_import_local_storage` no longer writes the values to another site when the requested one redirects there. The call fails and nothing is written for that site.
+- Recorded network requests and HAR files no longer keep the query of addresses in headers such as `location` and `referer`, where sign-in codes and signed links travel.
+- `browser_extract` no longer turns `12.50` into 1250 or fails to read `10 EUR`.
+- One connection the built-in destination filter could not accept no longer stops every page from loading until the gateway restarts.
+- Browser page: **Restart session** is refused for private sessions before it asks anything, and the mode of a sign-in profile left by an earlier version can no longer be changed.
+- The live view of a browser ends with a clear reason when the tab it shows is closed or crashes, or when its browser dies, instead of showing the last picture for as long as the session lives.
+- `browser_press` with `Enter` sends a real Enter key press, so forms, menus and chat boxes react to it.
+- When control of a browser ends, the keys and mouse buttons still held are released in the page, so the agent's next keys no longer arrive with Shift. A drag that leaves the picture and a switch to another window no longer leave a button or a key pressed.
+- `browser_drag` and drags in the live view report the pressed button on every move, so sliders, canvases and HTML drag and drop work.
+- A page that is busy for some seconds no longer ends the live view with "pictures were not received in time", and closing the view no longer waits for the page.
+- The live view no longer stays empty for 20 seconds when the first picture is ready very early.
+
+#### Telegram
+
+- After a quiet week the bot could ignore every message and button for good, because Telegram had started a new numbering of updates. It now follows the new numbering, and no longer polls without a pause when an answer brings nothing new.
+- A large backlog of messages, which anyone who knows the bot's name could cause, no longer blocks commands, approvals and pairing. The bot works it off in smaller batches.
+- Deleting a message that refreshes itself ends the live view. The bot no longer sends a new message every few seconds instead, also not after the token of another bot was set.
+- Opening or reloading a second VS Code window no longer restarts the bot, hides the pairing code or loses queued notices.
+- A batched message lists each event on one line and says how many more there were, instead of silently dropping the rest.
+- An approval request that Telegram held back for sending too fast is sent again after the requested wait. If it cannot be sent, the chat at least gets the notice that an approval is waiting.
+- A slow action or a chat Telegram does not answer for no longer delays other chats and approval buttons.
+- The Telegram page no longer promises to verify or disconnect a provider, which was removed.
+
+#### Activity, plans and memory
+
+- Exporting more than about 1 MiB of call history no longer ends in a timeout.
+- The call history masks whole `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` headers: Basic, Digest and other schemes, and every cookie and attribute, not only the first word.
+- Secrets inside results that are JSON written as text (such as those of `ast_search`), and tokens right after an escaped line break, are masked in the call history.
+- **Load older calls** reaches the oldest call of a history longer than 5,000 calls.
+- The review page of a work plan no longer says that nothing was approved before when only the ledger changed since the approval.
+- A `plan_patch` that would grow a plan past its size limit is refused before the text is built, instead of exhausting the memory of the extension host.
+- Purging plans makes room again in a plan database that reached its size limit.
+- A gateway or editor answer too large to send is reported as an error at once instead of a timeout.
+
+#### Control Center
+
+- Control Center pages show the answer of a slow workspace host or gateway instead of waiting forever, ask it one question at a time, and replace old facts with an error when it stops answering. One source that hangs no longer holds back the rest of the page.
+- Opening a server or a definition from another Capabilities section loads its tools, prompts, resources and skills at once.
+- **Open operations** in the details tab of a tool call opens the Operations page.
+- Searching in Settings no longer discards unsaved edits. Fields with unsaved edits stay listed next to the search results.
+- Switches that are on, and progress bars, are visible in the Dark High Contrast theme; in both high contrast themes a switch that is on now looks different from one that is off.
+- Account names on the Telegram Activity section and the Subagent row under Tools & Data > Capabilities are kept up to date while they are shown, and the sidebar's Browser row no longer shows an old state left by another page.
+
+#### Documentation
+
+- The security guide now says which permission modes run browser scripts, cookie and storage transfers, uploads and emulation without asking. It said they ask on every call.
+- The security and configuration guides now name all three programs CodeMCP downloads (Bun, Camoufox and, when needed, Python), where each comes from and how it is checked.
+- The recovery steps no longer tell you to delete the whole state directory. They name the files to move away and list what deleting the directory would remove, such as tokens, OAuth clients and browser sign-ins.
+- The Activity guide now says that the call history of a remote window is stored on the remote machine.
+
+#### Packages
+
+- The Windows package no longer needs the Visual C++ Redistributable; without it the gateway could not start.
+- On VS Code 1.82, adding or editing an HTTP MCP server and authorizing a server with OAuth work again.
+- The published SBOM now lists the npm packages bundled into the extension's pages, not only the Rust crates.
+
+### Security
+
+#### Git and reviews
+
+- Read-only Git tools no longer run programs named by a submodule's filter settings, a signature program (`log.showSignature`) or the remote of a partial clone.
 
 ## 0.5.0 - 2026-12-27
 
