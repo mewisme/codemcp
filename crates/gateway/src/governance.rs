@@ -455,6 +455,9 @@ pub fn approval_preview(tool: &str, args: &Value) -> Option<Value> {
     let (kind, text): (&str, String) = match tool {
         "run_command" | "process_start" | "test_run" => {
             meta.insert("cwd".to_owned(), json!(s("cwd").unwrap_or("")));
+            if runs_where_session_is(args) {
+                meta.insert("inSession".to_owned(), json!(true));
+            }
             meta.insert("root".to_owned(), json!(root));
             meta.insert("shell".to_owned(), json!(shell_label(args)));
             ("command", s("command")?.to_owned())
@@ -628,6 +631,14 @@ fn shell_label(args: &Value) -> &'static str {
     }
 }
 
+/// Whether the command runs wherever its persistent session is: it continues one and names no directory.
+fn runs_where_session_is(args: &Value) -> bool {
+    let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    !text("session").is_empty()
+        && text("cwd").is_empty()
+        && args.get("resetSession").and_then(Value::as_bool) != Some(true)
+}
+
 /// The persistent-session line of the approval prompt, only for a call that names a session.
 fn session_line(args: &Value) -> Option<String> {
     let name = args.get("session").and_then(Value::as_str)?;
@@ -656,7 +667,9 @@ fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<
             ),
             format!(
                 "Directory: {}",
-                if s("cwd").is_empty() {
+                if runs_where_session_is(args) {
+                    "(the session's current directory; the workspace root when this call starts the session)"
+                } else if s("cwd").is_empty() {
                     "(workspace root)"
                 } else {
                     s("cwd")
@@ -1514,6 +1527,32 @@ mod tests {
     fn summaries_show_the_exact_command_and_paths() {
         let s = summary("run_command", &json!({"command": "npm test", "cwd": "pkg"}));
         assert!(s[0].contains("npm test") && s[1].contains("pkg"));
+        // A call that continues a session runs wherever the session is, unless it names a directory or starts it afresh.
+        let directory = |args: Value| {
+            let shown = approval_preview("run_command", &args).unwrap();
+            (
+                summary("run_command", &args)[1].clone(),
+                shown["inSession"] == true,
+            )
+        };
+        let (line, in_session) = directory(json!({"command": "rm -r out", "session": "main"}));
+        assert!(
+            line.contains("session's current directory") && in_session,
+            "{line}"
+        );
+        for (args, dir) in [
+            (
+                json!({"command": "ls", "session": "main", "cwd": "pkg"}),
+                "Directory: pkg",
+            ),
+            (
+                json!({"command": "ls", "session": "main", "resetSession": true}),
+                "Directory: (workspace root)",
+            ),
+            (json!({"command": "ls"}), "Directory: (workspace root)"),
+        ] {
+            assert_eq!(directory(args), (dir.to_owned(), false));
+        }
         let s = summary("rename_path", &json!({"from": "a.txt", "to": "b.txt"}));
         assert_eq!(s[0], "From: a.txt");
         assert!(

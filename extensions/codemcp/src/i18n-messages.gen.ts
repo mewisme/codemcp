@@ -2565,6 +2565,7 @@ export interface Messages {
   "ui.approval_preview.open_plan_in_editor": undefined;
   "ui.approval_preview.per_file_before_and_after_documents": undefined;
   "ui.approval_preview.runtime": undefined;
+  "ui.approval_preview.session_directory": undefined;
   "ui.approval_preview.shell": undefined;
   "ui.approval_preview.the_request_does_not_carry_the": { tool: Arg };
   "ui.approval_preview.the_subject_is_kib_more_than": { value: Arg };

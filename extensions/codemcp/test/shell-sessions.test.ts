@@ -31,6 +31,21 @@ describe.skipIf(!existsSync(bin))("persistent embedded shell sessions", () => {
     }
   }, 60_000);
 
+  it("keep what a cell exports or unsets, also for variables the worker started with", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
+    const store = new ShellSessionStore();
+    const env = { ...process.env, NODE_ENV: "host", LC_CM: "host" };
+    try {
+      const first = await store.run(key(), { ...cell('echo "$NODE_ENV"; export PATH="/cm-venv/bin:$PATH" NODE_ENV=mine; unset LC_CM', dir), env });
+      expect(first.output.trim()).toBe("host");
+      const r = await store.run(key(), { ...cell('echo "${PATH%%:*} $NODE_ENV ${LC_CM:-unset}"; node -p process.env.NODE_ENV', dir), env });
+      expect(r.output.replace(/\r\n/g, "\n")).toBe("/cm-venv/bin mine unset\nmine\n");
+    } finally {
+      await store.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
   it("keeps the session when a cell is cancelled and reports a real exit status", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
     const store = new ShellSessionStore();

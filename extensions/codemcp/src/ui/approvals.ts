@@ -32,6 +32,8 @@ export interface PreviewSource {
   sha256: string;
   text?: string;
   cwd?: string;
+  /** No directory was named and the command continues a persistent session, so it runs wherever that session is. */
+  inSession?: boolean;
   /** The command runs on the bundled bash engine rather than the platform shell. */
   engine?: "embedded";
   root?: number;
@@ -86,6 +88,7 @@ function parsePreview(v: unknown): PreviewSource | null {
     out.text = text;
   } else if (text !== undefined) throw bad();
   if (typeof o["cwd"] === "string" && o["cwd"].length <= 4096) out.cwd = o["cwd"];
+  if (o["inSession"] === true) out.inSession = true;
   if (typeof o["shell"] === "string" && o["shell"].startsWith("embedded bash engine")) out.engine = "embedded";
   if (typeof o["root"] === "number" && Number.isSafeInteger(o["root"]) && o["root"] >= 0) out.root = o["root"];
   if (typeof o["path"] === "string" && o["path"].length <= 4096) out.path = o["path"];

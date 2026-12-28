@@ -162,7 +162,9 @@ Environment là allow-list, không inherit biến giống `*_KEY`/`*_TOKEN`; out
 - `shell` chọn `native` (mặc định), `embedded` hoặc `auto` (= native); embedded dùng Rust Bash engine trong worker riêng ([Shell Engine](../development/shell-engine.md)). Engine hiển thị trên approval và thuộc argument được duyệt.
 - `outputMode` = `auto`/`raw`/`optimized` và `maxOutputTokens` chỉ rút gọn **text kết quả** của command đơn giản nhận diện được; **không thay lệnh thực thi, exit code hay terminal**. Output piped/compound/structured/binary/truncated được giữ, object `output` giải thích filter đã áp dụng.
 - Remote disconnect khi lệnh chạy → outcome **unknown/interrupted**, không báo success, không replay.
-- Windows kill tree bằng `taskkill /T /F` và verify PID + creation time của descendants đã được liệt kê trước kill; retry survivor, không kill process không phải descendant. Unix gửi `SIGKILL` đến process group và kiểm tra không còn. `termination.outcome` phân biệt `gone`/`survivors`/`unknown`, `confirmed` chỉ khi `gone`.
+- Windows kill tree bằng `taskkill /T /F` và verify PID + creation time của descendants đã được liệt kê trước kill; retry survivor, không kill process không phải descendant; root đã thoát thì không bao giờ bị kill theo PID, vì PID đó có thể đã thuộc process khác. Unix gửi `SIGKILL` đến process group và kiểm tra không còn. `termination.outcome` phân biệt `gone`/`survivors`/`unknown` (kể cả khi vẫn còn thứ gì đó giữ output của lệnh), `confirmed` chỉ khi `gone`.
+- Với `shell: native`, cmd.exe chỉ chạy dòng đầu tiên, nên lệnh có nhiều dòng bị từ chối.
+- Với `session`, biến đã export và thư mục làm việc được giữ cho lần gọi sau: `cwd` chuyển phiên sang thư mục đó; không có `cwd` thì phần phê duyệt ghi rõ lệnh chạy trong thư mục hiện tại của phiên.
 
 ## Giới hạn đã biết
 

@@ -160,7 +160,7 @@ export function planPreviews(req: ApprovalRequest, subject: { kind: "proposal" |
         const lang = src.engine === "embedded" ? "shellscript" : languageForShell(host?.shell?.family);
         plan.exact = { heading: t("ui.approval_preview.exact_command"), text, languageId: lang };
         plan.facts.push({ label: t("ui.approval_preview.shell"), value: src.engine === "embedded" ? t("ui.approval_preview.embedded_bash_engine_bundled_not_a") : (host?.shell?.name ?? t("ui.approval_preview.not_reported_by_the_workspace_host")) });
-        plan.facts.push({ label: t("ui.approval_preview.directory"), value: src.cwd !== undefined && src.cwd !== "" ? src.cwd : t("ui.approval_preview.workspace_root") });
+        plan.facts.push({ label: t("ui.approval_preview.directory"), value: src.cwd !== undefined && src.cwd !== "" ? src.cwd : src.inSession === true ? t("ui.approval_preview.session_directory") : t("ui.approval_preview.workspace_root") });
         const folder = host?.roots?.[src.root ?? 0];
         plan.facts.push(folder === undefined ? { label: t("ui.approval_preview.workspace_root_index"), value: String(src.root ?? 0) } : { label: t("ui.approval_preview.workspace_folder"), value: `${folder} (${src.root ?? 0})` });
         plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang), languageId: lang, text });

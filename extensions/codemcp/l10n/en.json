@@ -2606,6 +2606,7 @@
   "ui.approval_preview.open_plan_in_editor": "Open plan in Editor",
   "ui.approval_preview.per_file_before_and_after_documents": "Per-file before and after documents are not available; the complete patch above is the exact change.",
   "ui.approval_preview.runtime": "Runtime",
+  "ui.approval_preview.session_directory": "(the session's current directory; the workspace root when this call starts the session)",
   "ui.approval_preview.shell": "Shell",
   "ui.approval_preview.the_request_does_not_carry_the": "the request does not carry the exact {tool} it would run, so it cannot be reviewed completely",
   "ui.approval_preview.the_subject_is_kib_more_than": "the subject is {value} KiB, more than can be shown completely, so it cannot be reviewed",

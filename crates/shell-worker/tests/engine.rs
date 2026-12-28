@@ -113,6 +113,20 @@ impl Session {
 }
 
 #[test]
+fn a_session_run_moves_to_the_directory_it_names_and_keeps_exported_variables() {
+    let (one, two) = (Dir::new(), Dir::new());
+    one.write("here", "one");
+    two.write("here", "two");
+    let mut s = Session::new();
+    let path = |s: &mut Session, dir: &Path| s.sh(dir, "cat here; export PATH=/x:$PATH", 10_000).0;
+    assert_eq!(path(&mut s, one.path()), "one");
+    assert_eq!(path(&mut s, two.path()), "two");
+    let (out, _) = s.sh(two.path(), "echo \"$PATH\"", 10_000);
+    assert!(out.starts_with("/x:/x:"), "{out}");
+    s.close();
+}
+
+#[test]
 fn output_substitutions_of_ended_subshells_keep_their_output() {
     writes(20, "echo c | tee >(cat >o) >/dev/null", "c\n");
     writes(

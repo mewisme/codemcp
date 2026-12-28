@@ -79,7 +79,6 @@ pub(crate) fn serve_session<W: Write + Send + 'static>(
     };
 
     let shell = Shell::new(None);
-    let mut first = true;
     while let Ok(Job::Run(exec)) = jobs_rx.recv() {
         if let Err(why) = valid_execute(&exec) {
             let _ = out.json(
@@ -116,12 +115,11 @@ pub(crate) fn serve_session<W: Write + Send + 'static>(
         };
         let options = ShellRunOptions {
             command: exec.command.clone(),
-            // The first run starts in the requested directory; later runs continue where the session is.
-            cwd: if first { exec.cwd.clone() } else { None },
+            // A run without a directory continues where the session is.
+            cwd: exec.cwd.clone(),
             env: Some(exec.env.clone()),
             ..ShellRunOptions::default()
         };
-        first = false;
         let result = rt.block_on(shell.run(options, Some(tx), token));
         let _ = pump.join();
         *current

@@ -2562,6 +2562,7 @@
   "ui.approval_preview.open_plan_in_editor": "Mở kế hoạch trong editor",
   "ui.approval_preview.per_file_before_and_after_documents": "Không có tài liệu trước và sau của từng tệp; bản vá đầy đủ ở trên là thay đổi chính xác.",
   "ui.approval_preview.runtime": "Runtime",
+  "ui.approval_preview.session_directory": "(thư mục hiện tại của phiên; là thư mục gốc workspace nếu lần gọi này mở phiên)",
   "ui.approval_preview.shell": "Shell",
   "ui.approval_preview.the_request_does_not_carry_the": "yêu cầu không kèm nội dung chính xác của {tool} sẽ được chạy nên không thể xem xét đầy đủ",
   "ui.approval_preview.the_subject_is_kib_more_than": "nội dung dài {value} KiB, vượt quá mức có thể hiển thị đầy đủ nên không thể xem xét",

@@ -11,7 +11,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { ProtocolError } from "@codemcp/protocol";
-import { terminateTree, type Termination } from "./proctree.js";
+import { terminateTree, trackRoot, type Termination, type TreeRoot } from "./proctree.js";
 import { MaskedWindow } from "./masked-window.js";
 import { StreamMasker, safeEnv, secretValues } from "./redact.js";
 import type { RunResult } from "./runner.js";
@@ -33,7 +33,10 @@ export interface SessionKey {
 
 export interface CellOptions {
   command: string;
+  /** Where a new session starts. */
   cwd: string;
+  /** The caller named `cwd`, so the cell runs there also when the session already exists; otherwise the session stays where it is. */
+  chdir?: boolean;
   timeoutMs: number;
   signal: AbortSignal;
   workerBinary: string;
@@ -65,6 +68,7 @@ class Session {
   private first = true;
   /** A cell that would not stop is being terminated and settles its own cell; the worker's exit must not pre-empt that. */
   private killing = false;
+  private readonly root: TreeRoot | undefined;
   private exited: Promise<void>;
   /** Settles when the worker process is verified ended (or known to have exited by itself); set once the session is over. */
   closed: Promise<Termination | undefined> | undefined;
@@ -76,7 +80,9 @@ class Session {
 
   constructor(workerBinary: string, cwd: string, env: NodeJS.ProcessEnv, owner: string, private readonly onIdle: () => void) {
     this.owner = owner;
+    const spawnedAt = Date.now();
     this.child = spawn(workerBinary, ["--shell-worker"], { cwd, env: safeEnv(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+    this.root = trackRoot(this.child, spawnedAt);
     this.exited = new Promise((r) => this.child.once("exit", () => r()));
     const reader = new FrameReader(this.nonce);
     this.child.stdout?.on("data", (b: Buffer) => {
@@ -109,8 +115,8 @@ class Session {
   /**
    * Ends the session once. The current cell and every queued cell are settled with `e` right away (whatever the reason the
    * session ended, and whoever ended it first); then the worker is ended: `close` asks it to exit by closing its channel and
-   * gives it a grace period, `kill` terminates at once, `exited` only verifies. The tree is terminated and verified unless
-   * the worker has already exited by itself (its pid may then belong to a stranger).
+   * gives it a grace period, `kill` terminates at once, `exited` only verifies. The tree is then terminated and verified. Of a
+   * worker that has already exited only Windows can still tell what it left running; elsewhere its pid may be a stranger's.
    */
   die(e: Error, how: "close" | "kill" | "exited", cellSettles = true): Promise<Termination | undefined> {
     if (this.closed) return this.closed;
@@ -123,13 +129,13 @@ class Session {
     }
     for (const w of [...this.waiting]) w.reject(e);
     this.waiting.clear();
-    const pid = this.child.pid;
+    const root = this.root;
     this.closed = (async () => {
       if (how === "close") {
         this.child.stdin?.end();
         await Promise.race([this.exited, sleep(CANCEL_GRACE_MS)]);
       }
-      const t = pid !== undefined && this.running ? await terminateTree(pid) : undefined;
+      const t = root !== undefined && (this.running || process.platform === "win32") ? await terminateTree(root) : undefined;
       this.child.stdout?.removeAllListeners("data");
       this.child.stdout?.destroy();
       this.child.stderr?.destroy();
@@ -261,8 +267,9 @@ class Session {
       this.cell = cell;
       if (this.child.pid !== undefined) o.onSpawn?.(this.child.pid);
       const requestId = `c${Date.now().toString(36)}`;
-      // The first cell starts in the requested directory; later cells continue where the session is.
-      this.send(Kind.Execute, JSON.stringify({ requestId, command: o.command, ...(this.first ? { cwd: o.cwd } : {}), env: safeEnv(env), timeoutMs: Math.min(3_600_000, Math.max(1000, Math.ceil(o.timeoutMs) + 5000)) }));
+      // The first cell starts in the requested directory; later cells continue where the session is unless their caller names one.
+      // No environment travels with a cell: the worker was started with it, and sending it again would undo what earlier cells exported.
+      this.send(Kind.Execute, JSON.stringify({ requestId, command: o.command, ...(this.first || o.chdir === true ? { cwd: o.cwd } : {}), timeoutMs: Math.min(3_600_000, Math.max(1000, Math.ceil(o.timeoutMs) + 5000)) }));
       this.first = false;
     });
   }

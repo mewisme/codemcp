@@ -19,6 +19,9 @@ import { nodeFileAccess } from "../src/workspace/files-node.js";
 import { loadNative } from "../src/workspace/native.js";
 import { minimizeOf } from "../src/workspace/output-intel.js";
 import { ProcessSupervisor } from "../src/workspace/processes.js";
+import { ArtifactStore } from "../src/workspace/artifacts.js";
+import type { Termination } from "../src/workspace/proctree.js";
+import type { RunResult } from "../src/workspace/runner.js";
 import { ShellSessionStore } from "../src/workspace/shell-sessions.js";
 import { parseJUnit, parseTap } from "../src/workspace/testreport.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
@@ -243,6 +246,46 @@ describe("outputMode on process_output", () => {
 
 const shellWorker = resolve(here, "..", "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
 
+describe("run_command that did not end well", () => {
+  it("closes its artifact when it is cancelled", async () => {
+    const artifacts = new ArtifactStore(join(base, "artifacts"), { sweepMs: 0 });
+    const stop = new AbortController();
+    const args = { command: node("process.stdout.write('line\\n'.repeat(4000));setInterval(()=>{},1000)"), shell: "native" };
+    const written: string[] = [];
+    const create = artifacts.create.bind(artifacts);
+    artifacts.create = (e, kind) => {
+      const made = create(e, kind);
+      written.push(made.id);
+      return made;
+    };
+    const e = env("run_command", args);
+    const call = CATALOG["run_command"]!.run(args, { ...ctx(), artifacts, signal: stop.signal }, e);
+    void until(() => written.length > 0).then(() => stop.abort());
+    await expect(call).rejects.toMatchObject({ code: "Cancelled" });
+    expect(written).toHaveLength(1);
+    expect(artifacts.get(e, written[0]!)).toMatchObject({ state: "ready", complete: true });
+    artifacts.dispose();
+  }, 30_000);
+
+  it.each<[Termination, RegExp | undefined]>([
+    [{ outcome: "survivors", survivors: 2, method: "taskkill" }, /still running after the stop: 2/],
+    [{ outcome: "unknown", survivors: 0, method: "taskkill" }, /could not be verified/],
+    [{ outcome: "gone", survivors: 0, method: "taskkill" }, undefined],
+  ])("tells the caller what is known of the processes after a timeout: $outcome", async (termination, said) => {
+    const shellSessions = new ShellSessionStore();
+    shellSessions.run = (): Promise<RunResult> => Promise.resolve({ backend: "embedded", exitCode: null, signal: null, timedOut: true, durationMs: 1, output: "", truncated: false, totalBytes: 0, termination: { ...termination, members: [{ pid: 1 }] } });
+    const args = { command: "serve", session: "s" };
+    const r = await CATALOG["run_command"]!.run(args, { ...ctx(), shellWorker: "worker", shellSessions }, env("run_command", args));
+    expect(r.structuredContent["termination"]).toEqual({ outcome: termination.outcome, survivors: termination.survivors });
+    if (said) expect(String(r.content[0]!["text"])).toMatch(said);
+    else expect(String(r.content[0]!["text"]).trim()).toBe("[timed out]");
+  });
+
+  it.skipIf(process.platform !== "win32")("refuses several lines for cmd.exe before a background run or test starts", async () => {
+    for (const tool of ["process_start", "test_run"]) await expect(run(tool, { command: "echo a\necho b", shell: "native" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+
 describe("session argument", () => {
   it.skipIf(!existsSync(shellWorker))("gives a subagent run its own shell under the name its caller uses", async () => {
     const shellSessions = new ShellSessionStore();
@@ -256,6 +299,24 @@ describe("session argument", () => {
       expect(await cell('echo "[${secret:-unset}]"; greet() { echo hijacked; }; greet', "run-1")).toMatch(/\[unset\]\r?\nhijacked/);
       expect(await cell('greet; echo "[$secret]"')).toMatch(/caller\r?\n\[mine\]/);
       expect(await cell("greet", "run-1")).toContain("hijacked");
+    } finally {
+      await shellSessions.closeAll();
+    }
+  }, 60_000);
+  it.skipIf(!existsSync(shellWorker))("runs in the directory a later call names, and otherwise stays where the session is", async () => {
+    mkdirSync(join(base, "w", "one"), { recursive: true });
+    mkdirSync(join(base, "w", "two"), { recursive: true });
+    const shellSessions = new ShellSessionStore();
+    const cell = async (args: Record<string, unknown>): Promise<unknown[]> => {
+      const full = { command: 'basename "$PWD"', shell: "embedded", session: "dirs", ...args };
+      const r = await CATALOG["run_command"]!.run(full, { ...ctx(), shellWorker, shellSessions }, env("run_command", full));
+      return [String(r.content[0]!["text"]).split(/\r?\n/)[0], r.structuredContent["cwd"]];
+    };
+    try {
+      expect(await cell({ cwd: "one" })).toEqual(["one", "one"]);
+      expect(await cell({ cwd: "two" })).toEqual(["two", "two"]);
+      expect(await cell({})).toEqual(["two", undefined]);
+      expect(await cell({ resetSession: true })).toEqual(["w", "."]);
     } finally {
       await shellSessions.closeAll();
     }

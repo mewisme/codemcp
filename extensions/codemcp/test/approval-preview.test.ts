@@ -28,6 +28,13 @@ describe("languages come from the verified source", () => {
     expect(plan.facts.find((f) => f.label === "Shell")?.value).toMatch(/Embedded bash engine/);
   });
 
+  it("says when a command runs wherever its session is", () => {
+    const directory = (over: Partial<PreviewSource>): string | undefined => planPreviews(req("run_command", src("ls", over)), undefined, undefined).facts.find((f) => f.label === "Directory")?.value;
+    expect(directory({ cwd: "", inSession: true })).toMatch(/session's current directory/);
+    expect(directory({ cwd: "" })).toBe("(workspace root)");
+    expect(directory({ cwd: "pkg" })).toBe("pkg");
+  });
+
   it("never guesses a shell from the platform: an unreported shell is plain text", () => {
     const plan = planPreviews(req("run_command", src("echo hi", { cwd: "" })), undefined, undefined);
     expect(plan.specs[0]?.languageId).toBe("plaintext");
