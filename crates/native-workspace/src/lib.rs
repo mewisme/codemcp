@@ -667,7 +667,8 @@ impl RegexSearch {
         Ok(Self { re })
     }
 
-    /// First match of every line of `text` as JSON `[{line, column, text}]` (at most `max`).
+    /// First match of every line of `text` as JSON `[{line, column, text}]` (at most `max`). Columns count UTF-16 units
+    /// from 1, like the editor's positions.
     #[napi]
     pub fn scan(&self, text: String, max: u32) -> String {
         let mut out = Vec::new();
@@ -679,7 +680,7 @@ impl RegexSearch {
             if let Some(m) = self.re.find(line) {
                 out.push(serde_json::json!({
                     "line": i + 1,
-                    "column": line[..m.start()].chars().count() + 1,
+                    "column": line[..m.start()].encode_utf16().count() + 1,
                     "text": line.chars().take(300).collect::<String>(),
                 }));
             }
@@ -813,77 +814,4 @@ impl PathPolicy {
 pub async fn echo_async(value: String) -> Result<String> {
     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
     Ok(value)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn info_matches_protocol_constants() {
-        let i = native_info();
-        assert_eq!(i.protocol_version, PROTOCOL_VERSION);
-        assert!(!i.version.is_empty());
-    }
-
-    fn policy(case_insensitive: bool) -> PathPolicy {
-        let layers = r#"[{"read":["src/**/*.ts"],"write":["src/**/*.ts"],"deny":[".env"]}]"#;
-        PathPolicy::new(layers.into(), case_insensitive, false).expect("compiles")
-    }
-
-    #[test]
-    fn path_policy_reasons_never_carry_the_pattern() {
-        let p = policy(false);
-        assert!(
-            p.check("write".into(), "src/a.ts".into())
-                .expect("op")
-                .allow
-        );
-        let denied = p.check("read".into(), ".env".into()).expect("op");
-        assert!(!denied.allow);
-        assert_eq!(denied.reason.as_deref(), Some("denied"));
-        let outside = p.check("write".into(), "docs/a.md".into()).expect("op");
-        assert_eq!(outside.reason.as_deref(), Some("notAllowed"));
-        let bad = p.check("read".into(), "../x".into()).expect("op");
-        assert_eq!(bad.reason.as_deref(), Some("invalidPath"));
-    }
-
-    #[test]
-    fn path_policy_prunes_directories_and_folds_case_on_request() {
-        let p = policy(true);
-        assert!(p.may_descend("list".into(), "src/deep".into()).expect("op"));
-        assert!(!p.may_descend("list".into(), "docs".into()).expect("op"));
-        assert!(p.check("read".into(), "SRC/A.TS".into()).expect("op").allow);
-        assert!(
-            !policy(false)
-                .check("read".into(), "SRC/A.TS".into())
-                .expect("op")
-                .allow
-        );
-    }
-
-    #[test]
-    fn path_policy_refuses_unknown_operations_and_bad_layers() {
-        assert!(
-            policy(false)
-                .check("delete".into(), "src/a.ts".into())
-                .is_err()
-        );
-        assert!(PathPolicy::new("{}".into(), false, false).is_err());
-        assert!(PathPolicy::new(r#"[{"read":["a/../b"]}]"#.into(), false, false).is_err());
-    }
-
-    #[test]
-    fn minimizer_condenses_one_command_and_keeps_pipes_whole() {
-        let progress: String = (0..80)
-            .map(|i| format!("   Compiling crate-{i} v0.1.{i} (/work/crate-{i})\n"))
-            .collect::<String>()
-            + "    Finished `dev` profile [unoptimized] target(s) in 3.21s\n";
-        let r = minimize_output("cargo build".into(), progress.clone(), 0);
-        assert!(r.changed);
-        assert!(r.text.len() < progress.len() / 4);
-        let piped = minimize_output("cargo build | tee log".into(), progress.clone(), 0);
-        assert!(!piped.changed);
-        assert_eq!(piped.text, progress);
-    }
 }

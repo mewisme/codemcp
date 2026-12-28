@@ -41,6 +41,51 @@ describe("native module (real Rust)", () => {
     }
   });
 
+  it("finds a regular expression at the column a literal search gives, counted in UTF-16 units", () => {
+    const text = "plain\r\nlet \u{1f600} = needle;\r\n\u00e9 needle\r\n";
+    const { RegexSearch } = loadNative(extPath, storage(), ID, deps).api!;
+    const found = JSON.parse(new RegexSearch("need[l]e", false).scan(text, 10)) as { line: number; column: number }[];
+    const literal = text.split(/\r?\n/).flatMap((l, i) => (l.includes("needle") ? [{ line: i + 1, column: l.indexOf("needle") + 1 }] : []));
+    expect(found.map(({ line, column }) => ({ line, column }))).toEqual(literal);
+  });
+
+  describe("path policy", () => {
+    const LAYERS = JSON.stringify([{ read: ["src/**/*.ts"], write: ["src/**/*.ts"], deny: [".env"] }]);
+    const policy = (caseInsensitive: boolean) => new (loadNative(extPath, storage(), ID, deps).api!.PathPolicy!)(LAYERS, caseInsensitive, false);
+
+    it("names the class of a refusal, never the pattern", () => {
+      const p = policy(false);
+      expect(p.check("write", "src/a.ts").allow).toBe(true);
+      expect(p.check("read", ".env")).toMatchObject({ allow: false, reason: "denied" });
+      expect(p.check("write", "docs/a.md")).toMatchObject({ allow: false, reason: "notAllowed" });
+      expect(p.check("read", "../x")).toMatchObject({ allow: false, reason: "invalidPath" });
+    });
+
+    it("prunes directories and folds case on request", () => {
+      const p = policy(true);
+      expect(p.mayDescend("list", "src/deep")).toBe(true);
+      expect(p.mayDescend("list", "docs")).toBe(false);
+      expect(p.check("read", "SRC/A.TS").allow).toBe(true);
+      expect(policy(false).check("read", "SRC/A.TS").allow).toBe(false);
+    });
+
+    it("refuses unknown operations and layers it cannot compile", () => {
+      const { PathPolicy } = loadNative(extPath, storage(), ID, deps).api!;
+      expect(() => policy(false).check("delete" as "read", "src/a.ts")).toThrow(/InvalidRequest/);
+      expect(() => new PathPolicy!("{}", false, false)).toThrow(/InvalidRequest/);
+      expect(() => new PathPolicy!(JSON.stringify([{ read: ["a/../b"] }]), false, false)).toThrow(/InvalidRequest/);
+    });
+  });
+
+  it("condenses the output of one command and keeps that of a pipe whole", () => {
+    const { minimizeOutput } = loadNative(extPath, storage(), ID, deps).api!;
+    const progress = `${Array.from({ length: 80 }, (_, i) => `   Compiling crate-${i} v0.1.${i} (/work/crate-${i})\n`).join("")}    Finished \`dev\` profile [unoptimized] target(s) in 3.21s\n`;
+    const r = minimizeOutput!("cargo build", progress, 0);
+    expect(r.changed).toBe(true);
+    expect(r.text.length).toBeLessThan(progress.length / 4);
+    expect(minimizeOutput!("cargo build | tee log", progress, 0)).toMatchObject({ changed: false, text: progress });
+  });
+
   it("refuses to load against a different extension version", () => {
     expect(loadNative(extPath, storage(), { ...ID, componentVersion: "9.9.9" }, deps).state.state).toBe("unavailable");
   });
