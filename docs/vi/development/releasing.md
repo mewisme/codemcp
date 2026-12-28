@@ -31,7 +31,7 @@ Workflow build và smoke-test `win32-x64`, `linux-x64`, `darwin-arm64` trên OS 
 
 **GitHub Environment `marketplace-production` phải được bảo vệ** bằng reviewer và environment variable `CODEMCP_RELEASE_ENABLED=true`; thiếu điều kiện sẽ không publish.
 
-Publish job gửi **cùng các file VSIX đã xác minh** đến cả hai registry. Chỉ khi **cả hai** thành công mới tạo GitHub Release chứa VSIX Windows/Linux, checksum, SBOM và manifest. Nếu một registry thất bại, job fail và không giả vờ tạo release hoàn tất. Publish đa registry không phải giao dịch nguyên tử: có thể thành công một nơi, phải đối soát trước khi chạy lại.
+Hai job `publish-microsoft` và `publish-open-vsx` gửi **cùng các file VSIX đã xác minh**, mỗi registry một job; mỗi job cần một lần phê duyệt của environment. Chỉ khi **cả hai** thành công mới tạo GitHub Release chứa VSIX `win32-x64`, `linux-x64`, `darwin-arm64`, checksum, SBOM và manifest. Nếu một registry thất bại, workflow fail và không giả vờ tạo release hoàn tất. Publish đa registry không phải giao dịch nguyên tử, nên có thể chỉ thành công một nơi; khi đó [chạy lại job bị lỗi](#phục-hồi-khi-release-lỗi).
 
 ## Lần phát hành đầu: `v0.1.0-vsc`
 
@@ -58,7 +58,7 @@ Sau khi cả hai store hiển thị bản đầu và GitHub assets khớp, cấu
 
 Trong Open VSX **Settings → Trusted Publishers**, đăng ký repository `mewisme/codemcp`, workflow `release.yml`, GitHub Environment `marketplace-production`. Namespace đã xác minh phải sở hữu extension; với private repo có thể cần `OVSX_REGISTRATION_CODE` tạm ở lần trusted exchange đầu.
 
-- Microsoft: `pnpm exec vsce publish --oidc --packagePath <prebuilt VSIX files>`.
+- Microsoft: `pnpm exec vsce publish --oidc --packagePath <prebuilt VSIX>` (mỗi target một lần).
 - Open VSX: `ovsx publish <prebuilt VSIX> --trusted-publishing` (mỗi target một lần).
 
 GitHub Actions job cần `permissions: id-token: write`. **Cả hai** trusted publisher policy phải trỏ đúng `release.yml` và environment `marketplace-production`. Workflow tự xác thực OIDC, **không** tự tạo/dán token OIDC.
@@ -78,8 +78,11 @@ git push origin v1.0.0-vsc
 
 - Không xóa/dời tag nếu **bất kỳ registry hoặc GitHub Release** đã có version đó. Chỉ khi run thất bại trước upload đầu tiên và xác minh **mọi** registry/GitHub Releases trống mới cân nhắc tạo lại tag trên commit đã sửa.
 - Không chạy lại publish bằng cách dời tag đã phát hành; không ghi đè VSIX khác byte dưới cùng version.
-- Nếu Microsoft thành công còn Open VSX thất bại (hoặc ngược lại), ghi rõ target/nền tảng nào đã upload, sau đó đối soát trong quy trình kiểm soát. Workflow chủ động fail vì publish đa kho không nguyên tử.
-- Không dùng `--skip-duplicate` để bỏ qua đối soát: có thể che giấu hai gói cùng version nhưng khác bytes.
+- Nếu một registry lỗi, hoặc dừng giữa hai target, dùng **Re-run failed jobs** trên chính lần chạy workflow đó (trong 60 ngày, khi artifact `release-bundle` còn). Job của registry đã thành công không chạy lại. Job bị lỗi tải về những gì registry đã có, so SHA-256 với `SHA256SUMS.txt`, rồi chỉ upload các target còn thiếu. GitHub Release được tạo khi cả hai registry đã đủ.
+- Job dừng mà không upload khi registry có byte khác dưới cùng version, hoặc không trả lời rõ ràng. Nếu byte khác nhau, phát hành patch version mới.
+- Registry có thể còn đang kiểm tra file đã nhận. Khi đó file trông như còn thiếu và lần upload lỗi vì version đã tồn tại. Đợi registry hiển thị version rồi chạy lại job bị lỗi.
+- Để xem registry còn thiếu gì, không cần credential và không publish: đặt `SHA256SUMS.txt` của release vào một thư mục rồi chạy `node scripts/published-vsix.mjs microsoft <thư mục>` hoặc `node scripts/published-vsix.mjs open-vsx <thư mục>`.
+- Không dùng `--skip-duplicate`: bỏ qua version đã có mà không kiểm tra byte có thể che giấu sai khác.
 - Nếu cần sửa release đã công khai, phát hành **patch version mới** với tag `-vsc` mới.
 
 ## Kiểm tra local (không publish)
@@ -93,7 +96,7 @@ pnpm verify:vsix
 node scripts/verify-release-set.mjs dist-vsix win32-x64
 ```
 
-`verify-release-set` mặc định đòi **cả Windows và Linux VSIX** trong bộ release thật. Ví dụ Windows-only chỉ để kiểm tra local, không tương đương approval publish. Test Linux/cross-OS thực hiện bằng CI; không dựa vào WSL local. Cần đảm bảo changelog hiện tại đã được đánh dấu release trước khi tag.
+`verify-release-set` không kèm target đòi đủ VSIX `win32-x64`, `linux-x64` và `darwin-arm64`. Ví dụ Windows-only chỉ để kiểm tra local, không tương đương approval publish. Test Linux và macOS chỉ chạy trên GitHub CI; không dựa vào WSL local. Cần đảm bảo changelog hiện tại đã được đánh dấu release trước khi tag.
 
 `release.yml` chỉ trigger bởi tag. Validate bằng lệnh local và branch CI.
 

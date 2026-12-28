@@ -21,7 +21,7 @@ The `-vsc` suffix **belongs to Git tags and GitHub Releases only**. It does not 
 
 The workflow builds and smoke-tests the supported `win32-x64`, `linux-x64` and `darwin-arm64` packages in separate OS runners (lint, typecheck and the test suites are not repeated: preflight requires them green in `vscode-ci` at the tagged commit), aggregates the artifacts, reruns VSIX and release-set verification, then generates `SHA256SUMS.txt`, `SBOM.cdx.json`, `release-manifest.json` and `RELEASE_NOTES.md`. A protected `marketplace-production` GitHub Environment gates publication. The environment MUST have a reviewer and an explicit environment variable `CODEMCP_RELEASE_ENABLED=true`; otherwise publication aborts.
 
-The publish job uploads the SAME verified VSIX files to both registries. If both publish commands succeed, the GitHub Release contains the Windows and Linux VSIX files, checksums, SBOM and release manifest. If either marketplace fails, the workflow fails and does NOT publish a successful GitHub Release. Because publication spans independent registries, partial success is possible; reconcile each target before re-running.
+Two jobs, `publish-microsoft` and `publish-open-vsx`, upload the SAME verified VSIX files, one job per registry; each needs the approval of the environment. If both succeed, the GitHub Release contains the `win32-x64`, `linux-x64` and `darwin-arm64` VSIX files, checksums, SBOM and release manifest. If either marketplace fails, the workflow fails and does NOT publish a successful GitHub Release. Because publication spans independent registries, partial success is possible; [run the failed job again](#failure-recovery).
 
 No publish or public tag has been created merely by adding the workflow.
 
@@ -51,7 +51,7 @@ After both stores display the first version and GitHub assets match, configure O
 Under Open VSX **Settings > Trusted Publishers**, register the `mewisme/codemcp` repository, workflow `release.yml` and GitHub Environment `marketplace-production`. This must match the workflow identity; the verified namespace must own the extension. For a private repository, Open VSX may require a temporary registration code in `OVSX_REGISTRATION_CODE` on the first trusted exchange; follow the registry's registration instructions. Never retain permanent tokens.
 
 The workflow then uses:
-- Microsoft: `pnpm exec vsce publish --oidc --packagePath <prebuilt VSIX files>`.
+- Microsoft: `pnpm exec vsce publish --oidc --packagePath <prebuilt VSIX>` (once per target).
 - Open VSX: `ovsx publish <prebuilt VSIX> --trusted-publishing` (once per target).
 
 OIDC in the GitHub Action job requires `permissions: id-token: write`. Both publisher policies must list **the exact file `release.yml`** and **the exact Environment `marketplace-production`**. The action authenticates automatically; do not manually create or paste an OIDC token.
@@ -73,8 +73,11 @@ The release preflight looks for a successful `vscode-ci` push run of the tagged 
 
 - Never delete or move a tag once ANY registry or the GitHub Release has the version. Only when the run failed before the first upload and both registries and the Releases page are verified empty for that version may the tag be recreated on a fixed commit (the bootstrap steps depend on the exact tag `v0.1.0-vsc`).
 - Never rerun publication by moving a tag that already published. Do not republish different VSIX bytes under the same version.
-- If Microsoft succeeded but Open VSX did not, or vice versa, record the exact target/platform state and reconcile in a controlled workflow. The current workflow deliberately fails rather than pretending a multi-marketplace publish is atomic.
-- `--skip-duplicate` is not used as a blanket recovery: skipping an existing version without checking its bytes could conceal a mismatch.
+- If one registry failed, or stopped between two targets, use **Re-run failed jobs** on the same workflow run (within 60 days, while its `release-bundle` artifact exists). The job of the registry that succeeded is not run again. The failed one downloads what its registry already has, compares the SHA-256 with `SHA256SUMS.txt`, and uploads only the targets that are missing. The GitHub Release follows when both registries are complete.
+- The job stops without uploading when a registry has other bytes under this version, or gives no clear answer. For other bytes, publish a new patch version.
+- A registry may still be checking a file it accepted. It then looks missing, and the upload fails because the version exists. Wait until the registry shows the version and run the failed job again.
+- To see what a registry lacks, without credentials and without publishing: put the `SHA256SUMS.txt` of the release in a directory and run `node scripts/published-vsix.mjs microsoft <directory>` or `node scripts/published-vsix.mjs open-vsx <directory>`.
+- `--skip-duplicate` is not used: skipping an existing version without checking its bytes could conceal a mismatch.
 - If a release needs correction, publish a new patch version with a new `-vsc` tag.
 
 ## Local checks (no publication)
@@ -88,7 +91,7 @@ pnpm verify:vsix
 node scripts/verify-release-set.mjs dist-vsix win32-x64
 ```
 
-`verify-release-set` defaults to requiring BOTH Windows and Linux VSIX artifacts for real release consolidation. The Windows-only invocation above is for local validation, not a publish approval. Linux and all non-Windows tests run in GitHub CI only; do not rely on local WSL. `CHANGELOG.md` currently marks `0.1.0` unreleased, so the release workflow will correctly refuse `v0.1.0-vsc` until release notes are finalized.
+`verify-release-set` without targets requires the `win32-x64`, `linux-x64` and `darwin-arm64` VSIX files. The Windows-only invocation above is for local validation, not a publish approval. Linux and macOS tests run in GitHub CI only; do not rely on local WSL.
 
 `release.yml` is tag-triggered only. Dry validation is through local commands and the existing branch CI.
 

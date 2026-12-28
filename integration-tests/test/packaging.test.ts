@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -190,6 +190,69 @@ describe("release workflow", () => {
     expect(unlockedPublishCommands("permissions: write-all\njobs:\n  a:\n    steps:\n      - run: npx x\n")).toHaveLength(1);
     const workflows = join(root, ".github", "workflows");
     for (const f of readdirSync(workflows)) expect(unlockedPublishCommands(readFileSync(join(workflows, f), "utf8")), f).toEqual([]);
+  });
+
+  it("does not take a commit for tested when a file CI depends on was renamed to an ignored name", () => {
+    const git = (...args: string[]): string => {
+      const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd: dir, encoding: "utf8" });
+      if (r.status !== 0) throw new Error(r.stderr);
+      return r.stdout.trim();
+    };
+    const commit = (message: string): string => { git("add", "-A"); git("commit", "-q", "-m", message); return git("rev-parse", "HEAD"); };
+    const gate = (sha: string, green: string[]) => spawnSync(process.execPath, [join(root, "scripts", "release-gate.mjs"), sha], { cwd: dir, encoding: "utf8", input: green.join("\n") });
+    git("init", "-q");
+    writeFileSync(join(dir, "build.mjs"), "needed by CI\n".repeat(20));
+    const green = commit("tested");
+    writeFileSync(join(dir, "CHANGELOG.md"), "text\n");
+    const docs = commit("docs only");
+    expect(gate(green, [green]).status).toBe(0);
+    expect(gate(docs, [green]).status).toBe(0);
+    expect(gate(docs, []).stderr).toContain("No green vscode-ci run");
+    git("mv", "build.mjs", "SUPPORT.md");
+    const renamed = gate(commit("rename"), [green]);
+    expect(renamed.status).toBe(1);
+    expect(renamed.stderr).toContain("build.mjs");
+  }, 30_000);
+
+  it("publishes only what a registry lacks, and stops when it has other bytes", async () => {
+    const { missingFiles, vsixSums } = await script<{ vsixSums(text: string): { name: string }[]; missingFiles(registry: string, files: unknown[], fetch: (url: string) => Promise<Response>): Promise<{ name: string }[]> }>("published-vsix.mjs");
+    const files = vsixSums(`${digest("windows")}  codemcp-1.2.3-win32-x64.vsix\n${digest("linux")}  codemcp-1.2.3-linux-x64.vsix\n${digest("x")}  SBOM.cdx.json\n`);
+    expect(files.map((f) => f.name)).toEqual(["codemcp-1.2.3-win32-x64.vsix", "codemcp-1.2.3-linux-x64.vsix"]);
+    const serving = (windows: string, status = 404) => async (url: string): Promise<Response> => (url.includes("win32-x64") ? new Response(windows) : new Response("", { status }));
+    for (const registry of ["microsoft", "open-vsx"]) {
+      expect((await missingFiles(registry, files, serving("windows"))).map((f) => f.name)).toEqual(["codemcp-1.2.3-linux-x64.vsix"]);
+      await expect(missingFiles(registry, files, serving("something else"))).rejects.toThrow(/another codemcp-1\.2\.3-win32-x64\.vsix/);
+      await expect(missingFiles(registry, files, serving("windows", 503))).rejects.toThrow(/503/);
+    }
+    expect(() => vsixSums("nothing")).toThrow();
+  });
+});
+
+describe("version sync", () => {
+  const files = ["package.json", "packages/protocol/package.json", "extensions/codemcp/package.json", "integration-tests/package.json", "Cargo.toml", "Cargo.lock", "scripts/sync-versions.mjs"];
+  const sync = (...args: string[]) => spawnSync(process.execPath, [join(dir, "scripts", "sync-versions.mjs"), ...args], { encoding: "utf8" });
+
+  it("sets the version in a Cargo.lock with CRLF line endings, and refuses a lock file it does not understand", () => {
+    for (const f of files) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true });
+      copyFileSync(join(root, f), join(dir, f));
+    }
+    for (const f of ["Cargo.toml", "Cargo.lock"]) writeFileSync(join(dir, f), readFileSync(join(dir, f), "utf8").replace(/\r?\n/g, "\r\n"));
+    expect(sync("--set", "98.7.6").status).toBe(0);
+    const lock = readFileSync(join(dir, "Cargo.lock"), "utf8");
+    expect(lock).toContain('name = "codemcp-gateway"\r\nversion = "98.7.6"\r\n');
+    expect(lock.replaceAll("\r\n", "")).not.toContain("\n");
+    expect(sync("--check")).toMatchObject({ status: 0, stdout: expect.stringContaining("Cargo.lock:codemcp-gateway") });
+    writeFileSync(join(dir, "Cargo.lock"), "version = 4\n");
+    for (const args of [["--check"], ["--set", "1.0.0"]]) expect(sync(...args)).toMatchObject({ status: 1, stderr: expect.stringContaining("no first-party crate") });
+    expect(readFileSync(join(dir, "package.json"), "utf8")).toContain('"version": "98.7.6"'); // nothing was written
+  });
+});
+
+describe("type checking", () => {
+  it("checks every extension test in exactly one project", () => {
+    const list = (file: string, key: string): string[] => ((JSON.parse(readFileSync(join(app, file), "utf8")) as Record<string, string[]>)[key]!).filter((f) => f.startsWith("test/")).sort();
+    expect(list("tsconfig.webview.json", "include")).toEqual(list("tsconfig.json", "exclude"));
   });
 });
 

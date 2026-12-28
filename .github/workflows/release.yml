@@ -63,24 +63,8 @@ jobs:
           COMMIT: ${{ steps.check.outputs.commit }}
         run: |
           set -euo pipefail
-          # vscode-ci does not run for a push that only touches the paths below, so such a commit is accepted when its nearest
-          # ancestor with a green push run differs from it ONLY in those paths.
-          IGNORED='^(CHANGELOG\.md|CONTRIBUTING\.md|CODE_OF_CONDUCT\.md|SECURITY\.md|SUPPORT\.md|\.local/.*|\.github/ISSUE_TEMPLATE/.*|\.github/CODEOWNERS)$'
           GREEN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/vscode-ci.yml/runs?branch=vscode&event=push&status=success&per_page=100" --jq '.workflow_runs[].head_sha')"
-          BASE=""
-          for sha in $(git rev-list --first-parent -n 200 "$COMMIT"); do
-            if printf '%s\n' "$GREEN" | grep -Fqx -- "$sha"; then BASE="$sha"; break; fi
-          done
-          test -n "$BASE" || { echo "::error::No green vscode-ci run found at or before the tagged commit"; exit 1; }
-          if [ "$BASE" != "$COMMIT" ]; then
-            CHANGED="$(git diff --name-only "$BASE" "$COMMIT")"
-            if printf '%s\n' "$CHANGED" | grep -Ev "$IGNORED" | grep -q .; then
-              echo "::error::Files outside the CI-ignored set changed since the last green commit $BASE:"
-              printf '%s\n' "$CHANGED" | grep -Ev "$IGNORED"
-              exit 1
-            fi
-            echo "Tagged commit differs from green $BASE only in CI-ignored paths"
-          fi
+          printf '%s\n' "$GREEN" | node scripts/release-gate.mjs "$COMMIT"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -125,7 +109,7 @@ jobs:
       # cache a tag run saves is never seen again, so a release-specific key would be cold every time.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: build-test-manylinux2014
+          shared-key: build-test-manylinux2014
           cache-on-failure: true
           cache-all-crates: true
       - run: pnpm install --frozen-lockfile
@@ -216,9 +200,11 @@ jobs:
             dist-vsix/release-manifest.json
             dist-vsix/RELEASE_NOTES.md
 
-  publish:
-    # A protected environment MUST be configured with human reviewers before releasing.
-    # It must match both marketplaces' trusted-publisher environment field.
+  # One job per registry: when one fails, "Re-run failed jobs" publishes only what that registry still lacks. A file already
+  # there is skipped only after its bytes were compared with SHA256SUMS.txt (scripts/published-vsix.mjs).
+  # A protected environment MUST be configured with human reviewers before releasing.
+  # It must match both marketplaces' trusted-publisher environment field.
+  publish-microsoft:
     if: github.event_name == 'push'
     needs: [preflight, consolidate]
     runs-on: ubuntu-latest
@@ -250,39 +236,80 @@ jobs:
         run: gh run download "$GITHUB_RUN_ID" -n release-bundle -D dist-vsix
       - run: pnpm run verify:vsix
       - run: node scripts/verify-release-set.mjs
-      - name: Publish to Microsoft Marketplace (OIDC)
-        env:
-          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+      - name: Publish what the Microsoft Marketplace lacks (OIDC)
         shell: bash
         run: |
           set -euo pipefail
-          pnpm exec vsce publish --oidc --packagePath "dist-vsix/codemcp-${RELEASE_VERSION}-win32-x64.vsix" "dist-vsix/codemcp-${RELEASE_VERSION}-linux-x64.vsix" "dist-vsix/codemcp-${RELEASE_VERSION}-darwin-arm64.vsix"
+          (cd dist-vsix && sha256sum -c SHA256SUMS.txt)
+          node scripts/published-vsix.mjs microsoft dist-vsix > "$RUNNER_TEMP/missing.txt"
+          mapfile -t FILES < "$RUNNER_TEMP/missing.txt"
+          for file in "${FILES[@]}"; do
+            pnpm exec vsce publish --oidc --packagePath "$file"
+          done
+
+  publish-open-vsx:
+    if: github.event_name == 'push'
+    needs: [preflight, consolidate]
+    runs-on: ubuntu-latest
+    environment: marketplace-production
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Require explicit release enablement
+        env:
+          RELEASE_ENABLED: ${{ vars.CODEMCP_RELEASE_ENABLED }}
+        shell: bash
+        run: |
+          test "$RELEASE_ENABLED" = "true" || { echo "::error::Set CODEMCP_RELEASE_ENABLED=true in the protected marketplace-production environment before publishing"; exit 1; }
+      - name: Download prebuilt, verified release bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -n release-bundle -D dist-vsix
+      - run: pnpm run verify:vsix
+      - run: node scripts/verify-release-set.mjs
+      - name: Find what Open VSX lacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist-vsix && sha256sum -c SHA256SUMS.txt)
+          node scripts/published-vsix.mjs open-vsx dist-vsix > "$RUNNER_TEMP/missing.txt"
       - name: Bootstrap Open VSX once (v0.1.0-vsc only, one-time PAT)
         if: needs.preflight.outputs.tag == 'v0.1.0-vsc'
         env:
           OVSX_PAT: ${{ secrets.OVSX_BOOTSTRAP_PAT }}
-          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
           test -n "$OVSX_PAT" || { echo "::error::Set the protected environment secret OVSX_BOOTSTRAP_PAT for the first release"; exit 1; }
-          for target in win32-x64 linux-x64 darwin-arm64; do
-            pnpm exec ovsx publish "dist-vsix/codemcp-${RELEASE_VERSION}-${target}.vsix"
+          mapfile -t FILES < "$RUNNER_TEMP/missing.txt"
+          for file in "${FILES[@]}"; do
+            pnpm exec ovsx publish "$file"
           done
       - name: Publish to Open VSX (OIDC for subsequent releases)
         if: needs.preflight.outputs.tag != 'v0.1.0-vsc'
-        env:
-          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          for target in win32-x64 linux-x64 darwin-arm64; do
-            env -u OVSX_PAT pnpm exec ovsx publish "dist-vsix/codemcp-${RELEASE_VERSION}-${target}.vsix" --trusted-publishing
+          mapfile -t FILES < "$RUNNER_TEMP/missing.txt"
+          for file in "${FILES[@]}"; do
+            env -u OVSX_PAT pnpm exec ovsx publish "$file" --trusted-publishing
           done
 
   github-release:
     if: github.event_name == 'push'
-    needs: [preflight, consolidate, publish]
+    needs: [preflight, consolidate, publish-microsoft, publish-open-vsx]
     runs-on: ubuntu-latest
     permissions:
       contents: write
