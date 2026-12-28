@@ -55,7 +55,7 @@ use std::{
 };
 
 use bstr::{BStr, BString, ByteSlice};
-use codemcp_shell_utils::extras::{ExtraKind, Fd, Invocation, SpeechHost};
+use codemcp_shell_utils::extras::{ExtraKind, Fd, Invocation, ShellProcesses, SpeechHost};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -276,6 +276,8 @@ pub(crate) fn invocation(
 		.collect();
 	invocation.reported_error = config.reported_error.get();
 	invocation.speech = config.speech.get();
+	invocation.shell_processes =
+		Some(Arc::new(config.shell_processes.clone()) as Arc<dyn ShellProcesses>);
 	invocation
 }
 
@@ -545,7 +547,7 @@ impl Task for Refusal {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::git::flag_on;

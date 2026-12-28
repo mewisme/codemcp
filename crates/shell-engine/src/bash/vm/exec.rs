@@ -2554,6 +2554,7 @@ pub fn start_zsh_procsub(
 	// terminal (zsh `ESUB_ASYNC`).
 	super::jobctl::set_leader(k, vpid, None);
 	k.emit_op(cx, vp, 0, EventData::Subshell { child: vpid, script_file: false });
+	k.proc_queued(cx.store, vpid, vp.vpid);
 	k.spawned.push(Box::new(child));
 	vp.fds.set(fd, Some(mine));
 	vp.procsubs.push((vp.frames.len() as u32, fd));
@@ -2706,6 +2707,7 @@ pub fn start_procsub(
 	// terminal.
 	super::jobctl::set_leader(k, vpid, None);
 	k.emit_op(cx, vp, 0, EventData::Subshell { child: vpid, script_file: false });
+	k.proc_queued(cx.store, vpid, vp.vpid);
 	k.spawned.push(Box::new(child));
 	vp.fds.set(fd, Some(mine));
 	vp.procsubs.push((vp.frames.len() as u32, fd));

@@ -17,7 +17,7 @@ use std::{
 	ffi::OsString,
 	fmt,
 	io::{self, Read, Write},
-	path::{Path, PathBuf},
+	path::{Component, Path, PathBuf},
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command, builder::ValueParser, value_parser};
@@ -1376,7 +1376,7 @@ fn copy_operand(
 	Ok(())
 }
 
-/// `source` below its root, for `--parents`: `/a/b` is `a/b`, and a URL
+/// `source` below its root, for `--parents`: `/a/b` and `C:/a/b` are `a/b`, and a URL
 /// `scheme://a/b` is `a/b` with its segments decoded.
 fn parents_relative(source: &Path) -> PathBuf {
 	if let Some(scheme) = url_scheme(source) {
@@ -1388,10 +1388,15 @@ fn parents_relative(source: &Path) -> PathBuf {
 			relative.push(decode_segment(std::ffi::OsStr::new(segment)));
 		}
 		relative
-	} else if cfg!(unix) && source.has_root() {
-		source.strip_prefix("/").unwrap_or(source).to_path_buf()
 	} else {
-		source.to_path_buf()
+		// On Windows the drive goes as well as the root.
+		let mut relative = source.components();
+		let mut rooted = false;
+		while let Some(Component::Prefix(_) | Component::RootDir) = relative.clone().next() {
+			relative.next();
+			rooted = true;
+		}
+		if rooted { relative.as_path().to_path_buf() } else { source.to_path_buf() }
 	}
 }
 

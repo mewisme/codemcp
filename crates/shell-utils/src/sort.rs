@@ -153,7 +153,9 @@ fn system_available_memory() -> Option<u128> {
 		return Some(bytes);
 	}
 
-	physical_memory_bytes()
+	// Elsewhere only the size of the whole memory is known, which says nothing
+	// about what is available.
+	if cfg!(any(target_os = "linux", target_os = "android")) { physical_memory_bytes() } else { None }
 }
 
 /// The memory available to start new work, from the text of
@@ -310,11 +312,37 @@ pub(super) fn physical_memory_bytes() -> Option<u128> {
 		physical_memory_bytes_unix()
 	}
 
-	#[cfg(any(
-		not(target_family = "unix"),
-		target_os = "redox",
-		not(any(target_os = "linux", target_os = "android"))
-	))]
+	#[cfg(windows)]
+	{
+		use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+		let mut status = MEMORYSTATUSEX {
+			dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+			..Default::default()
+		};
+		// SAFETY: `status` is writable and `dwLength` holds its size.
+		(unsafe { GlobalMemoryStatusEx(&raw mut status) } != 0).then_some(u128::from(status.ullTotalPhys))
+	}
+
+	#[cfg(target_os = "macos")]
+	{
+		let mut bytes = 0_u64;
+		let mut size = size_of::<u64>();
+		// SAFETY: the output pointer names a writable u64 and `size` holds its
+		// size; hw.memsize has no input buffer.
+		let status = unsafe {
+			libc::sysctlbyname(
+				c"hw.memsize".as_ptr(),
+				(&raw mut bytes).cast(),
+				&raw mut size,
+				std::ptr::null_mut(),
+				0,
+			)
+		};
+		(status == 0 && size == size_of::<u64>()).then_some(u128::from(bytes))
+	}
+
+	#[cfg(not(any(windows, target_os = "macos", target_os = "linux", target_os = "android")))]
 	{
 		// No portable or safe API is available here to detect total physical memory.
 		None
@@ -1982,6 +2010,7 @@ fn write<I: WriteableTmpFile>(
 	settings: &GlobalSettings,
 	separator: u8,
 ) -> SortResult<I::Closed> {
+	let path = file.path.clone();
 	let mut tmp_file = I::create(file, settings.compress.as_ref())?;
 	// A chunk of tens of millions of records takes a while to write.
 	for lines in chunk.lines().chunks(64 * 1024) {
@@ -1990,16 +2019,21 @@ fn write<I: WriteableTmpFile>(
 			let _ = tmp_file.finished_writing();
 			return Err(SortError::Cancelled);
 		}
-		write_lines(lines, tmp_file.as_write(), separator);
+		if let Err(error) = write_lines(lines, tmp_file.as_write(), separator) {
+			// A `--compress-program` that failed is the cause of a closed pipe.
+			tmp_file.finished_writing()?;
+			return Err(SortError::WriteFailed { path: path.into_os_string(), error });
+		}
 	}
 	tmp_file.finished_writing()
 }
 
-fn write_lines<T: Write>(lines: &[Line], writer: &mut T, separator: u8) {
+fn write_lines<T: Write>(lines: &[Line], writer: &mut T, separator: u8) -> std::io::Result<()> {
 	for s in lines {
-		writer.write_all(s.line).unwrap();
-		writer.write_all(&[separator]).unwrap();
+		writer.write_all(s.line)?;
+		writer.write_all(&[separator])?;
 	}
+	Ok(())
 }
 
 #[cfg(any())] // upstream test code: not built in CodeMCP
@@ -5594,102 +5628,9 @@ impl clap::Parser for Sort {
 	}
 }
 
-/// Moves a field separator that starts with `=` and is attached to `-t` into
-/// its own argument: `-t=` becomes `-t` `=`, and `-nrt=` becomes `-nrt` `=`.
-///
-/// GNU sort reads every byte after `-t` as the separator, so `-t=` selects
-/// `=`. Clap instead strips the first `=` after an attached short option, which
-/// left `-t=` with an empty separator. Values of other options, operands after
-/// `--`, and the separate value of an option such as `-o` are left untouched.
-fn split_attached_separator(argv: Vec<OsString>) -> Vec<OsString> {
-	let app = uu_app();
-	let takes_value =
-		|arg: &Arg| arg.get_action().takes_values() && !arg.is_require_equals_set();
-	let short_takes_value = |short: u8| {
-		app.get_arguments()
-			.find(|arg| arg.get_short() == Some(char::from(short)))
-			.map(takes_value)
-	};
-	// Mirrors clap's `infer_long_args`: an exact name wins, else a unique prefix.
-	let long_takes_value = |name: &str| {
-		let exact = app.get_arguments().find(|arg| arg.get_long() == Some(name));
-		let arg = exact.or_else(|| {
-			let mut prefixed = app
-				.get_arguments()
-				.filter(|arg| arg.get_long().is_some_and(|long| long.starts_with(name)));
-			let first = prefixed.next();
-			if prefixed.next().is_none() { first } else { None }
-		});
-		arg.is_some_and(takes_value)
-	};
-
-	let mut out = Vec::with_capacity(argv.len() + 1);
-	let mut args = argv.into_iter();
-	out.extend(args.next());
-	while let Some(arg) = args.next() {
-		let bytes = arg.as_encoded_bytes();
-		if bytes == b"--" {
-			out.push(arg);
-			out.extend(args);
-			break;
-		}
-		if let Some(long) = bytes.strip_prefix(b"--") {
-			let value_follows = !long.contains(&b'=')
-				&& std::str::from_utf8(long).is_ok_and(|name| long_takes_value(name));
-			out.push(arg);
-			if value_follows {
-				out.extend(args.next());
-			}
-			continue;
-		}
-		let Some(cluster) = bytes.strip_prefix(b"-") else {
-			out.push(arg);
-			continue;
-		};
-		let mut value_follows = false;
-		let mut split_at = None;
-		for (index, &short) in cluster.iter().enumerate() {
-			match short.is_ascii().then(|| short_takes_value(short)).flatten() {
-				Some(false) => continue,
-				// An unknown option ends the scan; clap reports it unchanged.
-				None => break,
-				Some(true) => {},
-			}
-			let value = &cluster[index + 1..];
-			if value.is_empty() {
-				value_follows = true;
-			} else if short == b't' && value[0] == b'=' {
-				// `-` plus the cluster up to and including `t`.
-				split_at = Some(index + 2);
-			}
-			break;
-		}
-		match split_at {
-			Some(split_at) => {
-				let (option, separator) = bytes.split_at(split_at);
-				// SAFETY: both halves come from `OsStr::as_encoded_bytes`, split
-				// after an ASCII byte.
-				out.push(unsafe { OsString::from_encoded_bytes_unchecked(option.to_vec()) });
-				out.push(unsafe { OsString::from_encoded_bytes_unchecked(separator.to_vec()) });
-			},
-			None => {
-				out.push(arg);
-				if value_follows {
-					out.extend(args.next());
-				}
-			},
-		}
-	}
-	out
-}
-
 impl Utility for Sort {
 	const NAME: &'static str = "sort";
 	const USAGE_ERROR: u8 = 2;
-
-	fn rewrite_argv(argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
-		Ok(split_attached_separator(argv))
-	}
 
 	fn run(self, host: &mut Host) -> i32 {
 		match uu_sort(host, &self.matches, &self.legacy_warnings) {
@@ -5758,13 +5699,11 @@ fn uu_sort(host: &mut Host, matches: &ArgMatches, legacy_warnings: &[LegacyKeyWa
 		for (line_num, line_res) in buf_reader.split(b'\0').enumerate() {
 			let line =
 				line_res.map_err(|error| SortError::ReadFailed { path: files0_from.clone(), error })?;
-			let f =
-				std::str::from_utf8(&line).expect("Could not parse string from zero terminated input.");
-			match f {
-				STDIN_FILE => {
+			match line.as_slice() {
+				b"-" => {
 					return Err(SortError::MinusInStdIn.into());
 				},
-				"" => {
+				b"" => {
 					return Err(
 						SortError::ZeroLengthFileName { file: files0_from, line_num: line_num + 1 }
 							.into(),
@@ -5772,11 +5711,19 @@ fn uu_sort(host: &mut Host, matches: &ArgMatches, legacy_warnings: &[LegacyKeyWa
 				},
 				_ => {},
 			}
+			#[cfg(unix)]
+			let f = OsStr::from_bytes(&line);
+			#[cfg(not(unix))]
+			let f = OsStr::new(std::str::from_utf8(&line).map_err(|_| {
+				// No file name of this system reads so.
+				let name = String::from_utf8_lossy(&line);
+				SortError::message(format!("cannot read: {}: No such file or directory", name.maybe_quote()))
+			})?);
 
 			if check_name.is_none() {
-				check_name = Some(OsString::from(f));
+				check_name = Some(f.to_os_string());
 			}
-			files.push(host.resolve(OsStr::new(f)).into_os_string());
+			files.push(host.resolve(f).into_os_string());
 		}
 		if files.is_empty() {
 			return Err(SortError::EmptyInputFile { file: files0_from }.into());

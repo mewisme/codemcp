@@ -50,7 +50,7 @@ fn verbose(args: &ShellArgs) -> bool {
 	bash.is_some_and(|&(_, on)| on) || zsh.is_some_and(|&(_, on)| on)
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

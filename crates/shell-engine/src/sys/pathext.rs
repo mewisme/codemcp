@@ -81,7 +81,7 @@ impl Pathext {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

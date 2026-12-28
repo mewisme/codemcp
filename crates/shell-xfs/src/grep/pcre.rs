@@ -27,10 +27,18 @@ use pcre2_sys::{
 	PCRE2_UNSET, PCRE2_UTF, pcre2_code_8, pcre2_code_free_8, pcre2_compile_8,
 	pcre2_compile_context_8, pcre2_compile_context_create_8, pcre2_compile_context_free_8,
 	pcre2_config_8, pcre2_get_error_message_8, pcre2_get_ovector_count_8,
-	pcre2_get_ovector_pointer_8, pcre2_jit_compile_8, pcre2_match_8, pcre2_match_data_8,
+	pcre2_get_ovector_pointer_8, pcre2_jit_compile_8, pcre2_jit_stack_8, pcre2_jit_stack_assign_8,
+	pcre2_jit_stack_create_8, pcre2_jit_stack_free_8, pcre2_match_8, pcre2_match_context_8,
+	pcre2_match_context_create_8, pcre2_match_context_free_8, pcre2_match_data_8,
 	pcre2_match_data_create_from_pattern_8, pcre2_match_data_free_8, pcre2_pattern_info_8,
 	pcre2_set_compile_extra_options_8, pcre2_set_newline_8,
 };
+
+/// The stack JIT-compiled code gets for one search: what PCRE2 would use
+/// without one, and how far it may grow. The default never grows, and a
+/// repeated group uses it up on a line of a few thousand characters.
+const JIT_STACK_START: usize = 32 << 10;
+const JIT_STACK_MAX: usize = 10 << 20;
 
 /// A PCRE2 error.
 ///
@@ -209,6 +217,8 @@ static LINKED_HAS_ASCII_BSD: LazyLock<bool> = LazyLock::new(|| {
 struct Code {
 	/// The raw compiled pattern.
 	code: *mut pcre2_code_8,
+	/// JIT-compiled code runs the matches.
+	jit:  bool,
 	/// The context that compiled it, kept alive so any tables it owns stay
 	/// valid for the lifetime of `code`.
 	_ctx: CompileContext,
@@ -249,7 +259,7 @@ impl Code {
 		if code.is_null() {
 			Err(Error::compile(error_code, error_offset))
 		} else {
-			Ok(Self { code, _ctx: ctx })
+			Ok(Self { code, jit: false, _ctx: ctx })
 		}
 	}
 
@@ -257,7 +267,8 @@ impl Code {
 	fn jit_compile(&mut self) -> Result<(), Error> {
 		// SAFETY: `self.code` is a valid compiled pattern.
 		let rc = unsafe { pcre2_jit_compile_8(self.code, PCRE2_JIT_COMPLETE) };
-		if rc == 0 { Ok(()) } else { Err(Error::jit(rc)) }
+		self.jit = rc == 0;
+		if self.jit { Ok(()) } else { Err(Error::jit(rc)) }
 	}
 
 	/// The capture group names in order, `None` for unnamed groups.
@@ -414,10 +425,53 @@ impl CompileContext {
 	}
 }
 
+/// A match context with a growing stack for JIT-compiled code.
+struct JitStack {
+	ctx:   *mut pcre2_match_context_8,
+	stack: *mut pcre2_jit_stack_8,
+}
+
+impl JitStack {
+	/// `None` when PCRE2 cannot allocate one: matches then run on its small
+	/// default stack.
+	fn new() -> Option<Self> {
+		// SAFETY: a null general context asks PCRE2 to use its defaults.
+		let ctx = unsafe { pcre2_match_context_create_8(ptr::null_mut()) };
+		if ctx.is_null() {
+			return None;
+		}
+		// SAFETY: as above.
+		let stack =
+			unsafe { pcre2_jit_stack_create_8(JIT_STACK_START, JIT_STACK_MAX, ptr::null_mut()) };
+		// The context is freed with `this`, also without a stack.
+		let this = Self { ctx, stack };
+		if stack.is_null() {
+			return None;
+		}
+		// SAFETY: both are valid; without a callback the last argument is the
+		// stack itself.
+		unsafe { pcre2_jit_stack_assign_8(ctx, None, stack.cast()) };
+		Some(this)
+	}
+}
+
+impl Drop for JitStack {
+	fn drop(&mut self) {
+		// SAFETY: both were created in `new` and are freed exactly once, here;
+		// PCRE2 ignores a null stack.
+		unsafe {
+			pcre2_match_context_free_8(self.ctx);
+			pcre2_jit_stack_free_8(self.stack);
+		}
+	}
+}
+
 /// A PCRE2 match-data block: the scratch space one search needs.
 struct MatchData {
 	/// The raw match-data block.
 	data:          *mut pcre2_match_data_8,
+	/// The stack of JIT-compiled code; `None` for interpreted patterns.
+	jit:           Option<JitStack>,
 	/// PCRE2's offset vector for `data`.
 	ovector_ptr:   *const usize,
 	/// The number of offset pairs in `ovector_ptr`.
@@ -452,7 +506,8 @@ impl MatchData {
 		assert!(!ovector_ptr.is_null(), "got NULL ovector pointer");
 		// SAFETY: `data` is a valid match-data block.
 		let ovector_count = unsafe { pcre2_get_ovector_count_8(data) };
-		Self { data, ovector_ptr, ovector_count }
+		let jit = if code.jit { JitStack::new() } else { None };
+		Self { data, jit, ovector_ptr, ovector_count }
 	}
 
 	/// Runs a match of `code` on `subject` starting at `start`.
@@ -473,10 +528,11 @@ impl MatchData {
 			subject.as_ptr()
 		};
 
+		let ctx = self.jit.as_ref().map_or(ptr::null_mut(), |jit| jit.ctx);
 		// SAFETY: `code` is valid, `ptr`/`len` describe a readable buffer,
-		// `self.data` is valid, and a null match context asks PCRE2 to use
-		// its defaults. No dangerous options are passed.
-		let rc = unsafe { pcre2_match_8(code.code, ptr, len, start, 0, self.data, ptr::null_mut()) };
+		// `self.data` is valid, and the match context is valid or null, which
+		// asks PCRE2 to use its defaults. No dangerous options are passed.
+		let rc = unsafe { pcre2_match_8(code.code, ptr, len, start, 0, self.data, ctx) };
 		if rc == PCRE2_ERROR_NOMATCH {
 			return Ok(None);
 		}
@@ -814,9 +870,24 @@ impl RegexMatcherBuilder {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Failure mode: JIT-compiled code on PCRE2's fixed 32 KiB stack gave up
+	/// on a repeated group in a long line, such as minified code.
+	#[test]
+	fn a_repeated_group_matches_a_long_line() {
+		let line = "ab".repeat(50_000);
+		for jit in [true, false] {
+			let matcher = RegexMatcherBuilder::new()
+				.jit_if_available(jit)
+				.build(r"^(?:a|b)*$")
+				.unwrap();
+			let found = matcher.find_at(line.as_bytes(), 0).unwrap().unwrap();
+			assert_eq!((found.start(), found.end()), (0, line.len()), "jit: {jit}");
+		}
+	}
 
 	#[test]
 	fn matches_offsets() {

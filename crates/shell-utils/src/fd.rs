@@ -22,12 +22,14 @@ use codemcp_shell_xfs::{
 	walk::{self, Action, Entry, WalkError, Worker},
 };
 use codemcp_shell_vfs::Metadata;
+use jiff::{Timestamp, civil, tz::TimeZone};
 use regex::{Regex, RegexBuilder};
 
 use self::exec::{Exec, ExecArgs};
 use crate::{
 	host::{AsyncUtility, Host, forward_slash_display},
 	root_guard,
+	time_zone::shell_time_zone,
 };
 
 /// `fd`'s spelling of the [`root_guard`] escape hatches.
@@ -232,7 +234,13 @@ pub(crate) struct FdCli {
 	color: When,
 
 	/// Add a terminal hyperlink to a file:// URL for each path in the output.
-	#[arg(long = "hyperlink", value_enum, num_args = 0..=1, default_missing_value = "auto")]
+	#[arg(
+		long = "hyperlink",
+		value_enum,
+		num_args = 0..=1,
+		require_equals = true,
+		default_missing_value = "auto"
+	)]
 	hyperlink: Option<When>,
 
 	/// Ignore directories containing the named entry.
@@ -281,7 +289,13 @@ pub(crate) struct FdCli {
 	search_paths: Vec<PathBuf>,
 
 	/// Control whether ./ is stripped from command paths.
-	#[arg(long = "strip-cwd-prefix", value_enum, num_args = 0..=1, default_missing_value = "always")]
+	#[arg(
+		long = "strip-cwd-prefix",
+		value_enum,
+		num_args = 0..=1,
+		require_equals = true,
+		default_missing_value = "always"
+	)]
 	strip_cwd_prefix: Option<When>,
 
 	/// Do not descend into a different file system.
@@ -593,6 +607,7 @@ async fn search(cli: FdCli, base_dir: PathBuf, host: &mut Host) -> io::Result<Se
 	}
 	let mut exec = Exec::new(&cli, &base_dir)?;
 	let types = build_type_filter(&cli.types)?;
+	let time_zone = shell_time_zone(host);
 	let filter = Arc::new(Filter {
 		fs: fs.blocking(),
 		base_dir: base_dir.clone(),
@@ -606,12 +621,12 @@ async fn search(cli: FdCli, base_dir: PathBuf, host: &mut Host) -> io::Result<Se
 		changed_after: cli
 			.changed_within
 			.as_deref()
-			.map(parse_time_filter)
+			.map(|value| parse_time_filter(value, &time_zone))
 			.transpose()?,
 		changed_before: cli
 			.changed_before
 			.as_deref()
-			.map(parse_time_filter)
+			.map(|value| parse_time_filter(value, &time_zone))
 			.transpose()?,
 		min_depth: cli.exact_depth.or(cli.min_depth).unwrap_or(0),
 		full_path: cli.full_path,
@@ -740,6 +755,8 @@ fn fd_walk_options(cli: &FdCli, filter: &Filter) -> walk::Options {
 		// path operand that is itself a symlink; `-L` extends that to links
 		// found during the walk.
 		follow_links: cli.follow,
+		// A link to nothing is listed as the link it is, as fd does.
+		keep_dangling_links: true,
 		detail: if filter.needs_full_listings() {
 			Detail::Full
 		} else {
@@ -1098,19 +1115,21 @@ fn parse_size_filter(value: &str) -> io::Result<SizeFilter> {
 	Ok(SizeFilter { ordering, bytes })
 }
 
-fn parse_time_filter(value: &str) -> io::Result<SystemTime> {
+fn parse_time_filter(value: &str, time_zone: &TimeZone) -> io::Result<SystemTime> {
 	if let Some(timestamp) = value.strip_prefix('@') {
 		let seconds = timestamp
 			.parse::<u64>()
 			.map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
-		return Ok(UNIX_EPOCH + Duration::from_secs(seconds));
+		return UNIX_EPOCH
+			.checked_add(Duration::from_secs(seconds))
+			.ok_or_else(|| invalid_date(value));
 	}
 	if let Some(duration) = parse_duration(value)? {
 		return SystemTime::now().checked_sub(duration).ok_or_else(|| {
 			io::Error::new(io::ErrorKind::InvalidInput, format!("duration is too large: {value}"))
 		});
 	}
-	parse_utc_datetime(value)
+	parse_datetime(value, time_zone)
 }
 
 fn parse_duration(value: &str) -> io::Result<Option<Duration>> {
@@ -1137,65 +1156,29 @@ fn parse_duration(value: &str) -> io::Result<Option<Duration>> {
 	Ok(Some(Duration::from_secs(seconds)))
 }
 
-fn parse_utc_datetime(value: &str) -> io::Result<SystemTime> {
-	let (date, time) = value
-		.trim()
-		.split_once(' ')
-		.unwrap_or_else(|| (value.trim(), "00:00:00"));
-	let mut date_parts = date.split('-');
-	let year = parse_i32_part(date_parts.next(), "year")?;
-	let month = parse_u32_part(date_parts.next(), "month")?;
-	let day = parse_u32_part(date_parts.next(), "day")?;
-	if date_parts.next().is_some() {
-		return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("invalid date: {value}")));
-	}
-	let mut time_parts = time.split(':');
-	let hour = parse_u32_part(time_parts.next(), "hour")?;
-	let minute = parse_u32_part(time_parts.next(), "minute")?;
-	let second = parse_u32_part(time_parts.next(), "second")?;
-	if time_parts.next().is_some()
-		|| !(1..=12).contains(&month)
-		|| !(1..=31).contains(&day)
-		|| hour > 23
-		|| minute > 59
-		|| second > 59
-	{
-		return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("invalid date: {value}")));
-	}
-	let days = days_from_civil(year, month, day);
-	let seconds = days
-		.checked_mul(86_400)
-		.and_then(|base| base.checked_add(i64::from(hour * 3_600 + minute * 60 + second)))
-		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "date is out of range"))?;
-	if seconds < 0 {
-		return Err(io::Error::new(io::ErrorKind::InvalidInput, "dates before 1970 are unsupported"));
-	}
-	Ok(UNIX_EPOCH + Duration::from_secs(u64::try_from(seconds).unwrap_or(u64::MAX)))
+/// The instant `value` names: with its own offset (`2020-01-02T03:04:05Z`), or
+/// a date with or without a time in `time_zone`.
+fn parse_datetime(value: &str, time_zone: &TimeZone) -> io::Result<SystemTime> {
+	let text = value.trim();
+	let timestamp = text.parse::<Timestamp>().or_else(|_| {
+		civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", text)
+			.or_else(|_| civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", text))
+			.or_else(|_| {
+				civil::Date::strptime("%Y-%m-%d", text).map(|date| date.to_datetime(civil::Time::midnight()))
+			})
+			.and_then(|datetime| time_zone.to_timestamp(datetime))
+	});
+	let since = timestamp.map_err(|_| invalid_date(value))?.as_duration();
+	let time = if since.is_negative() {
+		UNIX_EPOCH.checked_sub(since.unsigned_abs())
+	} else {
+		UNIX_EPOCH.checked_add(since.unsigned_abs())
+	};
+	time.ok_or_else(|| invalid_date(value))
 }
 
-fn parse_i32_part(value: Option<&str>, name: &str) -> io::Result<i32> {
-	value
-		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("missing {name}")))?
-		.parse::<i32>()
-		.map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))
-}
-
-fn parse_u32_part(value: Option<&str>, name: &str) -> io::Result<u32> {
-	value
-		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("missing {name}")))?
-		.parse::<u32>()
-		.map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))
-}
-
-fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
-	let year = year - i32::from(month <= 2);
-	let era = if year >= 0 { year } else { year - 399 } / 400;
-	let year_of_era = year - era * 400;
-	let month = i32::try_from(month).unwrap_or(0);
-	let day = i32::try_from(day).unwrap_or(0);
-	let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-	let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-	i64::from(era) * 146_097 + i64::from(day_of_era) - 719_468
+fn invalid_date(value: &str) -> io::Error {
+	io::Error::new(io::ErrorKind::InvalidInput, format!("invalid date: {value}"))
 }
 
 fn build_owner_filters(values: &[String]) -> io::Result<Vec<OwnerMatcher>> {

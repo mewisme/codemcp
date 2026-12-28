@@ -657,12 +657,14 @@ pub(super) fn trap(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 		None => Vec::new(),
 	};
 	// bash `free_trap_strings`: a subshell that changes a trap stops
-	// listing the caught-signal traps it inherited.
+	// listing the caught-signal traps it inherited, and the `EXIT` trap,
+	// which it does not run either.
 	if ctx.vp.parent.is_some() {
 		let inherited: Vec<KeyBuf> = state::listed_traps(&ctx.k.root, ctx.cx.store, ctx.vp)?
 			.into_iter()
 			.filter(
-				|(key, r)| matches!(key, KeyBuf::Trap(key) if state::inherited_trap(ctx.vp, *key, Some(r))),
+				|(key, r)| matches!(key, KeyBuf::Trap(key) if state::inherited_trap(ctx.vp, *key, Some(r))
+					|| (*key == TrapKey::Exit && !ctx.vp.own_traps.has(*key))),
 			)
 			.map(|(key, _)| key)
 			.collect();

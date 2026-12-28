@@ -29,6 +29,18 @@ use crate::{
 
 const LONG: Duration = Duration::from_secs(30);
 
+/// Keeps the console tests apart: they count this process's console hosts and
+/// set its Ctrl-C handling, which children inherit. Starts with Ctrl-C on.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+	static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+	let guard = LOCK
+		.lock()
+		.unwrap_or_else(std::sync::PoisonError::into_inner);
+	// SAFETY: plain call.
+	assert_ne!(unsafe { SetConsoleCtrlHandler(None, 0) }, 0);
+	guard
+}
+
 struct Unpark(thread::Thread);
 
 impl Wake for Unpark {
@@ -123,7 +135,7 @@ fn spawner(sessions: Sessions, grace: Duration) -> NativeSpawner {
 }
 
 /// Pids attached to this process's console (one is allocated when it has
-/// none; nextest runs each test in a process of its own).
+/// none).
 fn on_our_console() -> Vec<u32> {
 	let mut pids = vec![0u32; 1024];
 	// SAFETY: `pids` is writable for its length.
@@ -223,6 +235,7 @@ fn eventually(mut cond: impl FnMut() -> bool) -> bool {
 /// closes once the job's last process exits, while the spawner lives on.
 #[test]
 fn an_owned_job_closes_its_console_when_its_last_process_exits() {
+	let _alone = alone();
 	let s = spawner(Sessions::Detach, LONG);
 	let mut running = spawn(&s, &ping(), Lineage::default());
 	assert_running(&mut running);
@@ -245,6 +258,7 @@ fn an_owned_job_closes_its_console_when_its_last_process_exits() {
 /// whose console therefore closed) gets a console again instead of failing.
 #[test]
 fn a_stage_joining_an_emptied_owned_job_gets_a_console() {
+	let _alone = alone();
 	let s = spawner(Sessions::Detach, LONG);
 	let mut first = spawn(&s, &cmd("exit 0"), Lineage::default());
 	assert_eq!(wait(&mut first), ExitStatus::Exited(0));
@@ -365,6 +379,7 @@ fn console_probe() {
 /// visible one each.
 #[test]
 fn detach_externals_and_their_children_share_a_usable_windowless_console() {
+	let _alone = alone();
 	let dir = tempfile::tempdir().unwrap();
 	for (n, lineage) in [Lineage::default(), RELEASED].into_iter().enumerate() {
 		let out = dir.path().join(n.to_string()).to_str().unwrap().to_owned();
@@ -387,6 +402,7 @@ fn detach_externals_and_their_children_share_a_usable_windowless_console() {
 /// process group); nothing escalates INT.
 #[test]
 fn int_reaches_an_owned_external_unless_it_inherited_an_ignored_ctrl_c() {
+	let _alone = alone();
 	for ignored in [false, true] {
 		// SAFETY: plain call; children inherit the disposition.
 		assert_ne!(unsafe { SetConsoleCtrlHandler(None, i32::from(ignored)) }, 0);
@@ -412,6 +428,8 @@ fn int_reaches_an_owned_external_unless_it_inherited_an_ignored_ctrl_c() {
 /// INT kills it instead.
 #[test]
 fn shared_console_groups_follow_the_int_disposition() {
+	let _alone = alone();
+	on_our_console();
 	let s = spawner(Sessions::Inherit, LONG);
 	let sleep = [(PROBE_SLEEP, "1")];
 	let int = SigSet::EMPTY.with(Signal::Int);
@@ -513,6 +531,7 @@ fn a_path_opened_pipe_survives_a_probing_open() {
 /// standalone shell's (`Inherit`) still is.
 #[test]
 fn only_detach_externals_get_a_console_of_their_own() {
+	let _alone = alone();
 	let ours = on_our_console;
 	for (sessions, lineage, shared) in [
 		(Sessions::Detach, Lineage::default(), false),
@@ -539,6 +558,7 @@ fn only_detach_externals_get_a_console_of_their_own() {
 /// outlives the shell.
 #[test]
 fn a_released_external_outlives_its_spawner() {
+	let _alone = alone();
 	let s = spawner(Sessions::Detach, LONG);
 	let mut p = spawn(&s, &ping(), RELEASED);
 	assert_running(&mut p);
@@ -569,6 +589,7 @@ fn a_released_external_outlives_its_spawner() {
 /// (a host started in a new process group), which `CTRL_C` would not reach.
 #[test]
 fn term_ends_an_owned_external_ignoring_ctrl_c_before_the_grace() {
+	let _alone = alone();
 	// SAFETY: plain call; children inherit the ignored Ctrl-C.
 	assert_ne!(unsafe { SetConsoleCtrlHandler(None, 1) }, 0);
 	let s = spawner(Sessions::Detach, LONG);
@@ -585,6 +606,7 @@ fn term_ends_an_owned_external_ignoring_ctrl_c_before_the_grace() {
 /// TERM kills it at once instead of being lost until the grace.
 #[test]
 fn term_kills_a_released_external_at_once() {
+	let _alone = alone();
 	let s = spawner(Sessions::Detach, LONG);
 	let mut p = spawn(&s, &ping(), RELEASED);
 	assert_running(&mut p);

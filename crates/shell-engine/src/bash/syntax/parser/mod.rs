@@ -245,6 +245,9 @@ pub struct Parser<'s> {
 	/// `|&` while a here-document waited for its body
 	/// ([`crate::bash::syntax::repair_heredoc_continuations`]).
 	doc_line_cont:  Option<u32>,
+	/// The `<` or `>` just read ended an alias and `(` follows: the next word
+	/// starts with that process substitution.
+	procsub_after:  Option<u8>,
 	/// The syntax of the command being parsed.
 	t:              Tree,
 	/// Open compound commands and their lines (bash `compoundcmd_lineno`).
@@ -370,6 +373,7 @@ impl<'s> Parser<'s> {
 			doc_nodes: Vec::new(),
 			pending: Vec::new(),
 			doc_line_cont: None,
+			procsub_after: None,
 			t: Tree::default(),
 			compound: Vec::new(),
 			warnings: Vec::new(),
@@ -617,10 +621,11 @@ const TOO_DEEP: &[u8] = b"syntax error: maximum nesting level exceeded";
 /// and operator chains. Every level costs native stack in the parser and
 /// in each walk of the tree after it (lowering, printing, the trace view),
 /// so a command nested deeper is a syntax error instead of a stack
-/// overflow. The value fits a 2 MiB thread, the default the shells run
-/// on, with room to spare even in a debug build; bash's own parser
-/// rejects compound commands nested a few thousand deep and overflows on
-/// command substitutions.
+/// overflow. The value fits a 2 MiB thread, the default of most runtimes,
+/// in a release build only: an unoptimized build needs several times that,
+/// so a host gives the threads its shells run on a larger stack there (the
+/// worker does). bash's own parser rejects compound commands nested a few
+/// thousand deep and overflows on command substitutions.
 pub(crate) const MAX_NESTING: u32 = 400;
 
 /// Parse `code` (text bash re-parses at run time: a backquoted command, a

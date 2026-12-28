@@ -1,7 +1,7 @@
 //! Decode child-process stdout/stderr into Unicode.
 //!
 //! Modern tools emit UTF-8 (Python with `PYTHONUTF8`, Node, Rust). Native
-//! Windows programs on a CJK system write the ANSI code page to pipes — CP936
+//! Windows programs on a CJK system write a legacy code page to pipes — CP936
 //! (GBK) on Simplified Chinese — and treating those bytes as UTF-8 replaces
 //! them with U+FFFD (乱码).
 //!
@@ -9,10 +9,13 @@
 //! into the capture or a command substitution writes into its own relay (see
 //! [`external_output_decoding`] and the host's output relays) and is decoded on
 //! its own: UTF-8 until a complete invalid sequence, then, on Windows, the
-//! rest of that program's output from the process ANSI code page (`GetACP`)
-//! unless that page is already UTF-8. Builtins write into the capture
-//! directly, and what they write is judged line by line ([`CaptureDecoder`]),
-//! so a stray byte from `printf` or `cut` cannot change the lines after it.
+//! rest of that program's output from the OEM code page (`GetOEMCP`) unless
+//! that page is already UTF-8: externals run on a console of their own, which
+//! starts with that page, and `cmd`'s builtins, PowerShell and the system's
+//! tools write the page of their console. Builtins write into the capture
+//! directly, and what they write is judged line by line ([`CaptureDecoder`])
+//! against the ANSI code page (`GetACP`) of legacy text files, so a stray byte
+//! from `printf` or `cut` cannot change the lines after it.
 //! Pipeline pipes and files are never decoded: binary data stays intact.
 //!
 //! Valid UTF-8 always wins, including bytes that are also valid ACP (GBK 一 is
@@ -194,28 +197,30 @@ fn decode_acp(codepage: u32, held: &mut Vec<u8>, eof: bool) -> String {
 	text
 }
 
-/// The hook that decodes each external program's output with the host ANSI
-/// code page as its fallback, or `None` where no fallback exists (off
-/// Windows, or a UTF-8 system code page).
+/// The hook that decodes each external program's output with the code page a
+/// new console starts with as its fallback, or `None` where no fallback
+/// exists (off Windows, or a UTF-8 system code page).
 pub fn external_output_decoding() -> Option<Arc<dyn OutputDecoding>> {
 	#[cfg(windows)]
 	{
-		let codepage = acp();
+		// SAFETY: GetOEMCP has no preconditions.
+		let codepage = unsafe { windows_sys::Win32::Globalization::GetOEMCP() };
 		has_acp_fallback(codepage)
-			.then(|| Arc::new(AcpOutputDecoding { codepage }) as Arc<dyn OutputDecoding>)
+			.then(|| Arc::new(ConsoleOutputDecoding { codepage }) as Arc<dyn OutputDecoding>)
 	}
 	#[cfg(not(windows))]
 	None
 }
 
-/// Decodes each external program's output as UTF-8 with an ANSI fallback.
+/// Decodes each external program's output as UTF-8 with the console's code
+/// page as its fallback.
 #[cfg(windows)]
-struct AcpOutputDecoding {
+struct ConsoleOutputDecoding {
 	codepage: u32,
 }
 
 #[cfg(windows)]
-impl OutputDecoding for AcpOutputDecoding {
+impl OutputDecoding for ConsoleOutputDecoding {
 	fn decoder(&self) -> Box<dyn ByteDecoder> {
 		Box::new(OutputDecoder::with_fallback_codepage(self.codepage))
 	}
@@ -635,7 +640,7 @@ fn decode_codepage(codepage: u32, bytes: &[u8], flags: u32) -> Option<String> {
 	Some(String::from_utf16_lossy(&wide[..written as usize]))
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 
@@ -657,7 +662,8 @@ mod tests {
 
 	#[test]
 	fn incomplete_utf8_at_eof_becomes_replacement() {
-		let mut decoder = OutputDecoder::new();
+		// Without a fallback page: in CP1252 a lone E4 is ä.
+		let mut decoder = OutputDecoder::utf8();
 		assert_eq!(decoder.push(&[0xe4]), "");
 		assert_eq!(decoder.finish(), "\u{FFFD}");
 	}
@@ -906,7 +912,7 @@ mod tests {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod utf8_tests {
 	use super::*;
 

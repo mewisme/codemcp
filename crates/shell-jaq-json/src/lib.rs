@@ -1233,9 +1233,14 @@ impl Val {
             }
             match descend {
                 Some((paths, i, j, start, key)) => {
-                    let node = stack.last().expect("delpaths stack is never empty").node.clone();
-                    let sub = node.get(&key)?;
+                    let parent = stack.last_mut().expect("delpaths stack is never empty");
+                    let sub = parent.node.clone().get(&key)?;
                     if !matches!(sub, Val::Null) {
+                        // as in `setpath`, let the child be updated in place
+                        if !matches!(key, Val::Obj(_)) {
+                            let node = core::mem::replace(&mut parent.node, Val::Null);
+                            parent.node = node.set(&key, Val::Null)?;
+                        }
                         stack.push(Frame {
                             node: sub,
                             paths: &paths[i..j],
@@ -1253,7 +1258,8 @@ impl Val {
                         None => return Ok(res),
                         Some(key) => {
                             let parent = stack.last_mut().expect("delpaths stack is never empty");
-                            parent.node = parent.node.clone().set(&key, res)?;
+                            let node = core::mem::replace(&mut parent.node, Val::Null);
+                            parent.node = node.set(&key, res)?;
                         }
                     }
                 }

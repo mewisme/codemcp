@@ -298,7 +298,7 @@ fn next_char(s: &str, at: usize) -> char {
 	s[at..].chars().next().unwrap_or('\0')
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use grep_matcher::Matcher;
 

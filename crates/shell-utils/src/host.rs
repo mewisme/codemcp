@@ -207,6 +207,8 @@ pub(crate) struct Host {
 	/// The embedding application's speech synthesizer; `None` when it has
 	/// none.
 	speech:                Option<Arc<dyn SpeechHost>>,
+	/// The processes only the shell knows; `None` when it has none.
+	shell_processes:       Option<Arc<dyn ShellProcesses>>,
 	/// Immutable input supplied by an enclosing command, if any.
 	pub(crate) source_snapshot: Option<Arc<SourceSnapshot>>,
 	/// The memory-backed stdout and stderr of an async utility; `None` for a
@@ -999,6 +1001,14 @@ impl Host {
 	/// when the application has none.
 	pub fn speech(&self) -> Option<Arc<dyn SpeechHost>> {
 		self.speech.clone()
+	}
+
+	/// Whether the process `pid` still runs, for an id the shell hands out
+	/// itself: a background job that runs inside the shell (`(cmd) &`) has no
+	/// process of the operating system. The flag is `true` until the job ended.
+	/// `None` for any other id, which the operating system knows about.
+	pub fn shell_process(&self, pid: u64) -> Option<Arc<AtomicBool>> {
+		self.shell_processes.as_ref()?.watch(pid)
 	}
 
 	/// The async facade of the host filesystem, for utilities awaiting
@@ -2279,6 +2289,13 @@ impl Spec {
 	}
 }
 
+/// The process ids a shell hands out for jobs that run inside it.
+pub trait ShellProcesses: Send + Sync {
+	/// Whether `pid` still runs: a flag that is `true` until it ended. `None`
+	/// when `pid` is not such an id.
+	fn watch(&self, pid: u64) -> Option<Arc<AtomicBool>>;
+}
+
 /// One run of a the engine extra (a utility such as `cat`, or a process builtin such
 /// as `sleep`), carrying everything it sees of the shell it runs in: any host
 /// that can fill these fields runs the extras through
@@ -2314,6 +2331,9 @@ pub struct Invocation {
 	/// The embedding application's speech synthesizer, which `say` speaks
 	/// through; `None` leaves `say` to the system's.
 	pub speech:         Option<Arc<dyn SpeechHost>>,
+	/// Answers for the process ids the shell hands out itself; `None` when it
+	/// hands out none.
+	pub shell_processes: Option<Arc<dyn ShellProcesses>>,
 	/// Immutable input carried by the invoking shell, for the snapshot loader.
 	pub source_snapshot: Option<Arc<SourceSnapshot>>,
 }
@@ -2336,6 +2356,7 @@ impl Invocation {
 			commands: None,
 			reported_error: None,
 			speech: None,
+			shell_processes: None,
 			source_snapshot: None,
 		}
 	}
@@ -2355,6 +2376,7 @@ impl Invocation {
 			commands,
 			reported_error,
 			speech,
+			shell_processes,
 			source_snapshot,
 		} = self;
 		Opened {
@@ -2372,6 +2394,7 @@ impl Invocation {
 			commands,
 			reported_error,
 			speech,
+			shell_processes,
 			source_snapshot,
 		}
 	}
@@ -2392,6 +2415,7 @@ pub(crate) struct Opened {
 	pub reported_error: Option<Arc<AtomicBool>>,
 	pub source_snapshot: Option<Arc<SourceSnapshot>>,
 	pub speech:         Option<Arc<dyn SpeechHost>>,
+	pub shell_processes: Option<Arc<dyn ShellProcesses>>,
 }
 
 impl Opened {
@@ -2467,6 +2491,98 @@ struct Prepared<P> {
 	_cancel_on_drop:  CancelOnDrop,
 }
 
+/// Doubles the `=` a value attached to a short option starts with: `-sd=`
+/// becomes `-sd==`.
+///
+/// `getopt` takes everything after the option letter as the value, so
+/// `cut -d=` selects `=`. Clap drops one `=` there. The value words of options
+/// (`-d -s=`) and everything after `--`, or after the first operand of a
+/// utility that runs a command (`xargs cmd -I=`), are left as they are.
+fn keep_attached_equals(command: impl FnOnce() -> clap::Command, argv: Vec<OsString>) -> Vec<OsString> {
+	let is_cluster = |bytes: &[u8]| bytes.len() > 2 && bytes[0] == b'-' && bytes[1] != b'-';
+	if !argv.iter().skip(1).any(|arg| {
+		let bytes = arg.as_encoded_bytes();
+		is_cluster(bytes) && bytes[2..].contains(&b'=')
+	}) {
+		return argv;
+	}
+	let command = command();
+	let operand_ends_options = command.get_positionals().any(clap::Arg::is_trailing_var_arg_set);
+	let takes_value =
+		|arg: &clap::Arg| arg.get_action().takes_values() && !arg.is_require_equals_set();
+	let needs_value = |arg: &clap::Arg| {
+		takes_value(arg) && arg.get_num_args().is_none_or(|count| count.min_values() > 0)
+	};
+	let short_option = |short: u8| {
+		let short = char::from(short);
+		command.get_arguments().find(|arg| {
+			arg.get_short() == Some(short)
+				|| arg.get_all_short_aliases().is_some_and(|aliases| aliases.contains(&short))
+		})
+	};
+	// Mirrors clap's `infer_long_args`: an exact name wins, else a unique prefix.
+	let long_option = |name: &str| {
+		command
+			.get_arguments()
+			.find(|arg| arg.get_long() == Some(name))
+			.or_else(|| {
+				let mut prefixed = command
+					.get_arguments()
+					.filter(|arg| arg.get_long().is_some_and(|long| long.starts_with(name)));
+				prefixed.next().filter(|_| prefixed.next().is_none())
+			})
+	};
+
+	let mut out = Vec::with_capacity(argv.len());
+	let mut args = argv.into_iter();
+	out.extend(args.next());
+	while let Some(arg) = args.next() {
+		let bytes = arg.as_encoded_bytes();
+		if bytes == b"--" || (operand_ends_options && !(bytes.len() > 1 && bytes[0] == b'-')) {
+			out.push(arg);
+			out.extend(args);
+			break;
+		}
+		let mut value_follows = false;
+		let mut equals_at = None;
+		if let Some(long) = bytes.strip_prefix(b"--") {
+			value_follows = !long.contains(&b'=')
+				&& std::str::from_utf8(long).is_ok_and(|name| long_option(name).is_some_and(needs_value));
+		} else if let Some(cluster) = bytes.strip_prefix(b"-") {
+			for (index, &short) in cluster.iter().enumerate() {
+				// An unknown option ends the scan; clap reports it unchanged.
+				let Some(option) = short.is_ascii().then(|| short_option(short)).flatten() else {
+					break;
+				};
+				if option.get_action().takes_values() {
+					match cluster.get(index + 1) {
+						None => value_follows = needs_value(option),
+						// After `-` and the cluster up to and including `short`.
+						Some(b'=') if takes_value(option) => equals_at = Some(index + 2),
+						Some(_) => {},
+					}
+					break;
+				}
+			}
+		}
+		if let Some(at) = equals_at {
+			let mut doubled = Vec::with_capacity(bytes.len() + 1);
+			doubled.extend_from_slice(&bytes[..at]);
+			doubled.push(b'=');
+			doubled.extend_from_slice(&bytes[at..]);
+			// SAFETY: the bytes come from `OsStr::as_encoded_bytes`; one ASCII
+			// byte was inserted next to another.
+			out.push(unsafe { OsString::from_encoded_bytes_unchecked(doubled) });
+		} else {
+			out.push(arg);
+			if value_follows {
+				out.extend(args.next());
+			}
+		}
+	}
+	out
+}
+
 /// Rewrites and parses `argv` and builds the host. `Err` carries the exit
 /// status when the invocation ends early (usage error, `--help`, host
 /// failure).
@@ -2481,6 +2597,12 @@ fn prepare<P: clap::Parser>(invocation: Invocation, spec: Spec) -> Result<Prepar
 			write_to(stderr.as_ref(), format_args!("{}: {message}\n", spec.name));
 			return Err(spec.usage_error.into());
 		},
+	};
+	// ripgrep and fd accept `-g=GLOB` themselves and drop the `=`.
+	let argv = if matches!(spec.name, "rg" | "fd") {
+		argv
+	} else {
+		keep_attached_equals(P::command, argv)
 	};
 
 	let parsed = match P::try_parse_from(&argv) {
@@ -2700,6 +2822,7 @@ fn build_host(invocation: Opened, spec: Spec) -> Result<Host, i32> {
 		cancel: token,
 		reported_error,
 		speech,
+		shell_processes,
 		source_snapshot,
 		..
 	} = invocation;
@@ -2806,6 +2929,7 @@ fn build_host(invocation: Opened, spec: Spec) -> Result<Host, i32> {
 		commands: None,
 		reported_error,
 		speech,
+		shell_processes,
 		source_snapshot,
 		async_out,
 		stdin_source: None,
@@ -3321,6 +3445,7 @@ mod testing {
 				commands:              None,
 				reported_error:        None,
 				speech:                None,
+				shell_processes:       None,
 				source_snapshot:       None,
 				async_out,
 				stdin_source:          None,

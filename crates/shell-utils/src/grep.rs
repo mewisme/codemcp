@@ -34,7 +34,7 @@ use codemcp_shell_xfs::{
 	walk,
 };
 use crate::bre;
-use crate::host::{AsyncUtility, Host, StdoutFile, StreamWriter, forward_slash_display, strip_errno};
+use crate::host::{AsyncUtility, Host, StdoutFile, StreamWriter, forward_slash_display, os_bytes_lossy, strip_errno};
 use crate::locale;
 use crate::longest::{BacktrackingLongest, Longest};
 use crate::root_guard;
@@ -202,7 +202,7 @@ pub(crate) fn for_each_nonempty_match<M: Matcher>(
 struct GrepArgs {
 	/// Use PATTERN for matching (may be repeated; all patterns are OR-ed).
 	#[arg(short = 'e', long = "regexp", value_name = "PATTERN", allow_hyphen_values = true)]
-	patterns: Vec<String>,
+	patterns: Vec<OsString>,
 
 	/// Read patterns from FILE, one per line.
 	#[arg(short = 'f', long = "file", value_name = "FILE")]
@@ -960,25 +960,50 @@ fn engine_error_message(error: &grep_regex::Error) -> String {
 /// bytes: `é*` repeats its last byte and `[é]` holds either byte, as GNU grep
 /// reads them. A character after a backslash is left for the regex crate to
 /// refuse, as before.
-fn for_locale(pattern: String, utf8: bool) -> String {
+///
+/// With `raw`, the pattern holds bytes that are not UTF-8 as [`bre::raw_char`]
+/// writes them: each matches that byte alone. A bracket expression cannot hold
+/// one where `utf8`, as the engine reads it as a set of characters.
+fn for_locale(pattern: String, utf8: bool, raw: bool) -> Result<String, String> {
 	use std::fmt::Write as _;
 
-	if utf8 || pattern.is_ascii() {
-		return pattern;
+	if pattern.is_ascii() || (utf8 && !raw) {
+		return Ok(pattern);
 	}
 	let mut written = String::with_capacity(pattern.len() * 4);
 	let mut escaped = false;
+	// Whether a bracket expression is open, and in it a class name.
+	let (mut in_bracket, mut in_class) = (false, false);
 	for c in pattern.chars() {
-		if c.is_ascii() || escaped {
+		if raw && let Some(byte) = bre::raw_byte(c) {
+			if escaped {
+				// An escaped byte is the byte itself.
+				written.pop();
+			}
+			let _ = match (utf8, in_bracket) {
+				(false, _) => write!(written, r"\x{byte:02X}"),
+				(true, false) => write!(written, r"(?-u:\x{byte:02X})"),
+				(true, true) => return Err("a bracket expression holds a byte that is not UTF-8".to_owned()),
+			};
+		} else if c.is_ascii() || escaped || utf8 {
 			written.push(c);
 		} else {
 			for byte in c.encode_utf8(&mut [0; 4]).bytes() {
 				let _ = write!(written, r"\x{byte:02X}");
 			}
 		}
+		if !escaped {
+			match c {
+				'[' if in_bracket => in_class = true,
+				'[' => in_bracket = true,
+				']' if in_class => in_class = false,
+				']' => in_bracket = false,
+				_ => {},
+			}
+		}
 		escaped = c == '\\' && !escaped;
 	}
-	written
+	Ok(written)
 }
 
 /// The most memory, in bytes, that each automaton the engine compiles from
@@ -1018,10 +1043,12 @@ fn utf8_classes_builder(builder: &RegexMatcherBuilder) -> RegexMatcherBuilder {
 	bounded
 }
 
-/// Compile all patterns using the last-selected matcher mode.
+/// Compile all patterns using the last-selected matcher mode. `raw` says that
+/// some hold bytes that are not UTF-8, written as [`bre::raw_char`] does.
 fn build_matcher(
 	host: &Host,
 	patterns: &[String],
+	raw: bool,
 	cli: &GrepArgs,
 	mode: MatchMode,
 	ignore_case: bool,
@@ -1030,14 +1057,38 @@ fn build_matcher(
 	// a bracket expression match one byte, and the classes, word edges and
 	// case folding are ASCII. grep is in the C locale where any category the
 	// shell names cannot load, whatever `LC_CTYPE` names
-	// ([`locale::locale_is_utf8`]). A pattern byte that is not UTF-8 reaches
-	// grep as U+FFFD (the shell's and `-f`'s lossy reading), which only the
-	// Unicode matcher reads as one character, as before.
+	// ([`locale::locale_is_utf8`]). On Windows, whose arguments are text, a
+	// byte of the PATTERN argument that is not UTF-8 reaches grep as U+FFFD,
+	// which only the Unicode matcher reads as one character.
 	let locale_utf8 = locale::locale_is_utf8(host);
 	let utf8 = locale_utf8
 		|| patterns.iter().any(|pattern| pattern.contains(char::REPLACEMENT_CHARACTER));
-	let encoding = if utf8 { bre::Encoding::Utf8 } else { bre::Encoding::Bytes };
+	let encoding = match (utf8, raw) {
+		(true, _) => bre::Encoding::Utf8,
+		(false, false) => bre::Encoding::Bytes,
+		(false, true) => bre::Encoding::RawBytes,
+	};
+	// PCRE2 reads the pattern and the input as UTF-8 there.
+	let pcre_refuses = || "a Perl or back-reference pattern holds a byte that is not UTF-8".to_owned();
 	if mode == MatchMode::Perl {
+		if raw && utf8 {
+			return Err(pcre_refuses());
+		}
+		let written: Vec<String>;
+		let patterns = if raw {
+			written = patterns
+				.iter()
+				.map(|pattern| {
+					pattern
+						.chars()
+						.map(|c| bre::raw_byte(c).map_or_else(|| c.to_string(), |byte| format!(r"\x{byte:02X}")))
+						.collect()
+				})
+				.collect();
+			&written[..]
+		} else {
+			patterns
+		};
 		// GNU grep 3.11 (Debian 13, measured) matches an ASCII digit alone with
 		// `\d` under `-P` in every locale. The builtin turns UCP on where it
 		// reads the input as UTF-8, and sets `PCRE2_EXTRA_ASCII_BSD` in every
@@ -1074,9 +1125,9 @@ fn build_matcher(
 		let escaped: Vec<String> = patterns
 			.iter()
 			.map(|pattern| {
-				for_locale(bre::fold_dotless_i(regex::escape(pattern).into(), utf8_fold).into_owned(), utf8)
+				for_locale(bre::fold_dotless_i(regex::escape(pattern).into(), utf8_fold).into_owned(), utf8, raw)
 			})
-			.collect();
+			.collect::<Result<_, _>>()?;
 		return builder
 			.build_many(&escaped)
 			.map(|matcher| found(matcher, &escaped))
@@ -1096,11 +1147,14 @@ fn build_matcher(
 			.iter()
 			.map(|pattern| {
 				bre::bre_to_ere(pattern, bre::Backrefs::Unsupported, bre::StackedRepeats::Allowed, case, encoding)
-					.map(|ere| for_locale(bre::fold_dotless_i(ere.into(), utf8_fold).into_owned(), utf8))
+					.map_err(|error| error.gnu_message().to_owned())
+					.and_then(|ere| for_locale(bre::fold_dotless_i(ere.into(), utf8_fold).into_owned(), utf8, raw))
 			})
-			.collect::<Result<_, _>>()
-			.map_err(|error: bre::BreError| error.gnu_message().to_owned())?;
+			.collect::<Result<_, String>>()?;
 		if translated.iter().any(|pattern| has_backreference(pattern)) {
+			if raw && utf8 {
+				return Err(pcre_refuses());
+			}
 			let pcre = pcre_builder(host, cli, ignore_case, utf8);
 			return build_backreference_matcher(&builder, &pcre, &translated)
 				.map(|matcher| (matcher, longest_backreference_match(cli, &translated, ignore_case, utf8)));
@@ -1120,18 +1174,20 @@ fn build_matcher(
 	let patterns = patterns
 		.iter()
 		.map(|pattern| {
-			bre::ere_to_rust(pattern, true, case, encoding)
-				.map(|ere| {
-					if utf8 {
-						bre::fold_dotless_i(ere, utf8_fold)
-					} else {
-						for_locale(ere.into_owned(), false).into()
-					}
-				})
-				.map_err(|error| error.gnu_message().to_owned())
+			let ere = bre::ere_to_rust(pattern, true, case, encoding)
+				.map_err(|error| error.gnu_message().to_owned())?;
+			let ere = if utf8 { bre::fold_dotless_i(ere, utf8_fold) } else { ere };
+			if utf8 && !raw {
+				Ok(ere)
+			} else {
+				for_locale(ere.into_owned(), utf8, raw).map(Cow::Owned)
+			}
 		})
-		.collect::<Result<Vec<_>, _>>()?;
+		.collect::<Result<Vec<_>, String>>()?;
 	if patterns.iter().any(|pattern| has_backreference(pattern)) {
+		if raw && utf8 {
+			return Err(pcre_refuses());
+		}
 		return build_backreference_matcher(&builder, &pcre_builder(host, cli, ignore_case, utf8), &patterns)
 			.map(|matcher| (matcher, longest_backreference_match(cli, &patterns, ignore_case, utf8)));
 	}
@@ -1972,6 +2028,10 @@ async fn search_dir<M: Matcher + Clone + Send + Sync + 'static>(
 	let mut errors: Vec<_> = files.errors().iter().collect();
 	errors.sort_unstable_by(|a, b| a.path.cmp(&b.path));
 	for error in errors {
+		// GNU grep applies `--include` and `--exclude` before it opens a link.
+		if error.link && error.path.strip_prefix(resolved).is_ok_and(|rel| !rules.allows_file(rel)) {
+			continue;
+		}
 		*had_error = true;
 		if !opts.no_messages {
 			let display_path = display_path_for_operand(operand, resolved, &error.path);
@@ -2072,29 +2132,55 @@ fn pattern_file_lines(bytes: &[u8]) -> Vec<String> {
 		.collect()
 }
 
-async fn resolve_patterns(host: &mut Host, cli: &GrepArgs) -> Result<(Vec<String>, Vec<OsString>), String> {
-	let has_explicit_patterns = !cli.patterns.is_empty() || !cli.pattern_files.is_empty();
-	let mut patterns = Vec::new();
-	let mut files = Vec::new();
+/// What to search for and where.
+#[derive(Default)]
+struct Operands {
+	patterns: Vec<String>,
+	/// Whether a pattern holds bytes that are not UTF-8, each written as the
+	/// character [`bre::raw_char`] gives.
+	raw:      bool,
+	files:    Vec<OsString>,
+}
 
-	if has_explicit_patterns {
+impl Operands {
+	/// Adds the patterns that `lines` holds, one a line.
+	fn add_patterns(&mut self, lines: &[u8]) {
+		for line in lines.split(|&byte| byte == b'\n') {
+			let mut pattern = String::with_capacity(line.len());
+			for chunk in line.utf8_chunks() {
+				pattern.push_str(chunk.valid());
+				self.raw |= !chunk.invalid().is_empty();
+				pattern.extend(chunk.invalid().iter().map(|&byte| bre::raw_char(byte)));
+			}
+			self.patterns.push(pattern);
+		}
+	}
+}
+
+async fn resolve_patterns(host: &mut Host, cli: &GrepArgs) -> Result<Operands, String> {
+	let mut operands = Operands::default();
+
+	if !cli.patterns.is_empty() || !cli.pattern_files.is_empty() {
 		for pattern in &cli.patterns {
-			patterns.extend(pattern.split('\n').map(str::to_owned));
+			operands.add_patterns(&os_bytes_lossy(pattern));
 		}
 		for path in &cli.pattern_files {
-			patterns.extend(pattern_file_lines(&read_auxiliary_file(host, path).await?));
+			let bytes = read_auxiliary_file(host, path).await?;
+			if !bytes.is_empty() {
+				operands.add_patterns(bytes.strip_suffix(b"\n").unwrap_or(&bytes));
+			}
 		}
-		files.clone_from(&cli.args);
-		return Ok((patterns, files));
+		operands.files.clone_from(&cli.args);
+		return Ok(operands);
 	}
 
 	let mut args = cli.args.iter();
 	let Some(pattern) = args.next() else {
 		return Err("no pattern given\nUsage: grep [OPTION]... PATTERN [FILE]...".to_owned());
 	};
-	patterns.extend(pattern.to_string_lossy().split('\n').map(str::to_owned));
-	files.extend(args.cloned());
-	Ok((patterns, files))
+	operands.add_patterns(&os_bytes_lossy(pattern));
+	operands.files.extend(args.cloned());
+	Ok(operands)
 }
 
 async fn collect_rule_specs(
@@ -2484,7 +2570,7 @@ impl AsyncUtility for Grep {
 		let cli = self.cli;
 		let matches = self.matches;
 
-	let (mut patterns, mut files) = match resolve_patterns(host, &cli).await {
+	let Operands { mut patterns, raw, mut files } = match resolve_patterns(host, &cli).await {
 		Ok(resolved) => resolved,
 		Err(error) => {
 			let _ = writeln!(host.stderr, "grep: {error}");
@@ -2533,6 +2619,7 @@ impl AsyncUtility for Grep {
 	let (matcher, longest) = match build_matcher(
 		host,
 		&patterns,
+		raw,
 		&cli,
 		resolve_match_mode(&matches),
 		resolve_ignore_case(&matches),

@@ -15,7 +15,10 @@ use futures::future::BoxFuture;
 #[allow(unused_imports, reason = "the table names whichever modules the enabled features compile")]
 use super::*;
 pub use crate::{
-	host::{CommandRunner, CommandStatus, EnvChange, Invocation, ShellCommand, SourceSnapshot},
+	host::{
+		CommandRunner, CommandStatus, EnvChange, Invocation, ShellCommand, ShellProcesses,
+		SourceSnapshot,
+	},
 	openfile::Fd,
 	speech::{SpeechAudio, SpeechHost, SpeechOutcome, SpeechRequest, SpeechVoice},
 };
@@ -34,8 +37,6 @@ use crate::host::{AsyncUtility, Process, Utility, run_async_utility, run_process
 macro_rules! for_each_extra {
 	($callback:ident) => {
 		$callback! {
-			async_utility [feature = "util.ast-grep"] "ast-grep" ast_grep::AstGrep;
-			async_utility [feature = "util.ast-grep"] "sg" ast_grep::AstGrep;
 			utility [feature = "util.awk"] "awk" awk::Awk;
 			utility [feature = "util.b2sum"] "b2sum" b2sum::B2sum;
 			utility [feature = "util.base32"] "base32" base32::Base32;
@@ -84,23 +85,12 @@ macro_rules! for_each_extra {
 			utility [feature = "util.nl"] "nl" nl::Nl;
 			utility [feature = "util.nproc"] "nproc" nproc::Nproc;
 			utility [feature = "util.od"] "od" od::Od;
-			utility [all(
-				feature = "util.open",
-				any(target_os = "macos", target_os = "linux", windows)
-			)] "open" open::Open;
-			utility [all(
-				feature = "util.open",
-				any(target_os = "macos", target_os = "linux", windows)
-			)] "xdg-open" open::Open;
-			utility [all(feature = "util.open", windows)] "start" open::windows::Start;
 			utility [feature = "util.paste"] "paste" paste::Paste;
-			utility [feature = "util.perl"] "perl" perl::Perl;
 			utility [feature = "util.printenv"] "printenv" printenv::Printenv;
 			utility [feature = "util.readlink"] "readlink" readlink::Readlink;
 			utility [feature = "util.realpath"] "realpath" realpath::Realpath;
 			utility [feature = "util.rm"] "rm" rm::Rm;
 			utility [feature = "util.rmdir"] "rmdir" rmdir::Rmdir;
-			utility [all(feature = "util.rsync", any(unix, windows))] "rsync" rsync::Rsync;
 			async_utility [feature = "util.say"] "say" say::Say;
 			utility [feature = "util.sd"] "sd" sd::Sd;
 			utility [feature = "util.sed"] "sed" sed::Sed;
@@ -117,7 +107,6 @@ macro_rules! for_each_extra {
 			utility [feature = "util.strings"] "strings" strings::Strings;
 			utility [feature = "util.tac"] "tac" tac::Tac;
 			utility [feature = "util.tail"] "tail" tail::Tail;
-			utility [all(feature = "util.tar", any(unix, windows))] "tar" tar::Tar;
 			utility [feature = "util.tee"] "tee" tee::Tee;
 			utility [feature = "util.touch"] "touch" touch::Touch;
 			utility [feature = "util.tr"] "tr" tr::Tr;
@@ -126,7 +115,6 @@ macro_rules! for_each_extra {
 			utility [feature = "util.uname"] "uname" uname::Uname;
 			utility [feature = "util.uniq"] "uniq" uniq::Uniq;
 			utility [feature = "util.uptime"] "uptime" uptime::Uptime;
-			async_utility [all(feature = "util.watchexec", any(unix, windows))] "watchexec" watchexec::Watchexec;
 			utility [feature = "util.wc"] "wc" wc::Wc;
 			utility [feature = "util.which"] "which" which::WhichCli;
 			utility [feature = "util.whoami"] "whoami" whoami::Whoami;
@@ -283,7 +271,7 @@ pub fn lacks_option(name: &str, argv: Vec<OsString>) -> bool {
 
 /// Runs the extra named [`Invocation::name`] to completion, returning its
 /// exit status: 130 once [`Invocation::cancel`] fires (unless the utility
-/// reports its own end, as `rsync` does).
+/// reports its own end).
 ///
 /// An unknown name reports `<name>: not an engine extra` on stderr with status
 /// 127.

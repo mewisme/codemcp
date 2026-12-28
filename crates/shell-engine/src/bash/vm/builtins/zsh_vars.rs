@@ -342,12 +342,16 @@ pub fn shift(ctx: &mut Ctx<'_, '_>, ops: &Ops, args: &[BString]) -> R {
 		v
 	};
 	if args.is_empty() {
-		let pos = ctx.positional()?;
-		if num > pos.len() {
+		if num > state::positional_ref(&ctx.k.root, ctx.cx.store, ctx.vp)?.len() {
 			ctx.usage("shift count must be <= $#");
 			return done(1);
 		}
-		state::set_positional(&mut ctx.k.root, ctx.cx.store, ctx.vp, drop(pos));
+		if from_end {
+			let pos = ctx.positional()?;
+			state::set_positional(&mut ctx.k.root, ctx.cx.store, ctx.vp, drop(pos));
+		} else {
+			state::shift_positional(&mut ctx.k.root, ctx.cx.store, ctx.vp, num);
+		}
 		return done(0);
 	}
 	let mut ret = 0;

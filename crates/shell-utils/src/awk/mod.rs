@@ -18,8 +18,8 @@
 //! `systime()`, `fflush`, `nextfile`, `delete array`, `**`, and a regex `RS`.
 //! Commands (`system`, `print | cmd`, `cmd | getline`, `close`) are command
 //! lines of the invoking shell, run in a subshell as `sh -c cmd` would, so
-//! the engine's builtins and `scheme://` paths work in them; output for `print | cmd`
-//! is collected and fed to the command when it is closed (or at exit).
+//! the engine's builtins and `scheme://` paths work in them; `print | cmd` starts the
+//! command at the first write, and `close` (or exit) waits for it.
 
 mod ast;
 mod format;
@@ -43,7 +43,7 @@ use clap::Parser;
 
 use self::{
 	interp::{Interp, Setup, Stop},
-	parser::ParseError,
+	parser::{Limits, ParseError},
 };
 use crate::host::{Host, INTERRUPTED_EXIT_CODE, SIGPIPE_EXIT_CODE, Utility, os_bytes_lossy, strip_errno};
 
@@ -187,6 +187,69 @@ fn report_parse_error(host: &mut Host, source: &Source, err: &ParseError) {
 	}
 }
 
+/// Parses, resolves and runs the program of `source`, returning the exit
+/// status, or `None` when it is nested deeper than `limits` allow. Nothing has
+/// been done then but reading the program.
+fn run_source(host: &mut Host, cli: &Cli, source: &Source, limits: Limits) -> Option<i32> {
+	let mut program = match parser::parse(&source.text, limits) {
+		Ok(program) => program,
+		Err(err) if err.message == parser::TOO_DEEP && limits != Limits::LARGE_STACK => return None,
+		Err(err) => {
+			report_parse_error(host, source, &err);
+			return Some(2);
+		},
+	};
+	if let Err(err) = resolve::resolve(&mut program) {
+		report_parse_error(host, source, &err);
+		return Some(2);
+	}
+
+	let mut argv = vec![b"awk".to_vec()];
+	argv.extend(cli.operands.iter().cloned());
+	let setup = Setup { argv, fs: cli.fs.clone(), assigns: cli.assigns.clone() };
+	let (stop, status) = match Interp::new(&program, host, setup) {
+		Ok(mut interp) => {
+			let result = interp.execute();
+			let closed = interp.close_all();
+			(result.err().or(closed.err()), interp.status())
+		},
+		Err(stop) => (Some(stop), 2),
+	};
+	Some(match stop {
+		None | Some(Stop::Exit | Stop::Next | Stop::NextFile) => status,
+		Some(Stop::Error(message)) => {
+			let _ = writeln!(host.stderr, "awk: {message}");
+			2
+		},
+		Some(Stop::Cancelled) => INTERRUPTED_EXIT_CODE,
+		Some(Stop::Quiet) => SIGPIPE_EXIT_CODE,
+	})
+}
+
+/// Stack of the thread that runs a program nested too deeply for the ordinary
+/// one. Only what the program needs of it is ever backed by memory.
+const LARGE_STACK: usize = 512 << 20;
+
+/// [`run_source`] on a thread with a [`LARGE_STACK`], up to the limits that
+/// fit it.
+fn run_deep_source(host: &mut Host, cli: &Cli, source: &Source) -> i32 {
+	let ran = std::thread::scope(|scope| {
+		let run = || run_source(host, cli, source, Limits::LARGE_STACK);
+		std::thread::Builder::new()
+			.name("awk".to_owned())
+			.stack_size(LARGE_STACK)
+			.spawn_scoped(scope, run)
+			.map(|thread| thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+	});
+	match ran {
+		Ok(status) => status.unwrap_or(2),
+		Err(_) => {
+			let _ = writeln!(host.stderr, "awk: {}", parser::TOO_DEEP);
+			2
+		},
+	}
+}
+
 impl Utility for Awk {
 	const NAME: &'static str = "awk";
 	const RUNS_COMMANDS: bool = true;
@@ -218,37 +281,9 @@ impl Utility for Awk {
 				return 2;
 			},
 		};
-		let mut program = match parser::parse(&source.text) {
-			Ok(program) => program,
-			Err(err) => {
-				report_parse_error(host, &source, &err);
-				return 2;
-			},
-		};
-		if let Err(err) = resolve::resolve(&mut program) {
-			report_parse_error(host, &source, &err);
-			return 2;
-		}
-
-		let mut argv = vec![b"awk".to_vec()];
-		argv.extend(cli.operands);
-		let setup = Setup { argv, fs: cli.fs, assigns: cli.assigns };
-		let (stop, status) = match Interp::new(&program, host, setup) {
-			Ok(mut interp) => {
-				let result = interp.execute();
-				let closed = interp.close_all();
-				(result.err().or(closed.err()), interp.status())
-			},
-			Err(stop) => (Some(stop), 2),
-		};
-		match stop {
-			None | Some(Stop::Exit | Stop::Next | Stop::NextFile) => status,
-			Some(Stop::Error(message)) => {
-				let _ = writeln!(host.stderr, "awk: {message}");
-				2
-			},
-			Some(Stop::Cancelled) => INTERRUPTED_EXIT_CODE,
-			Some(Stop::Quiet) => SIGPIPE_EXIT_CODE,
+		match run_source(host, &cli, &source, Limits::ORDINARY_STACK) {
+			Some(status) => status,
+			None => run_deep_source(host, &cli, &source),
 		}
 	}
 }

@@ -1,4 +1,4 @@
-//! Process substitution and `$_` of the embedded engine, with the results GNU bash 5.3 gives.
+//! Statements, variables and process substitution of the embedded engine, with the results GNU bash 5.3 gives.
 #![allow(missing_docs)]
 
 mod common;
@@ -565,5 +565,587 @@ fn zsh_keeps_its_own_rules() {
             "emulate zsh\nf() { true x y; }\ntrue a b\nf p q\necho \"[$_]\"",
             "[q]\n",
         ),
+    ]);
+}
+
+/// Each script says `text` on stderr, and the shell goes on to print `after`.
+fn refuses(cases: &[(&str, &str)]) {
+    for (script, text) in cases {
+        let out = Dir::new().sh(&format!("({script}\n)\necho after"));
+        let shown = script.get(..200).unwrap_or(script);
+        assert!(
+            out.stderr.contains(text),
+            "{shown}: {}",
+            out.stderr.get(..500).unwrap_or(&out.stderr)
+        );
+        assert_eq!(out.stdout, "after\n", "{shown}");
+    }
+}
+
+#[test]
+fn a_flat_list_can_be_as_long_as_the_script() {
+    let list = "true\n".repeat(20_000);
+    let chain = "true && ".repeat(20_000);
+    for body in [list.as_str(), chain.as_str()] {
+        prints(&[
+            (&format!("x=$({body}echo done); echo $x"), "done\n"),
+            (
+                &format!("{{ {body}echo done >o; }} & wait $!; cat o"),
+                "done\n",
+            ),
+        ]);
+    }
+    prints(&[
+        (
+            &format!("f() {{ {list}}}\ndeclare -f f | wc -l | tr -d ' '"),
+            "20003\n",
+        ),
+        (
+            &format!("f() {{ {chain}echo done; }}\neval \"$(declare -f f)\"; f"),
+            "done\n",
+        ),
+    ]);
+}
+
+#[test]
+fn a_function_prints_as_bash_prints_it() {
+    let script = "f() { a; b & c && d || e; f | g |& h; ! i; time j; { k; l & }; \
+         if m; then n; elif o; then p; elif q; then r; else s; fi; cat <<E; t\ndoc\nE\n}\ndeclare -f f\n\
+         g() { x <<A | y <<B && z; w; }\na\nA\nb\nB\ndeclare -f g\n";
+    let text = "f () 
+{ 
+    a;
+    b & c && d || e;
+    f | g 2>&1 | h;
+    ! i;
+    time j;
+    { 
+        k;
+        l &
+    };
+    if m; then
+        n;
+    else
+        if o; then
+            p;
+        else
+            if q; then
+                r;
+            else
+                s;
+            fi;
+        fi;
+    fi;
+    cat <<E
+doc
+E
+
+    t
+}
+g () 
+{ 
+    x <<A |
+a
+A
+  y <<B && 
+b
+B
+ z
+    w
+}
+";
+    prints(&[(script, text)]);
+}
+
+#[test]
+fn a_copied_function_keeps_documents_that_follow_it() {
+    let define = "f() { cat <<A; }\none\nA\ng() { cat <<A; cat <<B; }\none $1\nA\ntwo\nB\n";
+    prints(&[
+        (&format!("{define}eval \"$(declare -f f)\"; f"), "one\n"),
+        (
+            &format!("{define}eval \"$(declare -f g)\"; g x"),
+            "one x\ntwo\n",
+        ),
+        (
+            &format!("{define}export -f f g; bash -c 'f; g y'"),
+            "one\none y\ntwo\n",
+        ),
+        (
+            &format!("{define}declare -f f"),
+            "f () \n{ \n    cat <<A\none\nA\n\n}\n",
+        ),
+    ]);
+}
+
+#[test]
+fn exec_runs_a_bundled_utility_and_ends_the_shell() {
+    for (script, text) in [
+        ("(exec cat file; echo no); echo \"s $?\"", "data\ns 0\n"),
+        (
+            "(exec cat missing 2>/dev/null; echo no); echo \"s $?\"",
+            "s 1\n",
+        ),
+        ("exec cat file\necho no", "data\n"),
+        ("cat() { echo no; }; (exec cat file)", "data\n"),
+        ("(exec cat <file)", "data\n"),
+        (
+            "(exec printf '%s\\n' a b); (exec false); echo $?",
+            "a\nb\n1\n",
+        ),
+        (
+            "printf 'exec \"$@\"\\n' >wrap; bash wrap cat file; echo \"s $?\"",
+            "data\ns 0\n",
+        ),
+        ("(exec env X=1 cat file)", "data\n"),
+        ("(exec bash -c 'cat file'; echo no)", "data\n"),
+        ("(exec -a me sh -c 'echo $0')", "me\n"),
+        (
+            "export X=1; (exec -c sh -c 'echo ${X-none}'); (exec sh -c 'echo ${X-none}')",
+            "none\n1\n",
+        ),
+        (
+            "(exec nosuch 2>/dev/null; echo no); echo \"s $?\"",
+            "s 127\n",
+        ),
+    ] {
+        let dir = Dir::new();
+        dir.write("file", "data\n");
+        let out = dir.sh(script);
+        assert_eq!(out.stdout, text, "{script}: {out:?}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn exec_prefers_a_bundled_utility_to_the_windows_program_of_its_name() {
+    let system = format!("{}\\System32", std::env::var("SystemRoot").unwrap());
+    let out = run(
+        Dir::new().path(),
+        "printf 'b\\na\\n' | (exec sort)",
+        json!({"PATH": system}),
+        20_000,
+    );
+    assert_eq!(out.stdout, "a\nb\n", "{out:?}");
+}
+
+#[test]
+fn the_exit_trap_is_gone_after_exec() {
+    prints(&[
+        ("trap 'echo trap' EXIT; exec printf 'x\\n'", "x\n"),
+        (
+            "(trap 'echo trap' EXIT; exec printf 'x\\n'); echo \"s $?\"",
+            "x\ns 0\n",
+        ),
+        (
+            "(h() { trap 'echo trap' EXIT; exec true; }; h); echo \"s $?\"",
+            "s 0\n",
+        ),
+        (
+            "bash -c 'trap \"echo trap\" EXIT; exec true'; echo \"s $?\"",
+            "s 0\n",
+        ),
+        // Where nothing took the shell's place it still runs.
+        (
+            "(trap 'echo trap' EXIT; exec nosuch 2>/dev/null); echo \"s $?\"",
+            "trap\ns 127\n",
+        ),
+        (
+            "(h() { trap 'echo trap' EXIT; exec nosuch 2>/dev/null; }; h); echo \"s $?\"",
+            "trap\ns 127\n",
+        ),
+        ("trap 'echo trap' EXIT; exec nosuch 2>/dev/null", "trap\n"),
+        (
+            "shopt -s execfail; trap 'echo trap' EXIT; exec nosuch 2>/dev/null; echo on",
+            "on\ntrap\n",
+        ),
+    ]);
+}
+
+#[test]
+fn a_descriptor_above_the_limit_is_refused() {
+    prints(&[
+        ("echo a 100000>o; echo \"s $?\"", "s 1\n"),
+        ("echo a 2000000000>o; echo \"s $?\"", "s 1\n"),
+        ("echo a 2000000000<<<x; echo \"s $?\"", "s 1\n"),
+        ("{ echo a; } 2000000000>o; echo \"s $?\"", "s 1\n"),
+        // Nothing to close.
+        ("echo a 2000000000>&-; echo \"s $?\"", "a\ns 0\n"),
+        ("echo a 300>o; echo \"s $?\"", "a\ns 0\n"),
+    ]);
+    refuses(&[("echo a 2000000000>o", "2000000000: Bad file descriptor")]);
+}
+
+#[test]
+fn an_output_substitution_can_be_waited_for_at_once() {
+    prints(&[(
+        "exec 4> >(cat >o); p=$!; echo z >&4; exec 4>&-; wait $p; echo \"w $? $(cat o)\"",
+        "w 0 z\n",
+    )]);
+}
+
+#[test]
+fn seconds_count_from_the_assigned_value() {
+    prints(&[
+        (
+            "SECONDS=100; echo $SECONDS; SECONDS=0; echo $((SECONDS)); SECONDS+=5; echo $SECONDS",
+            "100\n0\n5\n",
+        ),
+        (
+            "SECONDS=2+3; echo $SECONDS; ((SECONDS = 7)); echo $SECONDS; SECONDS=-5; echo $SECONDS",
+            "5\n7\n-5\n",
+        ),
+        // A subshell has its own count, a local is a variable like any other.
+        (
+            "SECONDS=50; (SECONDS=9; echo $SECONDS); echo $SECONDS; \
+             f() { local SECONDS=7; echo $SECONDS; }; f; SECONDS=70 eval 'echo $SECONDS'; echo $SECONDS",
+            "9\n50\n7\n70\n50\n",
+        ),
+        ("SECONDS=5; sleep 1.2; echo $SECONDS", "6\n"),
+        ("readonly SECONDS; (SECONDS=5) 2>/dev/null; echo $?", "1\n"),
+    ]);
+}
+
+#[test]
+fn a_nested_shell_starts_afresh() {
+    prints(&[
+        (
+            "SECONDS=500; bash -c 'echo $SECONDS'; echo $SECONDS",
+            "0\n500\n",
+        ),
+        ("SECONDS=33 bash -c 'echo $SECONDS'", "33\n"),
+        ("zsh -c 'SECONDS=500; zsh -fc \"print \\$SECONDS\"'", "0\n"),
+        (
+            "zsh -c 'SECONDS=500; (SECONDS=3; print $SECONDS); print $SECONDS'",
+            "3\n500\n",
+        ),
+        ("zsh -c 'alias -g GG=zz; zsh -fc \"print GG\"'", "GG\n"),
+        (
+            "zsh -c 'hash -d nd=/x; print ~nd; zsh -fc \"print ~nd\" 2>/dev/null || print none'",
+            "/x\nnone\n",
+        ),
+        (
+            "zsh -c 'disable -r time; whence -w time; zsh -fc \"whence -w time\"' | tail -n 1",
+            "time: reserved\n",
+        ),
+        // What a process hands on stays.
+        ("umask 027; bash -c umask", "0027\n"),
+        (
+            "trap '' TERM; bash -c 'kill -TERM $$; echo alive'",
+            "alive\n",
+        ),
+        (
+            "alias a=b; f() { :; }; bash -c 'alias; declare -F'; echo end",
+            "end\n",
+        ),
+    ]);
+}
+
+/// Nested `n` deep: `(what, text)`.
+fn nested(n: usize) -> Vec<(&'static str, String)> {
+    let wrap = |open: &str, inner: &str, close: &str| {
+        format!("{}{inner}{}", open.repeat(n), close.repeat(n))
+    };
+    vec![
+        ("braces", wrap("{ ", "true", "; }")),
+        ("subshells", wrap("( ", "true", " )")),
+        ("if", wrap("if true; then ", "true", "; fi")),
+        ("while", wrap("while false; do ", "true", "; done")),
+        ("case", wrap("case a in b) ", "true", ";; esac")),
+        ("functions", wrap("f() { ", "true", "; }")),
+        (
+            "substitutions",
+            format!("echo {}", wrap("$(echo ", "x", ")")),
+        ),
+        (
+            "backquotes",
+            format!("echo {}", wrap("$(", "`echo x`", ")")),
+        ),
+        ("operands", format!("echo {}", wrap("${x:-", "x", "}"))),
+        (
+            "quoted operands",
+            format!("echo {}", wrap("\"${x:-", "x", "}\"")),
+        ),
+        ("arithmetic", format!("echo {}", wrap("$((", "1", "))"))),
+        ("conditions", format!("[[ {} ]]", wrap("( ", "-n x", " )"))),
+        ("negations", format!("[[ {} ]]", wrap("! ", "-n x", ""))),
+        (
+            "process substitutions",
+            format!("echo {}", wrap("<(echo ", "x", ")")),
+        ),
+    ]
+}
+
+#[test]
+fn deep_nesting_is_run_or_refused_but_never_ends_the_worker() {
+    // Defined and printed, not run: 399 subshells within each other are another matter.
+    let script = |text: &str| format!("f_() {{ {text}\n}}\ndeclare -f f_ >/dev/null\n");
+    for (what, text) in nested(399) {
+        let dir = Dir::new();
+        dir.write("deep", script(&text));
+        let out = dir.sh("bash ./deep 2>/dev/null; echo after");
+        assert_eq!(out.stdout, "after\n", "{what}: {out:?}");
+        let mut s = Session::new();
+        let (out, _) = s.sh(dir.path(), "bash ./deep 2>/dev/null; echo after", 60_000);
+        assert_eq!(out, "after\n", "{what}");
+        s.close();
+    }
+    for (what, text) in nested(30) {
+        let out = Dir::new().sh(&format!("{}echo after", script(&text)));
+        assert_eq!(
+            (out.stdout.as_str(), out.stderr.as_str()),
+            ("after\n", ""),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn recursion_through_subshells_ends() {
+    for (script, text) in [
+        ("f() { (f); }; f; echo \"s $?\"", "s 1\n"),
+        ("f() { x=$(f); }; f; echo \"s $?\"", "s 1\n"),
+        // bash counts the calls of the shells around a subshell.
+        (
+            "FUNCNEST=5; r() { echo $BASH_SUBSHELL; (r); echo \"e $?\"; }; r",
+            "0\n1\n2\n3\n4\ne 1\ne 0\ne 0\ne 0\ne 0\n",
+        ),
+        // A chain in which each subshell ends is no recursion.
+        (
+            "f() { if [ $1 = 0 ]; then echo end >o; else f $(($1 - 1)) & fi; }; f 600; \
+             until [ -s o ]; do sleep 0.05; done; cat o",
+            "end\n",
+        ),
+    ] {
+        let start = Instant::now();
+        let out = Dir::new().sh(script);
+        assert_eq!(out.stdout, text, "{script}: {}", out.stderr);
+        assert!(start.elapsed() < Duration::from_secs(15), "{script}");
+    }
+    refuses(&[(
+        "f() { (f); }; f",
+        "f: maximum function nesting level exceeded",
+    )]);
+}
+
+#[test]
+fn deep_zsh_input_is_an_error() {
+    const DEEP: usize = 3000;
+    let shapes = |n: usize| {
+        [
+            format!("{}print ok", "repeat 1 ".repeat(n)),
+            format!("{}print ok", "f() ".repeat(n)),
+            format!(": {}1{}", "$[".repeat(n), "]".repeat(n)),
+            format!(": {}1{}", "$((".repeat(n), "))".repeat(n)),
+            format!(": {}x{}", "\"${a:-".repeat(n), "}\"".repeat(n)),
+        ]
+    };
+    for text in shapes(DEEP) {
+        let dir = Dir::new();
+        dir.write("deep", &text);
+        let shown = &text[..20];
+        let out = dir.sh("zsh -f ./deep; echo after");
+        assert_eq!(out.stdout, "after\n", "{shown}");
+        assert!(
+            out.stderr.contains("maximum nesting level exceeded"),
+            "{shown}: {}",
+            out.stderr.get(..300).unwrap_or(&out.stderr)
+        );
+        let out = dir.sh("zsh -fc 'zcompile deep' 2>/dev/null; echo after");
+        assert_eq!(out.stdout, "after\n", "{shown}");
+    }
+    for text in shapes(60) {
+        let dir = Dir::new();
+        dir.write("deep", &text);
+        let out = dir.sh("zsh -f ./deep; echo after");
+        assert!(out.stdout.ends_with("after\n"), "{text}: {out:?}");
+        assert_eq!(out.stderr, "", "{text}");
+    }
+    // Flat, however long.
+    let dir = Dir::new();
+    dir.write("flat", format!("{}true\n", "true && ".repeat(20_000)));
+    dir.write("pipes", format!("{}true\n", "true | ".repeat(5000)));
+    let out = dir.sh("zsh -fc 'zcompile flat; print $?; zcompile pipes; print $?'");
+    assert_eq!(out.stdout, "0\n0\n", "{}", out.stderr);
+}
+
+#[test]
+fn elements_are_removed_in_order_in_linear_time() {
+    let start = Instant::now();
+    prints(&[
+        (
+            "for ((i = 0; i < 20000; i++)); do a[i]=$i; done; \
+             for i in \"${!a[@]}\"; do (( i % 1000 )) && unset \"a[i]\"; done; echo ${#a[@]} ${a[@]:0:3}",
+            "20 0 1000 2000\n",
+        ),
+        (
+            "for ((i = 19999; i >= 0; i--)); do a[i]=$i; done; echo ${#a[@]} ${a[0]} ${a[19999]}",
+            "20000 0 19999\n",
+        ),
+        (
+            "declare -A m; for ((i = 0; i < 20000; i++)); do m[$i]=$i; done; \
+             for ((i = 0; i < 20000; i++)); do unset \"m[$i]\"; done; m[x]=1; echo ${#m[@]} ${!m[@]}",
+            "1 x\n",
+        ),
+    ]);
+    assert!(start.elapsed() < Duration::from_secs(60));
+}
+
+#[test]
+fn a_redirection_without_a_command_leaves_nothing_behind() {
+    prints(&[
+        (
+            "{v}>f; echo \"[$v] $?\"; {v}<<<x; echo \"[$v]\"; {v}>f1 >g1; echo \"[$v]\"; ls",
+            "[] 0\n[]\n[]\nf\nf1\ng1\n",
+        ),
+        (
+            "v=old; {v}>f; echo \"[$v]\"; a=1 {v}>f; echo \"[$v] $a\"",
+            "[old]\n[old] 1\n",
+        ),
+        // The descriptor is free again, and a command or `exec` keeps its own.
+        (
+            "{v}>f; : {w}>f; echo $w; exec {z}>f; echo $z; { :; } {b}>f; echo $b",
+            "10\n11\n12\n",
+        ),
+        ("exec {v}>f; {v}>&-; echo ok >&$v; cat f", "ok\n"),
+    ]);
+}
+
+#[test]
+fn an_alias_may_end_in_the_operator_of_a_process_substitution() {
+    prints(&[(
+        "shopt -s expand_aliases\nalias x='cat <' y='echo to >'\nx(echo hi)\ny(cat)\nx(echo a) - </dev/null\n",
+        "hi\nto /dev/fd/63\na\n",
+    )]);
+}
+
+#[test]
+fn an_alias_takes_its_value_whole() {
+    prints(&[
+        (
+            "a='ls   -l *'; alias ll=$a; echo $?; alias ll",
+            "0\nalias ll='ls   -l *'\n",
+        ),
+        (">x1; v='*'; alias g=$v; alias g", "alias g='*'\n"),
+    ]);
+}
+
+#[test]
+fn an_indirect_name_may_hold_a_command_in_its_subscript() {
+    let vars = "a=(5 6); i='a[$(echo 1)]'; ";
+    prints(&[
+        (
+            &format!("{vars}echo \"${{!i}}\"; b=${{!i}}; echo $b"),
+            "6\n6\n",
+        ),
+        (&format!("{vars}[[ ${{!i}} -eq 6 ]] && echo ok"), "ok\n"),
+    ]);
+    // Arithmetic does not run what a variable holds.
+    let text = "not supported by this engine yet";
+    refuses(&[
+        (&format!("{vars}: $((i))"), text),
+        (&format!("{vars}[[ $i -eq 6 ]]"), text),
+    ]);
+}
+
+#[test]
+fn unset_forgets_a_prefix_assignment() {
+    let show = "x=0; f() { unset x; echo ${x-unset}; }; ";
+    prints(&[
+        (&format!("{show}x=1 f; echo $x"), "0\n0\n"),
+        (
+            "x=0; g() { unset x; }; f() { g; echo ${x-unset}; }; x=1 f",
+            "0\n",
+        ),
+        ("x=0; f() { x=7; unset x; echo ${x-unset}; }; x=1 f", "0\n"),
+        ("x=0; f() { unset x; x=9; }; x=1 f; echo $x", "9\n"),
+        (
+            "x=0; f() { unset x; unset x; }; x=1 f; echo ${x-gone}",
+            "gone\n",
+        ),
+        (
+            "x=0; x=2 eval 'unset x; echo ${x-unset}'; echo $x",
+            "0\n0\n",
+        ),
+        (
+            "unset y; f() { unset y; echo ${y-unset}; }; y=1 f",
+            "unset\n",
+        ),
+        (&format!("{show}(x=1 f)"), "0\n"),
+        // A real local stays declared.
+        (
+            "x=0; f() { local x=5; unset x; echo ${x-unset}; }; f; x=1 f",
+            "unset\nunset\n",
+        ),
+        (
+            "zsh -c 'x=0; f() { unset x; print ${x-unset}; }; x=1 f; print $x'",
+            "unset\n0\n",
+        ),
+    ]);
+}
+
+#[test]
+fn a_trace_shows_the_negation_of_a_test() {
+    let out = Dir::new().sh(
+        "set -x\n[[ ! -n $(true) ]]\n[[ ! ! -n $(true) ]]\n[[ ! -n x ]]\n[[ ! $(echo a) == b ]]",
+    );
+    let trace: Vec<&str> = out
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("+ "))
+        .collect();
+    assert_eq!(
+        trace[..3],
+        ["+ [[ ! -n '' ]]", "+ [[ -n '' ]]", "+ [[ ! -n x ]]"],
+        "{out:?}"
+    );
+    assert!(trace[3].starts_with("+ [[ ! a == "), "{out:?}");
+}
+
+#[test]
+fn a_slice_may_ask_for_more_than_there_is() {
+    prints(&[
+        ("x=hello; echo \"${x:1:9223372036854775807}\"", "ello\n"),
+        ("set -- a b c; echo \"${@:2:9223372036854775807}\"", "b c\n"),
+        (
+            "a[9223372036854775807]=x; echo \"${a[@]:0}\" \"${a[@]: -1}\"",
+            "x x\n",
+        ),
+    ]);
+}
+
+#[test]
+fn adjacent_expansions_are_split_as_one_text() {
+    let set = "IFS=' :'; x='a '; y=':b'; z=' '; c=':'; e=; \
+               p() { printf '%d' $#; printf '<%s>' \"$@\"; echo; }; ";
+    for (words, fields) in [
+        ("$x$y", "2<a><b>"),
+        ("${q-a }${y}", "2<a><b>"),
+        ("\"$x\"$y", "2<a ><b>"),
+        ("$x$z$y", "2<a><b>"),
+        ("$x$e$y", "2<a><b>"),
+        ("$x\"$e\"$y", "3<a><><b>"),
+        ("a$z$y", "2<a><b>"),
+        ("$c$c", "2<><>"),
+        ("$x$c$c", "2<a><>"),
+        ("$z$c", "1<>"),
+        ("$z$c'b'", "2<><b>"),
+        ("$x$(echo :b)", "2<a><b>"),
+        ("${q-a }:b", "2<a><:b>"),
+        ("$x$y$z$c", "2<a><b>"),
+    ] {
+        let script = format!("{set}p {words}");
+        let out = Dir::new().sh(&script);
+        assert_eq!(out.stdout, format!("{fields}\n"), "{words}: {out:?}");
+    }
+}
+
+#[test]
+fn a_brace_range_may_be_very_wide() {
+    prints(&[
+        (
+            "printf -v x '%070000d' 1; eval \"set -- {$x..3}\"; echo $# ${#1} ${#3} ${3: -2}",
+            "3 70000 70000 03\n",
+        ),
+        ("echo {-02..1} {001..3}", "-02 -01 000 001 001 002 003\n"),
     ]);
 }

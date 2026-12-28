@@ -544,7 +544,7 @@ impl Drop for Feed {
 	}
 }
 
-#[cfg(all(any(), unix))]
+#[cfg(all(test, unix))]
 mod tests {
 	use std::io::Read;
 

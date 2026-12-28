@@ -36,6 +36,8 @@ mod lifecycle;
 mod park;
 pub mod pathext;
 pub mod pcre;
+#[cfg(windows)]
+mod pipe_access;
 #[cfg(unix)]
 pub mod proc;
 mod pump;

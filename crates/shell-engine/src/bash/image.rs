@@ -148,6 +148,11 @@ impl Image {
 		}
 	}
 
+	/// The record at `key` (not a variable or scope) for an in-place change.
+	pub fn record_mut(&mut self, key: Key<'_>) -> Option<&mut Record> {
+		self.records.get_mut(&key)
+	}
+
 	/// Insert or replace the record at `key` (not a variable or scope).
 	pub fn put(&mut self, key: Key<'_>, record: Record) {
 		self.records.set(&key, record, Key::to_buf);

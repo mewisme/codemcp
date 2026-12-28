@@ -4,8 +4,8 @@
 //! [`extras`].
 
 /// Atomic whole-file replacement behind `sponge FILE` and the in-place edits
-/// of `sd` and `perl -i`.
-#[cfg(any(feature = "util.perl", feature = "util.sd", feature = "util.sponge"))]
+/// of `sd`.
+#[cfg(any(feature = "util.sd", feature = "util.sponge"))]
 mod atomic_write;
 /// Output block sizes for `du` and `df`.
 #[cfg(any(feature = "util.du", feature = "util.df"))]
@@ -22,9 +22,7 @@ pub use host::read_process_umask;
 mod openfile;
 /// The embedding application's speech synthesizer, as `say` reaches it.
 mod speech;
-#[cfg(feature = "util.perl")]
-mod stack;
-#[cfg(any(feature = "util.awk", feature = "util.perl"))]
+#[cfg(feature = "util.awk")]
 mod deep;
 mod stdio;
 /// The shell's locale categories, shared by the locale-aware utilities.
@@ -50,20 +48,19 @@ mod quoting_style;
 	feature = "util.date",
 	feature = "util.direnv",
 	feature = "util.du",
+	feature = "util.fd",
 	feature = "util.file",
+	feature = "util.find",
 	feature = "util.fswatch",
 	feature = "util.jq",
 	feature = "util.ls",
-	feature = "util.perl",
-	feature = "util.rsync",
-	feature = "util.tar",
+	feature = "util.stat",
 	feature = "util.touch",
 	feature = "util.uptime"
 ))]
 mod time_zone;
 /// Refusal of whole-disk walks, shared by the recursive search utilities.
 #[cfg(any(
-	feature = "util.ast-grep",
 	feature = "util.fd",
 	feature = "util.find",
 	feature = "util.grep",
@@ -75,8 +72,6 @@ mod root_guard;
 // Ports of the standalone command-line utilities the shell ships in-process.
 // Each runs against the explicit `host::Host` view of the shell; see
 // `src/host.rs` for the contract.
-#[cfg(feature = "util.ast-grep")]
-mod ast_grep;
 #[cfg(feature = "util.awk")]
 mod awk;
 #[cfg(feature = "util.b2sum")]
@@ -203,12 +198,8 @@ mod nl;
 mod nproc;
 #[cfg(feature = "util.od")]
 mod od;
-#[cfg(all(feature = "util.open", any(target_os = "macos", target_os = "linux", windows)))]
-mod open;
 #[cfg(feature = "util.paste")]
 mod paste;
-#[cfg(feature = "util.perl")]
-mod perl;
 #[cfg(feature = "util.pgrep")]
 mod pgrep;
 #[cfg(feature = "util.pidwait")]
@@ -245,8 +236,6 @@ mod rg;
 mod rm;
 #[cfg(feature = "util.rmdir")]
 mod rmdir;
-#[cfg(all(feature = "util.rsync", any(unix, windows)))]
-mod rsync;
 #[cfg(feature = "util.say")]
 mod say;
 #[cfg(feature = "util.sd")]
@@ -267,8 +256,6 @@ mod strings;
 mod tac;
 #[cfg(feature = "util.tail")]
 mod tail;
-#[cfg(all(feature = "util.tar", any(unix, windows)))]
-mod tar;
 #[cfg(feature = "util.tee")]
 mod tee;
 #[cfg(feature = "util.touch")]
@@ -285,8 +272,6 @@ mod uname;
 mod uniq;
 #[cfg(feature = "util.uptime")]
 mod uptime;
-#[cfg(all(feature = "util.watchexec", any(unix, windows)))]
-mod watchexec;
 #[cfg(feature = "util.wc")]
 mod wc;
 #[cfg(feature = "util.which")]

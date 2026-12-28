@@ -14,6 +14,19 @@ use std::{
 /// and the `cmd.exe` invocation around a batch file.
 const HEADROOM: usize = 2048;
 
+/// The argument or file name spelled by `bytes`: any bytes on Unix, elsewhere
+/// only UTF-8, and `None` for others.
+pub fn os_string(bytes: Vec<u8>) -> Option<OsString> {
+	#[cfg(unix)]
+	{
+		Some(std::os::unix::ffi::OsStringExt::from_vec(bytes))
+	}
+	#[cfg(not(unix))]
+	{
+		String::from_utf8(bytes).ok().map(OsString::from)
+	}
+}
+
 /// What `arg`'s string takes on its own: its bytes and NUL (Unix), or its
 /// UTF-16 units and the separating space (Windows).
 pub fn string_size(arg: &OsStr) -> usize {

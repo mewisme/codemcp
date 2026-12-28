@@ -283,7 +283,13 @@ def _codemcp_warm():
             # point lacks: the source, for tracebacks.
             source = code.decode("utf-8")
             try:
-                register(compile(source, "<string>", "exec", dont_inherit=True), source, "<string>")
+                import warnings
+
+                # The run below compiles the source again and warns then.
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    compiled = compile(source, "<string>", "exec", dont_inherit=True)
+                register(compiled, source, "<string>")
             except Exception:
                 pass
         finish(api.PyRun_SimpleStringFlags(code, compiler_flags(0x0800)) != 0)  # PyCF_IGNORE_COOKIE

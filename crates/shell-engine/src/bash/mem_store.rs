@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::bash::{
 	cow_map::CowMap,
 	image::Image,
+	params::Params,
 	store::{
 		Attrs, BlobSlot, Change, Elem, Key, KeyBuf, Record, StateStore, StoreError, Table, VarValue,
 	},
@@ -273,6 +274,20 @@ impl MemStore {
 		}
 	}
 
+	/// The positional parameters at `key` for an in-place change.
+	fn params_mut(&mut self, key: Key<'_>) -> Option<&mut Params> {
+		let record = match key {
+			Key::Scope(depth) => self.scopes.get_mut(depth as usize).map(|(r, _)| r),
+			_ if key.forked() => self.image.record_mut(key),
+			_ => None,
+		};
+		match record {
+			Some(Record::Scope { positional, .. }) => positional.as_mut(),
+			Some(Record::Params(params)) => Some(params),
+			_ => None,
+		}
+	}
+
 	/// The variable record at `key` ([`Key::Var`] or [`Key::Local`]), for
 	/// an in-place change.
 	#[inline]
@@ -433,6 +448,10 @@ impl StateStore for MemStore {
 					items.remove(bytes(k));
 				},
 				_ => return Err(shape(key)),
+			},
+			Change::ShiftParams(key, n) => match self.params_mut(key) {
+				Some(params) => params.drop_front(n),
+				None => return Err(shape(key)),
 			},
 		}
 		Ok(())

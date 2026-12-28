@@ -383,7 +383,12 @@ impl Ctx<'_> {
 
 	/// zsh `par_list1`: one sublist.
 	fn par_list1(&mut self) -> Id<shape::List> {
-		match self.par_sublist() {
+		if !self.enter() {
+			return self.t.list(&[]);
+		}
+		let and_or = self.par_sublist();
+		self.leave();
+		match and_or {
 			Some(and_or) => {
 				let item = self.t.item(and_or, Sep::None);
 				self.t.list(&[item])
@@ -1059,7 +1064,12 @@ impl Ctx<'_> {
 			let list = self.par_list1();
 			return Some(self.t.list_command(list, Span::new(lo, self.lx.last_hi)));
 		}
-		let Some(c) = self.par_cmd(anon) else {
+		if !self.enter() {
+			return None;
+		}
+		let c = self.par_cmd(anon);
+		self.leave();
+		let Some(c) = c else {
 			return self.yyerr();
 		};
 		if anon {

@@ -39,7 +39,7 @@ impl<M> Default for JobPause<M> {
 
 impl<M> JobPause<M> {
 	/// Whether the job is paused.
-	#[cfg(any())] // upstream test code: not built in CodeMCP
+	#[cfg(test)]
 	pub const fn paused(&self) -> bool {
 		self.suspended.is_some()
 	}
@@ -119,7 +119,7 @@ pub fn exit_status(code: u32, killed: bool, console: Option<Signal>) -> ExitStat
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::cell::RefCell;
 

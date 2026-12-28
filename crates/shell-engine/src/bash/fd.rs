@@ -558,6 +558,9 @@ impl FdTable {
 			return;
 		};
 		if self.slots.len() <= i {
+			if r.is_none() {
+				return;
+			}
 			self.slots.resize(i + 1, None);
 		}
 		self.slots[i] = r;

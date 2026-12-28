@@ -17,6 +17,7 @@ mod expand;
 mod fdprobe;
 mod frames;
 mod fsprobe;
+mod fstree;
 mod glob;
 mod jobctl;
 pub(crate) use jobctl::death_signal;
@@ -478,6 +479,8 @@ pub struct Kernel {
 	pub rand:               state::Random,
 	/// `now_ns` at shell creation (`$SECONDS`; `MiscKey::StartNs`).
 	pub start_ns:           u64,
+	/// How many vprocs the scheduler holds (as of the last [`Shell::adopt`]).
+	pub vprocs:             usize,
 	/// Startup files (`path`, contents) the root vproc sources when its
 	/// first run starts ([`ShellInit::startup`]); not imaged (the first run
 	/// starts at the first step).
@@ -667,6 +670,7 @@ impl Kernel {
 			async_ignored: None,
 			rand: state::Random::new(1),
 			start_ns: 0,
+			vprocs: 1,
 			startup: Vec::new(),
 			pseudo_traps: exec::PseudoTraps::default(),
 			nofork_units: HashMap::new(),
@@ -841,6 +845,32 @@ impl Kernel {
 			.iter()
 			.find(|&&(p, ..)| p == pid)
 			.map(|&(_, owner, _)| owner)
+	}
+
+	/// The clock reading `$SECONDS` of `vp` counts from (ns).
+	pub fn seconds_start(&mut self, store: &mut dyn StateStore, vp: &Vproc) -> i128 {
+		match state::record(store, vp, Key::Misc(MiscKey::SecondsStart)) {
+			Ok(Some(Record::Misc(v))) => std::str::from_utf8(v).ok().and_then(|v| v.parse().ok()),
+			Ok(_) => None,
+			Err(err) => {
+				self.root.fail(err);
+				None
+			},
+		}
+		.unwrap_or_else(|| i128::from(self.start_ns))
+	}
+
+	/// `$SECONDS` of `vp` counts from the clock reading `start` (ns) on.
+	pub fn set_seconds_start(&mut self, store: &mut dyn StateStore, vp: &mut Vproc, start: i128) {
+		let rec = Record::Misc(BString::from(start.to_string()));
+		state::store_record(&mut self.root, store, vp, KeyBuf::Misc(MiscKey::SecondsStart), Some(rec));
+	}
+
+	/// Child vproc `vpid` of `parent` is about to be scheduled: `wait` knows
+	/// it from here on, not only once it is adopted.
+	pub fn proc_queued(&mut self, store: &mut dyn StateStore, vpid: Vpid, parent: Vpid) {
+		let rec = Record::Proc { parent: Some(parent), status: None };
+		self.root.write(store, Change::Put(Key::Proc(vpid), rec));
 	}
 
 	/// Child vproc `vpid` of `parent` ended with `status`; the record stays
@@ -2240,6 +2270,7 @@ impl Shell {
 				i += 1;
 			}
 		}
+		self.k.vprocs = self.procs.len();
 	}
 
 	/// Write the OS pids jobs settled on during the turn
@@ -2924,6 +2955,16 @@ impl Shell {
 				.any(|p| p.lineage.label == label)
 	}
 
+	/// Whether the vproc `vpid` still exists (running, or submitted and not
+	/// adopted yet).
+	pub fn vproc_live(&self, vpid: Vpid) -> bool {
+		self
+			.procs
+			.iter()
+			.chain(&self.k.spawned)
+			.any(|p| p.vpid == vpid)
+	}
+
 	pub(crate) fn unit_live(&self, token: JobToken) -> bool {
 		self.k.units.values().any(|u| u.token == token)
 	}
@@ -3360,10 +3401,10 @@ impl ForkEdits {
 			// A copied function scope takes precedence: install the
 			// script's arguments at that level, as `set --` does.
 			match vp.scopes.iter_mut().rev().find(|s| s.positional.is_some()) {
-				Some(scope) => scope.positional = Some(args),
+				Some(scope) => scope.positional = Some(args.into()),
 				None => {
 					if let Some(image) = vp.image.as_mut() {
-						image.put(Key::Misc(MiscKey::Positional), Record::Words(args));
+						image.put(Key::Misc(MiscKey::Positional), Record::Params(args.into()));
 					}
 				},
 			}

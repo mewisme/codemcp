@@ -7,7 +7,7 @@ use std::{
 	ffi::{OsStr, OsString},
 	io::{Error, ErrorKind},
 	path::{Path, PathBuf},
-	time::{Duration, SystemTime, UNIX_EPOCH},
+	time::{SystemTime, UNIX_EPOCH},
 };
 
 use clap::{
@@ -133,12 +133,14 @@ mod format {
 	pub(crate) const YYYYMMDDHHMM: &str = "%Y%m%d%H%M";
 }
 
-/// `secs` whole seconds from the Unix epoch.
-fn unix_time(secs: i64) -> SystemTime {
-	if secs < 0 {
-		UNIX_EPOCH - Duration::from_secs(secs.unsigned_abs())
+/// `timestamp` as the platform's file times hold it, `None` outside their
+/// range (Windows starts at 1601).
+fn system_time(timestamp: Timestamp) -> Option<SystemTime> {
+	let since = timestamp.as_duration();
+	if since.is_negative() {
+		UNIX_EPOCH.checked_sub(since.unsigned_abs())
 	} else {
-		UNIX_EPOCH + Duration::from_secs(secs as u64)
+		UNIX_EPOCH.checked_add(since.unsigned_abs())
 	}
 }
 
@@ -701,8 +703,9 @@ fn stat(
 /// names another; a relative date counts from `ref_zoned`.
 fn parse_date(ref_zoned: &Zoned, s: &str) -> Result<SystemTime, TouchError> {
 	crate::date_parser::parse_date(s, ref_zoned)
-		.map(|(zoned, _)| SystemTime::from(zoned.timestamp()))
-		.map_err(|_| TouchError::InvalidDateFormat(s.to_owned()))
+		.ok()
+		.and_then(|(zoned, _)| system_time(zoned.timestamp()))
+		.ok_or_else(|| TouchError::InvalidDateFormat(s.to_owned()))
 }
 
 /// Prepends 19 or 20 to the year if it is a 2 digit year
@@ -712,7 +715,7 @@ fn parse_date(ref_zoned: &Zoned, s: &str) -> Result<SystemTime, TouchError> {
 /// - 68 and before is interpreted as 20xx
 /// - 69 and after is interpreted as 19xx
 fn prepend_century(s: &str) -> Result<String, TouchError> {
-	let first_two_digits = s[..2].parse::<u32>().map_err(|_| {
+	let first_two_digits = s.get(..2).and_then(|digits| digits.parse::<u32>().ok()).ok_or_else(|| {
 		TouchError::Message(format!("invalid date ts format {}", s.quote()))
 	})?;
 	Ok(format!("{}{s}", if first_two_digits > 68 { 19 } else { 20 }))
@@ -764,7 +767,8 @@ fn parse_timestamp(s: &str, time_zone: &TimeZone) -> Result<SystemTime, TouchErr
 		.unambiguous()
 		.map_err(|_| TouchError::Message(format!("invalid date ts format {}", ts.quote())))?;
 
-	Ok(SystemTime::from(local.timestamp()))
+	system_time(local.timestamp())
+		.ok_or_else(|| TouchError::Message(format!("invalid date ts format {}", ts.quote())))
 }
 
 // TODO: this may be a good candidate to put in fsext.rs
@@ -851,8 +855,12 @@ mod tests {
 
 	use clap::Parser;
 
-	use super::{ChangeTimes, Touch, Utility, determine_atime_mtime_change, unix_time, uu_app};
+	use super::{ChangeTimes, Touch, Utility, determine_atime_mtime_change, uu_app};
 	use crate::host::{Host, run_util};
+
+	fn unix_time(secs: u64) -> SystemTime {
+		UNIX_EPOCH + std::time::Duration::from_secs(secs)
+	}
 
 	fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
 		let dir = tempfile::tempdir().unwrap();

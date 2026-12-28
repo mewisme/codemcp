@@ -23,12 +23,37 @@ pub(super) struct ParseError {
 
 type PResult<T> = Result<T, ParseError>;
 
+/// The message of a program nested deeper than its [`Limits`].
+pub(super) const TOO_DEEP: &str = "program nested too deeply";
+
+/// How deep a syntax tree may get. The parser, the resolver and dropping the
+/// tree recurse through it, so each limit goes with a stack that holds it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Limits {
+	/// Levels of nested operands and statements; `else if` nests too.
+	nesting: usize,
+	/// Operators in one expression that associate to the left, each of which
+	/// puts what comes before it one level deeper.
+	links:   usize,
+}
+
+impl Limits {
+	/// What the 2 MiB stack of a blocking thread holds, also unoptimized.
+	pub const ORDINARY_STACK: Self = Self { nesting: 50, links: 200 };
+	/// What a stack of [`super::LARGE_STACK`] holds.
+	pub const LARGE_STACK: Self = Self { nesting: 10_000, links: 20_000 };
+}
+
 /// A precedence level, so levels can be shared by `expr` and `print_expr`.
 type Level<'a> = fn(&mut Parser<'a>) -> PResult<Expr>;
 
 /// Parses a whole program (unresolved).
-pub(super) fn parse(src: &[u8]) -> PResult<Program> {
+pub(super) fn parse(src: &[u8], limits: Limits) -> PResult<Program> {
 	let mut parser = Parser {
+		limits,
+		nesting:      0,
+		expressions:  0,
+		links:        0,
 		lexer:        Lexer::new(src),
 		pos:          Pos::default(),
 		tok:          Tok::Illegal,
@@ -46,6 +71,14 @@ pub(super) fn parse(src: &[u8]) -> PResult<Program> {
 }
 
 struct Parser<'a> {
+	limits:       Limits,
+	/// Levels open now, against [`Limits::nesting`].
+	nesting:      usize,
+	/// How many of them are expressions.
+	expressions:  usize,
+	/// Left-associative operators in the outermost open expression so far,
+	/// against [`Limits::links`].
+	links:        usize,
 	lexer:        Lexer<'a>,
 	pos:          Pos,
 	tok:          Tok,
@@ -92,6 +125,27 @@ impl<'a> Parser<'a> {
 		if self.tok == Tok::Illegal {
 			return Err(self.error(String::from_utf8_lossy(&self.val).into_owned()));
 		}
+		Ok(())
+	}
+
+	/// Parses one level deeper. An error ends the parse, so only success
+	/// restores the level.
+	fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+		if self.nesting >= self.limits.nesting {
+			return Err(self.error(TOO_DEEP));
+		}
+		self.nesting += 1;
+		let parsed = parse(self)?;
+		self.nesting -= 1;
+		Ok(parsed)
+	}
+
+	/// Counts an operator that puts the expression before it one level deeper.
+	fn link(&mut self) -> PResult<()> {
+		if self.links >= self.limits.links {
+			return Err(self.error(TOO_DEEP));
+		}
+		self.links += 1;
 		Ok(())
 	}
 
@@ -283,6 +337,10 @@ impl<'a> Parser<'a> {
 	}
 
 	fn stmt(&mut self) -> PResult<Stmt> {
+		self.nested(Self::stmt_level)
+	}
+
+	fn stmt_level(&mut self) -> PResult<Stmt> {
 		let stmt = match self.tok {
 			Tok::If => {
 				self.next()?;
@@ -473,6 +531,16 @@ impl<'a> Parser<'a> {
 	}
 
 	fn assign(&mut self, higher: Level<'a>) -> PResult<Expr> {
+		if self.expressions == 0 {
+			self.links = 0;
+		}
+		self.expressions += 1;
+		let expr = self.nested(|parser| parser.assign_level(higher))?;
+		self.expressions -= 1;
+		Ok(expr)
+	}
+
+	fn assign_level(&mut self, higher: Level<'a>) -> PResult<Expr> {
 		let left_pos = self.pos;
 		let expr = higher(self)?;
 		if !self.matches(&[
@@ -551,6 +619,7 @@ impl<'a> Parser<'a> {
 	fn logical(&mut self, higher: Level<'a>, op: Tok) -> PResult<Expr> {
 		let mut expr = higher(self)?;
 		while self.tok == op {
+			self.link()?;
 			self.next()?;
 			self.optional_newlines()?;
 			let right = higher(self)?;
@@ -574,6 +643,7 @@ impl<'a> Parser<'a> {
 	fn in_level(&mut self, higher: Level<'a>) -> PResult<Expr> {
 		let mut expr = higher(self)?;
 		while self.tok == Tok::In {
+			self.link()?;
 			self.next()?;
 			let (name, pos) = self.expect_name()?;
 			expr = Expr::In(vec![expr], ArrayRef::new(name, pos));
@@ -639,6 +709,7 @@ impl<'a> Parser<'a> {
 	fn getline(&mut self) -> PResult<Expr> {
 		let mut expr = self.concat()?;
 		while self.tok == Tok::Pipe {
+			self.link()?;
 			// `!"cmd" | getline` negates the status, as in mawk: the command
 			// is never the negation of a string.
 			let (command, negated) = match expr {
@@ -667,6 +738,7 @@ impl<'a> Parser<'a> {
 			Tok::Decr,
 		]) || matches!(self.tok, Tok::Builtin(_))
 		{
+			self.link()?;
 			let right = self.add()?;
 			expr = Expr::Binary(Box::new(expr), BinOp::Concat, Box::new(right));
 		}
@@ -676,6 +748,7 @@ impl<'a> Parser<'a> {
 	fn binary_left(&mut self, higher: Level<'a>, ops: &[(Tok, BinOp)]) -> PResult<Expr> {
 		let mut expr = higher(self)?;
 		while let Some(&(_, op)) = ops.iter().find(|(tok, _)| *tok == self.tok) {
+			self.link()?;
 			self.next()?;
 			let right = higher(self)?;
 			expr = Expr::Binary(Box::new(expr), op, Box::new(right));
@@ -697,7 +770,7 @@ impl<'a> Parser<'a> {
 			return Ok(expr);
 		}
 		self.next()?;
-		let right = self.pow()?;
+		let right = self.nested(Self::pow)?;
 		Ok(Expr::Binary(Box::new(expr), BinOp::Pow, Box::new(right)))
 	}
 
@@ -725,6 +798,10 @@ impl<'a> Parser<'a> {
 	}
 
 	fn primary(&mut self) -> PResult<Expr> {
+		self.nested(Self::primary_level)
+	}
+
+	fn primary_level(&mut self) -> PResult<Expr> {
 		if let Some(left) = self.pending_left.take() {
 			self.expect(Tok::Pipe)?;
 			self.expect(Tok::Getline)?;

@@ -97,7 +97,7 @@ fn filesystem_root(resolved: &Path) -> Option<PathBuf> {
 	(normalized.has_root() && normalized.parent().is_none()).then_some(normalized)
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

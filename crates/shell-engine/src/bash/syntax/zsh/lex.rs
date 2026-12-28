@@ -1778,7 +1778,7 @@ impl<'s> Ctx<'s> {
 		let oldlen = self.lx.buf.len();
 		let mut c;
 		self.cmdpush(cs);
-		let r = self.dquote_parse(b')', false);
+		let r = self.dquote_nested(b')', false);
 		self.cmdpop();
 		match r {
 			None => {
@@ -2328,6 +2328,18 @@ impl<'s> Ctx<'s> {
 		peek
 	}
 
+	/// [`Self::dquote_parse`] one nesting level deeper, as it calls itself; too
+	/// deep, the input ends here.
+	fn dquote_nested(&mut self, endchar: u8, sub: bool) -> Option<u8> {
+		if !self.enter() {
+			self.lexstop = true;
+			return Some(1);
+		}
+		let r = self.dquote_parse(endchar, sub);
+		self.leave();
+		r
+	}
+
 	/// zsh `dquote_parse`: input up to `endchar` as if in double quotes
 	/// (or arithmetic, for `)`/`]`), tokenized onto the token string.
 	/// `None` on success, else the error value zsh returns.
@@ -2392,7 +2404,7 @@ impl<'s> Ctx<'s> {
 							self.add(STRING);
 							self.add(INBRACK);
 							self.cmdpush(CS_MATHSUBST);
-							err = self.dquote_parse(b']', sub).map_or(0, u32::from);
+							err = self.dquote_nested(b']', sub).map_or(0, u32::from);
 							self.cmdpop();
 							c = OUTBRACK;
 						} else if c == b'{' {
@@ -2453,7 +2465,7 @@ impl<'s> Ctx<'s> {
 						if bct > 0 {
 							self.add(DNULL);
 							self.cmdpush(CS_DQUOTE);
-							err = self.dquote_parse(b'"', sub).map_or(0, u32::from);
+							err = self.dquote_nested(b'"', sub).map_or(0, u32::from);
 							self.cmdpop();
 							c = DNULL;
 						} else {

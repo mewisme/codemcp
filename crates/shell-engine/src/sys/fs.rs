@@ -992,6 +992,19 @@ fn create_temp_node(path: &Path, fifo: bool) -> io::Result<()> {
 	fs::File::create_new(path).map(drop)
 }
 
+/// `unlink(2)`. Windows removes a link to a directory (a symbolic link or a
+/// junction) as a directory; a real directory stays an error.
+fn remove_entry(path: std::borrow::Cow<'_, Path>) -> io::Result<()> {
+	#[cfg(windows)]
+	{
+		use std::os::windows::fs::FileTypeExt as _;
+		if fs::symlink_metadata(&path)?.file_type().is_symlink_dir() {
+			return fs::remove_dir(path);
+		}
+	}
+	fs::remove_file(path)
+}
+
 fn chdir_check(path: &BStr) -> io::Result<()> {
 	if !fs::metadata(host_path(path)?)?.is_dir() {
 		return Err(io::ErrorKind::NotADirectory.into());
@@ -1014,7 +1027,6 @@ mod pipe {
 		collections::HashMap,
 		io,
 		os::windows::io::{FromRawHandle, OwnedHandle},
-		ptr,
 		sync::{Arc, LazyLock},
 		task::{Context, Poll},
 	};
@@ -1053,7 +1065,8 @@ mod pipe {
 		} else {
 			PIPE_ACCESS_OUTBOUND
 		};
-		// SAFETY: `wide` is NUL-terminated; null security attributes.
+		let security = crate::sys::pipe_access::owner_only()?;
+		// SAFETY: `wide` is NUL-terminated; the attributes outlive the call.
 		let h = unsafe {
 			CreateNamedPipeW(
 				wide.as_ptr(),
@@ -1063,7 +1076,7 @@ mod pipe {
 				BUF,
 				BUF,
 				0,
-				ptr::null(),
+				&raw const security,
 			)
 		};
 		if h.is_null() || h as isize == -1 {
@@ -1250,7 +1263,7 @@ impl Fs for StdFs {
 	}
 
 	fn unlink(&mut self, path: &BStr) -> FsPoll<()> {
-		FsPoll::Ready(host_path(path).and_then(fs::remove_file))
+		FsPoll::Ready(host_path(path).and_then(remove_entry))
 	}
 
 	fn rename(&mut self, from: &BStr, to: &BStr) -> FsPoll<()> {

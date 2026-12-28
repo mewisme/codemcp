@@ -460,6 +460,9 @@ fn number(fm: &[u8], i: &mut usize) -> i64 {
 	v
 }
 
+/// The most columns a `%G` or `%{` claims.
+const MAX_MARKS: usize = 1 << 16;
+
 /// zsh's prompt buffer (`struct buf_vars`) over one metafied format.
 struct Bv<'a> {
 	env:        &'a PromptEnv,
@@ -781,6 +784,13 @@ impl Bv<'_> {
 		i32::from(t)
 	}
 
+	/// `count` markers of one column each (none for a negative one). There are
+	/// at most [`MAX_MARKS`]: no terminal is wider.
+	fn mark(&mut self, count: i64) {
+		let count = usize::try_from(count).unwrap_or(0).min(MAX_MARKS);
+		self.buf.resize(self.buf.len() + count, NULARG);
+	}
+
 	/// zsh `putpromptchar(doprint, endchar)`: expand up to `endchar` (0:
 	/// the end); the character reached (0 at the end).
 	fn put(&mut self, doprint: bool, endchar: u8) -> u8 {
@@ -992,16 +1002,10 @@ impl Bv<'_> {
 						self.buf.push(INPAR);
 					}
 					self.dontcount += 1;
-					if arg > 0 {
-						for _ in 0..arg {
-							self.buf.push(NULARG);
-						}
-					}
+					self.mark(arg);
 				},
 				b'G' => {
-					for _ in 0..arg.max(1) {
-						self.buf.push(NULARG);
-					}
+					self.mark(arg.max(1));
 				},
 				b'}' => {
 					if self.trunccount != 0 && self.trunccount >= self.dontcount {

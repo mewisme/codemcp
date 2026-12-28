@@ -4,7 +4,7 @@
 //!
 //! Every filesystem call is a [`Probe::Fs`]: the builtin runs again from
 //! scratch once it is answered, finding its earlier answers in order, so a
-//! side effect happens exactly once. A `-i` question goes to stderr with
+//! side effect happens exactly once. A walk over a tree is one of them. A `-i` question goes to stderr with
 //! everything printed before it, then waits for a line on fd 0 (zsh's
 //! `getchar`, whatever stdin is).
 //!
@@ -28,6 +28,7 @@ use crate::bash::{
 	ids::{IntrinsicId, Platform},
 	vm::{
 		fsprobe::{FsAns, FsErr, FsReq, FsResult},
+		fstree::TreeAct,
 		probe::absolute,
 		proc::{PendingWrite, Probe, ProbeResult},
 		state,
@@ -431,37 +432,25 @@ fn rmdir(
 	Ok(err)
 }
 
-/// What a recursive command does to each file.
-enum Rec {
-	/// `rm`.
-	Rm { force: bool, interact: bool, unlinkdir: bool },
-	/// `chmod` to the mode.
-	Chmod(u32),
-	/// `chown`/`lchown`.
-	Chown { uid: Option<u32>, gid: Option<u32>, follow: bool },
-}
-
-/// zsh `recursivecmd` and its helpers, with zsh's chdir-relative paths
-/// replaced by absolute ones (the messages name what the user wrote).
+/// zsh `recursivecmd`: `act` on each argument and, with `recurse`, on what is
+/// below it. The walk itself is one request per argument ([`FsReq::Tree`]);
+/// the messages name what the user wrote.
 struct Recursive<'r, 'q> {
 	q:       &'r mut Fsq<'q>,
 	cs:      Charset,
 	noerr:   bool,
 	recurse: bool,
-	rec:     Rec,
+	act:     TreeAct,
 }
 
 impl Recursive<'_, '_> {
 	/// zsh `recursivecmd`.
 	fn run(&mut self, ctx: &mut Ctx<'_, '_>, safe: bool, args: &[BString]) -> Result<i32, Need> {
-		let mut err = 0;
+		let mut err = false;
 		for arg in args {
-			if err & 2 != 0 {
-				break;
-			}
 			if !safe {
 				let rp = host_path(ctx, arg);
-				err |= self.doone(ctx, arg, &rp)?;
+				err |= self.doone(ctx, arg, rp)?;
 				continue;
 			}
 			// `-s`: change to the directory holding the last component (no
@@ -480,10 +469,10 @@ impl Recursive<'_, '_> {
 							rp.push(b'/');
 						}
 						rp.extend_from_slice(&leaf);
-						err |= self.doone(ctx, arg, &rp)?;
+						err |= self.doone(ctx, arg, rp)?;
 					},
 					Some(e) => {
-						err |= 1;
+						err = true;
 						if !self.noerr {
 							ctx.usage(format!("{}: {}", nice(self.cs, arg), errmsg(&e)));
 						}
@@ -491,175 +480,41 @@ impl Recursive<'_, '_> {
 				}
 			} else {
 				let rp = host_path(ctx, arg);
-				err |= self.doone(ctx, arg, &rp)?;
+				err |= self.doone(ctx, arg, rp)?;
 			}
 		}
-		Ok(i32::from(err != 0))
+		Ok(i32::from(err))
 	}
 
-	/// zsh `recursivecmd_doone`.
-	fn doone(&mut self, ctx: &mut Ctx<'_, '_>, arg: &[u8], rp: &[u8]) -> Result<i32, Need> {
-		let sp = if self.recurse
-			&& let Ok(st) = self.q.stat(rp, false)?
-		{
-			if st.kind == StatKind::Dir {
-				return self.dorec(ctx, arg, rp, st);
-			}
-			Some(st)
-		} else {
-			None
+	/// zsh `recursivecmd_doone` of `arg` at the host path `rp`; whether
+	/// anything failed.
+	fn doone(&mut self, ctx: &mut Ctx<'_, '_>, arg: &[u8], rp: BString) -> Result<bool, Need> {
+		let shown = |rel: &BString| {
+			let mut name = BString::from(arg);
+			name.extend_from_slice(rel);
+			name
 		};
-		self.leaf(ctx, arg, rp, sp)
-	}
-
-	/// zsh `recursivecmd_dorec`.
-	fn dorec(
-		&mut self,
-		ctx: &mut Ctx<'_, '_>,
-		arg: &[u8],
-		rp: &[u8],
-		st: Stat,
-	) -> Result<i32, Need> {
-		let err1 = self.dirpre(ctx, arg, rp, st)?;
-		if err1 & 2 != 0 {
-			return Ok(2);
-		}
-		// zsh changes into the directory first.
-		if let Err(e) = self.q.op(FsReq::Access { path: rp.into(), mode: 4 })? {
-			if !self.noerr {
-				ctx.usage(format!("{}: {}", nice(self.cs, arg), errmsg(&e)));
+		let mut err = false;
+		let mut req = FsReq::Tree { path: rp, act: self.act, recurse: self.recurse };
+		loop {
+			let step = match self.q.ask(req)? {
+				Ok(FsAns::Tree(step)) => step,
+				Ok(_) => return Ok(true),
+				Err(e) => {
+					ctx.usage(format!("{}: {}", nice(self.cs, arg), errmsg(e)));
+					return Ok(true);
+				},
+			};
+			err |= step.err;
+			for (rel, e) in &step.failed {
+				ctx.usage(format!("{}: {}", nice(self.cs, &shown(rel)), errmsg(e)));
 			}
-			return Ok(1);
-		}
-		let mut err = err1;
-		match self.q.names(FsReq::ReadDir { path: rp.into() })? {
-			Err(e) => {
-				if !self.noerr {
-					ctx.usage(format!("{}: {}", nice(self.cs, arg), errmsg(&e)));
-				}
-				err = 1;
-			},
-			Ok(names) => {
-				for name in names {
-					if err & 2 != 0 {
-						break;
-					}
-					let mut narg = BString::from(arg);
-					narg.push(b'/');
-					narg.extend_from_slice(name);
-					let mut nrp = BString::from(rp);
-					if !nrp.ends_with(b"/") {
-						nrp.push(b'/');
-					}
-					nrp.extend_from_slice(name);
-					err |= self.doone(ctx, &narg, &nrp)?;
-				}
-			},
-		}
-		if err & 2 != 0 {
-			return Ok(2);
-		}
-		Ok(err | self.dirpost(ctx, arg, rp)?)
-	}
-
-	/// The `dirpre_func`: `chmod`/`chown` act on the directory before
-	/// its contents.
-	fn dirpre(
-		&mut self,
-		ctx: &mut Ctx<'_, '_>,
-		arg: &[u8],
-		rp: &[u8],
-		st: Stat,
-	) -> Result<i32, Need> {
-		match self.rec {
-			Rec::Rm { .. } => Ok(0),
-			Rec::Chmod(_) | Rec::Chown { .. } => self.leaf(ctx, arg, rp, Some(st)),
-		}
-	}
-
-	/// The `dirpost_func`: zsh `rm_dirpost`.
-	fn dirpost(&mut self, ctx: &mut Ctx<'_, '_>, arg: &[u8], rp: &[u8]) -> Result<i32, Need> {
-		let Rec::Rm { force, interact, .. } = self.rec else {
-			return Ok(0);
-		};
-		if interact {
-			let prompt = remove_prompt(ctx, self.cs, arg, None);
-			if !self.q.confirm(ctx, &prompt)? {
-				return Ok(0);
-			}
-		}
-		if let Err(e) = self.q.op(FsReq::Rmdir { path: rp.into() })?
-			&& !force
-		{
-			ctx.usage(format!("{}: {}", nice(self.cs, arg), errmsg(&e)));
-			return Ok(1);
-		}
-		Ok(0)
-	}
-
-	/// The `leaf_func`: zsh `rm_leaf`, `chmod_dochmod`, `chown_dochown` /
-	/// `chown_dolchown`.
-	fn leaf(
-		&mut self,
-		ctx: &mut Ctx<'_, '_>,
-		arg: &[u8],
-		rp: &[u8],
-		sp: Option<Stat>,
-	) -> Result<i32, Need> {
-		let cs = self.cs;
-		let res = match self.rec {
-			Rec::Chmod(mode) => self.q.op(FsReq::Chmod { path: rp.into(), mode })?,
-			Rec::Chown { uid, gid, follow } => {
-				self
-					.q
-					.op(FsReq::Chown { path: rp.into(), uid, gid, follow })?
-			},
-			Rec::Rm { force, interact, unlinkdir } => {
-				if !unlinkdir || !force {
-					let sp = match sp {
-						Some(st) => Some(st),
-						None => self.q.stat(rp, false)?.ok(),
-					};
-					if let Some(st) = sp {
-						if !unlinkdir && st.kind == StatKind::Dir {
-							if force {
-								return Ok(0);
-							}
-							let e = FsErr::of(&io::ErrorKind::IsADirectory.into());
-							ctx.usage(format!("{}: {}", nice(cs, arg), errmsg(&e)));
-							return Ok(1);
-						}
-						if interact {
-							let prompt = remove_prompt(ctx, cs, arg, None);
-							if !self.q.confirm(ctx, &prompt)? {
-								return Ok(0);
-							}
-						} else if !force
-							&& st.kind != StatKind::Symlink
-							&& self
-								.q
-								.op(FsReq::Access { path: rp.into(), mode: 2 })?
-								.is_err()
-						{
-							let prompt = remove_prompt(ctx, cs, arg, Some(st.mode));
-							if !self.q.confirm(ctx, &prompt)? {
-								return Ok(0);
-							}
-						}
-					}
-				}
-				match self.q.op(FsReq::Unlink { path: rp.into() })? {
-					Err(_) if force => Ok(()),
-					res => res,
-				}
-			},
-		};
-		match res {
-			Ok(()) => Ok(0),
-			Err(e) => {
-				ctx.usage(format!("{}: {}", nice(cs, arg), errmsg(&e)));
-				Ok(1)
-			},
+			let Some((rel, mode)) = &step.ask else {
+				return Ok(err);
+			};
+			let prompt = remove_prompt(ctx, self.cs, &shown(rel), *mode);
+			let yes = self.q.confirm(ctx, &prompt)?;
+			req = FsReq::TreeAnswer { yes };
 		}
 	}
 }
@@ -724,7 +579,7 @@ fn rm(
 		cs,
 		noerr: force,
 		recurse: !unlinkdir && (ops.isset(b'R') || ops.isset(b'r')),
-		rec: Rec::Rm { force, interact: ops.isset(b'i') && !force, unlinkdir },
+		act: TreeAct::Rm { force, interact: ops.isset(b'i') && !force, unlinkdir },
 	};
 	let err = r.run(ctx, ops.isset(b's'), args)?;
 	Ok(if force { 0 } else { err })
@@ -742,7 +597,7 @@ fn chmod(
 		ctx.usage(format!("invalid mode `{}'", nice(cs, &args[0])));
 		return Ok(1);
 	};
-	let mut r = Recursive { q, cs, noerr: false, recurse: ops.isset(b'R'), rec: Rec::Chmod(mode) };
+	let mut r = Recursive { q, cs, noerr: false, recurse: ops.isset(b'R'), act: TreeAct::Chmod(mode) };
 	r.run(ctx, ops.isset(b's'), &args[1..])
 }
 
@@ -814,7 +669,7 @@ fn chown(
 							cs,
 							noerr: false,
 							recurse: ops.isset(b'R'),
-							rec: Rec::Chown { uid, gid: Some(pw.gid), follow: !ops.isset(b'h') },
+							act: TreeAct::Chown { uid, gid: Some(pw.gid), follow: !ops.isset(b'h') },
 						};
 						return r.run(ctx, ops.isset(b's'), &args[1..]);
 					}
@@ -842,7 +697,7 @@ fn chown(
 		cs,
 		noerr: false,
 		recurse: ops.isset(b'R'),
-		rec: Rec::Chown { uid, gid, follow: !ops.isset(b'h') },
+		act: TreeAct::Chown { uid, gid, follow: !ops.isset(b'h') },
 	};
 	r.run(ctx, ops.isset(b's'), &args[1..])
 }

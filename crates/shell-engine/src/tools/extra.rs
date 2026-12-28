@@ -179,9 +179,10 @@ impl Extra {
 			invocation.cancel = Some(cancel.clone());
 			invocation.source_snapshot = call.source_snapshot;
 			let lookup = Lookup {
-				path:   invocation.env.get("PATH").cloned(),
-				cwd:    invocation.cwd.clone(),
-				config: turn.config.clone(),
+				path:    invocation.env.get("PATH").cloned(),
+				pathext: invocation.env.get("PATHEXT").cloned(),
+				cwd:     invocation.cwd.clone(),
+				config:  turn.config.clone(),
 			};
 			invocation.commands =
 				Some(Box::new(Runner { requests, waker: turn.waker.clone(), lookup, signalled: 0 }));
@@ -547,10 +548,30 @@ fn cancelled() -> io::Error {
 /// What a command name runs, as of the utility's start.
 struct Lookup {
 	/// The utility's `PATH`.
-	path:   Option<String>,
+	path:    Option<String>,
+	/// The utility's `PATHEXT` (read on Windows only).
+	pathext: Option<String>,
 	/// The utility's working directory.
-	cwd:    PathBuf,
-	config: ToolConfig,
+	cwd:     PathBuf,
+	config:  ToolConfig,
+}
+
+/// What the environment changes of `command` make of the variable `name`,
+/// which is `value` before them.
+fn changed<'a>(
+	command: &'a ShellCommand,
+	name: &str,
+	value: Option<&'a str>,
+) -> Option<&'a str> {
+	command
+		.env_changes()
+		.iter()
+		.fold(value, |value, change| match change {
+			EnvChange::Clear => None,
+			EnvChange::Remove(var) if var == name => None,
+			EnvChange::Set(var, new) if var == name => Some(new.as_str()),
+			_ => value,
+		})
 }
 
 impl Lookup {
@@ -570,8 +591,9 @@ impl Lookup {
 			return Err(io::ErrorKind::NotFound.into());
 		}
 		let cwd = command.dir().unwrap_or(&self.cwd);
+		let extensions = extensions(changed(command, "PATHEXT", self.pathext.as_deref()));
 		if has_separator(name) {
-			return match executable(cwd.join(name), cwd) {
+			return match executable(cwd.join(name), cwd, &extensions) {
 				Some(Candidate::Runs(file)) => Ok(Program::Path(file)),
 				Some(Candidate::Denied) => Err(io::ErrorKind::PermissionDenied.into()),
 				None => Err(io::ErrorKind::NotFound.into()),
@@ -583,16 +605,7 @@ impl Lookup {
 		if builtin == Some(Builtin::Added) {
 			return Ok(Program::Builtin);
 		}
-		let path = command
-			.env_changes()
-			.iter()
-			.fold(self.path.as_deref(), |path, change| match change {
-				EnvChange::Clear => None,
-				EnvChange::Remove(var) if var == "PATH" => None,
-				EnvChange::Set(var, value) if var == "PATH" => Some(value.as_str()),
-				_ => path,
-			})
-			.unwrap_or(DEFAULT_PATH);
+		let path = changed(command, "PATH", self.path.as_deref()).unwrap_or(DEFAULT_PATH);
 		if builtin == Some(Builtin::Shell) {
 			// A builtin of the shell stands in for a program of its name, and
 			// runs unless `PATH` holds only files that cannot be executed under
@@ -606,7 +619,7 @@ impl Lookup {
 		}
 		let mut denied = false;
 		for dir in path_dirs(path) {
-			match executable(cwd.join(dir).join(name), cwd) {
+			match executable(cwd.join(dir).join(name), cwd, &extensions) {
 				Some(Candidate::Runs(file)) => return Ok(Program::Path(file)),
 				Some(Candidate::Denied) => denied = true,
 				None => {},
@@ -664,6 +677,18 @@ fn path_dirs(path: &str) -> impl Iterator<Item = PathBuf> {
 	std::env::split_paths(OsStr::new(path))
 }
 
+/// The extensions a command name may leave out, from the `PATHEXT` value
+/// `pathext`; none off Windows.
+#[cfg(windows)]
+fn extensions(pathext: Option<&str>) -> Vec<String> {
+	crate::sys::pathext::Pathext::parse(pathext.map(OsStr::new)).into_extensions()
+}
+
+#[cfg(not(windows))]
+const fn extensions(_pathext: Option<&str>) -> Vec<String> {
+	Vec::new()
+}
+
 fn has_separator(name: &OsStr) -> bool {
 	let bytes = name.as_encoded_bytes();
 	bytes.contains(&b'/') || (cfg!(windows) && bytes.contains(&b'\\'))
@@ -684,7 +709,7 @@ enum Candidate {
 /// on Linux is a script also refused for its `#!` interpreter
 /// ([`interpreted`]); elsewhere the run reports it.
 #[cfg(unix)]
-fn executable(path: PathBuf, cwd: &std::path::Path) -> Option<Candidate> {
+fn executable(path: PathBuf, cwd: &std::path::Path, _extensions: &[String]) -> Option<Candidate> {
 	let meta = match std::fs::metadata(&path) {
 		Ok(meta) => meta,
 		// A path through a directory the user cannot search: `execve` fails
@@ -768,21 +793,24 @@ fn interpreted(path: PathBuf, cwd: &std::path::Path) -> Option<Candidate> {
 	}
 }
 
-/// What `path` names as a command: the file itself, else the file with `.exe`
-/// appended (as a shell's `PATHEXT` search does, so `python3.11` finds
-/// `python3.11.exe`, not `python3.exe`); `None` for nothing (or a directory).
+/// What `path` names as a command: the file itself, else the first file with
+/// one of `extensions` appended, as the shell's own search does (`python3.11`
+/// finds `python3.11.exe`, not `python3.exe`); `None` for nothing (or a
+/// directory).
 #[cfg(not(unix))]
-fn executable(path: PathBuf, _cwd: &std::path::Path) -> Option<Candidate> {
+fn executable(path: PathBuf, _cwd: &std::path::Path, extensions: &[String]) -> Option<Candidate> {
 	if path.is_file() {
 		return Some(Candidate::Runs(path));
 	}
-	let mut exe = path.into_os_string();
-	exe.push(".exe");
-	let exe = PathBuf::from(exe);
-	exe.is_file().then_some(Candidate::Runs(exe))
+	extensions.iter().find_map(|extension| {
+		let mut file = path.as_os_str().to_owned();
+		file.push(extension);
+		let file = PathBuf::from(file);
+		file.is_file().then_some(Candidate::Runs(file))
+	})
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 
@@ -866,6 +894,7 @@ mod tests {
 		}
 		let lookup = Lookup {
 			path:   Some(root.display().to_string()),
+			pathext: None,
 			cwd:    root.to_path_buf(),
 			config: ToolConfig::default(),
 		};
@@ -912,6 +941,7 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		let lookup = Lookup {
 			path:   Some(dir.path().display().to_string()),
+			pathext: None,
 			cwd:    dir.path().to_path_buf(),
 			config: ToolConfig::default(),
 		};
@@ -943,6 +973,7 @@ mod tests {
 		}
 		let lookup = Lookup {
 			path:   Some(root.display().to_string()),
+			pathext: None,
 			cwd:    root.to_path_buf(),
 			config: ToolConfig::default(),
 		};
@@ -976,6 +1007,7 @@ mod tests {
 		std::fs::set_permissions(root.join("echo"), std::fs::Permissions::from_mode(0o755)).unwrap();
 		let lookup = Lookup {
 			path:   Some(root.display().to_string()),
+			pathext: None,
 			cwd:    root.to_path_buf(),
 			config: config_with_a_session_command(),
 		};
@@ -1023,6 +1055,7 @@ mod tests {
 		] {
 			let lookup = Lookup {
 				path:   Some(path.to_str().unwrap().to_owned()),
+				pathext: None,
 				cwd:    root.to_path_buf(),
 				config: ToolConfig::default(),
 			};
@@ -1044,11 +1077,18 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		std::fs::write(dir.path().join("python3.11.exe"), b"").unwrap();
 		std::fs::write(dir.path().join("python3.exe"), b"").unwrap();
-		let Some(Candidate::Runs(file)) = executable(dir.path().join("python3.11"), dir.path())
-		else {
-			panic!("python3.11 did not resolve");
+		std::fs::write(dir.path().join("tool.bat"), b"").unwrap();
+		std::fs::write(dir.path().join("tool.cmd"), b"").unwrap();
+		let runs = |name: &str, pathext| {
+			executable(dir.path().join(name), dir.path(), &extensions(pathext)).map(|found| match found
+			{
+				Candidate::Runs(file) => file,
+				Candidate::Denied => panic!("{name}: denied"),
+			})
 		};
-		assert_eq!(file, dir.path().join("python3.11.exe"));
-		assert!(executable(dir.path().join("missing"), dir.path()).is_none());
+		assert_eq!(runs("python3.11", None), Some(dir.path().join("python3.11.exe")));
+		assert_eq!(runs("tool", None), Some(dir.path().join("tool.bat")));
+		assert_eq!(runs("tool", Some(".EXE;.CMD")), Some(dir.path().join("tool.cmd")));
+		assert_eq!(runs("missing", None), None);
 	}
 }

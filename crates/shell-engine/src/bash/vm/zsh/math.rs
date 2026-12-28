@@ -38,9 +38,12 @@ use hashbrown::HashMap;
 use parking_lot::Mutex;
 use xutf::{Utf8Decoder, Utf8Step};
 
-use crate::bash::syntax::zsh::{
-	tok,
-	tok::{at, head, tail},
+use crate::bash::{
+	syntax::zsh::{
+		tok,
+		tok::{at, head, tail},
+	},
+	vm::builtins::printf::{fixed, scientific},
 };
 
 /// A number (zsh `mnumber`): what an expression evaluates to, and what the
@@ -2554,9 +2557,7 @@ pub enum FloatKind {
 
 /// C `%.{prec}e`: `d.ddde+XX`.
 fn printf_e(d: f64, prec: usize) -> String {
-	let s = format!("{d:.prec$e}");
-	let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
-	let exp: i32 = exp.parse().unwrap_or(0);
+	let (mant, exp) = scientific(d, prec);
 	format!("{mant}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.unsigned_abs())
 }
 
@@ -2575,15 +2576,11 @@ fn strip_fraction_zeros(s: &mut String) {
 /// C `%.{prec}g`.
 fn printf_g(d: f64, prec: usize) -> String {
 	let p = prec.max(1);
-	let efmt = format!("{d:.*e}", p - 1);
-	let exp: i64 = efmt
-		.split_once('e')
-		.and_then(|(_, digits)| digits.parse().ok())
-		.unwrap_or(0);
+	let exp = i64::from(scientific(d, p - 1).1);
 	let mut out = if exp < -4 || exp >= p as i64 {
 		printf_e(d, p - 1)
 	} else {
-		format!("{d:.*}", (p as i64 - 1 - exp) as usize)
+		fixed(d, (p as i64 - 1 - exp) as usize)
 	};
 	strip_fraction_zeros(&mut out);
 	out
@@ -2609,7 +2606,7 @@ pub fn convfloat(dval: f64, digits: i32, kind: FloatKind) -> String {
 	let prec = |p: i32| usize::try_from(p).unwrap_or(6);
 	let mut s = match kind {
 		FloatKind::General => printf_g(dval, prec(if digits == 0 { 17 } else { digits })),
-		FloatKind::Fixed => format!("{dval:.*}", prec(if digits <= 0 { 10 } else { digits })),
+		FloatKind::Fixed => fixed(dval, prec(if digits <= 0 { 10 } else { digits })),
 		FloatKind::Exponent => printf_e(dval, prec(if digits <= 0 { 10 } else { digits } - 1)),
 	};
 	if !s.contains('e') && !s.contains('.') {

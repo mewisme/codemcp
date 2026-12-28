@@ -93,7 +93,7 @@ use crate::{
 	host::{EngineHost, SpawnObserver, TERM_GRACE},
 	sys::{OutputDecoding, Sessions},
 	taps::PipeTaps,
-	tools::{ToolCalls, ToolConfig},
+	tools::{ToolCalls, ToolConfig, VprocWatch},
 	units::{Admission, UnitExit, UnitFamily, UnitInfo, UnitListener, Units},
 	vfs::VfsFs,
 };
@@ -176,6 +176,10 @@ pub struct RunOptions {
 	/// through one relay for both streams. Pipeline pipes and files are
 	/// never decoded.
 	pub text_capture:   bool,
+	/// The command's stdout and stderr are two pipes whose readers take their
+	/// bytes as shell text: what externals write there is decoded as for
+	/// [`RunOptions::text_capture`], and the streams stay apart.
+	pub split_text:     bool,
 	/// Observes the engine events of this command (a
 	/// [`RunTrace`](crate::bash::trace::RunTrace)); the shell's event mask
 	/// is the sink's while the command runs and `NONE` otherwise. Each
@@ -212,6 +216,7 @@ impl RunOptions {
 			speech:         None,
 			commands:       None,
 			text_capture:   false,
+			split_text:     false,
 			events:         None,
 			reset_errexit:  false,
 			ends_shell:     false,
@@ -616,7 +621,7 @@ impl Session {
 	///
 	/// [`SessionError::Create`] when the engine refuses the initial state.
 	pub fn new(config: SessionConfig) -> Result<Self, SessionError> {
-		Self::start(config, None, Sessions::Detach, Units::default())
+		Self::start(config, None, Sessions::Detach, Units::default(), true)
 	}
 
 	/// [`Session::new`] for a process that exists to run this shell (a
@@ -629,7 +634,7 @@ impl Session {
 	///
 	/// [`SessionError::Create`] when the engine refuses the initial state.
 	pub fn for_process(config: SessionConfig) -> Result<Self, SessionError> {
-		Self::start(config, None, Sessions::Inherit, Units::default())
+		Self::start(config, None, Sessions::Inherit, Units::default(), true)
 	}
 
 	/// Start a shell from `image` (a fork of the session it came from): its
@@ -643,14 +648,17 @@ impl Session {
 	///
 	/// [`SessionError::Restore`] when the engine refuses the image.
 	pub fn restore(config: SessionConfig, image: &Image) -> Result<Self, SessionError> {
-		Self::start(config, Some(image), Sessions::Detach, Units::default())
+		Self::start(config, Some(image), Sessions::Detach, Units::default(), true)
 	}
 
+	/// The session of a [`Shell`](crate::Shell), or, without `more_commands`,
+	/// of a single command.
 	pub(crate) fn for_shell(
 		config: SessionConfig,
 		image: Option<&Image>,
 		process: bool,
 		family: Arc<UnitFamily>,
+		more_commands: bool,
 	) -> Result<Self, SessionError> {
 		Self::start(
 			config,
@@ -661,6 +669,7 @@ impl Session {
 				Sessions::Detach
 			},
 			Units::new(family),
+			more_commands,
 		)
 	}
 
@@ -669,6 +678,7 @@ impl Session {
 		image: Option<&Image>,
 		sessions: Sessions,
 		units: Units,
+		more_commands: bool,
 	) -> Result<Self, SessionError> {
 		let SessionConfig { env, cwd, fs, vfs, runtime, extras, output_decoding } = config;
 		let (jobs, rx) = flume::unbounded();
@@ -676,8 +686,10 @@ impl Session {
 		let bell = Arc::new(Bell::default());
 		let waker = Waker::from(Arc::clone(&bell));
 		let extras = extras.unwrap_or_else(|| runtime.clone());
-		let tools = ToolConfig::from_env(&env, vfs.clone(), extras);
-		let mut host = EngineHost::with_sessions(fs, runtime.clone(), sessions);
+		let mut tools = ToolConfig::from_env(&env, vfs.clone(), extras);
+		let shell_processes = VprocWatch::new(waker.clone());
+		tools.shell_processes = shell_processes.clone();
+		let mut host = EngineHost::with_sessions(fs, runtime.clone(), sessions, more_commands);
 		host.units = units.clone();
 		if output_decoding.is_some() {
 			host.set_output_decoding(output_decoding);
@@ -722,6 +734,7 @@ impl Session {
 			escalations: Vec::new(),
 			children: children.clone(),
 			tools,
+			shell_processes,
 			image: image.clone(),
 		};
 		let driver = runtime.spawn(driver.serve()).abort_handle();
@@ -1045,6 +1058,8 @@ struct Driver {
 	children:    Children,
 	/// The host callouts in flight (`timeout`, `nohup`, `git`).
 	tools:       ToolCalls,
+	/// The jobs inside the shell that extras wait for.
+	shell_processes: VprocWatch,
 	/// Updated at the end of each command.
 	image:       LatestImage,
 }
@@ -1143,6 +1158,7 @@ impl Driver {
 			speech,
 			commands,
 			text_capture,
+			split_text,
 			events,
 			reset_errexit,
 			ends_shell,
@@ -1199,7 +1215,7 @@ impl Driver {
 		self
 			.host
 			.streams()
-			.install([stdio.stdin, stdio.stdout, stdio.stderr], text_capture);
+			.install([stdio.stdin, stdio.stdout, stdio.stderr], text_capture, split_text);
 		self.shell.reset_root_stdio(&mut self.host);
 		self.children.set_active(true);
 		self.shell.control().watch(Some(Arc::clone(&cancel.news)));
@@ -1394,9 +1410,11 @@ impl Driver {
 	}
 
 	fn step(&mut self, budget: Budget) -> Step {
-		self
+		let step = self
 			.shell
-			.step(&mut Cx { host: &mut self.host, store: &mut self.store }, budget)
+			.step(&mut Cx { host: &mut self.host, store: &mut self.store }, budget);
+		self.shell_processes.refresh(&self.shell);
+		step
 	}
 
 	/// Suspend until the shell may make progress, a job or cancel request

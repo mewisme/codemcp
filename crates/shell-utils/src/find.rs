@@ -55,10 +55,24 @@ pub mod matchers {
 		 * file that was distributed with this source code.
 		 */
 
-		use std::io::{self, Write};
-
+		use std::{io, path::Path};
 
 		use super::{Matcher, MatcherIO, WalkEntry};
+
+		/// Why `rmdir(2)` refuses the starting point `operand`, when its last name
+		/// is `.` or `..`. The walk is rooted at the resolved path, which the
+		/// system would remove.
+		fn dot_refusal(operand: &Path) -> Option<&'static str> {
+			let bytes = operand.as_os_str().as_encoded_bytes();
+			let is_separator = |byte: &u8| std::path::is_separator(char::from(*byte));
+			let end = bytes.iter().rposition(|byte| !is_separator(byte))? + 1;
+			let start = bytes[..end].iter().rposition(is_separator).map_or(0, |at| at + 1);
+			match &bytes[start..end] {
+				b"." => Some("Invalid argument"),
+				b".." => Some("Directory not empty"),
+				_ => None,
+			}
+		}
 
 		pub struct DeleteMatcher;
 
@@ -79,21 +93,23 @@ pub mod matchers {
 		#[async_trait::async_trait]
 		impl Matcher for DeleteMatcher {
 			async fn matches(&self, file_info: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				let path = file_info.path();
-				let path_str = path.to_string_lossy();
+				let path = file_info.display_path();
 
-				// This is a quirk in find's traditional semantics probably due to
-				// POSIX rmdir() not accepting "." (EINVAL). std::fs::remove_dir()
-				// inherits the same behavior, so no reason to buck tradition.
-				if path_str == "." {
-					return true;
+				if file_info.depth() == 0 {
+					// As in GNU find, `.` itself is silently kept.
+					if path.as_os_str() == "." {
+						return true;
+					}
+					if let Some(reason) = dot_refusal(path) {
+						matcher_io.report_error(format_args!("Failed to delete {}: {reason}", path.display()));
+						return false;
+					}
 				}
 
 				match self.delete(file_info).await {
 					Ok(()) => true,
 					Err(e) => {
-						matcher_io.set_exit_code(1);
-						let _ = writeln!(&mut matcher_io.host().stderr, "Failed to delete {path_str}: {e}");
+						matcher_io.report_error(format_args!("Failed to delete {}: {e}", path.display()));
 						false
 					},
 				}
@@ -110,9 +126,6 @@ pub mod matchers {
 		// Use of this source code is governed by a MIT-style
 		// license that can be found in the LICENSE file or at
 		// https://opensource.org/licenses/MIT.
-
-		use std::io::Write;
-
 
 		use super::{Matcher, MatcherIO, WalkEntry};
 
@@ -131,12 +144,11 @@ pub mod matchers {
 					match file_info.metadata().await {
 						Ok(meta) => meta.len() == 0,
 						Err(err) => {
-							let _ = writeln!(
-								&mut matcher_io.host().stderr,
+							matcher_io.report_error(format_args!(
 								"Error getting size for {}: {}",
 								file_info.path().display(),
 								err
-							);
+							));
 							false
 						},
 					}
@@ -144,12 +156,11 @@ pub mod matchers {
 					match file_info.fs().read_dir(file_info.path()).await {
 						Ok(mut it) => it.next().is_none(),
 						Err(err) => {
-							let _ = writeln!(
-								&mut matcher_io.host().stderr,
+							matcher_io.report_error(format_args!(
 								"Error getting contents of {}: {}",
 								file_info.path().display(),
 								err
-							);
+							));
 							false
 						},
 					}
@@ -808,7 +819,7 @@ pub mod matchers {
 		// file that was distributed with this source code.
 		#[cfg(unix)]
 		use std::sync::PoisonError;
-		use std::{io, io::Write, path::Path, sync::Mutex};
+		use std::{io, path::Path, sync::Mutex};
 
 		use codemcp_shell_vfs::Metadata;
 
@@ -910,12 +921,10 @@ pub mod matchers {
 				match self.file_system_type(file_info).await {
 					Ok(result) => result == self.fs_text,
 					Err(_) => {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error getting filesystem type for {}",
 							file_info.path().display()
-						);
-
+						));
 						false
 					},
 				}
@@ -1247,8 +1256,7 @@ pub mod matchers {
 		// license that can be found in the LICENSE file or at
 		// https://opensource.org/licenses/MIT.
 
-		use std::{io::Write, path::PathBuf};
-
+		use std::path::PathBuf;
 
 		use super::{Matcher, MatcherIO, WalkEntry, glob::Pattern};
 
@@ -1262,12 +1270,11 @@ pub mod matchers {
 					// If it's not a symlink, then it's not an error that should be
 					// shown.
 					if err.kind() != std::io::ErrorKind::InvalidInput {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error reading target of {}: {}",
 							file_info.path().display(),
 							err
-						);
+						));
 					}
 
 					None
@@ -1706,6 +1713,7 @@ pub mod matchers {
 		use codemcp_shell_vfs::{File, Metadata};
 
 		use super::{Matcher, MatcherIO, WalkEntry, format_time_in_zone, write_output};
+		use crate::host::os_bytes_lossy;
 
 		/// Formats mode bits as `-ls` does: directory/regular/other type marker
 		/// followed by the nine rwx permission bits.
@@ -1849,10 +1857,9 @@ pub mod matchers {
 				let last_modified = metadata.modified().ok()
 					.and_then(|time| format_time_in_zone(time, &self.time_zone, "%b %e %H:%M").ok())
 					.unwrap_or_else(|| "?".to_string());
-				let path = file_info.display_path().to_string_lossy();
 
-				let line = format!(
-					" {:<4} {:>6} {:<10} {:>3} {:<8} {:<8} {:>8} {} {}\n",
+				let mut line = format!(
+					" {:<4} {:>6} {:<10} {:>3} {:<8} {:<8} {:>8} {} ",
 					known(metadata.ino()),
 					number_of_blocks,
 					permission_text(metadata),
@@ -1861,9 +1868,11 @@ pub mod matchers {
 					metadata.gid().map_or_else(|| "?".to_string(), group_name),
 					size,
 					last_modified,
-					path,
-				);
-				match write_output(matcher_io.deps, self.output_file.as_ref(), line.as_bytes(), false).await {
+				)
+				.into_bytes();
+				line.extend_from_slice(&os_bytes_lossy(file_info.display_path().as_os_str()));
+				line.push(b'\n');
+				match write_output(matcher_io.deps, self.output_file.as_ref(), &line, false).await {
 					Ok(()) => {},
 					Err(e) => {
 						if print_error_message {
@@ -2104,12 +2113,11 @@ pub mod matchers {
 				match file_info.metadata().await {
 					Ok(metadata) => self.check(metadata),
 					Err(e) => {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error getting permissions for {}: {}",
 							file_info.path().display(),
 							e
-						);
+						));
 						false
 					},
 				}
@@ -2117,7 +2125,7 @@ pub mod matchers {
 
 			#[cfg(not(unix))]
 			async fn matches(&self, _dummy_file_info: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				let _ = writeln!(&mut matcher_io.host().stderr, "Permission matching not available on this platform!");
+				matcher_io.report_error("Permission matching not available on this platform!");
 				return false;
 			}
 		}
@@ -2134,19 +2142,11 @@ pub mod matchers {
 		use codemcp_shell_vfs::File;
 
 		use super::{Matcher, MatcherIO, WalkEntry, write_output};
+		use crate::host::os_bytes;
 
 		pub enum PrintDelimiter {
 			Newline,
 			Null,
-		}
-
-		impl std::fmt::Display for PrintDelimiter {
-			fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-				match self {
-					Self::Newline => writeln!(f),
-					Self::Null => write!(f, "\0"),
-				}
-			}
 		}
 
 		/// This matcher just prints the name of the file to stdout.
@@ -2162,17 +2162,21 @@ pub mod matchers {
 
 			async fn print(&self, file_info: &WalkEntry, matcher_io: &mut MatcherIO<'_>) {
 				let path = file_info.display_path();
-				let text = match path.to_str() {
-					Some(path) => {
-						let mut text = String::with_capacity(path.len() + 1);
-						text.push_str(path);
-						let _ = std::fmt::Write::write_fmt(&mut text, format_args!("{}", self.delimiter));
-						text
-					},
-					None => format!("{}{}", path.display(), self.delimiter),
+				// A changed name could name another file to whoever reads the list.
+				let Some(name) = os_bytes(path.as_os_str()) else {
+					matcher_io.report_error(format_args!(
+						"Cannot print {}: the name is not valid Unicode",
+						path.display()
+					));
+					return;
 				};
-				match write_output(matcher_io.deps, self.output_file.as_ref(), text.as_bytes(), false).await
-				{
+				let mut text = Vec::with_capacity(name.len() + 1);
+				text.extend_from_slice(name);
+				text.push(match self.delimiter {
+					PrintDelimiter::Newline => b'\n',
+					PrintDelimiter::Null => 0,
+				});
+				match write_output(matcher_io.deps, self.output_file.as_ref(), &text, false).await {
 					Ok(()) => {},
 					Err(e) => {
 						if self.output_file.is_some() {
@@ -2208,24 +2212,22 @@ pub mod matchers {
 		// license that can be found in the LICENSE file or at
 		// https://opensource.org/licenses/MIT.
 
-		use std::{
-			borrow::Cow,
-			error::Error,
-			io::{self, Write},
-			path::Path,
-			time::SystemTime,
-		};
+		use std::{borrow::Cow, error::Error, io, path::Path, time::SystemTime};
 
 		use chrono::format::StrftimeItems;
 		use jiff::tz::TimeZone;
 		use codemcp_shell_vfs::{File, Metadata};
 
 		use super::{FileType, Matcher, MatcherIO, WalkEntry, WalkError, format_time_in_zone, fs, write_output};
+		use crate::{fsmeta, host::os_bytes_lossy};
 
 		/// A directive failure that can cross `.await` points.
 		type DynError = Box<dyn Error + Send + Sync>;
 
 		const STANDARD_BLOCK_SIZE: u64 = 512;
+
+		/// The widest field a directive may ask for.
+		const MAX_WIDTH: usize = u16::MAX as usize;
 
 		/// Number of 512-byte blocks allocated to the entry; filesystems whose
 		/// metadata lacks a block count are asked for the allocated size.
@@ -2264,7 +2266,7 @@ pub mod matchers {
 						format!("{}.{:09}0", duration.as_secs(), duration.subsec_nanos())
 					},
 					Self::Ctime => {
-						const CTIME_FORMAT: &str = "%a %b %d %H:%M:%S.%f0 %Y";
+						const CTIME_FORMAT: &str = "%a %b %e %H:%M:%S.%f0 %Y";
 
 						format_time_in_zone(time, time_zone, CTIME_FORMAT)?
 					},
@@ -2353,16 +2355,12 @@ pub mod matchers {
 			}
 
 			fn peek(&self, count: usize) -> Result<&str, Box<dyn Error>> {
-				if self.string.len() < count {
-					return Err("Unexpected EOF".into());
-				}
-
-				Ok(&self.string[0..count])
+				self.string.get(..count).ok_or_else(|| "Unexpected EOF".into())
 			}
 
 			fn advance_one(&mut self) -> Result<char, Box<dyn Error>> {
 				let c = self.front()?;
-				self.string = &self.string[1..];
+				self.string = &self.string[c.len_utf8()..];
 				Ok(c)
 			}
 
@@ -2407,14 +2405,15 @@ pub mod matchers {
 						'v' => "\x0B",
 						'0' => "\0",
 						'\\' => "\\",
-						c => return Err(format!("Invalid escape sequence: \\{c}").into()),
+						// As in GNU find, an unknown escape stands for itself.
+						c => return Ok(FormatComponent::Literal(format!("\\{c}"))),
 					};
 
 					Ok(FormatComponent::Literal(c.to_string()))
 				}
 			}
 
-			fn parse_format_width(&mut self) -> Option<usize> {
+			fn parse_format_width(&mut self) -> Result<Option<usize>, Box<dyn Error>> {
 				let start = self.string;
 				let mut digits = 0;
 
@@ -2424,12 +2423,12 @@ pub mod matchers {
 					self.advance_one().unwrap();
 				}
 
-				if digits > 0 {
-					// safe to unwrap: we already know all the digits are valid due to
-					// the above checks.
-					Some((start[0..digits]).parse().unwrap())
-				} else {
-					None
+				if digits == 0 {
+					return Ok(None);
+				}
+				match start[..digits].parse::<usize>() {
+					Ok(width) if width <= MAX_WIDTH => Ok(Some(width)),
+					_ => Err(format!("Field width too large: {}", &start[..digits]).into()),
 				}
 			}
 
@@ -2465,7 +2464,7 @@ pub mod matchers {
 					self.advance_one().unwrap();
 				}
 
-				let width = self.parse_format_width();
+				let width = self.parse_format_width()?;
 
 				let first = self.advance_one()?;
 				if first == '%' {
@@ -2503,7 +2502,7 @@ pub mod matchers {
 					'y' => FormatDirective::Type { follow_links: false },
 					'Y' => FormatDirective::Type { follow_links: true },
 					// TODO: %Z
-					_ => return Ok(FormatComponent::Literal(first.to_string())),
+					_ => return Ok(FormatComponent::Literal(format!("%{first}"))),
 				};
 
 				Ok(FormatComponent::Directive { directive, width, justify })
@@ -2572,12 +2571,14 @@ pub mod matchers {
 			}
 		}
 
+		/// The bytes `directive` stands for; names keep theirs, which need not be
+		/// text on Unix.
 		async fn format_directive<'entry>(
 			file_info: &'entry WalkEntry,
 			directive: &FormatDirective,
 			fs_cache: &fs::Cache,
 			time_zone: &TimeZone,
-		) -> Result<Cow<'entry, str>, DynError> {
+		) -> Result<Cow<'entry, [u8]>, DynError> {
 			if !matches!(
 				directive,
 				FormatDirective::Basename
@@ -2601,7 +2602,9 @@ pub mod matchers {
 			let res: Cow<'entry, str> = match directive {
 				FormatDirective::AccessTime(tf) => tf.apply(meta()?.accessed()?, time_zone)?,
 
-				FormatDirective::Basename => file_info.file_name().to_string_lossy().into_owned().into(),
+				FormatDirective::Basename => {
+					return Ok(os_bytes_lossy(&file_info.file_name()).into_owned().into());
+				},
 
 				FormatDirective::Blocks { large_blocks } => {
 					let blocks = block_count(file_info, meta()?).await?;
@@ -2640,7 +2643,7 @@ pub mod matchers {
 					None => "".into(),
 					Some(p) if p == "/" => "".into(),
 					Some(p) if p.is_empty() => ".".into(),
-					Some(parent) => parent.to_string_lossy(),
+					Some(parent) => return Ok(os_bytes_lossy(parent.as_os_str())),
 				},
 
 				FormatDirective::Filesystem => {
@@ -2655,6 +2658,7 @@ pub mod matchers {
 					if *as_name {
 						return Ok(uucore::entries::gid2grp(gid)
 							.unwrap_or_else(|_| gid.to_string())
+							.into_bytes()
 							.into());
 					}
 					#[cfg(not(unix))]
@@ -2689,23 +2693,25 @@ pub mod matchers {
 
 				FormatDirective::ModificationTime(tf) => tf.apply(meta()?.modified()?, time_zone)?,
 
-				FormatDirective::Path { strip_starting_point } => file_info
-					.display_path()
-					.strip_prefix(if *strip_starting_point {
-						get_starting_point(file_info)
-					} else {
-						Path::new("")
-					})
-					// safe to unwrap: the prefix is derived *from* the path to begin
-					// with, so it cannot be invalid.
-					.unwrap()
-					.to_string_lossy(),
+				FormatDirective::Path { strip_starting_point } => {
+					let path = file_info
+						.display_path()
+						.strip_prefix(if *strip_starting_point {
+							get_starting_point(file_info)
+						} else {
+							Path::new("")
+						})
+						// safe to unwrap: the prefix is derived *from* the path to begin
+						// with, so it cannot be invalid.
+						.unwrap();
+					return Ok(os_bytes_lossy(path.as_os_str()));
+				},
 
 				FormatDirective::Permissions(PermissionsFormat::Symbolic) => {
-					crate::fsmeta::display_permissions(meta()?, true).into()
+					fsmeta::display_permissions(meta()?, true).into()
 				},
 				FormatDirective::Permissions(PermissionsFormat::Octal) => {
-					format!("{:>03o}", meta()?.mode() & 0o777).into()
+					format!("{:o}", fsmeta::file_mode(meta()?) & 0o7777).into()
 				},
 
 				FormatDirective::Size => meta()?.len().to_string().into(),
@@ -2727,17 +2733,14 @@ pub mod matchers {
 					}
 				},
 
-				FormatDirective::StartingPoint => get_starting_point(file_info).to_string_lossy(),
+				FormatDirective::StartingPoint => {
+					return Ok(os_bytes_lossy(get_starting_point(file_info).as_os_str()));
+				},
 
 				FormatDirective::SymlinkTarget => {
 					if file_info.path_is_symlink().await {
-						file_info
-							.fs()
-							.read_link(file_info.path())
-							.await?
-							.to_string_lossy()
-							.into_owned()
-							.into()
+						let target = file_info.fs().read_link(file_info.path()).await?;
+						return Ok(os_bytes_lossy(target.as_os_str()).into_owned().into());
 					} else {
 						"".into()
 					}
@@ -2771,6 +2774,7 @@ pub mod matchers {
 					if *as_name {
 						return Ok(uucore::entries::uid2usr(uid)
 							.unwrap_or_else(|_| uid.to_string())
+							.into_bytes()
 							.into());
 					}
 					#[cfg(not(unix))]
@@ -2779,7 +2783,18 @@ pub mod matchers {
 				},
 			};
 
-			Ok(res)
+			Ok(match res {
+				Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
+				Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+			})
+		}
+
+		/// Whether `error` says that the platform or file system has no such value,
+		/// which is no failure of the file.
+		fn is_unsupported(error: &DynError) -> bool {
+			error
+				.downcast_ref::<io::Error>()
+				.is_some_and(|error| error.kind() == io::ErrorKind::Unsupported)
 		}
 
 		/// This matcher prints information about its files to stdout, following GNU
@@ -2791,36 +2806,23 @@ pub mod matchers {
 			time_zone:   TimeZone,
 		}
 
-		/// Why [`Printf::print`] stopped a line.
-		enum PrintError {
-			/// A directive could not be rendered.
-			Directive(DynError),
-			/// The output rejected a write.
-			Write(io::Error),
-		}
-
-		impl From<io::Error> for PrintError {
-			fn from(error: io::Error) -> Self {
-				Self::Write(error)
-			}
-		}
-
 		impl Printf {
 			pub fn new(format: &str, output_file: Option<File>, time_zone: TimeZone) -> Result<Self, Box<dyn Error>> {
 				Ok(Self { format: FormatString::parse(format)?, output_file, fs_cache: fs::Cache::default(), time_zone })
 			}
 
-			/// Prints the format for `file_info`; a directive that cannot be
-			/// rendered or a write that fails stops the line and is returned for
-			/// the caller to report.
+			/// Prints the format for `file_info`. A directive without a value prints
+			/// `?` and the line goes on; the first failure is reported. A write that
+			/// fails stops the line and is returned for the caller to report.
 			async fn print(
 				&self,
 				file_info: &WalkEntry,
 				matcher_io: &mut MatcherIO<'_>,
-			) -> Result<(), PrintError> {
+			) -> io::Result<()> {
 				let deps = matcher_io.deps;
 				let file = self.output_file.as_ref();
 				let mut buffer: Vec<u8> = Vec::new();
+				let mut reported = false;
 				for component in &self.format.components {
 					match component {
 						FormatComponent::Literal(literal) => buffer.extend_from_slice(literal.as_bytes()),
@@ -2829,22 +2831,28 @@ pub mod matchers {
 							buffer.clear();
 						},
 						FormatComponent::Directive { directive, width, justify } => {
-							match format_directive(file_info, directive, &self.fs_cache, &self.time_zone).await {
-								Ok(content) => {
-									let text = if let Some(width) = width {
-										match justify {
-											Justify::Left => format!("{content:<width$}"),
-											Justify::Right => format!("{content:>width$}"),
-										}
-									} else {
-										content.into_owned()
-									};
-									buffer.extend_from_slice(text.as_bytes());
-								},
-								Err(e) => {
-									write_output(deps, file, &buffer, false).await?;
-									return Err(PrintError::Directive(e));
-								},
+							let content = format_directive(file_info, directive, &self.fs_cache, &self.time_zone)
+								.await
+								.unwrap_or_else(|e| {
+									if !reported && !is_unsupported(&e) {
+										reported = true;
+										matcher_io.report_error(format_args!(
+											"Error processing '{}': {}",
+											file_info.path().display(),
+											e
+										));
+									}
+									Cow::Borrowed(b"?")
+								});
+							let pad = width.map_or(0, |width| {
+								width.saturating_sub(String::from_utf8_lossy(&content).chars().count())
+							});
+							if *justify == Justify::Right {
+								buffer.resize(buffer.len() + pad, b' ');
+							}
+							buffer.extend_from_slice(&content);
+							if *justify == Justify::Left {
+								buffer.resize(buffer.len() + pad, b' ');
 							}
 						},
 					}
@@ -2857,31 +2865,17 @@ pub mod matchers {
 		#[async_trait::async_trait]
 		impl Matcher for Printf {
 			async fn matches(&self, file_info: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
-				let printed = self.print(file_info, matcher_io).await;
-				match printed {
-					Ok(()) => {},
-					Err(PrintError::Directive(e)) => {
-						let _ = writeln!(
-							matcher_io.host().stderr,
-							"Error processing '{}': {}",
-							file_info.path().display(),
-							e
-						);
-					},
-					// As with `-print`, a failed stdout write is left to the host's
-					// stream guard (a closed reader stops the walk); a failed
-					// `-fprintf` file is reported and fails the run.
-					Err(PrintError::Write(e)) => {
-						if self.output_file.is_some() {
-							let _ = writeln!(
-								matcher_io.host().stderr,
-								"Error writing {:?} for {}",
-								file_info.display_path().to_string_lossy(),
-								e
-							);
-							matcher_io.set_exit_code(1);
-						}
-					},
+				// As with `-print`, a failed stdout write is left to the host's
+				// stream guard (a closed reader stops the walk); a failed
+				// `-fprintf` file is reported and fails the run.
+				if let Err(e) = self.print(file_info, matcher_io).await
+					&& self.output_file.is_some()
+				{
+					matcher_io.report_error(format_args!(
+						"Error writing {:?} for {}",
+						file_info.display_path().to_string_lossy(),
+						e
+					));
 				}
 
 				true
@@ -2958,7 +2952,7 @@ pub mod matchers {
 
 		use std::{error::Error, fmt, str::FromStr};
 
-		use onig::{Regex, RegexOptions, SearchOptions, Syntax};
+		use onig::{MatchParam, Regex, RegexOptions, SearchOptions, Syntax};
 
 		use super::{Matcher, MatcherIO, WalkEntry};
 
@@ -3012,10 +3006,12 @@ pub mod matchers {
 
 			fn from_str(s: &str) -> Result<Self, Self::Err> {
 				match s {
-					"emacs" => Ok(Self::Emacs),
+					"emacs" | "findutils-default" => Ok(Self::Emacs),
 					"grep" => Ok(Self::Grep),
 					"posix-basic" => Ok(Self::PosixBasic),
-					"posix-extended" => Ok(Self::PosixExtended),
+					"posix-extended" | "posix-egrep" | "egrep" | "posix-awk" | "gnu-awk" | "awk" => {
+						Ok(Self::PosixExtended)
+					},
 					// ed and sed are the same as posix-basic
 					"ed" | "sed" => Ok(Self::PosixBasic),
 					_ => Err(ParseRegexTypeError(s.to_owned())),
@@ -3056,16 +3052,20 @@ pub mod matchers {
 		#[async_trait::async_trait]
 		impl Matcher for RegexMatcher {
 			fn eval_pure(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> Option<bool> {
-				Some(self.check(file_info))
+				self.check(file_info).ok()
 			}
 
-			async fn matches(&self, file_info: &WalkEntry, _: &mut MatcherIO) -> bool {
-				self.check(file_info)
+			async fn matches(&self, file_info: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
+				self.check(file_info).unwrap_or_else(|e| {
+					matcher_io.report_error(format_args!("Error matching {}: {e}", file_info.path().display()));
+					false
+				})
 			}
 		}
 
 		impl RegexMatcher {
-			fn check(&self, file_info: &WalkEntry) -> bool {
+			/// Whether the path matches; an error when that takes too many steps.
+			fn check(&self, file_info: &WalkEntry) -> Result<bool, onig::Error> {
 				let path = file_info.display_path().to_string_lossy();
 				// `-regex` must match the WHOLE path (POSIX/GNU/BSD), not a
 				// substring: anchor the match at the start of the path and
@@ -3073,8 +3073,14 @@ pub mod matchers {
 				// retries alternatives that stop short).
 				self
 					.regex
-					.match_with_options(path.as_ref(), 0, SearchOptions::SEARCH_OPTION_WHOLE_STRING, None)
-					.is_some()
+					.match_with_param(
+						&*path,
+						0,
+						SearchOptions::SEARCH_OPTION_WHOLE_STRING,
+						None,
+						MatchParam::default(),
+					)
+					.map(|matched| matched.is_some())
 			}
 		}
 	}
@@ -3139,8 +3145,7 @@ pub mod matchers {
 		// license that can be found in the LICENSE file or at
 		// https://opensource.org/licenses/MIT.
 
-		use std::{error::Error, io::Write, str::FromStr};
-
+		use std::{error::Error, str::FromStr};
 
 		use super::{ComparableValue, Matcher, MatcherIO, WalkEntry};
 
@@ -3235,12 +3240,11 @@ pub mod matchers {
 				match file_info.metadata().await {
 					Ok(metadata) => self.check(metadata),
 					Err(e) => {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error getting file size for {}: {}",
 							file_info.path().display(),
 							e
-						);
+						));
 						false
 					},
 				}
@@ -3321,7 +3325,6 @@ pub mod matchers {
 
 		use std::{
 			error::Error,
-			io::Write,
 			time::{SystemTime, UNIX_EPOCH},
 		};
 
@@ -3406,12 +3409,11 @@ pub mod matchers {
 			async fn matches(&self, file_info: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
 				match self.matches_impl(file_info).await {
 					Err(e) => {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error getting modification time for {}: {}",
 							file_info.path().display(),
 							e
-						);
+						));
 						false
 					},
 					Ok(t) => t,
@@ -3493,13 +3495,12 @@ pub mod matchers {
 			async fn matches(&self, file_info: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
 				match self.matches_impl(file_info).await {
 					Err(e) => {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error getting {:?} time for {}: {}",
 							self.x_option,
 							file_info.path().display(),
 							e
-						);
+						));
 						false
 					},
 					Ok(t) => t,
@@ -3542,13 +3543,12 @@ pub mod matchers {
 			async fn matches(&self, file_info: &WalkEntry, matcher_io: &mut MatcherIO) -> bool {
 				match self.matches_impl(file_info).await {
 					Err(e) => {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error getting {:?} time for {}: {}",
 							self.newer_time_type,
 							file_info.path().display(),
 							e
-						);
+						));
 						false
 					},
 					Ok(t) => t,
@@ -3588,13 +3588,12 @@ pub mod matchers {
 				let start_time = get_time(matcher_io, self.today_start, &self.time_zone);
 				match self.matches_impl(file_info, start_time).await {
 					Err(e) => {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error getting {:?} time for {}: {}",
 							self.file_time_type,
 							file_info.path().display(),
 							e
-						);
+						));
 						false
 					},
 					Ok(t) => t,
@@ -3639,13 +3638,12 @@ pub mod matchers {
 				let start_time = get_time(matcher_io, self.today_start, &self.time_zone);
 				match self.matches_impl(file_info, start_time).await {
 					Err(e) => {
-						let _ = writeln!(
-							&mut matcher_io.host().stderr,
+						matcher_io.report_error(format_args!(
 							"Error getting {:?} time for {}: {}",
 							self.file_time_type,
 							file_info.path().display(),
 							e
-						);
+						));
 						false
 					},
 					Ok(t) => t,
@@ -4106,6 +4104,13 @@ pub mod matchers {
 			self.exit_code = code;
 		}
 
+		/// Reports a failure, after which find goes on but, as GNU find, does not
+		/// exit with 0.
+		pub fn report_error(&mut self, message: impl std::fmt::Display) {
+			let _ = writeln!(self.host.stderr, "{message}");
+			self.exit_code = 1;
+		}
+
 		#[must_use]
 		pub fn exit_code(&self) -> i32 {
 			self.exit_code
@@ -4388,9 +4393,10 @@ pub mod matchers {
 				.get(1)
 				.map_or_else(|| now.strftime("%b %d").to_string(), |m| m.as_str().to_string());
 			// If no year input.
-			let year = captures
-				.get(2)
-				.map_or(i32::from(now.year()), |m| m.as_str().parse().unwrap());
+			let year = match captures.get(2) {
+				Some(year) => year.as_str().parse().ok()?,
+				None => i32::from(now.year()),
+			};
 			// If the user does not enter a specific time, it will be filled with 0
 			let time_str = captures.get(3).map_or("00:00:00", |m| m.as_str());
 			let date_time_str = format!("{month_day}, {year} {time_str}");
@@ -5013,25 +5019,29 @@ pub mod matchers {
 			buffer_split.remove(buffer_split.len() - 1);
 		}
 
-		let mut string_segments: Vec<String> = buffer_split
-			.iter()
-			.filter_map(|s| std::str::from_utf8(s).ok())
-			.map(|s| s.to_string())
-			.collect();
 		// empty starting point checker
-		if string_segments.iter().any(|s| s.is_empty()) {
+		if buffer_split.iter().any(|s| s.is_empty()) {
 			host.error("invalid zero-length file name", 1);
 			// remove the empty ones so as to avoid file not found error
-			string_segments.retain(|s| !s.is_empty());
+			buffer_split.retain(|s| !s.is_empty());
 		}
 
-		new_paths.extend(string_segments);
+		for name in buffer_split {
+			match crate::exec_line::os_string(name.to_vec()) {
+				Some(path) => new_paths.push(path),
+				None => host.error(
+					format_args!("file name is not valid UTF-8: {}", String::from_utf8_lossy(name)),
+					1,
+				),
+			}
+		}
 		Ok(())
 	}
 }
 
 use std::{
 	error::Error,
+	ffi::{OsStr, OsString},
 	io::Write,
 	path::{Path, PathBuf},
 	sync::{Arc, Mutex, PoisonError},
@@ -5065,7 +5075,7 @@ pub struct Config {
 	today_start:       bool,
 	no_leaf_dirs:      bool,
 	follow:            Follow,
-	new_paths:         Option<Vec<String>>,
+	new_paths:         Option<Vec<OsString>>,
 	/// `-allow-root`: permits walking a filesystem root deeper than
 	/// [`root_guard::SHALLOW_DEPTH`], which [`run_find`] otherwise refuses.
 	allow_root:        bool,
@@ -5138,13 +5148,16 @@ impl Dependencies for StandardDependencies {
 /// The result of parsing the command-line arguments into useful forms.
 struct ParsedInfo {
 	matcher: Box<dyn self::matchers::Matcher>,
-	paths:   Vec<String>,
+	paths:   Vec<OsString>,
 	config:  Config,
 }
 
 /// Function to generate a `ParsedInfo` from the strings supplied on the
 /// command-line.
-async fn parse_args(args: &[&str], now: SystemTime, host: &mut Host) -> Result<ParsedInfo, Box<dyn Error>> {
+async fn parse_args(raw: &[&OsStr], now: SystemTime, host: &mut Host) -> Result<ParsedInfo, Box<dyn Error>> {
+	// Starting points are taken from `raw`, as they may be any bytes on Unix.
+	let text: Vec<_> = raw.iter().map(|arg| arg.to_string_lossy()).collect();
+	let args: Vec<&str> = text.iter().map(|arg| &**arg).collect();
 	let mut paths = vec![];
 	let mut i = 0;
 	let mut config = Config::default();
@@ -5181,11 +5194,14 @@ async fn parse_args(args: &[&str], now: SystemTime, host: &mut Host) -> Result<P
 		&& args[i] != "!"
 		&& args[i] != "("
 	{
-		paths.push(args[i].to_string());
+		paths.push(raw[i].to_os_string());
 		i += 1;
 	}
 	if i == paths_start {
-		paths.push(".".to_string());
+		paths.push(".".into());
+	}
+	if let Some(arg) = raw[i..].iter().find(|arg| arg.to_str().is_none()) {
+		return Err(From::from(format!("the argument '{}' is not valid UTF-8", arg.display())));
 	}
 	let matcher = if extended_regex {
 		// BSD -E selects POSIX extended regular expressions; GNU spells that
@@ -5203,7 +5219,7 @@ async fn parse_args(args: &[&str], now: SystemTime, host: &mut Host) -> Result<P
 		} else {
 			return Err(From::from(format!(
 				"extra operand '{}'\nfile operands cannot be combined with -files0-from",
-				paths[0]
+				paths[0].display()
 			)));
 		}
 	}
@@ -5356,7 +5372,7 @@ async fn process_dir_walk_request(
 }
 
 async fn process_dir(
-	dir: &str,
+	dir: &OsStr,
 	config: &Config,
 	deps: &dyn Dependencies,
 	host: &mut Host,
@@ -5375,7 +5391,7 @@ async fn process_dir(
 }
 
 async fn do_find(
-	args: &[&str],
+	args: &[&OsStr],
 	deps: &dyn Dependencies,
 	host: &mut Host,
 ) -> Result<i32, Box<dyn Error>> {
@@ -5399,7 +5415,7 @@ async fn do_find(
 
 async fn run_find(
 	matcher: &dyn matchers::Matcher,
-	paths: &[String],
+	paths: &[OsString],
 	config: &Config,
 	deps: &dyn Dependencies,
 	host: &mut Host,
@@ -5501,8 +5517,12 @@ fn print_version(host: &mut Host) {
 /// existing meaning. The inserted setting starts the expression, before every
 /// `-regex`/`-iregex`, because matcher construction applies the current regex
 /// type as it encounters those predicates.
-async fn rewrite_bsd_invocation(args: &[&str], now: SystemTime, host: &mut Host) -> Option<Vec<String>> {
-	if !args.contains(&"-E") {
+async fn rewrite_bsd_invocation(
+	args: &[&OsStr],
+	now: SystemTime,
+	host: &mut Host,
+) -> Option<Vec<OsString>> {
+	if !args.iter().any(|arg| *arg == "-E") {
 		return None;
 	}
 	let Err(error) = parse_args(args, now, host).await else {
@@ -5512,17 +5532,17 @@ async fn rewrite_bsd_invocation(args: &[&str], now: SystemTime, host: &mut Host)
 		return None;
 	}
 
-	let mut rewritten: Vec<String> = args
+	let mut rewritten: Vec<OsString> = args
 		.iter()
 		.filter(|arg| **arg != "-E")
-		.map(|arg| (*arg).to_string())
+		.map(|arg| arg.to_os_string())
 		.collect();
 
 	let mut i = 0;
 	while i < rewritten.len() {
-		match rewritten[i].as_str() {
-			"-O0" | "-O1" | "-O2" | "-O3" | "-H" | "-L" | "-P" | "-x" | "-s" => i += 1,
-			"--" => {
+		match rewritten[i].to_str() {
+			Some("-O0" | "-O1" | "-O2" | "-O3" | "-H" | "-L" | "-P" | "-x" | "-s") => i += 1,
+			Some("--") => {
 				i += 1;
 				break;
 			},
@@ -5530,13 +5550,13 @@ async fn rewrite_bsd_invocation(args: &[&str], now: SystemTime, host: &mut Host)
 		}
 	}
 	while i < rewritten.len()
-		&& (rewritten[i] == "-" || !rewritten[i].starts_with('-'))
+		&& (rewritten[i] == "-" || !rewritten[i].as_encoded_bytes().starts_with(b"-"))
 		&& rewritten[i] != "!"
 		&& rewritten[i] != "("
 	{
 		i += 1;
 	}
-	rewritten.splice(i..i, ["-regextype".to_string(), "posix-extended".to_string()]);
+	rewritten.splice(i..i, ["-regextype".into(), "posix-extended".into()]);
 	Some(rewritten)
 }
 
@@ -5564,17 +5584,16 @@ impl AsyncUtility for Find {
 
 	async fn run(self, host: &mut Host) -> i32 {
 		let deps = StandardDependencies::new(host);
-		let owned: Vec<String> = self
+		let raw: Vec<&OsStr> = self
 			.matches
-			.get_many::<std::ffi::OsString>("args")
+			.get_many::<OsString>("args")
 			.into_iter()
 			.flatten()
-			.map(|arg| arg.to_string_lossy().into_owned())
+			.map(OsString::as_os_str)
 			.collect();
-		let raw: Vec<&str> = owned.iter().map(String::as_str).collect();
 		let rewritten = rewrite_bsd_invocation(&raw, deps.now(), host).await;
-		let args: Vec<&str> = match &rewritten {
-			Some(args) => args.iter().map(String::as_str).collect(),
+		let args: Vec<&OsStr> = match &rewritten {
+			Some(args) => args.iter().map(OsString::as_os_str).collect(),
 			None => raw,
 		};
 		let code = match do_find(&args, &deps, host).await {
@@ -5678,7 +5697,8 @@ mod tests {
 			now: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
 			..super::StandardDependencies::new(&host)
 		};
-		let parsed = super::parse_args(&["a.txt", "-daystart", predicate, age], deps.now, &mut host).await.unwrap();
+		let args = ["a.txt", "-daystart", predicate, age].map(std::ffi::OsStr::new);
+		let parsed = super::parse_args(&args, deps.now, &mut host).await.unwrap();
 		let code = super::run_find(parsed.matcher.as_ref(), &parsed.paths, &parsed.config, &deps, &mut host).await;
 		// Calling run_find directly bypasses AsyncUtility::run's final drain.
 		host.flush_output().await.unwrap();

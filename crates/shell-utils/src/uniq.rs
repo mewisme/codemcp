@@ -501,9 +501,16 @@ fn handle_extract_obs_skip_fields(
 	let mut obs_extracted: Vec<char> = vec![];
 	let mut obs_end_reached = false;
 	let mut obs_overwritten_by_new = false;
+	let mut value_reached = false;
 	let filtered_slice: Vec<char> = slice
 		.chars()
 		.filter(|c| {
+			// Everything after the first `f`, `s` or `w` is the value of that
+			// option (`-cf1`), not another option or an obsolete count.
+			if value_reached {
+				return true;
+			}
+			value_reached = matches!(c, 'f' | 's' | 'w');
 			if c.eq(&'f') {
 				// any extracted obsolete skip fields value up to this point should be discarded
 				// as the new/documented option for skip fields was used after it
@@ -530,6 +537,9 @@ fn handle_extract_obs_skip_fields(
 
 	if obs_extracted.is_empty() {
 		// no obsolete value found/extracted
+		if obs_overwritten_by_new {
+			*skip_fields_old = None;
+		}
 		Some(OsString::from(slice))
 	} else {
 		// obsolete value was extracted

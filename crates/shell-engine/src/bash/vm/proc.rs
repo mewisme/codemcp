@@ -1415,17 +1415,21 @@ pub struct ScratchZsh {
 	/// The results so far of the `StatAll` probe in flight (zsh's `$fpath`
 	/// search).
 	pub stats:     Vec<Option<crate::bash::fs::Stat>>,
+	/// The walk of a [`FsReq::Tree`](super::fsprobe::FsReq::Tree), kept while
+	/// it runs and while the user is asked (not imaged).
+	pub tree:      Option<Box<super::fstree::TreeWalk>>,
 }
 
 impl ScratchZsh {
 	/// Clear for the next op, keeping the vectors' allocations.
 	fn clear(&mut self) {
-		let Self { zglob, multio, more, hist_lock, stats } = self;
+		let Self { zglob, multio, more, hist_lock, stats, tree } = self;
 		*zglob = None;
 		multio.clear();
 		more.clear();
 		*hist_lock = None;
 		stats.clear();
+		*tree = None;
 	}
 }
 

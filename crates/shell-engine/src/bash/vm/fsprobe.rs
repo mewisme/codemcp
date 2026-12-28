@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
 	Cx,
+	fstree::{TreeAct, TreeStep, TreeWalk},
 	proc::{Live, Scratch, Vproc},
 };
 use crate::bash::{
@@ -75,6 +76,12 @@ pub enum FsReq {
 	MapWrite { path: BString, data: BString, mode: u32 },
 	/// A user or group database lookup.
 	UserDb(PwQuery),
+	/// `rm`, `chmod` or `chown` of `path` and, with `recurse`, everything
+	/// below it: [`FsAns::Tree`].
+	Tree { path: BString, act: TreeAct, recurse: bool },
+	/// The user's answer to the question the last [`Self::Tree`] or
+	/// [`Self::TreeAnswer`] stopped at; the walk goes on.
+	TreeAnswer { yes: bool },
 }
 
 /// The answer to a successful [`FsReq`].
@@ -90,6 +97,8 @@ pub enum FsAns {
 	Names(Vec<BString>),
 	/// User or group database entries.
 	Users(Vec<PwEntry>),
+	/// How far a [`FsReq::Tree`] came.
+	Tree(TreeStep),
 }
 
 /// A failed [`FsReq`]: the C `errno` (0 when the host error has none) and
@@ -393,7 +402,7 @@ impl FsReq {
 	}
 
 	/// The operation named while it is pending.
-	const fn op(&self) -> FsOp {
+	pub(super) const fn op(&self) -> FsOp {
 		match self {
 			Self::Stat { .. } | Self::FdStat { .. } => FsOp::Stat,
 			Self::Access { .. } => FsOp::Access,
@@ -415,11 +424,12 @@ impl FsReq {
 			| Self::ListXattr { .. } => FsOp::Xattr,
 			Self::MapWrite { .. } => FsOp::Write,
 			Self::UserDb(_) => FsOp::UserDb,
+			Self::Tree { .. } | Self::TreeAnswer { .. } => FsOp::ReadDir,
 		}
 	}
 
 	/// The path named while it is pending.
-	fn path(&self) -> BString {
+	pub(super) fn path(&self) -> BString {
 		match self {
 			Self::Stat { path, .. }
 			| Self::Access { path, .. }
@@ -436,10 +446,11 @@ impl FsReq {
 			| Self::SetXattr { path, .. }
 			| Self::RemoveXattr { path, .. }
 			| Self::ListXattr { path, .. }
+			| Self::Tree { path, .. }
 			| Self::MapWrite { path, .. } => path.clone(),
 			Self::Rename { from, .. } | Self::Link { from, .. } => from.clone(),
 			Self::FdStat { fd } => BString::from(format!("/dev/fd/{fd}")),
-			Self::Sync | Self::UserDb(_) => BString::default(),
+			Self::Sync | Self::UserDb(_) | Self::TreeAnswer { .. } => BString::default(),
 		}
 	}
 }
@@ -455,6 +466,9 @@ pub fn perform(
 ) -> Result<FsResult, WaitKey> {
 	if let FsReq::FdStat { fd } = req {
 		return Ok(fd_stat(vp, *fd));
+	}
+	if matches!(req, FsReq::Tree { .. } | FsReq::TreeAnswer { .. }) {
+		return walk_tree(tcx, cx, sc, req);
 	}
 	let polled = match &mut sc.live {
 		Live::Fs(live) => live.fut.poll(tcx),
@@ -475,6 +489,33 @@ pub fn perform(
 	}
 }
 
+/// Start, answer or continue the walk of `req`.
+fn walk_tree(
+	tcx: &mut Context<'_>,
+	cx: &mut Cx<'_>,
+	sc: &mut Scratch,
+	req: &FsReq,
+) -> Result<FsResult, WaitKey> {
+	let kept = &mut sc.io().zsh().tree;
+	let mut walk = match (kept.take(), req) {
+		(Some(walk), _) if !walk.asked() => walk,
+		(Some(mut walk), FsReq::TreeAnswer { yes }) => {
+			walk.resume(*yes);
+			walk
+		},
+		(_, FsReq::Tree { path, act, recurse }) => {
+			Box::new(TreeWalk::new(path.clone(), *act, *recurse))
+		},
+		// The walk is gone (a shell restored from its image).
+		_ => return Ok(Err(FsErr::of(&io::ErrorKind::Interrupted.into()))),
+	};
+	let step = walk.poll(tcx, cx);
+	if walk.asked() || step.is_err() {
+		*kept = Some(walk);
+	}
+	Ok(Ok(FsAns::Tree(step?)))
+}
+
 /// `fstat` of the engine fd `fd`: the host object's metadata, else (an
 /// engine pipe or capture) the synthesized one `[[ -p /dev/fd/N ]]` sees;
 /// `EBADF` when it is not open.
@@ -493,11 +534,14 @@ fn fd_stat(vp: &Vproc, fd: i32) -> FsResult {
 }
 
 /// Start `req` on `fs`.
-fn start(fs: &mut dyn Fs, req: &FsReq) -> FsPoll<FsAns> {
+pub(super) fn start(fs: &mut dyn Fs, req: &FsReq) -> FsPoll<FsAns> {
 	let done = |()| FsAns::Done;
 	match req {
 		FsReq::Stat { path, follow } => map(fs.stat(BStr::new(path), *follow), FsAns::Stat),
-		FsReq::FdStat { .. } => FsPoll::Ready(Err(io::ErrorKind::InvalidInput.into())),
+		// [`perform`] answers these itself.
+		FsReq::FdStat { .. } | FsReq::Tree { .. } | FsReq::TreeAnswer { .. } => {
+			FsPoll::Ready(Err(io::ErrorKind::InvalidInput.into()))
+		},
 		FsReq::Access { path, mode } => {
 			use crate::bash::fs::Access;
 			let mut want = Access::EXISTS;

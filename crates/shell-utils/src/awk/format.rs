@@ -183,6 +183,8 @@ fn push_int(out: &mut Vec<u8>, n: f64, conv: u8, prec: Option<usize>, flags: Fla
 		b'o' => format!("{magnitude:o}"),
 		b'x' => format!("{magnitude:x}"),
 		b'X' => format!("{magnitude:X}"),
+		// Past the integers' range every digit is still the number's.
+		_ if n.abs() >= i64::MAX as f64 && (signed || n > 0.0) => format!("{:.0}", n.abs()),
 		_ => magnitude.to_string(),
 	};
 	if let Some(prec) = prec {

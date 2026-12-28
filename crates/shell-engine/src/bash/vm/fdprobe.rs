@@ -383,6 +383,9 @@ pub fn perform(
 	}
 }
 
+/// The first buffer of a `sysread`.
+const READ_STEP: usize = 64 * 1024;
+
 /// zsh `bin_sysread`'s `poll` and `read(2)`.
 fn read_once(
 	tcx: &mut Context<'_>,
@@ -397,14 +400,20 @@ fn read_once(
 		return Ok(err(&bad_fd()));
 	};
 	let regular = h.kind() == Some(FileKind::Regular);
+	// The buffer grows with what is read: `max` may be any number.
+	let mut room = max.min(READ_STEP);
 	let buf = &mut sc.io().input;
 	buf.clear();
-	buf.resize(max, 0);
+	buf.resize(room, 0);
 	let mut got = 0;
 	loop {
 		match h.poll_read(tcx, &mut sc.io().input[got..]) {
 			Poll::Ready(Ok(n)) => {
 				got += n;
+				if got == room && room < max {
+					room = room.saturating_mul(2).min(max);
+					sc.io().input.resize(room, 0);
+				}
 				// The kernel fills a regular file's read but at the end;
 				// an engine read-ahead may hand it over in parts.
 				if regular && n > 0 && got < max {

@@ -160,6 +160,7 @@ fn paste(
 			delimiter_state.remove_trailing_delimiter(&mut output);
 			output.push(line_ending);
 			stdout.write_all(&output).map_err(|err| strip_errno(&err))?;
+			delimiter_state.reset_to_first_delimiter();
 		}
 	} else {
 		let mut eof = vec![false; source_count];

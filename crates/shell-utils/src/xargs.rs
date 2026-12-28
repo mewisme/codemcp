@@ -391,6 +391,35 @@ impl Jobs {
 	}
 }
 
+/// `arg` with each `needle` replaced by `with`, whose bytes are kept.
+fn replace_all(arg: &OsStr, needle: &str, with: &OsStr) -> OsString {
+	if needle.is_empty() {
+		return arg.to_owned();
+	}
+	let bytes = arg.as_encoded_bytes();
+	// SAFETY: every cut lies at an end of `arg` or right before or after a
+	// match of the non-empty UTF-8 string `needle`.
+	let piece = |range: std::ops::Range<usize>| unsafe {
+		OsStr::from_encoded_bytes_unchecked(&bytes[range])
+	};
+	let mut replaced = OsString::with_capacity(arg.len());
+	let mut start = 0;
+	for at in memchr::memmem::find_iter(bytes, needle) {
+		replaced.push(piece(start..at));
+		replaced.push(with);
+		start = at + needle.len();
+	}
+	replaced.push(piece(start..bytes.len()));
+	replaced
+}
+
+/// The argument spelled by `bytes`. A changed name could be that of another
+/// file, so one the platform cannot represent is an error.
+fn argument_text(bytes: Vec<u8>) -> io::Result<OsString> {
+	exec_line::os_string(bytes)
+		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "an input item is not valid UTF-8"))
+}
+
 enum ExecAction {
 	Command(Vec<OsString>),
 	Echo,
@@ -449,13 +478,10 @@ impl CommandBuilder<'_> {
 			// Replace all occurrences in initial args with the extra arg,
 			// Thanks to `MaxArgsCommandSizeLimiter`, we only process a single extra arg
 			// here.
-			let replacement = self.extra_args[0].to_string_lossy();
+			let replacement = &self.extra_args[0];
 			initial_args
 				.iter()
-				.map(|arg| {
-					let arg_str = arg.to_string_lossy();
-					OsString::from(arg_str.replace(replace_str, &replacement))
-				})
+				.map(|arg| replace_all(arg, replace_str, replacement))
 				.collect()
 		} else {
 			// don't do any replacement
@@ -602,7 +628,7 @@ impl ArgumentReader for WhitespaceDelimitedArgumentReader {
 		}
 
 		Ok(Some(Argument {
-			arg:  String::from_utf8_lossy_owned(result).into(),
+			arg:  argument_text(result)?,
 			kind: if terminated_by_newline {
 				ArgumentKind::HardTerminated
 			} else {
@@ -657,7 +683,7 @@ impl ArgumentReader for ByteDelimitedArgumentReader {
 				continue;
 			}
 			return Ok(Some(Argument {
-				arg:  String::from_utf8_lossy_owned(result).into(),
+				arg:  argument_text(result)?,
 				kind: ArgumentKind::HardTerminated,
 			}));
 		}

@@ -67,7 +67,7 @@ pub(crate) fn push_wide(dst: &mut Vec<u16>, src: &[u8]) {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

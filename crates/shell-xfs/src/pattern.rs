@@ -37,7 +37,9 @@ pub struct Dialect {
 }
 
 /// A malformed pattern: an unclosed class (unless allowed), a dangling
-/// escape, unbalanced braces, an inverted range, or too many alternatives.
+/// escape, unbalanced braces, an inverted range, or a pattern past one of the
+/// bounds below (too many alternatives, wildcards or parts, braces nested too
+/// deeply).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PatternError {
 	pattern: String,
@@ -75,6 +77,17 @@ pub struct Glob {
 /// Bound on `{a,b}` expansion.
 const MAX_ALTERNATIVES: usize = 256;
 
+/// Bound on braces inside braces, which expansion follows recursively.
+const MAX_BRACE_DEPTH: usize = 32;
+
+/// Bound on the wildcards of one alternative that match a run of bytes, which
+/// matching follows recursively. A pattern comes from any repository's ignore
+/// files, and an overflowing stack ends the whole process.
+const MAX_WILDCARDS: usize = 256;
+
+/// Bound on the parsed parts of a pattern, each copied into every alternative.
+const MAX_PARTS: usize = 4096;
+
 impl Glob {
 	/// Compiles `pattern` in the default dialect.
 	pub fn new(pattern: &str) -> Result<Self, PatternError> {
@@ -89,6 +102,12 @@ impl Glob {
 		}
 		let seqs = expand_alts(toks, MAX_ALTERNATIVES)
 			.ok_or_else(|| PatternError::new(pattern, "too many alternatives"))?;
+		if seqs
+			.iter()
+			.any(|seq| seq.iter().filter(|tok| tok.is_wild()).count() > MAX_WILDCARDS)
+		{
+			return Err(PatternError::new(pattern, "too many wildcards"));
+		}
 		Ok(Self { alts: seqs.into_iter().map(Alt::compile).collect(), all: false })
 	}
 
@@ -218,6 +237,8 @@ struct Parser<'a> {
 	branches:       Vec<Vec<Tok>>,
 	alt_stack:      Vec<usize>,
 	unclosed_class: bool,
+	/// Tokens and branches made so far.
+	parts:          usize,
 }
 
 impl<'a> Parser<'a> {
@@ -231,6 +252,7 @@ impl<'a> Parser<'a> {
 			branches: vec![Vec::new()],
 			alt_stack: Vec::new(),
 			unclosed_class: false,
+			parts: 0,
 		};
 		let err = |reason| PatternError::new(s, reason);
 		while let Some(c) = p.bump() {
@@ -239,6 +261,9 @@ impl<'a> Parser<'a> {
 				'*' => p.parse_star(),
 				'[' if !p.unclosed_class => p.parse_class().map_err(err)?,
 				'{' => {
+					if p.alt_stack.len() == MAX_BRACE_DEPTH {
+						return Err(err("alternations nested too deeply"));
+					}
 					p.alt_stack.push(p.branches.len());
 					p.branches.push(Vec::new());
 				},
@@ -250,12 +275,18 @@ impl<'a> Parser<'a> {
 					let alts = p.branches.split_off(start);
 					p.push(Tok::Alt(alts));
 				},
-				',' if !p.alt_stack.is_empty() => p.branches.push(Vec::new()),
+				',' if !p.alt_stack.is_empty() => {
+					p.parts += 1;
+					p.branches.push(Vec::new());
+				},
 				'\\' => {
 					let c = p.bump().ok_or_else(|| err("dangling escape"))?;
 					p.push_lit(c);
 				},
 				c => p.push_lit(c),
+			}
+			if p.parts > MAX_PARTS {
+				return Err(err("too many parts"));
 			}
 		}
 		if p.branches.len() != 1 {
@@ -284,18 +315,22 @@ impl<'a> Parser<'a> {
 			.expect("parser always has a branch")
 	}
 
+	/// Adds a token. A `*` right after a `*` matches nothing more.
 	fn push(&mut self, t: Tok) {
+		if matches!(t, Tok::Star) && matches!(self.branch().last(), Some(Tok::Star)) {
+			return;
+		}
+		self.parts += 1;
 		self.branch().push(t);
 	}
 
 	fn push_lit(&mut self, c: char) {
 		let mut utf8 = [0; char::MAX_LEN_UTF8];
 		let bytes = c.encode_utf8(&mut utf8).as_bytes();
-		let branch = self.branch();
-		if let Some(Tok::Lit(lit)) = branch.last_mut() {
+		if let Some(Tok::Lit(lit)) = self.branch().last_mut() {
 			lit.extend_from_slice(bytes);
 		} else {
-			branch.push(Tok::Lit(bytes.to_vec()));
+			self.push(Tok::Lit(bytes.to_vec()));
 		}
 	}
 
@@ -494,6 +529,9 @@ fn expand_alts(toks: Vec<Tok>, limit: usize) -> Option<Vec<Vec<Tok>>> {
 }
 
 fn append_tok(seq: &mut Vec<Tok>, t: Tok) {
+	if matches!((&t, seq.last()), (Tok::Star, Some(Tok::Star))) {
+		return;
+	}
 	if let (Tok::Lit(add), Some(Tok::Lit(lit))) = (&t, seq.last_mut()) {
 		lit.extend_from_slice(add);
 		return;
@@ -741,5 +779,5 @@ impl Matcher<'_> {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests;

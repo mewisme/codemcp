@@ -195,7 +195,7 @@ pub fn is_batch(path: &[u8]) -> bool {
 	ext.eq_ignore_ascii_case(b"bat") || ext.eq_ignore_ascii_case(b"cmd")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

@@ -24,7 +24,7 @@ use std::{
 
 use clap::{ArgAction, ArgMatches, Args, CommandFactory, FromArgMatches, Parser, ValueEnum};
 use grep_cli::DecompressionMatcher;
-use grep_matcher::{Captures, LineTerminator, Matcher};
+use grep_matcher::{Captures, LineTerminator, Match as Found, Matcher};
 use codemcp_shell_xfs::grep::pcre::{RegexMatcher as PcreMatcher, RegexMatcherBuilder as PcreMatcherBuilder};
 use grep_printer::{JSONBuilder, Stats};
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
@@ -39,7 +39,7 @@ use tokio::{
 
 use crate::grep::{
 	MAX_LINE_BYTES, RecordFormat, SEARCH_HEAP_LIMIT, bound_terminator, check_run,
-	describe_search_error, exit_status, for_each_nonempty_match, last_index,
+	describe_search_error, exit_status, last_index,
 };
 use crate::host::{AsyncUtility, Host, StdoutFile, StreamWriter, forward_slash_display};
 use crate::root_guard;
@@ -719,9 +719,81 @@ struct SearchOptions {
 	json:                bool,
 }
 
+impl SearchOptions {
+	/// Only counts or names of files are printed, or nothing.
+	const fn summary(&self) -> bool {
+		self.quiet || self.count || self.count_matches || self.files_with_matches || self.files_without_match
+	}
+
+	/// What is printed between the lines of two files, as between two groups
+	/// of context lines.
+	fn file_separator(&self) -> Option<[u8; 3]> {
+		let groups = (self.before > 0 || self.after > 0) && !self.passthru && !self.summary() && !self.json;
+		groups.then_some([b'-', b'-', self.record.terminator])
+	}
+}
+
+/// Writes one file's output to `out`, after `separator` when an earlier file
+/// printed something, which `printed` records.
+struct FileOutput<'a, W: ?Sized> {
+	out:       &'a mut W,
+	separator: Option<[u8; 3]>,
+	printed:   &'a mut bool,
+	started:   bool,
+}
+
+impl<'a, W: Write + ?Sized> FileOutput<'a, W> {
+	fn new(out: &'a mut W, opts: &SearchOptions, printed: &'a mut bool) -> Self {
+		Self { out, separator: opts.file_separator(), printed, started: false }
+	}
+}
+
+impl<W: Write + ?Sized> Write for FileOutput<'_, W> {
+	fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+		if !self.started && !bytes.is_empty() {
+			self.started = true;
+			if std::mem::replace(self.printed, true)
+				&& let Some(separator) = &self.separator
+			{
+				self.out.write_all(separator)?;
+			}
+		}
+		self.out.write(bytes)
+	}
+
+	fn flush(&mut self) -> io::Result<()> {
+		self.out.flush()
+	}
+}
+
 struct SearchOutcome {
+	/// Whether the search succeeded: something matched or, under
+	/// `--files-without-match`, a file without a match was found.
 	any_match: bool,
 	had_error: bool,
+}
+
+/// Where a printed line stands in the input, and how it is set apart.
+#[derive(Clone, Copy)]
+struct Place {
+	line_number: Option<u64>,
+	byte_offset: u64,
+	/// `:`, or `-` for a context line.
+	separator:   u8,
+	/// The search is over lines at once, so what is printed can span several.
+	multi_line:  bool,
+}
+
+impl Place {
+	/// The place of what starts `at` bytes into the text here, `lines` lines
+	/// down.
+	fn after(self, at: usize, lines: usize) -> Self {
+		Self {
+			line_number: self.line_number.map(|number| number + lines as u64),
+			byte_offset: self.byte_offset.saturating_add(at as u64),
+			..self
+		}
+	}
 }
 
 struct RgSink<'a, M: Matcher, W: Write> {
@@ -731,48 +803,183 @@ struct RgSink<'a, M: Matcher, W: Write> {
 	opts:        &'a SearchOptions,
 	captures:    M::Captures,
 	scratch:     Vec<u8>,
+	/// The matches in the text to print, where its layout depends on them:
+	/// under `--column`, `--vimgrep`, `--replace` and `-o`.
+	matches:     Vec<Found>,
 	line_count:  u64,
 	match_count: u64,
 	any_match:   bool,
 }
 
 impl<M: Matcher, W: Write> RgSink<'_, M, W> {
-	fn write_prefix(
-		&mut self,
-		line_number: Option<u64>,
-		column: Option<usize>,
-		byte_offset: u64,
-		separator: u8,
-	) -> io::Result<()> {
+	/// Writes what precedes a line. `column` counts from 0; lines without a
+	/// match have none.
+	fn write_prefix(&mut self, place: Place, column: Option<usize>) -> io::Result<()> {
 		self.opts
 			.record
 			.write_prefix(
 				self.out,
 				self.display,
-				line_number.filter(|_| self.opts.line_number),
-				self.opts.column.then(|| column.unwrap_or(1)),
-				self.opts.byte_offset.then_some(byte_offset),
-				separator,
+				place.line_number.filter(|_| self.opts.line_number),
+				column.filter(|_| self.opts.column).map(|column| column + 1),
+				self.opts.byte_offset.then_some(place.byte_offset),
+				place.separator,
 			)
 			.map(drop)
 	}
 
-	/// Writes `line`, ended by the record terminator unless it ends with one.
-	fn write_line(&mut self, line: &[u8]) -> io::Result<()> {
+	/// Prints `line`, which the search selected or, at a `place` set apart with
+	/// `-`, a context line.
+	fn print(&mut self, searcher: &Searcher, line: &[u8], place: Place) -> io::Result<()> {
+		// Under `-v` the lines with a match are the context.
+		let has_match = searcher.invert_match() == (place.separator == b'-');
+		let opts = self.opts;
+		self.matches.clear();
+		if !has_match
+			|| !(opts.column || opts.vimgrep || opts.only_matching || opts.replacement.is_some())
+		{
+			return self.write_lines(line, place, None);
+		}
+		let text = line_text(searcher, self.matcher, line);
+		self.find_matches(line, text)?;
+		if opts.replacement.is_none() {
+			return self.print_matches(line, text, place);
+		}
+		let replaced = std::mem::take(&mut self.scratch);
+		// Both end alike, with what `text` leaves out of `line`.
+		let end = replaced.len() - (line.len() - text.len());
+		let result = self.print_matches(&replaced, &replaced[..end], place);
+		self.scratch = replaced;
+		result
+	}
+
+	/// Finds the matches in `text`, the line without its terminator
+	/// ([`line_text`]). Under `--replace`, also writes `line` to `scratch` with
+	/// each match replaced; the matches are then the places of what replaced
+	/// them.
+	fn find_matches(&mut self, line: &[u8], text: &[u8]) -> io::Result<()> {
+		let matcher = self.matcher;
+		let matches = &mut self.matches;
+		self.scratch.clear();
+		let searched = match self.opts.replacement.as_deref() {
+			None => matcher.find_iter(text, |found| {
+				matches.push(found);
+				true
+			}),
+			Some(replacement) => {
+				matcher.replace_with_captures(text, &mut self.captures, &mut self.scratch, |captures, output| {
+					let start = output.len();
+					captures.interpolate(|name| matcher.capture_index(name), text, replacement, output);
+					matches.push(Found::new(start, output.len()));
+					true
+				})
+			},
+		};
+		searched.map_err(|error| io::Error::other(error.to_string()))?;
+		if self.opts.replacement.is_some() {
+			self.scratch.extend_from_slice(&line[text.len()..]);
+		}
+		Ok(())
+	}
+
+	/// Prints a line in which `matches` were found, as the options lay it out.
+	fn print_matches(&mut self, line: &[u8], text: &[u8], place: Place) -> io::Result<()> {
+		if self.opts.only_matching {
+			for index in 0..self.matches.len() {
+				self.print_excerpt(text, self.matches[index], place)?;
+			}
+			return Ok(());
+		}
+		if !self.opts.vimgrep || self.matches.is_empty() {
+			let column = self.matches.first().map_or(0, Found::start);
+			return self.write_lines(line, place, Some(column));
+		}
+		for index in 0..self.matches.len() {
+			let at = self.matches[index].start();
+			if place.multi_line {
+				// Only the line that the match starts on.
+				let terminator = self.opts.record.terminator;
+				let start = memchr::memrchr(terminator, &line[..at]).map_or(0, |end| end + 1);
+				let end = memchr::memchr(terminator, &line[start..]).map_or(line.len(), |end| start + end + 1);
+				let lines = memchr::memchr_iter(terminator, &line[..start]).count();
+				self.write_prefix(place.after(start, lines), Some(at - start))?;
+				self.write_line(line, start..end, place)?;
+			} else {
+				self.write_prefix(place.after(at, 0), Some(at))?;
+				self.write_line(line, 0..line.len(), place)?;
+			}
+		}
+		Ok(())
+	}
+
+	/// Prints the match `found` in `text`, each line of it with a prefix.
+	fn print_excerpt(&mut self, text: &[u8], found: Found, place: Place) -> io::Result<()> {
 		let terminator = self.opts.record.terminator;
-		let mut bytes = line;
+		let mut lines = if place.multi_line {
+			memchr::memchr_iter(terminator, &text[..found.start()]).count()
+		} else {
+			0
+		};
+		if found.is_empty() {
+			self.write_prefix(place.after(found.start(), lines), Some(found.start()))?;
+			return self.out.write_all(&[terminator]);
+		}
+		let mut rest = &text[found.start()..found.end()];
+		while !rest.is_empty() {
+			let end = memchr::memchr(terminator, rest).filter(|_| place.multi_line);
+			let line = &rest[..end.unwrap_or(rest.len())];
+			if !line.is_empty() {
+				self.write_prefix(place.after(found.start(), lines), Some(found.start()))?;
+				if self.is_too_long(line) {
+					self.write_shortened(line, None, place)?;
+				} else {
+					self.out.write_all(line)?;
+				}
+				self.out.write_all(&[terminator])?;
+			}
+			rest = &rest[end.map_or(rest.len(), |end| end + 1)..];
+			lines += 1;
+		}
+		Ok(())
+	}
+
+	/// Prints `text`, one line or in a multi-line search several, each with a
+	/// prefix.
+	fn write_lines(&mut self, text: &[u8], place: Place, column: Option<usize>) -> io::Result<()> {
+		let mut start = 0;
+		let mut lines = 0;
+		loop {
+			let end = if place.multi_line {
+				memchr::memchr(self.opts.record.terminator, &text[start..]).map(|end| start + end + 1)
+			} else {
+				None
+			};
+			let end = end.unwrap_or(text.len());
+			self.write_prefix(place.after(start, lines), column)?;
+			self.write_line(text, start..end, place)?;
+			start = end;
+			lines += 1;
+			if start >= text.len() {
+				return Ok(());
+			}
+		}
+	}
+
+	/// Whether `--max-columns` leaves `line` out.
+	fn is_too_long(&self, line: &[u8]) -> bool {
+		self.opts.max_columns.is_some_and(|limit| limit > 0 && line.len() > limit)
+	}
+
+	/// Writes `line`, a range of `text`, ended by the record terminator unless
+	/// it ends with one.
+	fn write_line(&mut self, text: &[u8], line: std::ops::Range<usize>, place: Place) -> io::Result<()> {
+		let terminator = self.opts.record.terminator;
+		let mut bytes = &text[line.clone()];
 		if self.opts.trim {
 			bytes = trim_ascii_start(bytes);
 		}
-		if let Some(limit) = self.opts.max_columns
-			&& limit > 0
-			&& bytes.len() > limit
-		{
-			if self.opts.max_columns_preview {
-				self.out.write_all(&bytes[..limit.min(bytes.len())])?;
-			} else {
-				self.out.write_all(b"[Omitted long matching line]")?;
-			}
+		if self.is_too_long(bytes) {
+			self.write_shortened(bytes, Some(line.end - bytes.len()), place)?;
 			return self.out.write_all(&[terminator]);
 		}
 		self.out.write_all(bytes)?;
@@ -782,96 +989,34 @@ impl<M: Matcher, W: Write> RgSink<'_, M, W> {
 		Ok(())
 	}
 
-	/// Writes `line`; under `--replace`, with each match in `text`, the line
-	/// without its terminator (`line_text`), replaced.
-	fn write_replaced_line(&mut self, line: &[u8], text: &[u8]) -> io::Result<()> {
-		let Some(replacement) = self.opts.replacement.as_deref() else {
-			return self.write_line(line);
-		};
-		self.scratch.clear();
-		let matcher = self.matcher;
-		matcher
-			.replace_with_captures(text, &mut self.captures, &mut self.scratch, |captures, output| {
-				captures.interpolate(|name| matcher.capture_index(name), text, replacement, output);
-				true
-			})
-			.map_err(|error| io::Error::other(error.to_string()))?;
-		// `text` is `line` up to its terminator, which ends the replaced line.
-		self.scratch.extend_from_slice(&line[text.len()..]);
-		let mut output = std::mem::take(&mut self.scratch);
-		let result = self.write_line(&output);
-		output.clear();
-		self.scratch = output;
-		result
-	}
+	/// Writes what `--max-columns` prints for a `line` that is too long, worded
+	/// as ripgrep words it. `start` is where the line starts in the text that
+	/// `matches` are places in; `None` for a match printed alone.
+	fn write_shortened(&mut self, line: &[u8], start: Option<usize>, place: Place) -> io::Result<()> {
+		use bstr::ByteSlice as _;
 
-	fn print_only_matching(
-		&mut self,
-		line: &[u8],
-		line_number: Option<u64>,
-		line_offset: u64,
-	) -> io::Result<()> {
-		let matcher = self.matcher;
-		for_each_nonempty_match(matcher, None, line, line_offset, |found, match_offset| {
-			self.write_prefix(line_number, Some(found.start() + 1), match_offset, b':')?;
-			if let Some(replacement) = self.opts.replacement.as_deref() {
-				let matched = matcher
-					.captures_at(line, found.start(), &mut self.captures)
-					.map_err(|error| io::Error::other(error.to_string()))?;
-				if matched {
-					self.scratch.clear();
-					self.captures.interpolate(
-						|name| matcher.capture_index(name),
-						line,
-						replacement,
-						&mut self.scratch,
-					);
-					self.out.write_all(&self.scratch)?;
-				}
-			} else {
-				self.out.write_all(&line[found.start()..found.end()])?;
-			}
-			self.out.write_all(&[self.opts.record.terminator])
+		let start = start.filter(|_| !self.matches.is_empty());
+		if self.opts.max_columns_preview {
+			let content = line.strip_suffix(&[self.opts.record.terminator]).unwrap_or(line);
+			let limit = self.opts.max_columns.unwrap_or(usize::MAX);
+			let end = content.grapheme_indices().take(limit).last().map_or(0, |(_, end, _)| end);
+			self.out.write_all(&content[..end])?;
+			let Some(start) = start else {
+				return self.out.write_all(b" [... omitted end of long line]");
+			};
+			let omitted = start + end..start + line.len();
+			let more = self.matches.iter().filter(|found| omitted.contains(&found.start())).count();
+			let noun = if more == 1 { "match" } else { "matches" };
+			return write!(self.out, " [... {more} more {noun}]");
+		}
+		if start.is_some() {
+			return write!(self.out, "[Omitted long line with {} matches]", self.matches.len());
+		}
+		self.out.write_all(if place.separator == b'-' {
+			b"[Omitted long context line]".as_slice()
+		} else {
+			b"[Omitted long matching line]".as_slice()
 		})
-	}
-
-	/// Prints `line` once for each match in `text`, the line without its
-	/// terminator (`line_text`), or once at column 1 if `text` has none.
-	fn print_vimgrep(
-		&mut self,
-		line: &[u8],
-		text: &[u8],
-		line_number: Option<u64>,
-		line_offset: u64,
-	) -> io::Result<()> {
-		let mut at = 0usize;
-		let mut printed = false;
-		while at <= text.len() {
-			let Some(found) = self
-				.matcher
-				.find_at(text, at)
-				.map_err(|error| io::Error::other(error.to_string()))?
-			else {
-				break;
-			};
-			let next = if found.end() > at {
-				found.end()
-			} else {
-				at + 1
-			};
-			let match_offset = line_offset.saturating_add(
-				u64::try_from(found.start()).map_err(|error| io::Error::other(error.to_string()))?,
-			);
-			self.write_prefix(line_number, Some(found.start() + 1), match_offset, b':')?;
-			self.write_replaced_line(line, text)?;
-			printed = true;
-			at = next;
-		}
-		if !printed {
-			self.write_prefix(line_number, Some(1), line_offset, b':')?;
-			self.write_replaced_line(line, text)?;
-		}
-		Ok(())
 	}
 }
 
@@ -882,60 +1027,43 @@ impl<M: Matcher, W: Write> Sink for RgSink<'_, M, W> {
 		self.any_match = true;
 		self.line_count += 1;
 		let line = mat.bytes();
-		let text = line_text(searcher, self.matcher, line);
-		let matches_on_line = count_matches(self.matcher, text)?;
-		self.match_count += if self.opts.count_matches || self.opts.only_matching {
-			matches_on_line.max(1)
-		} else {
-			1
-		};
+		if self.opts.count_matches {
+			let text = line_text(searcher, self.matcher, line);
+			self.match_count += count_matches(self.matcher, text)?.max(1);
+		}
 
 		if self.opts.quiet || self.opts.files_with_matches {
 			return Ok(false);
 		}
-		if self.opts.files_without_match || self.opts.count || self.opts.count_matches {
+		if self.opts.summary() {
 			return Ok(true);
 		}
-		if self.opts.vimgrep {
-			self.print_vimgrep(line, text, mat.line_number(), mat.absolute_byte_offset())?;
-		} else if self.opts.only_matching {
-			self.print_only_matching(text, mat.line_number(), mat.absolute_byte_offset())?;
-		} else {
-			let column = if self.opts.column {
-				first_column(self.matcher, text)?
-			} else {
-				None
-			};
-			self.write_prefix(mat.line_number(), column, mat.absolute_byte_offset(), b':')?;
-			self.write_replaced_line(line, text)?;
-		}
+		let place = Place {
+			line_number: mat.line_number(),
+			byte_offset: mat.absolute_byte_offset(),
+			separator:   b':',
+			multi_line:  searcher.multi_line_with_matcher(self.matcher),
+		};
+		self.print(searcher, line, place)?;
 		Ok(true)
 	}
 
-	fn context(&mut self, _searcher: &Searcher, ctx: &SinkContext<'_>) -> Result<bool, io::Error> {
-		if self.opts.count
-			|| self.opts.count_matches
-			|| self.opts.files_with_matches
-			|| self.opts.files_without_match
-			|| self.opts.only_matching
-			|| self.opts.vimgrep
-		{
+	fn context(&mut self, searcher: &Searcher, ctx: &SinkContext<'_>) -> Result<bool, io::Error> {
+		if self.opts.summary() {
 			return Ok(true);
 		}
-		self.write_prefix(ctx.line_number(), None, ctx.absolute_byte_offset(), b'-')?;
-		self.write_line(ctx.bytes())?;
+		let place = Place {
+			line_number: ctx.line_number(),
+			byte_offset: ctx.absolute_byte_offset(),
+			separator:   b'-',
+			multi_line:  searcher.multi_line_with_matcher(self.matcher),
+		};
+		self.print(searcher, ctx.bytes(), place)?;
 		Ok(true)
 	}
 
 	fn context_break(&mut self, _searcher: &Searcher) -> Result<bool, io::Error> {
-		if !(self.opts.count
-			|| self.opts.count_matches
-			|| self.opts.files_with_matches
-			|| self.opts.files_without_match
-			|| self.opts.only_matching
-			|| self.opts.vimgrep
-			|| self.opts.passthru)
-		{
+		if !(self.opts.summary() || self.opts.passthru) {
 			self.out.write_all(b"--")?;
 			self.out.write_all(&[self.opts.record.terminator])?;
 		}
@@ -1013,14 +1141,6 @@ fn effective_line_number(cli: &Rg) -> bool {
 		return false;
 	}
 	cli.line_number || cli.column || cli.vimgrep
-}
-
-fn first_column<M: Matcher>(matcher: &M, line: &[u8]) -> io::Result<Option<usize>> {
-	Ok(matcher
-		.find(line)
-		.map_err(|error| io::Error::other(error.to_string()))?
-		.filter(|matched| !matched.is_empty())
-		.map(|matched| matched.start() + 1))
 }
 
 fn count_matches<M: Matcher>(matcher: &M, line: &[u8]) -> io::Result<u64> {
@@ -1853,7 +1973,8 @@ async fn push_all<M: Matcher, S: Sink<Error = io::Error>>(
 	search.finish()
 }
 
-/// Searches `input`, appending the output to `out` and returning whether anything matched.
+/// Searches `input`, appending the output to `out` and returning whether the
+/// search succeeded ([`SearchOutcome::any_match`]).
 async fn process_input<M: Matcher, W: Write>(
 	matcher: &M,
 	scratch: &mut Scratch,
@@ -1893,12 +2014,13 @@ async fn process_input<M: Matcher, W: Write>(
 		opts,
 		captures,
 		scratch: Vec::new(),
+		matches: Vec::new(),
 		line_count: 0,
 		match_count: 0,
 		any_match: false,
 	};
 	push_all(matcher, scratch, &mut sink, &mut input, halt).await?;
-	Ok(sink.any_match)
+	Ok(sink.any_match != opts.files_without_match)
 }
 
 /// Raises its flag when dropped, stopping the file searches running under it.
@@ -2127,6 +2249,7 @@ async fn search_dir<M: Matcher<Captures: Send> + Clone + Send + Sync + 'static, 
 	show_names: bool,
 	opts: &SearchOptions,
 	stats: &mut Stats,
+	printed: &mut bool,
 	out: &mut W,
 ) -> io::Result<SearchOutcome> {
 	let mut had_error = false;
@@ -2150,7 +2273,7 @@ async fn search_dir<M: Matcher<Captures: Send> + Clone + Send + Sync + 'static, 
 	});
 	while let Some(found) = results.next().await {
 		*stats += &found.stats;
-		if let Err(error) = out.write_all(&found.out) {
+		if let Err(error) = FileOutput::new(&mut *out, opts, printed).write_all(&found.out) {
 			failed = Some(error);
 			break;
 		}
@@ -2206,11 +2329,13 @@ async fn search_stdin<M: Matcher, W: Write + Send>(
 	display: Option<&[u8]>,
 	opts: &SearchOptions,
 	stats: &mut Stats,
+	printed: &mut bool,
 	out: &mut W,
 ) -> io::Result<bool> {
+	let mut out = FileOutput::new(out, opts, printed);
 	let pending = Pending::default();
 	let mut produced = pending.clone();
-	let input = Input::Stdin { host, pending: pending.clone(), out: &mut *out };
+	let input = Input::Stdin { host, pending: pending.clone(), out: &mut out };
 	let result = process_input(
 		matcher,
 		&mut Scratch::new(searcher),
@@ -2288,14 +2413,19 @@ async fn list_files<W: Write>(
 					if path_is_stdout(stdout.as_ref(), &fs, path).await {
 						continue;
 					}
+					any = true;
+					if cli.quiet {
+						break;
+					}
 					let display = display_path(operands.spelling(operand), &resolved, path);
 					let _ = record.write_path_record(out, Some(display.as_os_str().as_encoded_bytes()));
-					any = true;
 				}
 			},
 			Ok(meta) if meta.is_file() => {
 				if !path_is_stdout(stdout.as_ref(), &fs, &resolved).await {
-					let _ = record.write_path_record(out, Some(operand.as_encoded_bytes()));
+					if !cli.quiet {
+						let _ = record.write_path_record(out, Some(operand.as_encoded_bytes()));
+					}
 					any = true;
 				}
 			},
@@ -2341,10 +2471,12 @@ impl Operands {
 }
 
 fn show_names_for(paths: &[OsString], recursive: bool, cli: &Rg, opts: &SearchOptions) -> bool {
-	if cli.no_filename {
+	// `-I` leaves names out of lines and counts; a list is made of them.
+	if opts.files_with_matches || opts.files_without_match {
+		true
+	} else if cli.no_filename {
 		false
-	} else if cli.with_filename || opts.files_with_matches || opts.files_without_match || cli.vimgrep
-	{
+	} else if cli.with_filename || cli.vimgrep {
 		true
 	} else {
 		recursive || paths.len() > 1
@@ -2414,6 +2546,8 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 	let mut stats = Stats::new();
 	let mut any_match = false;
 	let mut had_error = false;
+	// Whether an earlier file printed lines.
+	let mut printed = false;
 	let mut processed_operand = false;
 	let steps = match steps(host, cli, operands, opts.no_messages, &mut had_error).await {
 		Ok(steps) => steps,
@@ -2435,7 +2569,8 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 		if operand == OsStr::new("-") {
 			let display = show_names.then_some(b"<stdin>".as_slice());
 			let searched =
-				search_stdin(host, matcher, &explicit_builder, display, opts, &mut stats, out).await;
+				search_stdin(host, matcher, &explicit_builder, display, opts, &mut stats, &mut printed, out)
+					.await;
 			let searched = match deliver(host, out).await {
 				Ok(()) => searched,
 				Err(error) => searched.and(Err(error)),
@@ -2497,6 +2632,7 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 							show_names,
 							opts,
 							&mut stats,
+							&mut printed,
 							out,
 						)
 						.await
@@ -2546,7 +2682,7 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 					Err(join) => std::panic::resume_unwind(join.into_panic()),
 				};
 				stats += &found.stats;
-				let written = out.write_all(&found.out);
+				let written = FileOutput::new(&mut *out, opts, &mut printed).write_all(&found.out);
 				let _ = host.stderr.write_all(&found.err);
 				let delivered = deliver(host, out).await;
 				let searched = written.and(delivered).and(found.outcome);

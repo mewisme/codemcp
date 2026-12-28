@@ -48,7 +48,7 @@ mod provider;
 mod runtime;
 mod types;
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests;
 
 pub use changes::{

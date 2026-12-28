@@ -1207,7 +1207,7 @@ fn float(v: f64, conv: u8, alt: bool, prec: Option<usize>) -> String {
 		match conv.to_ascii_lowercase() {
 			b'f' => {
 				let p = prec.unwrap_or(6);
-				let mut s = format!("{v:.p$}");
+				let mut s = fixed(v, p);
 				if alt && p == 0 {
 					s.push('.');
 				}
@@ -1220,12 +1220,14 @@ fn float(v: f64, conv: u8, alt: bool, prec: Option<usize>) -> String {
 					Some(p) => p,
 					None => 6,
 				};
+				// Without `#` the zeros after the last digit go anyway.
+				let p = if alt { p } else { p.min(MAX_DIGITS) };
 				let x = if v == 0.0 { 0 } else { exp_of(v, p) };
 				let s = if x < -4 || x >= p as i32 {
 					exp(v, p - 1, alt)
 				} else {
-					let fp = (p as i32 - 1 - x).max(0) as usize;
-					let mut s = format!("{v:.fp$}");
+					let fp = (p as i64 - 1 - i64::from(x)).max(0) as usize;
+					let mut s = fixed(v, fp);
 					if alt && fp == 0 {
 						s.push('.');
 					}
@@ -1241,18 +1243,35 @@ fn float(v: f64, conv: u8, alt: bool, prec: Option<usize>) -> String {
 
 /// Decimal exponent of `v` rounded to `p` significant digits.
 fn exp_of(v: f64, p: usize) -> i32 {
-	let s = format!("{v:.prec$e}", prec = p.saturating_sub(1));
-	s.split_once('e')
-		.and_then(|(_, e)| e.parse().ok())
-		.unwrap_or(0)
+	scientific(v, p.saturating_sub(1)).1
+}
+
+/// More digits than a double has after the point, or in all.
+const MAX_DIGITS: usize = 1100;
+
+/// `v` with `prec` digits after the point, zeros past the digits it has:
+/// Rust's formatter takes no precision above 65535.
+pub fn fixed(v: f64, prec: usize) -> String {
+	let digits = prec.min(MAX_DIGITS);
+	let mut s = format!("{v:.digits$}");
+	s.extend(std::iter::repeat_n('0', prec - digits));
+	s
+}
+
+/// `v` as a mantissa with `prec` digits after the point (as [`fixed`]) and
+/// its decimal exponent.
+pub fn scientific(v: f64, prec: usize) -> (String, i32) {
+	let digits = prec.min(MAX_DIGITS);
+	let s = format!("{v:.digits$e}");
+	let (mant, e) = s.split_once('e').unwrap_or((&s, "0"));
+	let mut mant = mant.to_owned();
+	mant.extend(std::iter::repeat_n('0', prec - digits));
+	(mant, e.parse().unwrap_or(0))
 }
 
 /// `d.ddde±XX`.
 fn exp(v: f64, prec: usize, alt: bool) -> String {
-	let s = format!("{v:.prec$e}");
-	let (mant, e) = s.split_once('e').unwrap_or((&s, "0"));
-	let e: i32 = e.parse().unwrap_or(0);
-	let mut out = String::from(mant);
+	let (mut out, e) = scientific(v, prec);
 	if alt && prec == 0 {
 		out.push('.');
 	}

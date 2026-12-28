@@ -144,7 +144,7 @@ mod windows {
 	}
 }
 
-#[cfg(all(any(), windows))]
+#[cfg(all(test, windows))]
 mod tests {
 	/// An ordinary Windows user read as uid 0 got zsh's root prompt `#`.
 	#[test]

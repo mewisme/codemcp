@@ -130,6 +130,8 @@ pub struct VfsFs {
 	/// URL paths the session maps onto host entries (`urlmap`).
 	mounts:    Mounts,
 	rt:        Handle,
+	/// The shell has no terminal ([`VfsFs::without_terminal`]).
+	no_tty:    bool,
 }
 
 impl VfsFs {
@@ -145,7 +147,18 @@ impl VfsFs {
 			installed: Arc::new(RwLock::new(fs)),
 			mounts,
 			rt,
+			no_tty: false,
 		}
+	}
+
+	/// Serve a shell embedded in a process whose terminal, if it has one, is
+	/// not the shell's: `/dev/tty` does not open, as in a process without a
+	/// controlling terminal. On Windows that process can have a console nobody
+	/// sees, where a read would wait for a key for good.
+	#[must_use]
+	pub fn without_terminal(mut self) -> Self {
+		self.no_tty = true;
+		self
 	}
 
 	/// The session's URL mounts. After changing them, [`VfsFs::remount`].
@@ -286,6 +299,10 @@ impl File for Tracked {
 
 impl Fs for VfsFs {
 	fn open(&mut self, path: &BStr, flags: OpenFlags, mode: u32) -> FsPoll<Box<dyn File>> {
+		if self.no_tty && path == "/dev/tty" {
+			// `ENXIO`, which Windows has no error code for.
+			return FsPoll::Ready(Err(io::Error::other("No such device or address")));
+		}
 		let rt = self.rt.clone();
 		self.route(
 			path,

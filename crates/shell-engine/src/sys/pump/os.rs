@@ -70,7 +70,7 @@ impl OsPipe {
 	}
 
 	/// Bytes waiting to be read: in the pipe, plus (Windows) those a
-	/// finished read holds for the next [`OsPipe::poll_read`].
+	/// finished read holds for the next [`OsPipe::poll_read`]s.
 	#[cfg_attr(
 		unix,
 		allow(clippy::needless_pass_by_ref_mut, reason = "Windows collects a finished read")
@@ -542,7 +542,8 @@ mod imp {
 		} else {
 			0
 		};
-		// SAFETY: `wide` is NUL-terminated; null security attributes.
+		let security = crate::sys::pipe_access::owner_only()?;
+		// SAFETY: `wide` is NUL-terminated; the attributes outlive the call.
 		owned(unsafe {
 			CreateNamedPipeW(
 				wide.as_ptr(),
@@ -552,7 +553,7 @@ mod imp {
 				BUF as u32,
 				BUF as u32,
 				0,
-				ptr::null(),
+				&raw const security,
 			)
 		})
 	}
@@ -1180,6 +1181,10 @@ mod imp {
 		}
 
 		pub fn available(&mut self) -> io::Result<usize> {
+			// Bytes the kernel moved into the read in flight, whose completion
+			// has not been delivered: no longer in the pipe, and handed out by a
+			// later `poll_read`.
+			let mut landed = 0;
 			if self.inflight == Inflight::Reading {
 				let done = self.op.state.lock().done.take();
 				if let Some((code, moved)) = done {
@@ -1190,6 +1195,17 @@ mod imp {
 						Err(io::Error::from_raw_os_error(code as i32))
 					};
 					self.took(r)?;
+				} else {
+					let ov = self.op.ov.get();
+					// SAFETY: reads the status the kernel writes into the
+					// OVERLAPPED at completion; volatile, as the kernel may write
+					// it concurrently.
+					let status = unsafe { ptr::read_volatile(&raw const (*ov).Internal) };
+					if status != STATUS_PENDING as usize {
+						// SAFETY: the operation completed, so the kernel wrote the
+						// byte count before the status read above.
+						landed = unsafe { ptr::read_volatile(&raw const (*ov).InternalHigh) };
+					}
 				}
 			}
 			let mut waiting = 0u32;
@@ -1212,7 +1228,7 @@ mod imp {
 				}
 				waiting = 0;
 			}
-			Ok(self.end - self.start + waiting as usize)
+			Ok(self.end - self.start + landed + waiting as usize)
 		}
 
 		/// Close at once (see `Drop`); the part of a write in flight the pipe

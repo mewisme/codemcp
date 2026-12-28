@@ -38,6 +38,10 @@ impl RecordSep {
 
 const CHUNK: usize = 64 * 1024;
 
+/// Length of an unfinished record from which a regex `RS` is searched again
+/// only once the record has grown by an eighth.
+const LONG_RECORD: usize = 1 << 20;
+
 /// A buffered reader that splits its input into records without reading
 /// more than it needs.
 pub(super) struct RecordReader {
@@ -184,7 +188,16 @@ impl RecordReader {
 						return Ok(true);
 					},
 					_ => {
-						if !self.fill()? && found.is_none() {
+						// A match can start anywhere before its end, so each search
+						// is over the whole record: searching again after every read
+						// would take quadratic time.
+						let had = data.len();
+						let wanted = had + if had < LONG_RECORD { 1 } else { had / 8 };
+						let mut grown = false;
+						while self.buf.len() - self.start < wanted && self.fill()? {
+							grown = true;
+						}
+						if !grown && found.is_none() {
 							return Ok(self.take_rest(out, false));
 						}
 					},

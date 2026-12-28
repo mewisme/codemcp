@@ -797,7 +797,11 @@ impl<'s> Parser<'s> {
 			self.lx.casepat = false;
 		}
 		if (c == b'<' || c == b'>') && p == Some(b'(') {
-			self.reset(m);
+			if !self.reset(m) {
+				// `c` ended an alias whose buffer is gone: the word reader
+				// goes on after it.
+				self.procsub_after = Some(c);
+			}
 			return Ok(None);
 		}
 		let kind = match c {

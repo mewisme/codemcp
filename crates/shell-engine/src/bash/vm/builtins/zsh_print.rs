@@ -19,6 +19,7 @@ use bstr::{BStr, BString, ByteSlice};
 
 use super::{
 	Ctx, R, done,
+	printf::{fixed, scientific},
 	zsh_args::{Func, Ops, isset, pattern_arg, zerr, zx},
 	zsh_prompt::{self, PromptEnv},
 	zsh_quote::{self, Charset, QuoteOpts},
@@ -217,8 +218,8 @@ pub fn prompt_env_for(
 	// `%D`, `%T`, `%*`: the wall clock; `now_ns` is monotonic.
 	let wall = ex.cx.host.wall();
 	let (secs, nanos) = (wall.secs, wall.nanos);
-	let elapsed =
-		i64::try_from(ex.cx.host.now_ns().saturating_sub(ex.k.start_ns) / 1_000_000_000).unwrap_or(0);
+	let since = i128::from(ex.cx.host.now_ns()) - ex.k.seconds_start(ex.cx.store, ex.vp);
+	let elapsed = i64::try_from(since.div_euclid(1_000_000_000)).unwrap_or(0);
 	let mb = params::mb(ex)?;
 	let tz = params::getparam(ex, b"TZ")?
 		.filter(|p| p.flags.bits() & super::zsh_typeset::PM_EXPORTED != 0)
@@ -998,10 +999,7 @@ fn fmt_uint(out: &mut Vec<u8>, v: u64, conv: u8, f: CFlags, width: i64, prec: Op
 
 /// `d.ddde±XX` of non-negative `a`.
 fn exp_text(a: f64, prec: usize, upper: bool, alt: bool) -> String {
-	let s = format!("{a:.prec$e}");
-	let (mant, e) = s.split_once('e').unwrap_or((&s, "0"));
-	let e: i32 = e.parse().unwrap_or(0);
-	let mut m = mant.to_owned();
+	let (mut m, e) = scientific(a, prec);
 	if alt && prec == 0 {
 		m.push('.');
 	}
@@ -1017,7 +1015,7 @@ fn fmt_float(out: &mut Vec<u8>, v: f64, conv: u8, f: CFlags, width: i64, prec: O
 	let body = match conv.to_ascii_lowercase() {
 		b'f' => {
 			let p = prec.unwrap_or(6);
-			let mut s = format!("{a:.p$}");
+			let mut s = fixed(a, p);
 			if f.alt && p == 0 {
 				s.push('.');
 			}
@@ -1029,15 +1027,12 @@ fn fmt_float(out: &mut Vec<u8>, v: f64, conv: u8, f: CFlags, width: i64, prec: O
 			let x: i32 = if a == 0.0 {
 				0
 			} else {
-				let s = format!("{a:.prec$e}", prec = p - 1);
-				s.split_once('e')
-					.and_then(|(_, e)| e.parse().ok())
-					.unwrap_or(0)
+				scientific(a, p - 1).1
 			};
 			let p_i = i32::try_from(p).unwrap_or(i32::MAX);
 			let mut s = if p_i > x && x >= -4 {
 				let fp = usize::try_from(p_i - 1 - x).unwrap_or(0);
-				format!("{a:.fp$}")
+				fixed(a, fp)
 			} else {
 				exp_text(a, p - 1, upper, f.alt)
 			};
@@ -1066,6 +1061,9 @@ fn fmt_float(out: &mut Vec<u8>, v: f64, conv: u8, f: CFlags, width: i64, prec: O
 	};
 	emit(out, sign, body.as_bytes(), width, f, true);
 }
+
+/// Widths and precisions from here on are refused: C's `INT_MAX`.
+const MAX_FIELD: u64 = i32::MAX as u64;
 
 /// The printf engine of `bin_print`.
 struct Printf<'p, 'a, 'c> {
@@ -1115,6 +1113,15 @@ impl Printf<'_, '_, '_> {
 		self
 			.ctx
 			.usage(format!("{narg}: argument specifier out of range"));
+		1
+	}
+
+	/// A width or precision printf(3) cannot take (`int`, and a result is no
+	/// longer than one).
+	fn too_wide(&mut self) -> i32 {
+		self
+			.ctx
+			.usage("field width or precision is out of range");
 		1
 	}
 
@@ -1226,6 +1233,9 @@ impl Printf<'_, '_, '_> {
 					} else {
 						prec = Some(0);
 					}
+				}
+				if width.unsigned_abs() >= MAX_FIELD || prec.is_some_and(|p| p as u64 >= MAX_FIELD) {
+					return Ok(Err(self.too_wide()));
 				}
 				// Size modifiers are ignored.
 				if matches!(fmt.get(c), Some(b'l' | b'L' | b'h')) {

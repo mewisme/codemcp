@@ -657,8 +657,11 @@ impl<'c, 's> Wc<'c, 's> {
 		}
 	}
 
-	/// zsh `par_list1`.
+	/// zsh `par_list1`, one nesting level deeper ([`Ctx::enter`]).
 	fn par_list1(&mut self, cmplx: &mut bool) {
+		if !self.cx.enter() {
+			return;
+		}
 		let p = self.ecadd(0);
 		let mut c = false;
 		if self.par_sublist(&mut c) {
@@ -667,39 +670,45 @@ impl<'c, 's> Wc<'c, 's> {
 		} else {
 			self.ec.pop();
 		}
+		self.cx.leave();
 	}
 
-	/// zsh `par_sublist`.
+	/// zsh `par_sublist` (its recursion for each `&&` and `||` as a loop).
 	fn par_sublist(&mut self, cmplx: &mut bool) -> bool {
-		let p = self.ecadd(0);
-		let mut c = false;
-		let Some(f) = self.par_sublist2(&mut c) else {
-			self.ec.pop();
-			return false;
-		};
-		let e = self.ec.len();
-		*cmplx |= c;
-		if matches!(self.cx.lx.tok, T::Dbar | T::Damper) {
-			let qtok = self.cx.lx.tok;
+		let mut parts: Vec<(usize, u32, u32, usize, bool)> = Vec::new();
+		loop {
+			let p = self.ecadd(0);
+			let mut c = false;
+			let Some(f) = self.par_sublist2(&mut c) else {
+				self.ec.pop();
+				if let Some((_, ty, ..)) = parts.last_mut() {
+					*ty = WC_SUBLIST_END;
+				}
+				break;
+			};
+			let skip = self.ec.len() - 1 - p;
+			*cmplx |= c;
+			let ty = match self.cx.lx.tok {
+				T::Dbar => WC_SUBLIST_OR,
+				T::Damper => WC_SUBLIST_AND,
+				tok => {
+					if matches!(tok, T::Amper | T::Amperbang) {
+						c = true;
+						*cmplx = true;
+					}
+					parts.push((p, WC_SUBLIST_END, f, skip, c));
+					break;
+				},
+			};
+			parts.push((p, ty, f, skip, c));
 			self.lex();
 			self.skip_seps();
-			let sl = self.par_sublist(cmplx);
-			let ty = if !sl {
-				WC_SUBLIST_END
-			} else if qtok == T::Dbar {
-				WC_SUBLIST_OR
-			} else {
-				WC_SUBLIST_AND
-			};
-			self.set_sublist_code(p, ty, f, e - 1 - p, c);
-		} else {
-			if matches!(self.cx.lx.tok, T::Amper | T::Amperbang) {
-				c = true;
-				*cmplx |= c;
-			}
-			self.set_sublist_code(p, WC_SUBLIST_END, f, e - 1 - p, c);
 		}
-		true
+		let any = !parts.is_empty();
+		for (p, ty, f, skip, c) in parts.into_iter().rev() {
+			self.set_sublist_code(p, ty, f, skip, c);
+		}
+		any
 	}
 
 	/// zsh `par_sublist2`: the sublist flags, `None` for no pipeline.
@@ -720,51 +729,46 @@ impl<'c, 's> Wc<'c, 's> {
 		Some(f)
 	}
 
-	/// zsh `par_pline`.
+	/// zsh `par_pline` (its recursion for each `|` and `|&` as a loop).
 	fn par_pline(&mut self, cmplx: &mut bool) -> bool {
-		let line = self.cx.lx.toklineno;
-		let p = self.ecadd(0);
-		if !self.par_cmd(cmplx, false) {
-			self.ec.pop();
-			return false;
-		}
-		match self.cx.lx.tok {
-			T::Bar => {
-				*cmplx = true;
-				self.lex();
-				self.skip_seps();
-				self.set(p, wcb_pipe(WC_PIPE_MID, line + 1));
-				self.ecispace(p + 1, 1);
-				let skip = (self.ec.len() - 1 - p) as u32;
-				self.set(p + 1, skip);
-				if !self.par_pline(cmplx) {
+		let mut first = true;
+		loop {
+			let line = self.cx.lx.toklineno;
+			let p = self.ecadd(0);
+			if !self.par_cmd(cmplx, false) {
+				self.ec.pop();
+				if !first {
 					self.cx.lx.tok = T::Lexerr;
 				}
-			},
-			T::Baramp => {
-				let mut r = p + 1;
-				while wc_code(self.get(r)) == WC_REDIR {
-					r += wc_redir_words(self.get(r));
-				}
-				self.ecispace(r, 3);
-				self.set(r, wcb_redir(REDIR_MERGEOUT));
-				self.set(r + 1, 2);
-				let c = self.ecstrcode(b"1");
-				self.set(r + 2, c);
-				*cmplx = true;
-				self.lex();
-				self.skip_seps();
-				self.set(p, wcb_pipe(WC_PIPE_MID, line + 1));
-				self.ecispace(p + 1, 1);
-				let skip = (self.ec.len() - 1 - p) as u32;
-				self.set(p + 1, skip);
-				if !self.par_pline(cmplx) {
-					self.cx.lx.tok = T::Lexerr;
-				}
-			},
-			_ => self.set(p, wcb_pipe(WC_PIPE_END, line + 1)),
+				return !first;
+			}
+			match self.cx.lx.tok {
+				T::Bar => {},
+				T::Baramp => {
+					let mut r = p + 1;
+					while wc_code(self.get(r)) == WC_REDIR {
+						r += wc_redir_words(self.get(r));
+					}
+					self.ecispace(r, 3);
+					self.set(r, wcb_redir(REDIR_MERGEOUT));
+					self.set(r + 1, 2);
+					let c = self.ecstrcode(b"1");
+					self.set(r + 2, c);
+				},
+				_ => {
+					self.set(p, wcb_pipe(WC_PIPE_END, line + 1));
+					return true;
+				},
+			}
+			*cmplx = true;
+			self.lex();
+			self.skip_seps();
+			self.set(p, wcb_pipe(WC_PIPE_MID, line + 1));
+			self.ecispace(p + 1, 1);
+			let skip = (self.ec.len() - 1 - p) as u32;
+			self.set(p + 1, skip);
+			first = false;
 		}
-		true
 	}
 
 	// ---- commands -------------------------------------------------------
@@ -1706,7 +1710,12 @@ impl<'c, 's> Wc<'c, 's> {
 						let ll = self.ecadd(0);
 						let sl = self.ecadd(0);
 						self.ecadd(wcb_pipe(WC_PIPE_END, 0));
-						if !self.par_cmd(&mut body_c, argc == 0) {
+						let mut body = false;
+						if self.cx.enter() {
+							body = self.par_cmd(&mut body_c, argc == 0);
+							self.cx.leave();
+						}
+						if !body {
 							self.yyerror_at(oecused);
 							return 0;
 						}

@@ -26,6 +26,13 @@ const MAX_ENV_ENTRIES: usize = 512;
 const MAX_ENV_BYTES: usize = 128 * 1024;
 const HELLO_DEADLINE: Duration = Duration::from_secs(10);
 const EXECUTE_DEADLINE: Duration = Duration::from_secs(30);
+/// The stack of every thread that parses or runs a script: enough for the engine's own limit on nested commands, which
+/// ends a script with an error. Without optimization a level takes several times as much.
+pub(crate) const STACK: usize = if cfg!(debug_assertions) {
+    64 << 20
+} else {
+    8 << 20
+};
 
 /// Exit statuses of the worker process itself (the script's status travels in the `done` frame).
 pub mod exit {
@@ -176,6 +183,14 @@ fn valid_execute(e: &Execute) -> Result<(), &'static str> {
 /// Serves exactly one run over `input` (host to worker) and `output` (worker to host); returns the process exit
 /// status ([`exit`]).
 pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(input: R, output: W) -> i32 {
+    // The calling thread runs scripts too, and its stack may be as small as 1 MiB.
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || serve_here(input, output))
+        .map_or(exit::ENGINE, |worker| worker.join().unwrap_or(exit::ENGINE))
+}
+
+fn serve_here<R: Read + Send + 'static, W: Write + Send + 'static>(input: R, output: W) -> i32 {
     let rx = spawn_reader(input);
     let Ok(Inbound::Frame(hello)) = rx.recv_timeout(HELLO_DEADLINE).map_err(|_| ()) else {
         return exit::PROTOCOL;
@@ -225,6 +240,7 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(input: R, outp
     }
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        .thread_stack_size(STACK)
         .enable_all()
         .build()
     else {

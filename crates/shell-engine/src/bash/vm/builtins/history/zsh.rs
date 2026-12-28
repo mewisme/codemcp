@@ -105,6 +105,16 @@ pub fn load(root: &Root, store: &mut dyn StateStore, vp: &Vproc) -> Result<Hist,
 	Ok(h)
 }
 
+/// [`load`] for an operation that adds an event ([`Hist::take`]).
+///
+/// # Errors
+/// [`StoreError`] when a record cannot be read.
+pub fn take(root: &Root, store: &mut dyn StateStore, vp: &Vproc) -> Result<Hist, StoreError> {
+	let mut h = Hist::take(root, store, vp)?;
+	init_state(&mut h.st, root, store, vp)?;
+	Ok(h)
+}
+
 /// The history state (no events) as `vp` sees it.
 ///
 /// # Errors

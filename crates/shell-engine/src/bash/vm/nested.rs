@@ -3,7 +3,8 @@
 //! runs as a child vproc with a fresh shell's state instead of an OS process.
 //!
 //! The child's image keeps nothing its parent shell sees (variables,
-//! functions, aliases, the hash table, traps, the directory stack, jobs)
+//! functions, aliases, the hash table, traps, the directory stack, jobs, the
+//! clock of `$SECONDS`, zsh's tables)
 //! and holds what a new bash starts with: the exported environment of the
 //! command, bash's startup variables, the invocation's options
 //! ([`crate::bash::invocation::ShellArgs`]), `$0`, the positional parameters,
@@ -31,6 +32,7 @@ use super::{
 	state::{self, Var},
 };
 use crate::bash::{
+	Image,
 	event::{EventData, WaitKey},
 	fs::{Stat, StatKind},
 	host::EnvView,
@@ -484,46 +486,37 @@ fn fresh_shell(
 	origin: &str,
 ) -> Result<Vproc, StoreError> {
 	let vpid = k.vpid(cx.store);
-	let (mut image, _) = state::fork_image(&k.root, cx.store, vp)?;
-	// Nothing of the parent shell shows through.
-	image.clear_vars();
-	let mut hidden = Vec::new();
-	for table in [Table::Func, Table::Alias, Table::CmdHash, Table::DirStack] {
-		image.each_record(table, &mut |key, _| hidden.push(key.to_buf()));
-	}
-	// Signals ignored by the parent stay ignored (a new process inherits
-	// them); every other trap is reset.
-	image.each_record(Table::Trap, &mut |key, rec| {
-		let ignored = matches!(
-			(key, rec),
-			(Key::Trap(TrapKey::Signal(_)), Record::Trap { action, .. }) if action.is_empty()
-		);
-		if !ignored {
-			hidden.push(key.to_buf());
+	let (parent, _) = state::fork_image(&k.root, cx.store, vp)?;
+	// Nothing of the parent shell shows through but what a process hands to
+	// the programs it starts: the signals it ignores, its umask and limits,
+	// and the kind of shell the host asked for.
+	let mut image = Image::default();
+	parent.each_record(Table::Trap, &mut |key, rec| {
+		if let (Key::Trap(TrapKey::Signal(_)), Record::Trap { action, .. }) = (key, rec)
+			&& action.is_empty()
+		{
+			image.put(key, rec.clone());
 		}
 	});
-	hidden.extend(
-		[
-			MiscKey::LastArg,
-			MiscKey::History,
-			MiscKey::HistoryCounts,
-			MiscKey::HistoryTimes,
-			MiscKey::ZshHistory,
-			MiscKey::ZshHistoryState,
-			MiscKey::ZshHistoryLine,
-			MiscKey::ZshHistoryStack,
-			MiscKey::DisabledBuiltins,
-			MiscKey::LoadedBuiltins,
-			MiscKey::ForeignEnv,
-			MiscKey::HardIgnored,
-		]
-		.map(KeyBuf::Misc),
-	);
-	for key in hidden {
-		image.del(key.as_key());
+	for key in [
+		MiscKey::Umask,
+		MiscKey::Profile,
+		MiscKey::ZshEntryIgnored,
+		MiscKey::ZshRlimits,
+	] {
+		if let Some(rec) = parent.get(Key::Misc(key)) {
+			image.put(Key::Misc(key), rec.clone());
+		}
 	}
 	let vpid_text = BString::from(vpid.0.to_string());
 	let interactive = if args.interactive { "1" } else { "0" };
+	// `$SECONDS` starts at zero, in bash at the inherited value.
+	let inherited: i128 = env
+		.iter()
+		.find(|(n, _)| n == "SECONDS" && args.mode.dialect() == Dialect::Bash)
+		.and_then(|(_, v)| std::str::from_utf8(v).ok()?.trim().parse::<i64>().ok())
+		.map_or(0, i128::from);
+	let start = i128::from(cx.host.now_ns()) - inherited * 1_000_000_000;
 	for (key, value) in [
 		(MiscKey::Argv0, BString::from(dollar0)),
 		(MiscKey::Dollar0, BString::from(dollar0)),
@@ -531,10 +524,11 @@ fn fresh_shell(
 		(MiscKey::NestedShell, vpid_text),
 		(MiscKey::RunOrigin, BString::from(origin)),
 		(MiscKey::Interactive, BString::from(interactive)),
+		(MiscKey::SecondsStart, BString::from(start.to_string())),
 	] {
 		image.put(Key::Misc(key), Record::Misc(value));
 	}
-	image.put(Key::Misc(MiscKey::Positional), Record::Words(args.args.clone()));
+	image.put(Key::Misc(MiscKey::Positional), Record::Params(args.args.clone().into()));
 	// The environment, as `Shell::create` imports it. bash's `$_` starts as
 	// the inherited one, else the name the shell was run by.
 	let mut last_arg = args.shell_name.clone();

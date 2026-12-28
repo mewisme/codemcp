@@ -83,6 +83,9 @@ pub struct StdStreams {
 	/// Stdout and stderr of the current run are one text capture
 	/// ([`StdStreams::install`]).
 	text:        Arc<AtomicBool>,
+	/// Stdout and stderr of the current run are two pipes, each read as text
+	/// ([`StdStreams::install`]).
+	split_text:  Arc<AtomicBool>,
 }
 
 /// One swappable stream.
@@ -97,34 +100,37 @@ impl StdStreams {
 	/// Install the three streams of the next command (`None`: like
 	/// `/dev/null`). `text` says stdout and stderr are one pipe whose reader
 	/// takes its bytes as shell text, so externals writing there are decoded
-	/// ([`EngineHost::set_output_decoding`]).
-	pub fn install(&self, streams: [Option<std::fs::File>; 3], text: bool) {
+	/// ([`EngineHost::set_output_decoding`]). `split_text` says the same of a
+	/// pipe for each: they are decoded, too, and stay apart.
+	pub fn install(&self, streams: [Option<std::fs::File>; 3], text: bool, split_text: bool) {
 		let slots =
 			streams.map(|file| Mutex::new(file.map(|f| Box::new(StdFile::new(f)) as Box<dyn File>)));
 		*self.slots.lock() = Arc::new(slots);
 		*self.write_order.lock() = None;
 		*self.output_end.lock() = None;
 		self.text.store(text, Ordering::Release);
+		self.split_text.store(split_text, Ordering::Release);
 	}
 
-	/// Whether `os` is the stdout or stderr of a text capture the run
-	/// installed ([`StdStreams::install`]).
-	fn is_text(&self, os: OsHandle) -> bool {
-		if !self.text.load(Ordering::Acquire) {
-			return false;
+	/// The stream that takes the decoded text of `os`, the stdout or stderr of
+	/// a run whose output is read as text ([`StdStreams::install`]): stdout for
+	/// both in a text capture, else the stream itself.
+	fn text_stream(&self, os: OsHandle) -> Option<usize> {
+		let merged = self.text.load(Ordering::Acquire);
+		if !merged && !self.split_text.load(Ordering::Acquire) {
+			return None;
 		}
 		let slots = Arc::clone(&self.slots.lock());
-		slots[1..]
-			.iter()
-			.any(|slot| slot.lock().as_ref().and_then(|f| f.os_handle()) == Some(os))
+		let stream = (1..slots.len())
+			.find(|&index| slots[index].lock().as_ref().and_then(|f| f.os_handle()) == Some(os))?;
+		Some(if merged { 1 } else { stream })
 	}
 
-	/// A dup of the text capture's stdout, which decoded text is forwarded
-	/// into.
-	fn text_sink(&self) -> Option<Box<dyn File>> {
+	/// A dup of the stream `index`, which decoded text is forwarded into.
+	fn text_sink(&self, index: usize) -> Option<Box<dyn File>> {
 		let slots = Arc::clone(&self.slots.lock());
-		let stdout = slots[1].lock();
-		stdout.as_ref()?.dup().ok()
+		let stream = slots[index].lock();
+		stream.as_ref()?.dup().ok()
 	}
 
 	/// Whether the run's stdin and stderr are both terminals: a shell
@@ -485,8 +491,9 @@ struct Launcher {
 
 /// A text sink a relay forwards into.
 enum TextSink {
-	/// The run's text capture.
-	Run,
+	/// The run's text capture, or its stdout or stderr read as text: the
+	/// stream's number.
+	Run(usize),
 	/// A command substitution's capture.
 	Capture(FdRef),
 }
@@ -494,7 +501,7 @@ enum TextSink {
 impl TextSink {
 	fn is_same(&self, other: &Self) -> bool {
 		match (self, other) {
-			(Self::Run, Self::Run) => true,
+			(Self::Run(a), Self::Run(b)) => a == b,
 			(Self::Capture(a), Self::Capture(b)) => {
 				a.same(b)
 					|| a
@@ -510,7 +517,7 @@ impl Launcher {
 	/// The text sink `stdio` writes into, if it is one.
 	fn text_sink_of(&self, stdio: &StdioSpec) -> Option<TextSink> {
 		match stdio {
-			StdioSpec::Inherit(os) => self.streams.is_text(*os).then_some(TextSink::Run),
+			StdioSpec::Inherit(os) => self.streams.text_stream(*os).map(TextSink::Run),
 			StdioSpec::Pipe(fd) => {
 				(fd.is_capture() || fd.observes_output() || fd.unit_output().is_some())
 					.then(|| TextSink::Capture(fd.clone()))
@@ -543,14 +550,14 @@ impl Launcher {
 				os
 			} else {
 				let end = match &sink {
-					TextSink::Run => match self.streams.text_sink() {
+					TextSink::Run(stream) => match self.streams.text_sink(*stream) {
 						Some(file) => End::File(file),
 						None => continue,
 					},
 					TextSink::Capture(fd) => End::Fd(fd.clone()),
 				};
 				let text = match &sink {
-					TextSink::Run => true,
+					TextSink::Run(_) => true,
 					TextSink::Capture(fd) => {
 						fd.is_capture()
 							|| (fd.unit_output().is_some() && !fd.observes_output())
@@ -618,16 +625,20 @@ impl EngineHost {
 	/// Externals lead their own sessions; one abandoned while running (a
 	/// cancel) gets TERM, then KILL after [`TERM_GRACE`].
 	pub fn new(fs: Box<dyn Fs + Send>, runtime: tokio::runtime::Handle) -> Self {
-		Self::with_sessions(fs, runtime, Sessions::Detach)
+		Self::with_sessions(fs, runtime, Sessions::Detach, true)
 	}
 
 	/// [`Self::new`], with externals placed as `sessions` says:
 	/// [`Sessions::Inherit`] for a process that is the shell of its own
 	/// terminal ([`Session::for_process`](crate::session::Session::for_process)).
+	/// `more_commands`: the shell runs further commands after this one, so an
+	/// interpreter started ahead of time for them pays off
+	/// ([`SpawnConfig::warm_python`]).
 	pub fn with_sessions(
 		fs: Box<dyn Fs + Send>,
 		runtime: tokio::runtime::Handle,
 		sessions: Sessions,
+		more_commands: bool,
 	) -> Self {
 		Self {
 			fs,
@@ -639,7 +650,7 @@ impl EngineHost {
 					// from waiter threads.
 					exits: Exits::Thread,
 					umask: None,
-					warm_python: sessions == Sessions::Detach,
+					warm_python: more_commands && sessions == Sessions::Detach,
 				}),
 				streams:  StdStreams::default(),
 				observer: None,

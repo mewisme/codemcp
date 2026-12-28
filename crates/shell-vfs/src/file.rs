@@ -1114,7 +1114,7 @@ impl Seek for File {
 	}
 }
 
-#[cfg(all(any(), unix))]
+#[cfg(all(test, unix))]
 mod tests {
 	use std::os::fd::AsFd;
 

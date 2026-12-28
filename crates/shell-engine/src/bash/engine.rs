@@ -75,7 +75,7 @@ pub struct Engine {
 	cfg:          EngineConfig,
 	units:        Mutex<UnitCache>,
 	/// Units of text parsed at run time (here-document bodies, arithmetic).
-	texts:        Mutex<HashMap<(TextKind, ModeId, BString), Arc<Unit>>>,
+	texts:        Mutex<TextCache>,
 	/// Compiled arithmetic expressions by text (bounded; see
 	/// [`ArithCache::get`]).
 	arith:        ArithCache,
@@ -96,13 +96,47 @@ struct UnitCache {
 	bytes: usize,
 }
 
+/// Units of run-time text by their text.
+#[derive(Default)]
+struct TextCache {
+	map:   HashMap<TextKey, Arc<Unit>>,
+	/// What `map` holds: the texts and their units.
+	bytes: usize,
+}
+
+type TextKey = (TextKind, ModeId, BString);
+
+impl TextCache {
+	/// Texts kept.
+	const MAX_TEXTS: usize = 4096;
+	/// Bytes kept.
+	const MAX_BYTES: usize = 8 << 20;
+
+	/// Keep `unit` for the text of `key`; a full cache starts over. One text
+	/// that would take a good part of it is not kept: such text is data (a
+	/// compound array value) that rarely comes again.
+	fn insert(&mut self, key: TextKey, unit: &Arc<Unit>) {
+		let weight = key.2.len() + unit.weight();
+		if weight > Self::MAX_BYTES / 8 {
+			return;
+		}
+		if self.map.len() >= Self::MAX_TEXTS || self.bytes + weight > Self::MAX_BYTES {
+			self.map.clear();
+			self.bytes = 0;
+		}
+		if self.map.insert(key, Arc::clone(unit)).is_none() {
+			self.bytes += weight;
+		}
+	}
+}
+
 impl Engine {
 	/// New engine with `cfg`.
 	pub fn new(cfg: EngineConfig) -> Arc<Self> {
 		Arc::new(Self {
 			cfg,
 			units: Mutex::new(UnitCache::default()),
-			texts: Mutex::new(HashMap::new()),
+			texts: Mutex::new(TextCache::default()),
 			arith: ArithCache::default(),
 			patterns: PatternCache::default(),
 			zsh_patterns: ZshPatternCache::default(),
@@ -231,7 +265,7 @@ impl Engine {
 		observed: bool,
 	) -> Result<Arc<Unit>, TextError> {
 		let key = (kind, mode, BString::from(text));
-		if let Some(u) = self.texts.lock().get(&key) {
+		if let Some(u) = self.texts.lock().map.get(&key) {
 			if observed && u.trace_syntax.get().is_none() {
 				let syntax = match kind {
 					TextKind::Arith | TextKind::HereDoc => {
@@ -317,16 +351,41 @@ impl Engine {
 			},
 		};
 		let unit = Arc::new(unit);
-		let mut texts = self.texts.lock();
-		if texts.len() > 4096 {
-			texts.clear();
-		}
-		texts.insert(key, Arc::clone(&unit));
+		self.texts.lock().insert(key, &unit);
 		Ok(unit)
 	}
 
 	/// A cached unit.
 	pub(crate) fn cached(&self, id: &UnitId) -> Option<Arc<Unit>> {
 		self.units.lock().map.get(id).cloned()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Ever new texts, small and large, leave no more than the budget behind,
+	/// and a text used again comes from the cache.
+	#[test]
+	fn text_units_stay_within_their_budget() {
+		let engine = Engine::new(EngineConfig::default());
+		let unit = |text: &str| {
+			engine
+				.text_unit(text.as_bytes(), TextKind::Compound, ModeId::Bash, false)
+				.expect("parses")
+		};
+		for i in 0..400 {
+			unit(&format!("{i} {}", "word ".repeat(if i % 2 == 0 { 40 } else { 6000 })));
+			let texts = engine.texts.lock();
+			let held: usize = texts
+				.map
+				.iter()
+				.map(|((.., text), unit)| text.len() + unit.weight())
+				.sum();
+			assert_eq!(held, texts.bytes);
+			assert!(held <= TextCache::MAX_BYTES, "{held}");
+		}
+		assert!(Arc::ptr_eq(&unit("a b"), &unit("a b")));
 	}
 }

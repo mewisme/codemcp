@@ -93,7 +93,7 @@ pub fn get(r: Rlimit) -> io::Result<(Option<u64>, Option<u64>)> {
 	}
 }
 
-#[cfg(all(any(), unix))]
+#[cfg(all(test, unix))]
 mod tests {
 	use strum::IntoEnumIterator;
 

@@ -1124,6 +1124,9 @@ impl Run<'_, '_> {
 				let shown = c.map_or_else(String::new, |c| char::from(c).to_string());
 				return fail(format!("illegal modifier: {shown}"));
 			}
+			if self.o.bash && path_part(sline, c) {
+				continue;
+			}
 			match c {
 				Some(b'p') => self.ls.done = HISTFLAG_DONE | HISTFLAG_NOEXEC,
 				Some(b'a') => *sline = BString::from(chabspath(sline, &self.o.cwd)),
@@ -1272,6 +1275,26 @@ fn zstrtol(s: &[u8]) -> i64 {
 		.take_while(|c| c.is_ascii_digit())
 		.fold(0_i64, |n, &c| n.wrapping_mul(10).wrapping_add(i64::from(c - b'0')));
 	if neg { -n } else { n }
+}
+
+/// The path modifier `c` as bash's `history_expand_internal` does it: `:h`
+/// and `:t` cut at the last `/`, `:r` and `:e` at the last `.` wherever it is
+/// (`:e` keeps it), and a word without one stays as it is. `false` for
+/// another modifier.
+fn path_part(s: &mut BString, c: Option<u8>) -> bool {
+	let sep = match c {
+		Some(b'h' | b't') => b'/',
+		Some(b'r' | b'e') => b'.',
+		_ => return false,
+	};
+	if let Some(at) = s.iter().rposition(|&b| b == sep) {
+		match c {
+			Some(b't') => drop(s.drain(..=at)),
+			Some(b'e') => drop(s.drain(..at)),
+			_ => s.truncate(at),
+		}
+	}
+	true
 }
 
 /// zsh `remtpath` (`:h`, `:hN`); `false` when nothing is left (the text

@@ -1103,17 +1103,18 @@ impl Lower {
 					leaf.get(),
 					st::Cond::Unary { .. } | st::Cond::Binary { .. } | st::Cond::Word(_)
 				);
-				let at = self.here();
 				self.cond += 1;
 				self.cond_expr(leaf, id)?;
+				if primary && nots % 2 == 1 {
+					// The test, after the code of the substitutions in its words.
+					let at = self.here() as usize - 1;
+					self.unit.ops[at].flags |= Op::NEGATED;
+				}
 				// The inner `!`s are conditions of the outer one.
 				for _ in 1..nots {
 					self.emit(Opcode::Not, 0, 0, id);
 				}
 				self.cond -= 1;
-				if primary && nots % 2 == 1 {
-					self.unit.ops[at as usize].flags |= Op::NEGATED;
-				}
 				self.emit(Opcode::Not, 0, 0, id);
 			},
 			c @ (st::Cond::And(a, b) | st::Cond::Or(a, b)) => {
@@ -1240,7 +1241,7 @@ impl Lower {
 
 	/// The words of a simple command: arguments written as assignments are
 	/// [`WordKind::AssignArg`], or [`WordKind::DeclArg`] when the command
-	/// name is a literal declaration builtin (bash's `fix_assignment_words`;
+	/// name is a literal assignment builtin (bash's `fix_assignment_words`;
 	/// for zsh the reserved words its lexer reads as `TYPESET`, whose
 	/// `name=…` and `name=(…)` arguments are assignments).
 	fn command_words(&mut self, words: st::Seq<'_, st::Word<'_>>) -> Idx {
@@ -1248,7 +1249,10 @@ impl Lower {
 			.first()
 			.is_some_and(|w| match w.parts().one().map(st::WordPart::get) {
 				Some(st::Part::Lit(n)) => {
-					matches!(n, b"declare" | b"typeset" | b"export" | b"readonly" | b"local")
+					matches!(
+						n,
+						b"alias" | b"declare" | b"typeset" | b"export" | b"readonly" | b"local"
+					)
 				},
 				// `private`: the reserved word zsh/param/private adds.
 				Some(st::Part::Zsh(n)) => matches!(

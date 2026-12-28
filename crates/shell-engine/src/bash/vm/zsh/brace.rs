@@ -337,12 +337,13 @@ pub fn xpandbraces(word: &[u8], braceccl: bool) -> Vec<Vec<u8>> {
 			}
 			let mut out = Vec::new();
 			while rend >= rstart {
-				let n = if rend < 0 {
-					format!("-{:0w$}", -rend, w = minw.saturating_sub(1))
-				} else {
-					format!("{rend:0minw$}")
-				};
-				out.push(cat(n.as_bytes()));
+				// Padded here: Rust's formatter takes no width above 65535.
+				let digits = rend.unsigned_abs().to_string();
+				let sign = if rend < 0 { "-" } else { "" };
+				let mut n = Vec::from(sign);
+				n.resize(minw.saturating_sub(digits.len()).max(sign.len()), b'0');
+				n.extend_from_slice(digits.as_bytes());
+				out.push(cat(&n));
 				rend -= rincr;
 			}
 			if !rev {

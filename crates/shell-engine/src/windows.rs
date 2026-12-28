@@ -192,7 +192,7 @@ fn translate_msys_segment(segment: &str, install_roots: &[GitRoot]) -> Option<Pa
 	msys::native_in(entry.as_bytes(), env::temp_dir, install_roots)
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::fs;
 

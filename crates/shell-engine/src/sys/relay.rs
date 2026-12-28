@@ -404,7 +404,7 @@ impl Drop for Relayed {
 	}
 }
 
-#[cfg(all(any(), unix))]
+#[cfg(all(test, unix))]
 mod tests {
 	use std::{
 		os::{fd::OwnedFd, unix::ffi::OsStrExt},

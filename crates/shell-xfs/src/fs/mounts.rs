@@ -317,7 +317,7 @@ fn unescape_octal(field: &str) -> String {
 	String::from_utf8_lossy_owned(out)
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

@@ -27,6 +27,10 @@
 //! after an unhandled `KeyboardInterrupt` are the interpreter's own. Listings
 //! (`ps`, `pgrep -f`, `pkill -f`) show the job's arguments: the spare rewrites
 //! its argument strings, and an idle one shows `codemcp: idle interpreter`.
+//! One difference stays: the program runs below the bootstrap's frames, so
+//! code that looks at the outermost frame of a stack (`inspect.stack()[-1]`,
+//! `traceback.print_stack()`) sees them. `CODEMCP_DISABLE_WARM_PYTHON=1` turns
+//! warm starts off.
 //!
 //! **Protocol** on the control socket (fd 3 in the spare): spare `R` (ready),
 //! spawner the job ([`Job::message`]), spare `A` (installed) or `D`

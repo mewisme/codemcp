@@ -91,7 +91,7 @@ pub(crate) async fn descend<F: Future>(future: F) -> F::Output {
 	output.expect("driver resumed parent before child finished")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

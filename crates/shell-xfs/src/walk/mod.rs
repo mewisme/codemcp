@@ -212,10 +212,14 @@ pub struct Options {
 	/// Prune entries named `node_modules`.
 	pub skip_node_modules:   bool,
 	/// Report symlinks as their targets (type, size, mtime) and descend into
-	/// linked directories. Dangling links, links to special files, and links
-	/// to a directory enclosing them (which would loop) are left out. The
-	/// root itself is always resolved through symlinks.
+	/// linked directories. Links to special files, and links to a directory
+	/// enclosing them (which would loop) are left out; a link that cannot be
+	/// followed is reported as an error ([`DirError::link`]). The root itself
+	/// is always resolved through symlinks.
 	pub follow_links:        bool,
+	/// With [`Self::follow_links`], visit a link whose target does not exist
+	/// as the symlink it is, instead of reporting an error (fd).
+	pub keep_dangling_links: bool,
 	/// Listing metadata; [`Detail::Full`] is needed for sizes and mtimes.
 	pub detail:              Detail,
 	/// Deepest entry depth reported (root's children are depth 1); `None`
@@ -311,13 +315,17 @@ pub enum Action {
 	Stop,
 }
 
-/// A directory below the root that could not be opened or listed.
+/// A directory below the root that could not be opened or listed, or a link
+/// that could not be followed.
 #[derive(Debug)]
 pub struct DirError {
 	/// Absolute path in the walked filesystem's spelling.
 	pub path:  PathBuf,
 	/// What failed.
 	pub error: io::Error,
+	/// A link found under [`Options::follow_links`], which the caller's
+	/// filters have not seen, rather than a directory.
+	pub link:  bool,
 }
 
 /// Why a walk ended without a result.

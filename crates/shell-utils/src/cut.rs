@@ -23,15 +23,6 @@ matches_parser!(Cut, app);
 impl Utility for Cut {
 	const NAME: &'static str = "cut";
 
-	fn rewrite_argv(argv: Vec<OsString>) -> Result<Vec<OsString>, String> {
-		// GNU cut accepts `-d=` as a delimiter spelling. Clap otherwise parses it
-		// as an empty value assigned to `-d`.
-		Ok(argv
-			.into_iter()
-			.map(|arg| if arg == "-d=" { OsString::from("--delimiter==") } else { arg })
-			.collect())
-	}
-
 	fn run(self, host: &mut Host) -> i32 {
 		match cut_main(&self.matches, host) {
 			Ok(code) => code,

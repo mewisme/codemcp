@@ -493,3 +493,479 @@ fn jq_uses_the_time_zone_and_home_of_the_shell() {
     let out = run(dir.path(), "unset HOME; jq -nr mine", env, 20_000);
     assert_eq!(out.stdout == "home\n", cfg!(windows), "{out:?}");
 }
+
+#[test]
+fn short_options_keep_an_equals_sign_their_value_starts_with() {
+    check(&[
+        (r#"echo a=b=c | cut -d= -f2"#, "b\n"),
+        (r#"echo a=b=c | cut -sd= -f2,3"#, "b=c\n"),
+        (r#"echo a=b | cut -sd= -f1 -"#, "a\n"),
+        (r#"printf 'a\nb\nc\n' | paste -sd="#, "a=b=c\n"),
+        (r#"printf 'a\nb\nc\nd\n' | paste -s -d=,"#, "a=b,c=d\n"),
+        (r#"printf 'a\nb\n' | paste -d= - -"#, "a=b\n"),
+        (r#"printf 'a\nb\n' | nl -s="#, "     1=a\n     2=b\n"),
+        (r#"printf 'a\nb\n' | nl -w1 -bas="#, "1\ta\n2\tb\n"),
+        (r#"printf 'a=b=c' | tac -s="#, "cb=a="),
+        (r#"printf 'a=b=c' | tac -bs="#, "=c=ba"),
+        (r#"printf 'a b\n' | xargs -I= echo '[=]'"#, "[a b]\n"),
+        (r#"printf 'a=b=c' | xargs -d= -n1 echo"#, "a\nb\nc\n"),
+        (
+            r#"printf 'b=2\na=3\nc=1\n' | sort -t= -k2"#,
+            "c=1\nb=2\na=3\n",
+        ),
+        (
+            r#"printf 'b=2\na=3\nc=1\n' | sort -nrt= -k2"#,
+            "a=3\nb=2\nc=1\n",
+        ),
+        (r#"printf 'x=y\nz\n' | grep -e="#, "x=y\n"),
+        (r#"printf 'x=y\nz\n' | grep -ce="#, "1\n"),
+        (r#"echo a=b | sed -e="#, "1\na=b\n"),
+        // The value of an option as a word of its own, and what follows `--` or a command to run, stay as they are.
+        (r#"echo a=b | cut -f1 -d ="#, "a\n"),
+        (r#"printf 'x\n' > -d=; cat -- -d="#, "x\n"),
+        (r#"echo a | xargs echo -I="#, "-I= a\n"),
+        (r#"env echo -u=x"#, "-u=x\n"),
+        (r#"echo x | xargs -I{} echo -d={}"#, "-d=x\n"),
+    ]);
+}
+
+#[test]
+fn paste_restarts_its_delimiters_for_each_file() {
+    check(&[
+        (
+            r#"printf '1\n2\n3\n' > a; printf 'x\ny\nz\n' > b; paste -s -d ':,' a b"#,
+            "1:2,3\nx:y,z\n",
+        ),
+        (
+            r#"printf '1\n2\n3\n' > a; printf 'x\ny\nz\n' > b; paste -s -d ':,;' b a b"#,
+            "x:y,z\n1:2,3\nx:y,z\n",
+        ),
+        (
+            r#"printf '1\n2\n' > a; : > e; paste -s -d ':,' a e a"#,
+            "1:2\n\n1:2\n",
+        ),
+        (
+            r#"printf '1\n2\n3\n4\n' | paste -d ':,' - - -"#,
+            "1:2,3\n4:,\n",
+        ),
+    ]);
+}
+
+#[test]
+fn uniq_reads_a_count_attached_to_the_last_option_of_a_word() {
+    check(&[
+        (
+            r#"printf 'a 1\nb 1\nc 2\n' | uniq -cf1"#,
+            "      2 a 1\n      1 c 2\n",
+        ),
+        (
+            r#"printf 'abcd1\nabcd2\nabxx\n' | uniq -cw3"#,
+            "      2 abcd1\n      1 abxx\n",
+        ),
+        (r#"printf '1a\n2a\n3b\n' | uniq -ds1"#, "1a\n"),
+        (r#"printf '12a\n34a\n56b\n' | uniq -ds2"#, "12a\n"),
+        (r#"printf 'a 1\nb 1\nc 2\n' | uniq -df1"#, "a 1\n"),
+        (
+            r#"printf 'a 1\nb 1\nc 2\n' | uniq -D1w1"#,
+            "a 1\nb 1\nc 2\n",
+        ),
+        (
+            r#"printf 'a 1x\nb 1y\nc 2z\n' | uniq -D1w2"#,
+            "a 1x\nb 1y\n",
+        ),
+        (r#"printf 'a 1\nb 1\nc 2\n' | uniq -u1"#, "c 2\n"),
+        (
+            r#"printf 'a b 1\nb b 1\nc c 2\n' | uniq -c2"#,
+            "      2 a b 1\n      1 c c 2\n",
+        ),
+        (r#"printf 'abc\nabd\n' | uniq -iw2"#, "abc\n"),
+        (r#"printf 'a 1\nb 1\n' | uniq -5 -cf1"#, "      2 a 1\n"),
+    ]);
+}
+
+#[test]
+fn comm_reports_disorder_only_after_a_line_without_a_pair() {
+    check(&[
+        (
+            r#"printf 'b\na\nc\n' > x; printf 'b\na\nd\n' > y; comm x y; echo $?"#,
+            "\t\tb\n\t\ta\nc\n\td\n0\n",
+        ),
+        (
+            r#"printf 'b\na\n' > x; comm x - < x; echo $?"#,
+            "\t\tb\n\t\ta\n0\n",
+        ),
+        (
+            r#"printf 'b\na\n' > x; comm <(cat x) <(cat x)"#,
+            "\t\tb\n\t\ta\n",
+        ),
+        (
+            r#"printf 'b\na\n' > x; comm --nocheck-order x <(printf 'c\n'); echo $?"#,
+            "b\na\n\tc\n0\n",
+        ),
+        (
+            r#"printf 'a\nb\n' > x; printf 'b\nc\n' > y; comm --check-order --total x y"#,
+            "a\n\t\tb\n\tc\n1\t1\t1\ttotal\n",
+        ),
+        (
+            r#"printf 'b\na\nx\n' > x; printf 'b\na\n' > y; comm x y; echo $?"#,
+            "\t\tb\n\t\ta\nx\n0\n",
+        ),
+    ]);
+    let dir = Dir::new();
+    let first = "comm: file 1 is not in sorted order\n";
+    let second = "comm: file 2 is not in sorted order\n";
+    let input = "comm: input is not in sorted order\n";
+    for (one, two, options, stdout, stderr) in [
+        (
+            "c\nb\na\n",
+            "b\na\n",
+            "",
+            "\tb\n\ta\nc\nb\na\n",
+            format!("{second}{first}{input}"),
+        ),
+        (
+            "a\nc\nb\n",
+            "a\nb\n",
+            "",
+            "\t\ta\n\tb\nc\nb\n",
+            format!("{first}{input}"),
+        ),
+        (
+            "b\na\n",
+            "b\na\nc\nb\n",
+            "",
+            "\t\tb\n\t\ta\n\tc\n\tb\n",
+            format!("{second}{input}"),
+        ),
+        (
+            "b\na\n",
+            "b\na\n",
+            "--check-order",
+            "\t\tb\n",
+            first.to_owned(),
+        ),
+    ] {
+        dir.write("one", one);
+        dir.write("two", two);
+        let out = dir.sh(&format!("comm {options} one two"));
+        assert_eq!(
+            (out.code, out.stdout.as_str(), out.stderr.as_str()),
+            (Some(1), stdout, stderr.as_str()),
+            "{one:?} {two:?} {options}"
+        );
+    }
+}
+
+#[test]
+fn sed_reads_one_digit_of_a_back_reference() {
+    check(&[
+        (r#"echo aa0 | sed -E 's/(a)\10/X/'"#, "X\n"),
+        (r#"echo aa01 | sed -E 's/(a)(0)?\11/X/' 2>&1"#, "aa01\n"),
+        (r#"echo abab0 | sed -E 's/(a)(b)\1\20/[\2\1]/'"#, "[ba]\n"),
+        (r#"echo aa0 | grep -oE '(a)\10'"#, "aa0\n"),
+    ]);
+}
+
+#[test]
+fn awk_reads_a_slash_in_brackets_and_words_that_are_no_numbers() {
+    check(&[
+        (
+            r#"echo a/b/c | awk '{ gsub(/[/]/, "_"); print }'"#,
+            "a_b_c\n",
+        ),
+        (
+            r#"echo 'a/b]c' | awk '{ gsub(/[]/]/, "_"); print }'"#,
+            "a_b_c\n",
+        ),
+        (
+            r#"echo 'a/b' | awk '{ gsub(/[^/]/, "_"); print }'"#,
+            "_/_\n",
+        ),
+        (
+            r#"echo 'a/b[c' | awk '{ gsub(/[[:alpha:]/]/, "_"); print }'"#,
+            "___[_\n",
+        ),
+        (
+            r#"echo 'a/b' | awk '/a[/]b/ { n = 6 / 2 / 3; print n }'"#,
+            "1\n",
+        ),
+        (
+            r#"echo 'a/b' | awk '{ gsub(/[\/]/, "_"); print; print 4/2 }'"#,
+            "a_b\n2\n",
+        ),
+        (
+            r#"awk 'BEGIN { print "-info"+0, "+nancy"+0, "+infx"+0, "-nano"+0, "-inf_"+0 }'"#,
+            "0 0 0 0 0\n",
+        ),
+        (
+            r#"awk 'BEGIN { print ("-inf"+0 < 0), ("+inf"+0 > 1e300) }'"#,
+            "1 1\n",
+        ),
+        (
+            r#"awk 'BEGIN { print 2^63, 2^64, -2^63, 2^53+1, 1e18, 1e19 }'"#,
+            "9223372036854775808 18446744073709551616 -9223372036854775808 9007199254740992 1000000000000000000 10000000000000000000\n",
+        ),
+        (
+            r#"awk 'BEGIN { x = 2^63 ""; print x; printf "%d %i\n", 2^64, -2^65 }'"#,
+            "9223372036854775808\n18446744073709551616 -36893488147419103232\n",
+        ),
+        (
+            r#"awk 'BEGIN { print 1e30, 0.1, 1e-5, 123456789.5 }'"#,
+            "1000000000000000019884624838656 0.1 1e-05 1.23457e+08\n",
+        ),
+        // A string goes on after an escaped newline.
+        ("awk 'BEGIN { print \"a\\\nb\" \"c\\\n\\\nd\" }'", "abcd\n"),
+    ]);
+}
+
+#[test]
+fn awk_runs_the_command_of_a_pipe_while_it_writes() {
+    check(&[
+        (
+            r#"awk 'BEGIN { print "b" | "sort"; print "a" | "sort"; r = close("sort"); print "done", r }'"#,
+            "a\nb\ndone 0\n",
+        ),
+        (
+            r#"awk 'BEGIN { print "x" | "exit 3"; print close("exit 3") }'"#,
+            "3\n",
+        ),
+        (
+            r#"awk 'BEGIN { print "head"; print "b" | "sort"; print "a" | "sort" }'"#,
+            "head\na\nb\n",
+        ),
+        (
+            r#"awk 'BEGIN { print "a" | "cat > f"; close("cat > f"); while ((getline l < "f") > 0) print "f:" l }'"#,
+            "f:a\n",
+        ),
+        (
+            r#"awk 'BEGIN { print "a" | "cat"; fflush("cat"); close("cat"); print "b" | "cat" }'"#,
+            "a\nb\n",
+        ),
+        (
+            r#"printf '1\n2\n3\n' | awk '{ print | "sort -r" } END { close("sort -r"); print NR }'"#,
+            "3\n2\n1\n3\n",
+        ),
+        (r#"awk 'BEGIN { printf "a" | "cat >&2" }' 2>&1"#, "a"),
+        // The command reads one line and ends, which ends awk as SIGPIPE would.
+        (
+            r#"awk 'BEGIN { while (1) print "x" | "head -1" }'; echo $?"#,
+            "x\n141\n",
+        ),
+        // The first line is read back before the second is written.
+        (
+            r#"awk 'BEGIN { c = "while read -r l; do echo $l > f; done"; print "a" | c; fflush(c);
+            while ((getline l < "f") <= 0) close("f"); print l; close(c) }'"#,
+            "a\n",
+        ),
+    ]);
+}
+
+/// Programs that nest far deeper than anyone writes them, as generators do.
+#[test]
+fn awk_runs_long_and_deep_programs() {
+    let dir = Dir::new();
+    let many = |n: usize, text: &str| text.repeat(n);
+    for (program, stdout) in [
+        (
+            format!("print length({}\"a\")", many(4999, "\"a\" ")),
+            "5000\n",
+        ),
+        (format!("print ({}1)", many(4999, "0 || ")), "1\n"),
+        (format!("print ({}0)", many(4999, "1 && ")), "0\n"),
+        (format!("print 1{}", many(4999, " + 1")), "5000\n"),
+        (
+            format!("print {}7{}", many(3000, "("), many(3000, ")")),
+            "7\n",
+        ),
+        (format!("print {}1", many(3000, "!")), "1\n"),
+        (
+            format!(
+                "x = 4999; if (x == -1) print x{}",
+                (0..5000)
+                    .map(|n| format!("; else if (x == {n}) print \"n\" {n}"))
+                    .collect::<String>()
+            ),
+            "n4999\n",
+        ),
+        (
+            format!("{}print 5{}", many(1000, "if (1) { "), many(1000, " }")),
+            "5\n",
+        ),
+    ] {
+        dir.write("p", format!("BEGIN {{ {program} }}\n"));
+        let out = dir.sh("awk -f p");
+        assert_eq!(
+            (out.code, out.stdout.as_str(), out.stderr.as_str()),
+            (Some(0), stdout, ""),
+            "{}",
+            &program[..60]
+        );
+    }
+    for program in [
+        format!("print {}7{}", many(30_000, "("), many(30_000, ")")),
+        format!("print 1{}", many(30_000, " + 1")),
+    ] {
+        dir.write("p", format!("BEGIN {{ {program} }}\n"));
+        let out = dir.sh("awk -f p; echo $?");
+        assert_eq!(out.stdout, "2\n", "{}", &program[..60]);
+        assert!(out.stderr.contains("program nested too deeply"));
+    }
+}
+
+/// Each took time that grows with the square of the input, far more than the time limit of a run.
+#[test]
+fn long_inputs_take_time_in_proportion() {
+    let dir = Dir::new();
+    let ok = |script: &str, stdout: &str| {
+        let out = dir.sh(script);
+        assert!(!out.timed_out, "{script}");
+        assert!(
+            out.code == Some(0) && out.stdout == stdout,
+            "{script}: {:?} {}",
+            out.code,
+            out.stderr
+        );
+    };
+    dir.write("record", "a".repeat(12 << 20));
+    ok(
+        r#"awk 'BEGIN { RS = "[0-9]x" } { print length($0), NR }' record"#,
+        "12582912 1\n",
+    );
+
+    let (a, b) = ("a".repeat(200_000), "b".repeat(200_000));
+    dir.write("rare", format!("{a}X1{b}X2"));
+    ok("tac -r -s 'X[0-9]' rare", &format!("{b}X2{a}X1"));
+    let none = "a".repeat(1 << 20);
+    dir.write("none", &none);
+    ok("tac -r -s 'X[0-9]' none", &none);
+
+    ok(
+        "jq -nc '[range(40000) | {x: ., y: 1}] | del(.[].x) | length, .[39999]'",
+        "40000\n{\"y\":1}\n",
+    );
+}
+
+#[test]
+fn sort_reads_names_and_sizes_as_gnu_sort_does() {
+    check(&[
+        (r#"printf '3\n1\n2\n' | sort -S 10%"#, "1\n2\n3\n"),
+        (r#"printf '3\n1\n2\n' | sort -nS50%"#, "1\n2\n3\n"),
+        (
+            r#"printf '2\n1\n' > a; printf '3\n' > b; printf 'a\0b\0' | sort --files0-from=-"#,
+            "1\n2\n3\n",
+        ),
+    ]);
+    // A name that is not UTF-8 is a name of its own, here of no file.
+    let out = Dir::new().sh(r"printf 'a\377\0b\0' | sort --files0-from=-; echo $?");
+    assert_eq!(out.stdout, "2\n", "{out:?}");
+    assert!(out.stderr.starts_with("sort: "), "{out:?}");
+}
+
+#[test]
+fn tac_splits_on_a_regular_expression() {
+    check(&[
+        (r#"printf 'aX1bX2c' | tac -r -s 'X[0-9]'"#, "cbX2aX1"),
+        (r#"printf 'aX1bX2c' | tac -b -r -s 'X[0-9]'"#, "X2cX1ba"),
+        (r#"printf 'abc' | tac -r -s 'X[0-9]'"#, "abc"),
+    ]);
+}
+
+#[test]
+fn tail_ignores_follow_on_a_pipe() {
+    check(&[
+        (r#"printf a | tail -f"#, "a"),
+        (r#"printf 'a\nb\n' | tail -n1 -f -"#, "b\n"),
+        (r#"printf 'a\nb\n' > f; tail -n1 f | tail -f"#, "b\n"),
+    ]);
+}
+
+#[test]
+fn tail_follows_a_file_on_its_standard_input() {
+    let dir = Dir::new();
+    dir.write("log", "a\nb\n");
+    let out = dir.sh("{ sleep 0.5; echo c >> log; } & timeout 3 tail -n1 -s 0.1 -f < log; echo $?");
+    assert_eq!(
+        (out.stdout.as_str(), out.stderr.as_str()),
+        ("b\nc\n124\n", "")
+    );
+}
+
+#[test]
+fn tail_counts_more_bytes_than_a_file_has() {
+    let dir = Dir::new();
+    dir.write("f", "a".repeat(300_000));
+    for (count, printed) in [
+        ("18446744073709551615", "300000"),
+        ("9223372036854775808", "300000"),
+        ("300001", "300000"),
+        ("299999", "299999"),
+        ("+18446744073709551615", "0"),
+        ("+299999", "2"),
+    ] {
+        let out = dir.sh(&format!("tail -c {count} f | wc -c | tr -d ' '"));
+        assert_eq!(
+            (out.code, out.stdout.trim_end(), out.stderr.as_str()),
+            (Some(0), printed, ""),
+            "{count}"
+        );
+    }
+}
+
+#[test]
+fn tail_goes_on_after_an_operand_it_cannot_open() {
+    let dir = Dir::new();
+    dir.write("f", "1\n2\n3\n");
+    // A name Windows refuses, and one below a file.
+    let bad = if cfg!(windows) { "a|b" } else { "f/x" };
+    let out = dir.sh(&format!("tail -n 2 '{bad}' f"));
+    assert_eq!(
+        (out.code, out.stdout.as_str()),
+        (Some(1), "==> f <==\n2\n3\n")
+    );
+    assert!(
+        out.stderr
+            .starts_with(&format!("tail: cannot open '{bad}' for reading: "))
+            && out.stderr.lines().count() == 1,
+        "{out:?}"
+    );
+}
+
+#[test]
+fn jq_tries_the_next_pattern_after_an_error_in_a_tail_call() {
+    check(&[
+        (
+            r#"jq -nc 'def f: . as [$a] ?// $a | if ($a|type) == "number" and $a < 3 then [$a+1] | f else error("z\($a)") end; [0] | try f catch .'"#,
+            "\"z[0]\"\n",
+        ),
+        (
+            r#"jq -nc '[1] | . as [$a] ?// $a | if ($a|type) == "number" then error("no") else $a end'"#,
+            "[1]\n",
+        ),
+    ]);
+}
+
+#[test]
+fn jq_deletes_below_several_children() {
+    check(&[
+        (
+            r#"jq -nc '[{x:1,y:2},{x:3},{y:4}] | del(.[].x)'"#,
+            "[{\"y\":2},{},{\"y\":4}]\n",
+        ),
+        (
+            r#"jq -nc '[[1,2,3],[4,5,6]] | delpaths([[0,1],[1,0],[1,2]])'"#,
+            "[[1,3],[5]]\n",
+        ),
+        (
+            r#"jq -nc '{a:[1,{b:2,c:3}],d:4} | del(.a[1].b, .a[0], .d)'"#,
+            "{\"a\":[{\"c\":3}]}\n",
+        ),
+        (
+            r#"jq -nc '[{x:[1,2,3]},{x:[4,5,6]}] | del(.[0:1][].x[0])'"#,
+            "[{\"x\":[2,3]},{\"x\":[4,5,6]}]\n",
+        ),
+        (
+            r#"jq -nc '[1,[2,3]] as $a | $a | del(.[-1][0]), $a'"#,
+            "[1,[3]]\n[1,[2,3]]\n",
+        ),
+    ]);
+}

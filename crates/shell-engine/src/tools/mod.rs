@@ -43,7 +43,15 @@ mod time;
 mod timeout;
 mod urlmap;
 
-use std::{collections::VecDeque, sync::Arc, task::Waker, time::Duration};
+use std::{
+	collections::VecDeque,
+	sync::{
+		Arc, Weak,
+		atomic::{AtomicBool, Ordering},
+	},
+	task::Waker,
+	time::Duration,
+};
 #[cfg(unix)]
 use std::{
 	io,
@@ -51,6 +59,7 @@ use std::{
 };
 
 use bstr::{BStr, BString, ByteSlice};
+use codemcp_shell_utils::extras::ShellProcesses;
 use parking_lot::Mutex;
 
 #[cfg(unix)]
@@ -58,7 +67,7 @@ use crate::bash::{ExitStatus, ProcEvent, Signal};
 use crate::{
 	bash::{
 		CallId, CallOutcome, ControlHandle, Cx, ExtProc, IoPoll, Lineage, NativeRef, ProcUsage,
-		RunId, Script, Shell, ShellApi, ToolCall, ToolRef,
+		RunId, Script, Shell, ShellApi, ToolCall, ToolRef, Vpid,
 	},
 	commands::CommandSlot,
 	extras::{ExtrasGate, ReportedError, Speech},
@@ -166,6 +175,56 @@ pub struct ToolConfig {
 	pub speech:         Speech,
 	/// The session commands of the run in flight ([`crate::commands`]).
 	pub commands:       CommandSlot,
+	/// The jobs inside the shell that extras wait for (`tail --pid`).
+	pub shell_processes: VprocWatch,
+}
+
+/// The virtual processes extras asked about ([`ShellProcesses`]).
+///
+/// An extra runs apart from the shell and cannot ask it, so the driver keeps
+/// the answers up to date ([`VprocWatch::refresh`]). Cheap to clone; clones
+/// share the list. The default has no driver and answers for nothing.
+#[derive(Clone, Default)]
+pub struct VprocWatch {
+	watched: Arc<Mutex<Vec<(Vpid, Weak<AtomicBool>)>>>,
+	/// Wakes the driver, for its first answer.
+	driver:  Option<Waker>,
+}
+
+impl VprocWatch {
+	/// A list refreshed by the driver `waker` wakes.
+	pub fn new(waker: Waker) -> Self {
+		Self { watched: Arc::default(), driver: Some(waker) }
+	}
+
+	/// Say which of the watched processes `shell` still has, and forget those
+	/// that ended and those nobody asks about any more.
+	pub fn refresh(&self, shell: &Shell) {
+		self.watched.lock().retain(|(vpid, running)| {
+			let Some(running) = running.upgrade() else {
+				return false;
+			};
+			let live = shell.vproc_live(*vpid);
+			if !live {
+				running.store(false, Ordering::Release);
+			}
+			live
+		});
+	}
+}
+
+impl ShellProcesses for VprocWatch {
+	fn watch(&self, pid: u64) -> Option<Arc<AtomicBool>> {
+		let driver = self.driver.as_ref()?;
+		let vpid = u32::try_from(pid).ok().filter(|&pid| pid >= Vpid::BASE)?;
+		let running = Arc::new(AtomicBool::new(true));
+		self
+			.watched
+			.lock()
+			.push((Vpid(vpid), Arc::downgrade(&running)));
+		driver.wake_by_ref();
+		Some(running)
+	}
 }
 
 impl ToolConfig {
@@ -194,6 +253,7 @@ impl ToolConfig {
 			reported_error: ReportedError::default(),
 			speech: Speech::default(),
 			commands: CommandSlot::default(),
+			shell_processes: VprocWatch::default(),
 		}
 	}
 
@@ -916,7 +976,7 @@ fn nanos(d: Duration) -> u64 {
 	u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 
@@ -957,12 +1017,10 @@ mod tests {
 			(SETSID_OFF, "true"),
 			(TIMEOUT_OFF, "true"),
 		]);
-		assert_eq!(layered.lookup("git".into()), Some(GIT));
+		assert_eq!(layered.lookup("git".into()), None, "git is always the external program");
 		assert_eq!(layered.lookup("nohup".into()), None);
 		assert_eq!(layered.lookup("setsid".into()), None);
 		assert_eq!(layered.lookup("timeout".into()), None);
-		let off = config(&[("CODEMCP_SMART_GIT", "false"), ("CODEMCP_GIT_GUARD", "0")]);
-		assert_eq!(off.lookup("git".into()), None);
 		let no_utils = config(&[("CODEMCP_DISABLE_UUTILS_BUILTINS", "1")]);
 		assert_eq!(no_utils.lookup("xargs".into()), None);
 		assert!(no_utils.native_extra("sort".into()).is_none());

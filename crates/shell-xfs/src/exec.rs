@@ -429,7 +429,7 @@ impl<O: 'static> Stream for Ordered<O> {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::time::Duration;
 

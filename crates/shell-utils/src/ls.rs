@@ -1386,7 +1386,6 @@ pub struct Config {
 	pub(crate) size_format: SizeFormat,
 	pub(crate) directory: bool,
 	pub(crate) time: MetadataTimeField,
-	#[cfg(unix)]
 	pub(crate) inode: bool,
 	pub(crate) color: Option<LsColors>,
 	pub(crate) ls_colors: Option<String>,
@@ -1396,7 +1395,7 @@ pub struct Config {
 	pub(crate) alloc_size: bool,
 	pub(crate) file_size_block_size: u64,
 	#[allow(dead_code)]
-	pub(crate) block_size: u64, // is never read on Windows
+	pub(crate) block_size: u64,
 	pub(crate) width: u16,
 	// Dir and vdir needs access to this field
 	pub quoting_style: QuotingStyle,
@@ -2019,13 +2018,11 @@ impl Config {
 			let group = !options.get_flag(options::NO_GROUP)
 				&& !options.get_flag(options::format::LONG_NO_GROUP);
 			let owner = !options.get_flag(options::format::LONG_NO_OWNER);
-			#[cfg(unix)]
 			let numeric_uid_gid = options.get_flag(options::format::LONG_NUMERIC_UID_GID);
 			LongFormat {
 				author,
 				group,
 				owner,
-				#[cfg(unix)]
 				numeric_uid_gid,
 			}
 		};
@@ -2231,7 +2228,6 @@ impl Config {
 			time,
 			color,
 			ls_colors: host.var("LS_COLORS").map(str::to_owned),
-			#[cfg(unix)]
 			inode: options.get_flag(options::INODE),
 			long,
 			file_flags: super::file_flags::SUPPORTED && options.get_flag(options::FILE_FLAGS),
@@ -2306,10 +2302,10 @@ fn parse_time_style(
 			// ISO older format needs extra padding.
 			"iso" => Ok(("%m-%d %H:%M".to_string(), Some(format::ISO.to_string() + " "))),
 			"locale" => ok(LOCALE_FORMAT),
-			_ => match field.chars().next().unwrap() {
-				'+' => {
+			_ => match field.strip_prefix('+') {
+				Some(formats) => {
 					// recent/older formats are (optionally) separated by a newline
-					let mut it = field[1..].split('\n');
+					let mut it = formats.split('\n');
 					let recent = it.next().unwrap_or_default();
 					let older = it.next();
 					match it.next() {
@@ -2317,7 +2313,7 @@ fn parse_time_style(
 						Some(_) => Err(LsError::TimeStyleParseError(String::from(field))),
 					}
 				},
-				_ => Err(LsError::TimeStyleParseError(String::from(field))),
+				None => Err(LsError::TimeStyleParseError(String::from(field))),
 			},
 		}
 	} else {
@@ -2776,8 +2772,6 @@ mod display {
 //! Output formatting for the `ls` builtin.
 
 use core::ops::RangeInclusive;
-#[cfg(unix)]
-use std::fmt::Display;
 /// Show the directory name in the case where several arguments are given to ls
 use std::{
 	borrow::Cow,
@@ -2825,7 +2819,7 @@ use super::{
 	colors::{StyleManager, color_name},
 	config::Files,
 	dired::{self, DiredOutput},
-	get_block_size,
+	in_blocks,
 };
 use crate::{
 	fsmeta::{display_permissions, metadata_get_time},
@@ -2837,12 +2831,10 @@ pub(crate) struct LongFormat {
 	pub(crate) author:          bool,
 	pub(crate) group:           bool,
 	pub(crate) owner:           bool,
-	#[cfg(unix)]
 	pub(crate) numeric_uid_gid: bool,
 }
 
 pub(crate) struct PaddingCollection {
-	#[cfg(unix)]
 	pub(crate) inode:      usize,
 	pub(crate) link_count: usize,
 	pub(crate) uname:      usize,
@@ -3045,7 +3037,6 @@ fn display_dir_entry_size(
 	}
 }
 
-#[cfg(unix)]
 fn digits(num: u64) -> usize {
 	(num.checked_ilog10().unwrap_or(0) + 1) as usize
 }
@@ -3100,12 +3091,7 @@ pub fn display_items(
 		let padding_collection = calculate_padding_collection(items, config, state);
 
 		for item in items {
-			#[cfg(unix)]
-			let should_display_leading_info = config.inode || config.alloc_size;
-			#[cfg(not(unix))]
-			let should_display_leading_info = config.alloc_size;
-
-			if should_display_leading_info {
+			if config.inode || config.alloc_size {
 				display_additional_leading_info(item, &padding_collection, config, &mut state.out)?;
 			}
 
@@ -3132,13 +3118,8 @@ pub fn display_items(
 
 		let mut names_vec = Vec::with_capacity(items.len());
 
-		#[cfg(unix)]
-		let should_display_leading_info = config.inode || config.alloc_size;
-		#[cfg(not(unix))]
-		let should_display_leading_info = config.alloc_size;
-
 		for i in items {
-			let more_info = if should_display_leading_info {
+			let more_info = if config.inode || config.alloc_size {
 				let mut s = Vec::new();
 				display_additional_leading_info(i, &padding, config, &mut s)?;
 				Some(String::from_utf8(s).unwrap()) // Should always be UTF-8
@@ -3301,9 +3282,12 @@ fn write_grid<W: Write>(
 	}
 
 	// Pick the largest column count whose widest cells still fit. A single
-	// column always fits, even when one cell is wider than the terminal.
+	// column always fits, even when one cell is wider than the terminal. As
+	// in GNU ls, a column takes at least one character and its separator,
+	// which bounds the counts to try in a directory with many files.
+	let most = count.min((width + GRID_SEPARATOR.len()) / (1 + GRID_SEPARATOR.len()));
 	let mut columns = 1;
-	for candidate in (2..=count).rev() {
+	for candidate in (2..=most).rev() {
 		if grid_fits(widths, candidate, width, direction) {
 			columns = candidate;
 			break;
@@ -3374,21 +3358,17 @@ fn display_additional_leading_info(
 	config: &Config,
 	out: &mut impl Write,
 ) -> std::io::Result<()> {
-	#[cfg(unix)]
-	{
-		if config.inode {
-			let inode = padding.inode;
-			if let Some(md) = item.metadata() {
-				write!(out, "{:>inode$} ", display_inode(md))?;
-			} else {
-				write!(out, "{:>inode$} ", '?')?;
-			}
+	if config.inode {
+		let width = padding.inode;
+		match item.inode() {
+			Some(inode) => write!(out, "{inode:>width$} ")?,
+			None => write!(out, "{:>width$} ", '?')?,
 		}
 	}
 
 	if config.alloc_size {
-		let s: Cow<'_, str> = match item.metadata().and_then(|md| get_block_size(md, config)) {
-			Some(size) => display_size(size, config).into(),
+		let s: Cow<'_, str> = match item.allocated_size() {
+			Some(size) => display_size(in_blocks(size, config), config).into(),
 			None => "?".into(),
 		};
 		// extra space is insert to align the sizes, as needed for all formats, except
@@ -3445,14 +3425,15 @@ fn display_group<'a>(
 	})
 }
 
+/// Windows has no user database, so an owner is unknown, as in `stat`.
 #[cfg(not(unix))]
-fn display_uname(_metadata: &Metadata, _config: &Config, _uid_cache: &mut ()) -> &'static str {
-	"somebody"
+fn display_uname(_metadata: &Metadata, config: &Config, _uid_cache: &mut ()) -> &'static str {
+	if config.long.numeric_uid_gid { "?" } else { "UNKNOWN" }
 }
 
 #[cfg(not(unix))]
-fn display_group(_metadata: &Metadata, _config: &Config, _gid_cache: &mut ()) -> &'static str {
-	"somegroup"
+fn display_group(_metadata: &Metadata, config: &Config, _gid_cache: &mut ()) -> &'static str {
+	if config.long.numeric_uid_gid { "?" } else { "UNKNOWN" }
 }
 
 fn display_date(
@@ -3530,7 +3511,7 @@ pub fn display_size(size: u64, config: &Config) -> String {
 /// * `config.quoting_style` to decide how we will escape `name` using
 ///   [`locale_aware_escape_name`].
 /// * `config.inode` decides whether to display inode numbers beside names using
-///   [`display_inode`].
+///   [`PathData::inode`].
 /// * `config.color` decides whether it's going to color `name` using
 ///   [`color_name`].
 /// * `config.indicator_style` to append specific characters to `name` using
@@ -3719,7 +3700,7 @@ fn display_item_name(
 /// This writes to `state.out` a single string of the output of `ls -l`.
 ///
 /// It writes the following keys, in order:
-/// * `inode` ([`display_inode`], config-optional)
+/// * `inode` ([`PathData::inode`], config-optional)
 /// * `permissions` ([`display_permissions`])
 /// * `symlink_count` ([`display_symlink_count`])
 /// * `owner` ([`display_uname`], config-optional)
@@ -4148,13 +4129,6 @@ fn display_symlink_count(metadata: &Metadata) -> String {
 }
 
 #[cfg(unix)]
-fn display_inode(metadata: &Metadata) -> impl Display {
-	metadata
-		.ino()
-		.map_or_else(|| "?".to_string(), |ino| ino.to_string())
-}
-
-#[cfg(unix)]
 fn calculate_padding_collection(
 	items: &[PathData],
 	config: &Config,
@@ -4174,20 +4148,18 @@ fn calculate_padding_collection(
 	};
 
 	for item in items {
-		#[cfg(unix)]
 		if config.inode {
-			let inode_len = if let Some(md) = item.metadata() {
-				md.ino().map_or(1, digits)
-			} else {
+			if item.metadata().is_none() {
 				continue;
-			};
+			}
+			let inode_len = item.inode().map_or(1, digits);
 			padding_collections.inode = inode_len.max(padding_collections.inode);
 		}
 
 		if config.alloc_size
-			&& let Some(size) = item.metadata().and_then(|md| get_block_size(md, config))
+			&& let Some(size) = item.allocated_size()
 		{
-			let block_size_len = display_size(size, config).len();
+			let block_size_len = display_size(in_blocks(size, config), config).len();
 			padding_collections.block_size = block_size_len.max(padding_collections.block_size);
 		}
 
@@ -4253,6 +4225,7 @@ fn calculate_padding_collection(
 	state: &mut ListState,
 ) -> PaddingCollection {
 	let mut padding_collections = PaddingCollection {
+		inode:      1,
 		link_count: 1,
 		uname:      1,
 		group:      1,
@@ -4263,9 +4236,14 @@ fn calculate_padding_collection(
 	};
 
 	for item in items {
+		if config.inode {
+			let inode_len = item.inode().map_or(1, digits);
+			padding_collections.inode = inode_len.max(padding_collections.inode);
+		}
+
 		if config.alloc_size {
-			if let Some(size) = item.metadata().and_then(|md| get_block_size(md, config)) {
-				let block_size_len = display_size(size, config).len();
+			if let Some(size) = item.allocated_size() {
+				let block_size_len = display_size(in_blocks(size, config), config).len();
 				padding_collections.block_size = block_size_len.max(padding_collections.block_size);
 			}
 		}
@@ -5208,6 +5186,8 @@ struct PathData<'a> {
 	// https://www.gnu.org/software/libc/manual/html_node/Directory-Entries.html
 	de:               RefCell<Option<DirEntry>>,
 	security_context: OnceCell<Box<str>>,
+	inode:            OnceCell<Option<u64>>,
+	allocated_size:   OnceCell<Option<u64>>,
 	// Name of the file - will be empty for . or ..
 	display_name:     PathDataDisplayName<'a>,
 	// PathBuf that all above data corresponds to
@@ -5296,6 +5276,8 @@ impl<'a> PathData<'a> {
 			ft,
 			de,
 			security_context,
+			inode: OnceCell::new(),
+			allocated_size: OnceCell::new(),
 			display_name,
 			p_buf,
 			fs_path,
@@ -5350,6 +5332,37 @@ impl<'a> PathData<'a> {
 			.as_ref()
 	}
 
+	/// The inode number; Windows directory listings leave it out, so there the
+	/// file itself is asked.
+	fn inode(&self) -> Option<u64> {
+		*self.inode.get_or_init(|| {
+			let metadata = self.metadata()?;
+			metadata.ino().or_else(|| {
+				let id = self.fs().file_id(&self.fs_path, self.must_dereference).ok()?;
+				Some(id.ino())
+			})
+		})
+	}
+
+	/// The bytes allocated to the file in whole 512-byte blocks, as `stat`
+	/// counts them; `None` when the provider does not report them.
+	fn allocated_size(&self) -> Option<u64> {
+		*self.allocated_size.get_or_init(|| {
+			let metadata = self.metadata()?;
+			let file_type = metadata.file_type();
+			if file_type.is_char_device() || file_type.is_block_device() {
+				return Some(0);
+			}
+			let blocks = match metadata.blocks() {
+				Some(blocks) => blocks,
+				None if cfg!(unix) => return None,
+				None if !file_type.is_file() => 0,
+				None => self.fs().allocated_size(&self.fs_path).ok()?.div_ceil(512),
+			};
+			Some(blocks * 512)
+		})
+	}
+
 	fn is_dangling_link(&self) -> bool {
 		// deref enabled, self is real dir entry, self has metadata associated with
 		// link, but not with target
@@ -5390,6 +5403,14 @@ impl<'a> PathData<'a> {
 
 type DirData = (PathBuf, bool);
 
+/// What `-R` still has to do.
+enum Pending {
+	/// List a directory below the operand.
+	List(DirData, DirIdentity),
+	/// Everything below this directory is listed: it is an ancestor no more.
+	Leave(DirIdentity),
+}
+
 // A struct to encapsulate state that is passed around from `list` functions.
 #[cfg_attr(not(unix), allow(dead_code))]
 struct ListState<'a> {
@@ -5409,7 +5430,7 @@ struct ListState<'a> {
 	#[cfg(not(unix))]
 	gid_cache:         (),
 	recent_time_range: RangeInclusive<SystemTime>,
-	stack:             Vec<DirData>,
+	stack:             Vec<Pending>,
 	listed_ancestors:  FxHashSet<DirIdentity>,
 	initial_locs_len:  usize,
 	display_buf:       Vec<u8>,
@@ -5535,10 +5556,17 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 		)?;
 
 		// Only runs if it must list recursively.
-		while let Some(dir_data) = state.stack.pop() {
+		while let Some(pending) = state.stack.pop() {
 			if config.runtime.is_cancelled() {
 				break;
 			}
+			let (dir_data, id) = match pending {
+				Pending::List(dir_data, id) => (dir_data, id),
+				Pending::Leave(id) => {
+					state.listed_ancestors.remove(&id);
+					continue;
+				},
+			};
 			let resolved_dir = config.runtime.paths.resolve(&dir_data.0);
 			let read_dir = match fs.read_dir(&resolved_dir) {
 				Err(err) => {
@@ -5554,6 +5582,12 @@ pub fn list(locs: Vec<&Path>, config: &Config, out: StreamWriter) -> std::io::Re
 				},
 				Ok(rd) => rd,
 			};
+			if !state.listed_ancestors.insert(id.clone()) {
+				state.out.flush()?;
+				config.runtime.error(LsError::AlreadyListedError(dir_data.0));
+				continue;
+			}
+			state.stack.push(Pending::Leave(id));
 
 			depth_first_list(dir_data, read_dir, config, &mut state, &mut dired, false)?;
 
@@ -5781,17 +5815,12 @@ fn depth_first_list(
 				));
 			} else {
 				let id = DirIdentity::of(fs, &e.fs_path, e.must_dereference)?;
-				if state.listed_ancestors.insert(id) {
-					// Push to stack, but with a less aggressive growth curve.
-					let (cap, len) = (state.stack.capacity(), state.stack.len());
-					if cap == len {
-						state.stack.reserve_exact(len / 4 + 4);
-					}
-					state.stack.push((e.path().to_path_buf(), true));
-				} else {
-					state.out.flush()?;
-					config.runtime.error(LsError::AlreadyListedError(e.path().to_path_buf()));
+				// Push to stack, but with a less aggressive growth curve.
+				let (cap, len) = (state.stack.capacity(), state.stack.len());
+				if cap == len {
+					state.stack.reserve_exact(len / 4 + 4);
 				}
+				state.stack.push(Pending::List((e.path().to_path_buf(), true), id));
 			}
 		}
 	}
@@ -5801,7 +5830,7 @@ fn depth_first_list(
 /// Key for `ls -R` cycle detection: the provider's file identity, or for
 /// providers that expose none, the directory's canonical path within that
 /// provider.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum DirIdentity {
 	Id(FileId),
 	Canonical(PathBuf),
@@ -5838,45 +5867,25 @@ fn write_total<W: Write>(
 ) -> std::io::Result<usize> {
 	let mut total_size = 0;
 	for item in items {
-		total_size += item
-			.metadata()
-			.and_then(|md| get_block_size(md, config))
-			.unwrap_or(0);
+		total_size += item.allocated_size().unwrap_or(0);
 	}
 	if config.dired {
 		dired::indent(out)?;
 	}
-	let total = format!("total {}", display_size(total_size, config));
+	let total = format!("total {}", display_size(in_blocks(total_size, config), config));
 	out.write_all(total.as_bytes())?;
 	out.write_all(&[config.line_ending as u8])?;
 	Ok(total.len() + 1)
 }
 
-/// Allocated size shown by `-s` and `total`; `None` when the provider does
-/// not report block counts.
-#[allow(unused_variables)]
-fn get_block_size(md: &Metadata, config: &Config) -> Option<u64> {
-	/* GNU ls will display sizes in terms of block size
-		md.len() will differ from this value when the file has some holes
-	*/
-	#[cfg(unix)]
-	{
-		use uucore::format::human::SizeFormat;
+/// The number `-s` and `total` show for `size` allocated bytes: the bytes
+/// under `-h` and `--si`, else blocks, rounded up as GNU ls does.
+fn in_blocks(size: u64, config: &Config) -> u64 {
+	use uucore::format::human::SizeFormat;
 
-		let raw_blocks = if md.file_type().is_char_device() || md.file_type().is_block_device() {
-			0u64
-		} else {
-			md.blocks()? * 512
-		};
-		Some(match config.size_format {
-			SizeFormat::Binary | SizeFormat::Decimal => raw_blocks,
-			SizeFormat::Bytes => raw_blocks / config.block_size,
-		})
-	}
-	#[cfg(not(unix))]
-	{
-		// no way to get block size for windows, fall-back to file size
-		Some(md.len())
+	match config.size_format {
+		SizeFormat::Binary | SizeFormat::Decimal => size,
+		SizeFormat::Bytes => size.div_ceil(config.block_size),
 	}
 }
 

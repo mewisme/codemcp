@@ -777,7 +777,8 @@ fn rename(
 	let from_fs = host.resolve(from);
 	let to_fs = host.resolve(to);
 
-	if filesystem.exists(&to_fs) {
+	// A link counts as itself, so one that leads nowhere is there too.
+	if let Ok(to_metadata) = filesystem.symlink_metadata(&to_fs) {
 		if opts.update == UpdateMode::None {
 			if opts.debug {
 				let _ = writeln!(host.stdout, "skipped {}", to.quote());
@@ -786,7 +787,7 @@ fn rename(
 		}
 
 		if (opts.update == UpdateMode::IfOlder)
-			&& filesystem.metadata(&from_fs)?.modified()? <= filesystem.metadata(&to_fs)?.modified()?
+			&& filesystem.symlink_metadata(&from_fs)?.modified()? <= to_metadata.modified()?
 		{
 			return Ok(());
 		}
@@ -805,9 +806,10 @@ fn rename(
 			OverwriteMode::Interactive => prompt_overwrite(host, to, None)?,
 			OverwriteMode::Force => {},
 			OverwriteMode::Default => {
-				// GNU mv prompts when stdin is a TTY and target is not writable
+				// GNU mv prompts when stdin is a TTY and target is not writable;
+				// a link has no permissions of its own.
 				let (writable, mode) = is_writable(host, to);
-				if !writable && stdin_is_terminal(host) {
+				if !writable && !to_metadata.is_symlink() && stdin_is_terminal(host) {
 					prompt_overwrite(host, to, mode)?;
 				}
 			},
@@ -900,14 +902,18 @@ fn rename_with_fallback(
 	// Get metadata without following symlinks
 	let metadata = filesystem.symlink_metadata(&from_fs)?;
 	let file_type = metadata.file_type();
-	// Copy and unlink failures of a native file other than a link or a pipe
-	// keep this port's plain `Permission denied`; the rest report their own
+	// A denied copy or unlink of a native file other than a link or a pipe
+	// keeps this port's plain `Permission denied`; the rest report their own
 	// error.
 	let plain_denial = !(file_type.is_dir() || file_type.is_symlink() || file_type.is_fifo())
 		&& filesystem.is_native_local(&from_fs)
 		&& filesystem.is_native_local(&to_fs);
 	let describe = |err: io::Error| {
-		if plain_denial { io::Error::new(err.kind(), "Permission denied") } else { err }
+		if plain_denial && err.kind() == io::ErrorKind::PermissionDenied {
+			io::Error::new(err.kind(), "Permission denied")
+		} else {
+			err
+		}
 	};
 
 	// The copy replaces the destination as the rename would have: a

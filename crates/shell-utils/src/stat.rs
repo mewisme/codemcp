@@ -74,7 +74,7 @@ mod imp {
 
 	use super::bsd;
 	use crate::{
-		fsmeta::metadata_get_time,
+		fsmeta::{file_mode, metadata_get_time},
 		host::{self, Host, Utility, matches_parser, strip_errno},
 		time_zone::shell_time_zone,
 	};
@@ -176,17 +176,33 @@ for details about the options it supports.";
 		minor: bool,
 	}
 
+	/// The largest width and precision a directive may ask for.
+	const MAX_FIELD: usize = u16::MAX as usize;
+
 	/// checks if the string is within the specified bound,
-	/// if it gets out of bound, error out by printing sub-string from index
+	/// if it gets out of bound, error out by printing sub-string from character
 	/// `beg` to`end`, where `beg` & `end` is the beginning and end index of
 	/// sub-string, respectively
 	fn check_bound(slice: &str, bound: usize, beg: usize, end: usize) -> Result<(), StatError> {
 		if end >= bound {
 			return Err(StatError::InvalidDirective {
-				directive: slice[beg..end].quote().to_string(),
+				directive: slice.chars().skip(beg).take(end - beg).collect::<String>().quote().to_string(),
 			});
 		}
 		Ok(())
+	}
+
+	/// The number that `text` starts with and its length in digits, `None`
+	/// without one. One above [`MAX_FIELD`] makes the directive invalid.
+	fn scan_field(text: &str) -> Result<Option<(usize, usize)>, StatError> {
+		let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+		if digits == 0 {
+			return Ok(None);
+		}
+		match text[..digits].parse::<usize>() {
+			Ok(value) if value <= MAX_FIELD => Ok(Some((value, digits))),
+			_ => Err(StatError::InvalidDirective { directive: text[..digits].quote().to_string() }),
+		}
 	}
 
 	enum Padding {
@@ -312,34 +328,10 @@ for details about the options it supports.";
 	}
 
 	trait ScanUtil {
-		fn scan_num<F>(&self) -> Option<(F, usize)>
-		where
-			F: std::str::FromStr;
 		fn scan_char(&self, radix: u32) -> Option<(char, usize)>;
 	}
 
 	impl ScanUtil for str {
-		/// Scans for a number at the beginning of the string
-		/// Returns the parsed number and the character count
-		/// Since we only deal with ASCII characters (+, -, 0-9), character count
-		/// equals byte count
-		fn scan_num<F>(&self) -> Option<(F, usize)>
-		where
-			F: std::str::FromStr,
-		{
-			let mut chars = self.chars();
-			let count = chars
-				.next()
-				.filter(|&c| c.is_ascii_digit() || c == '-' || c == '+')
-				.map_or(0, |_| 1 + chars.take_while(char::is_ascii_digit).count());
-
-			if count > 0 {
-				F::from_str(&self[..count]).ok().map(|x| (x, count))
-			} else {
-				None
-			}
-		}
-
 		fn scan_char(&self, radix: u32) -> Option<(char, usize)> {
 			let count = match radix {
 				8 => 3,
@@ -519,8 +511,9 @@ for details about the options it supports.";
 	/// * `width` - The width of the field for the printed string.
 	/// * `precision` - How many digits of precision, if any.
 	fn print_str(out: &mut dyn Write, s: &str, flags: Flags, width: usize, precision: Precision) {
+		// The precision counts bytes; a character it would split is left out.
 		let s = match precision {
-			Precision::Number(p) if p < s.len() => &s[..p],
+			Precision::Number(p) => &s[..s.floor_char_boundary(p)],
 			_ => s,
 		};
 		pad_and_print(out, s, flags.left, width, Padding::Space);
@@ -902,7 +895,7 @@ for details about the options it supports.";
 			let mut j = *i;
 
 			let j_byte = Self::char_index_to_byte_index(format_str, j);
-			if let Some((field_width, offset)) = format_str[j_byte..].scan_num::<usize>() {
+			if let Some((field_width, offset)) = scan_field(&format_str[j_byte..])? {
 				width = field_width;
 				j += offset;
 
@@ -921,14 +914,17 @@ for details about the options it supports.";
 				check_bound(format_str, bound, old, j)?;
 
 				let j_byte = Self::char_index_to_byte_index(format_str, j);
-				match format_str[j_byte..].scan_num::<i32>() {
-					Some((value, offset)) => {
-						if value >= 0 {
-							precision = Precision::Number(value as usize);
-						}
-						j += offset;
-					},
-					None => precision = Precision::NoNumber,
+				if let Some(negative) = format_str[j_byte..].strip_prefix('-') {
+					// A negative precision counts as none.
+					j += 1 + scan_field(negative)?.map_or(0, |(_, offset)| offset);
+				} else {
+					match scan_field(&format_str[j_byte..])? {
+						Some((value, offset)) => {
+							precision = Precision::Number(value);
+							j += offset;
+						},
+						None => precision = Precision::NoNumber,
+					}
 				}
 				check_bound(format_str, bound, old, j)?;
 			}
@@ -979,7 +975,7 @@ for details about the options it supports.";
 					let mut count = 0;
 					while *i < bound && count < 3 {
 						if let Some(digit) = chars[*i].to_digit(8) {
-							value = value * 8 + digit as u8;
+							value = value.wrapping_mul(8).wrapping_add(digit as u8);
 							*i += 1;
 							count += 1;
 						} else {
@@ -1020,7 +1016,7 @@ for details about the options it supports.";
 						err,
 						"stat: warning: unrecognized escape '\\{other}'"
 					);
-					Token::Byte(other as u8)
+					Token::Char(other)
 				},
 			}
 		}
@@ -1456,7 +1452,7 @@ for details about the options it supports.";
 				};
 
 				format!(
-					"  File: %N\n  size: %-10s\tBlocks: %-10b IO Block: %-6o %F\n{device_line}Access: \
+					"  File: %N\n  Size: %-10s\tBlocks: %-10b IO Block: %-6o %F\n{device_line}Access: \
 					 (%04a/%10.10A)  Uid: (%5u/%8U)   Gid: (%5g/%8G)\nAccess: %x\nModify: %y\nChange: \
 					 %z\n Birth: %w\n"
 				)
@@ -1530,17 +1526,28 @@ for details about the options it supports.";
 		}
 
 		fn run(self, host: &mut Host) -> i32 {
-			if self.matches.get_flag(options::BSD_ARGV) {
-				let args: Vec<OsString> = self
-					.matches
+			let mut matches = self.matches;
+			if matches.get_flag(options::BSD_ARGV) {
+				let args: Vec<OsString> = matches
 					.get_many::<OsString>(options::FILES)
 					.map_or_default(|v| v.cloned().collect());
+				// GNU's `stat -t FILE...` when the word after `-t` names a file.
+				let terse = bsd::lone_time_format(&args)
+					.filter(|word| host.fs().symlink_metadata(host.resolve(word)).is_ok())
+					.and_then(|_| {
+						app()
+							.try_get_matches_from(std::iter::once(OsString::from(Self::NAME)).chain(args.iter().cloned()))
+							.ok()
+					});
+				match terse {
+					Some(terse) => matches = terse,
+					None => return bsd::run(&args, host),
+				}
+			}
+			if let Some(args) = bsd_filesystem_fallback(&matches, host) {
 				return bsd::run(&args, host);
 			}
-			if let Some(args) = bsd_filesystem_fallback(&self.matches, host) {
-				return bsd::run(&args, host);
-			}
-			match Stater::new(&self.matches, host) {
+			match Stater::new(&matches, host) {
 				Ok(stater) => stater.exec(host),
 				Err(error) => {
 					host.error(error, 1);
@@ -1658,40 +1665,9 @@ for details about the options it supports.";
 		metadata_get_time(meta, field)
 	}
 
-	/// POSIX `st_mode` for `%a`/`%A`/`%f`/`%F` and `stat -s`.
-	#[cfg(unix)]
-	pub(super) fn file_mode(meta: &Metadata) -> u32 {
-		meta.mode()
-	}
-
-	/// POSIX `st_mode` for `%a`/`%A`/`%f`/`%F` and `stat -s`. Host files
-	/// synthesize it from Windows attributes: the file type bits plus a
-	/// best-effort permission mask (read-only files/dirs drop their write
-	/// bits; directories and symlinks are traversable). Providers without
-	/// Windows attributes report their own mode.
-	#[cfg(windows)]
-	pub(super) fn file_mode(meta: &Metadata) -> u32 {
-		/// `FILE_ATTRIBUTE_READONLY`.
-		const READONLY: u32 = 0x0000_0001;
-		let Some(attributes) = meta.file_attributes() else {
-			return meta.mode();
-		};
-		let readonly = attributes & READONLY != 0;
-		let ft = meta.file_type();
-		if ft.is_symlink() {
-			S_IFLNK | 0o777
-		} else if ft.is_dir() {
-			S_IFDIR | if readonly { 0o555 } else { 0o755 }
-		} else {
-			S_IFREG | if readonly { 0o444 } else { 0o644 }
-		}
-	}
-
 	// POSIX `st_mode` type bits of the synthesized Windows mode.
 	#[cfg(windows)]
 	const S_IFDIR: u32 = 0o040000;
-	#[cfg(windows)]
-	const S_IFREG: u32 = 0o100000;
 	#[cfg(windows)]
 	const S_IFLNK: u32 = 0o120000;
 	#[cfg(windows)]
@@ -1730,14 +1706,13 @@ for details about the options it supports.";
 	/// most intricate part of the utility and the print paths were repatched.
 	#[cfg(any())] // upstream test code: not built in CodeMCP
 	mod unit_tests {
-		use super::{Flags, Precision, ScanUtil, Stater, Token, group_num, timestamp_string};
+		use super::{Flags, Precision, ScanUtil, Stater, Token, group_num, scan_field, timestamp_string};
 
 		#[test]
 		fn test_scanners() {
-			assert_eq!(Some((-5, 2)), "-5zxc".scan_num::<i32>());
-			assert_eq!(Some((51, 2)), "51zxc".scan_num::<u32>());
-			assert_eq!(Some((192, 4)), "+192zxc".scan_num::<i32>());
-			assert_eq!(None, "z192zxc".scan_num::<i32>());
+			assert_eq!(Some((51, 2)), scan_field("51zxc").unwrap());
+			assert_eq!(None, scan_field("z192zxc").unwrap());
+			assert!(scan_field("65536").is_err());
 
 			assert_eq!(Some(('a', 3)), "141zxc".scan_char(8));
 		}

@@ -421,7 +421,7 @@ pub enum Record {
 		/// of a builtin or function call (`IFS=: read …`).
 		func:       Option<BString>,
 		/// The call's positional parameters; `None`: the outer ones apply.
-		positional: Option<Vec<BString>>,
+		positional: Option<crate::bash::params::Params>,
 		/// What a call into zsh-dialect code or a mode-switching call
 		/// restores when it returns; `None` for a bash call within the bash
 		/// dialect.
@@ -478,9 +478,10 @@ pub enum Record {
 	},
 	/// A scalar [`MiscKey`] value.
 	Misc(BString),
-	/// A list-valued [`MiscKey`] value (positional parameters, `enable`
-	/// lists, history, …).
+	/// A list-valued [`MiscKey`] value (`enable` lists, history, …).
 	Words(Vec<BString>),
+	/// The positional parameters ([`MiscKey::Positional`]).
+	Params(crate::bash::params::Params),
 }
 
 /// zsh sticky emulation (zsh `struct emulation_options`): the emulation
@@ -772,12 +773,33 @@ impl AssocArray {
 
 	/// Remove one key without changing the relative order of other entries.
 	pub fn remove(&mut self, key: &[u8]) {
-		if let Some(i) = self.slot(key) {
-			self.0.slots.swap_remove(i);
-			self.0.order.swap_remove(i);
-			self.0.unsorted = !self.0.order.is_sorted();
+		let Some(i) = self.slot(key) else {
+			return;
+		};
+		let d = &mut *self.0;
+		d.listed.take();
+		let last = d.slots.len() - 1;
+		// The last entry takes the place of the removed one.
+		d.unsorted = last > 1 && (d.unsorted || i + 1 < last);
+		if d.index.len() != d.slots.len() {
+			// A key held twice (a list read back): another entry may be its now.
+			d.slots.swap_remove(i);
+			d.order.swap_remove(i);
 			self.reindex();
+			return;
 		}
+		let hash = d.hasher.hash_one(key);
+		if let Ok(entry) = d.index.find_entry(hash, |&at| at == i) {
+			entry.remove();
+		}
+		if i != last {
+			let moved = d.hasher.hash_one(d.slots[last].0.as_slice());
+			if let Some(at) = d.index.find_mut(moved, |&at| at == last) {
+				*at = i;
+			}
+		}
+		d.slots.swap_remove(i);
+		d.order.swap_remove(i);
 	}
 
 	/// Add an entry at order key `at`; its slot.
@@ -1068,7 +1090,7 @@ impl Attrs {
 	}
 }
 
-// `VarValue` is 24 B (the `BString` capacity niche holds the pointer-sized
+// `VarValue` is 24 B (the `BString` capacity niche holds the smaller
 // `IndexedArray` and `AssocArray` variants) and `Var` adds the 64-bit `Attrs`.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Var>() == 32, "Var stays 32 bytes (zero cost)");
@@ -1138,7 +1160,7 @@ pub enum MiscKey {
 	LastArg,
 	/// Current mode name.
 	Mode,
-	/// Positional parameters (`Record::Words`).
+	/// Positional parameters (`Record::Params`).
 	Positional,
 	/// zsh `typeset -T` ties (`Record::Words` of flat triples: scalar name,
 	/// array name, separator). A triple counts only while both variables
@@ -1358,6 +1380,10 @@ pub enum MiscKey {
 	/// (`Record::Misc`); absent for a user's shell. Nested shells see the
 	/// root's record.
 	Profile,
+	/// The clock reading `$SECONDS` counts from once the script assigned it,
+	/// or in a nested shell (decimal ns, negative when the count began before
+	/// the clock's origin; `Record::Misc`); absent: [`Self::StartNs`].
+	SecondsStart,
 }
 
 crate::bash::packed_names::packed_names!(MiscKey);
@@ -1446,7 +1472,8 @@ impl MiscKey {
 			| Self::ZshStartedSh
 			| Self::ZshMathFuncs
 			| Self::ZshPathChecked
-			| Self::Profile => true,
+			| Self::Profile
+			| Self::SecondsStart => true,
 		}
 	}
 }
@@ -1497,6 +1524,9 @@ pub enum Change<'a> {
 	/// Remove one element of an existing array variable (absent: no
 	/// effect); the others keep their order.
 	DelElem(Key<'a>, Elem<'a>),
+	/// Drop the first `.1` positional parameters of an existing
+	/// [`Record::Params`] or [`Record::Scope`] that holds some.
+	ShiftParams(Key<'a>, usize),
 }
 
 /// An element of an array variable ([`Change::SetElem`],
@@ -1715,7 +1745,7 @@ impl OptId {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::hash::BuildHasher;
 
@@ -1763,6 +1793,49 @@ mod tests {
 		assert_eq!(duplicates.get(b"k"), Some(&BString::from("first")));
 		duplicates.remove(b"k");
 		assert_eq!(duplicates.get(b"k"), Some(&BString::from("second")));
+	}
+
+	/// Keys removed first to last, last to first and from the middle: the
+	/// rest keep their order and are still found, and it takes time that
+	/// grows with the number of keys alone.
+	#[test]
+	fn assoc_keys_are_removed_in_any_order_in_linear_time() {
+		let entries: Vec<_> = (0..64)
+			.map(|i| (BString::from(format!("k{i}")), BString::from(format!("v{i}"))))
+			.collect();
+		for order in [
+			(0..64).collect::<Vec<usize>>(),
+			(0..64).rev().collect(),
+			(0..64).map(|i| i * 29 % 64).collect(),
+		] {
+			let mut array = AssocArray::from(entries.clone());
+			let mut model = entries.clone();
+			for i in order {
+				let key = &entries[i].0;
+				array.remove(key);
+				model.retain(|(k, _)| k != key);
+				assert_eq!(&*array, model.as_slice());
+				for (k, v) in &entries {
+					let left = model.iter().any(|(m, _)| m == k);
+					assert_eq!(array.get(k), left.then_some(v));
+				}
+				array.insert("new".into(), "x".into());
+				assert_eq!(array.last().map(|(k, _)| k.as_slice()), Some(&b"new"[..]));
+				array.remove(b"new");
+			}
+			assert!(array.is_empty());
+		}
+		// Quadratic removal takes minutes here.
+		let keys: Vec<_> = (0..200_000)
+			.map(|i| (BString::from(i.to_string()), BString::default()))
+			.collect();
+		let mut array = AssocArray::from(keys.clone());
+		let start = std::time::Instant::now();
+		for (key, _) in &keys {
+			array.remove(key);
+		}
+		assert!(array.is_empty());
+		assert!(start.elapsed() < std::time::Duration::from_secs(20));
 	}
 
 	/// A borrowed key must hash like its owned form, or cache lookups by

@@ -25,7 +25,7 @@ mod mapfile;
 pub mod misc;
 mod names;
 mod options;
-mod printf;
+pub mod printf;
 pub mod strftime;
 mod test;
 pub mod trap;
@@ -621,7 +621,8 @@ pub fn run(id: IntrinsicId, ctx: &mut Ctx<'_, '_>, argv: &[BString]) -> R {
 }
 
 /// Parse a decimal integer argument the way bash's `legal_number` does
-/// (surrounding blanks allowed, optional sign).
+/// (surrounding blanks allowed, optional sign); `None` also for one
+/// that does not fit.
 pub fn number(arg: &[u8]) -> Option<i64> {
 	let t = arg.trim_ascii();
 	let (neg, digits) = match t.first() {
@@ -632,11 +633,15 @@ pub fn number(arg: &[u8]) -> Option<i64> {
 	if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
 		return None;
 	}
-	let mut v: i64 = 0;
-	for &c in digits {
-		v = v.wrapping_mul(10).wrapping_add(i64::from(c - b'0'));
-	}
-	Some(if neg { v.wrapping_neg() } else { v })
+	digits.iter().try_fold(0i64, |v, &c| {
+		let v = v.checked_mul(10)?;
+		let digit = i64::from(c - b'0');
+		if neg {
+			v.checked_sub(digit)
+		} else {
+			v.checked_add(digit)
+		}
+	})
 }
 
 /// Leading option words of a builtin's arguments.

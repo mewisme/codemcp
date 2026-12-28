@@ -882,8 +882,8 @@ pub fn print_s_text(ctx: &mut Ctx<'_, '_>, text: Vec<u8>) -> R {
 /// The event `print -s` adds (zsh: `prepnexthistent`, `addhistnode`,
 /// start and finish time now, no `histignoredups`).
 fn add_print_event(ctx: &mut Ctx<'_, '_>, text: BString, words: Vec<u32>) -> R {
-	let mut h = hz::load(&ctx.k.root, ctx.cx.store, ctx.vp)?;
 	let dups_first = ctx.zsh_option(ZshOpt::Histexpiredupsfirst)?;
+	let mut h = hz::take(&ctx.k.root, ctx.cx.store, ctx.vp)?;
 	let now = ctx.cx.host.wall().secs;
 	let i = h.prepnext(dups_first);
 	{

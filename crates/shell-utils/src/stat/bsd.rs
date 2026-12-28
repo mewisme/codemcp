@@ -24,8 +24,9 @@ use uucore::{
 	fs::{major, minor},
 };
 
-use super::imp::{allocated_blocks, file_mode, file_time};
+use super::imp::{allocated_blocks, file_time};
 use crate::{
+	fsmeta::file_mode,
 	host::{Host, strip_errno},
 	time_zone::shell_time_zone,
 };
@@ -69,28 +70,69 @@ const DEVICE_PIECE_CAP: usize = 19;
 /// GNU stat lacks (`F`, `l`, `n`, `q`, `r`, `s`, `x`) or give `-f`/`-t` a
 /// value containing `%`; values starting with `-` are not counted, so GNU
 /// `stat -f -c%S` stays GNU. A long option or the GNU-only `-c` means GNU.
-/// Letters neither stat knows do not decide either way.
+/// Letters neither stat knows do not decide either way. The word after `-t`
+/// is GNU's file when nothing else is BSD and no operand follows.
 pub(super) fn is_bsd_invocation(argv: &[OsString]) -> bool {
-	let mut args = argv.iter().skip(1).map(|arg| arg.as_encoded_bytes());
+	let args = argv.get(1..).unwrap_or_default();
+	match scan(args) {
+		Shape::Gnu => false,
+		Shape::Bsd => true,
+		Shape::TimeFormat { operands, .. } => operands,
+	}
+}
+
+/// The word after `-t`, when it is all that makes `args` (without the command
+/// name) BSD-shaped.
+pub(super) fn lone_time_format(args: &[OsString]) -> Option<&OsString> {
+	match scan(args) {
+		Shape::TimeFormat { index, .. } => args.get(index),
+		_ => None,
+	}
+}
+
+/// What the options before the first operand look like.
+enum Shape {
+	Gnu,
+	Bsd,
+	/// GNU but for the argument `index`, a separate word after `-t` with a `%`;
+	/// `operands` follow.
+	TimeFormat { index: usize, operands: bool },
+}
+
+fn scan(argv: &[OsString]) -> Shape {
+	let mut args = argv.iter().map(|arg| arg.as_encoded_bytes()).enumerate();
 	let mut bsd = false;
-	while let Some(arg) = args.next() {
-		let Some(cluster) = arg.strip_prefix(b"-") else {
+	let mut time_format = None;
+	let mut operands = false;
+	while let Some((_, arg)) = args.next() {
+		let Some(cluster) = arg.strip_prefix(b"-").filter(|cluster| !cluster.is_empty()) else {
+			operands = true;
 			break;
 		};
-		if cluster.is_empty() || cluster == b"-" {
+		if cluster == b"-" {
+			operands = args.next().is_some();
 			break;
 		}
 		if cluster.starts_with(b"-") {
-			return false;
+			return Shape::Gnu;
 		}
 		for (k, &letter) in cluster.iter().enumerate() {
 			match letter {
 				b'F' | b'l' | b'n' | b'q' | b'r' | b's' | b'x' => bsd = true,
-				b'c' => return false,
+				b'c' => return Shape::Gnu,
 				b'f' | b't' => {
-					let value = if k + 1 < cluster.len() { Some(&cluster[k + 1..]) } else { args.next() };
-					if value.is_some_and(|value| !value.starts_with(b"-") && value.contains(&b'%')) {
-						bsd = true;
+					let (index, value) = if k + 1 < cluster.len() {
+						(None, &cluster[k + 1..])
+					} else if let Some((index, value)) = args.next() {
+						(Some(index), value)
+					} else {
+						break;
+					};
+					if !value.starts_with(b"-") && value.contains(&b'%') {
+						match index {
+							Some(index) if letter == b't' => time_format = Some(index),
+							_ => bsd = true,
+						}
 					}
 					break;
 				},
@@ -98,7 +140,11 @@ pub(super) fn is_bsd_invocation(argv: &[OsString]) -> bool {
 			}
 		}
 	}
-	bsd
+	match time_format {
+		_ if bsd => Shape::Bsd,
+		Some(index) => Shape::TimeFormat { index, operands },
+		None => Shape::Gnu,
+	}
 }
 
 /// A parsed BSD invocation.

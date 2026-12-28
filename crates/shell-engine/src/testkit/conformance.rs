@@ -319,7 +319,7 @@ fn samples() -> Vec<(KeyBuf, Record)> {
 		(KeyBuf::Misc(MiscKey::Cwd), Record::Misc(bytes(b"/t\xffmp"))),
 		(KeyBuf::Scope(0), Record::Scope {
 			func:       Some(bytes(b"f\xff")),
-			positional: Some(vec![bytes(b"a"), bytes(b"")]),
+			positional: Some(vec![bytes(b"a"), bytes(b"")].into()),
 			zsh:        Some(Box::new(zsh_scope_sample())),
 		}),
 		(KeyBuf::Scope(1), Record::Scope { func: None, positional: None, zsh: None }),
@@ -328,17 +328,17 @@ fn samples() -> Vec<(KeyBuf, Record)> {
 		// string and shares a repeated one).
 		(KeyBuf::Scope(2), Record::Scope {
 			func:       Some(bytes(b"one")),
-			positional: Some(vec![bytes(b"\xffonly")]),
+			positional: Some(vec![bytes(b"\xffonly")].into()),
 			zsh:        None,
 		}),
 		(KeyBuf::Scope(3), Record::Scope {
 			func:       Some(bytes(b"again")),
-			positional: Some(vec![bytes(b"\xffonly")]),
+			positional: Some(vec![bytes(b"\xffonly")].into()),
 			zsh:        Some(Box::new(zsh_scope_sample())),
 		}),
 		(KeyBuf::Scope(4), Record::Scope {
 			func:       Some(bytes(b"none")),
-			positional: Some(vec![]),
+			positional: Some(vec![].into()),
 			zsh:        None,
 		}),
 		(KeyBuf::Local { depth: 0, name: bytes(b"y") }, str_var(b"1", Attrs::NONE)),
@@ -638,7 +638,8 @@ fn fine_grained_changes_reject_the_wrong_shape(store: &mut dyn StateStore) {
 			| Change::SetElem(key, ..)
 			| Change::AppendElem(key, ..)
 			| Change::InsertElem(key, ..)
-			| Change::DelElem(key, _) => key.table(),
+			| Change::DelElem(key, _)
+			| Change::ShiftParams(key, _) => key.table(),
 		};
 		let res = store.apply(change);
 		assert!(

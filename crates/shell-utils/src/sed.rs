@@ -154,6 +154,14 @@ impl LineSource {
 		Self { path, stdin, reader: LineSourceState::Unopened }
 	}
 
+	/// Makes the next read start at the file's first line again, as GNU sed does when `-s` or `-i` starts a
+	/// new input file. Standard input goes on where it is.
+	pub fn rewind(&mut self) {
+		if !self.stdin {
+			self.reader = LineSourceState::Unopened;
+		}
+	}
+
 	/// Returns the next line with its terminator, or `None` at end of file or if the file can't be opened.
 	pub fn next_line(&mut self, host: &Host, separator: u8) -> SedResult<Option<Vec<u8>>> {
 		if matches!(self.reader, LineSourceState::Unopened) {
@@ -198,7 +206,7 @@ pub enum Address {
 	Line(usize),       // Specific line
 	RelLine(usize),    // Relative line
 	Last,              // Last line
-	StepMatch(usize),  // Lines matching specified step from first
+	Step { first: usize, step: usize }, // `first~step`: every step-th line from first
 	StepEnd(usize),    // Range ending at specified step from first
 }
 
@@ -1152,27 +1160,20 @@ fn compile_address_range(
 	}
 
 	line.eat_blanks();
-	// ~ steps are a GNU extension; under --posix a `~` is an unknown command.
-	if n_addr == 1 && !line.eol() && (line.current() == ',' || (line.current() == '~' && !context.posix))
-	{
-		let is_step_match = line.current() == '~'; // E.g. 0~2: Pick even-numbered lines
+	if n_addr == 1 && !line.eol() && line.current() == ',' {
 		line.advance();
 		line.eat_blanks();
 		// E.g. /foo/,~10: Start at foo, include all lines until multiple of 10 is reached.
-		let is_step_end = !is_step_match && !context.posix && !line.eol() && line.current() == '~';
-		if is_step_end {
+		// ~ steps are a GNU extension.
+		if !context.posix && !line.eol() && line.current() == '~' {
 			line.advance();
 			line.eat_blanks();
-		}
-
-		if is_step_match || is_step_end {
 			// GNU reads a missing step as 0.
 			let step = parse_number(lines, line, false)?.unwrap_or(0);
-			if is_line0 && is_step_end {
+			if is_line0 {
 				return compilation_error(lines, line, ERR_ADDRESS_0_USAGE);
 			}
-			cmd.addr2 =
-				Some(if is_step_match { Address::StepMatch(step) } else { Address::StepEnd(step) });
+			cmd.addr2 = Some(Address::StepEnd(step));
 		} else {
 			if line.eol() || !(is_address_char(line.current()) || line.current() == '+') {
 				return compilation_error(lines, line, "unexpected `,'");
@@ -1226,8 +1227,6 @@ fn read_argument(line: &mut ScriptCharProvider) -> String {
 }
 
 /// Compile and return a single range address specification.
-// Due to their irregular syntax ~ addresses are returned as Line() and adjusted
-// in compile_address_range().
 fn compile_address(
 	lines: &ScriptLineProvider,
 	line: &mut ScriptCharProvider,
@@ -1290,6 +1289,18 @@ fn compile_address(
 		},
 		c if c.is_ascii_digit() => {
 			let number = parse_number(lines, line, true)?.unwrap();
+			line.eat_blanks();
+			// E.g. 0~2: Pick even-numbered lines. A GNU extension; under --posix
+			// a `~` is an unknown command.
+			if !context.posix && !line.eol() && line.current() == '~' {
+				line.advance();
+				line.eat_blanks();
+				// GNU reads a missing step as 0, and a step of 0 as the line alone.
+				let step = parse_number(lines, line, false)?.unwrap_or(0);
+				if step > 0 {
+					return Ok(Address::Step { first: number, step });
+				}
+			}
 			Ok(Address::Line(number))
 		},
 		_ => panic!("invalid context address"),
@@ -2067,6 +2078,9 @@ fn compile_text_command(
 
 			if let Some(decoded) = parse_char_escape(line) {
 				text.push(decoded);
+			} else if line.current() == 'c' {
+				// `\c` with nothing after it.
+				return compilation_error(lines, line, "incomplete command");
 			} else {
 				// Invalid escapes result in the escaped character.
 				text.push(line.current());
@@ -2552,9 +2566,8 @@ mod tests {
 		let mut cmd = Rc::new(RefCell::new(Command::default()));
 		let n_addr = compile_address_range(&lines, &mut chars, &mut cmd, &ctx()).unwrap();
 
-		assert_eq!(n_addr, 2);
-		assert!(matches!(cmd.borrow().addr1, Some(Address::Line(0))));
-		assert!(matches!(cmd.borrow().addr2, Some(Address::StepMatch(2))));
+		assert_eq!(n_addr, 1);
+		assert!(matches!(cmd.borrow().addr1, Some(Address::Step { first: 0, step: 2 })));
 	}
 
 	#[test]
@@ -3884,7 +3897,8 @@ fn is_ascii_octal_digit(c: char) -> bool {
 /// radix (e.g. 8, 10, 16 for octal, decimal, and hex escapes).
 /// For values up to 3 ndigits is the maximum number of allowed digits,
 /// for values above 3 ndigits is the exact number of allowed digits.
-/// Return `None` if no valid character has been specified.
+/// Return `None`, with line where it was, if no valid character has been
+/// specified, as for a surrogate or a number past the last character.
 fn parse_numeric_escape(
 	line: &mut ScriptCharProvider,
 	is_allowed_char: fn(char) -> bool,
@@ -3911,14 +3925,15 @@ fn parse_numeric_escape(
 		return None;
 	}
 
+	let digits = valid_chars.len();
 	let char_string: String = valid_chars.into_iter().collect();
-	match u32::from_str_radix(&char_string, radix)
+	let decoded = u32::from_str_radix(&char_string, radix)
 		.ok()
-		.and_then(char::from_u32)
-	{
-		Some(decoded) => Some(decoded),
-		None => panic!("Unable to decode numeric character escape."),
+		.and_then(char::from_u32);
+	if decoded.is_none() {
+		line.retreat(digits);
 	}
+	decoded
 }
 
 /// Transforms the specified character into the corresponding ASCII
@@ -3942,7 +3957,8 @@ fn create_control_char(x: char) -> Option<char> {
 /// transliterarion) and return the corresponding char.
 /// At entry line.current() must have advanced after the `\\`.
 /// Advance line to the first character not part of the escape.
-/// Return `None` if an invalid escape has been specified.
+/// Return `None`, with line where it was, if an invalid escape has been
+/// specified, such as a `\c` that ends the line.
 pub fn parse_char_escape(line: &mut ScriptCharProvider) -> Option<char> {
 	match line.current() {
 		'a' => {
@@ -3977,6 +3993,10 @@ pub fn parse_char_escape(line: &mut ScriptCharProvider) -> Option<char> {
 		'c' => {
 			// Control character escape: \cC
 			line.advance(); // move past 'c'
+			if line.eol() {
+				line.retreat(1);
+				return None;
+			}
 			match create_control_char(line.current()) {
 				Some(decoded) => {
 					line.advance();
@@ -8492,6 +8512,11 @@ fn match_address(
 
 		Address::Line(lineno) => Ok(context.line_number == *lineno),
 
+		Address::Step { first, step } => {
+			let linenum = context.line_number;
+			Ok(linenum >= *first && (linenum - first).is_multiple_of(*step))
+		},
+
 		Address::Last => is_last_line(reader, context),
 
 		_ => panic!("invalid address type in match_address"),
@@ -8528,10 +8553,7 @@ fn applies(
 		Ok(true)
 	} else if let Some(addr2) = &command.addr2 {
 		// Two addresses
-		if let (Some(Address::Line(first)), Address::StepMatch(step)) = (&command.addr1, addr2) {
-			// `first~step` is no range: the line alone decides.
-			Ok(linenum >= *first && (linenum - first).is_multiple_of(*step))
-		} else if let Some(start) = command.start_line {
+		if let Some(start) = command.start_line {
 			// Range is already latched active. Unlike upstream, every kind of
 			// range is unlatched on its last line, not on the line after it:
 			// `c` writes its text there, and the next line can start the range
@@ -8542,7 +8564,6 @@ fn applies(
 			let (selected, ended) = match addr2 {
 				Address::RelLine(n) => (true, linenum - start >= *n),
 				Address::Line(n) => (linenum <= *n, linenum >= *n),
-				Address::StepMatch(step) => ((linenum - start).is_multiple_of(*step), false),
 				// Inclusive end on the first multiple of step after the start.
 				Address::StepEnd(step) => (true, linenum / *step > start / *step),
 				_ => (true, match_address(addr2, reader, pattern, context)?),
@@ -8571,6 +8592,7 @@ fn applies(
 					Address::Line(n) if linenum >= *n => {},
 					// `addr1,+0` and GNU's `addr1,~0` select the first line only.
 					Address::RelLine(0) | Address::StepEnd(0) => {},
+					Address::Last if is_last_line(reader, context)? => {},
 					_ => {
 						command.start_line = Some(linenum);
 					},
@@ -8868,7 +8890,14 @@ fn list(output: &mut OutputBuffer, line: &IOChunk, max_width: usize) -> SedResul
 	Ok(())
 }
 
-/// Handle address 0 read at the beginning of each file.
+/// Fail once the command is cancelled, as a killed sed ends: nothing more is
+/// written, and a file edited in place stays as it was.
+fn check_cancelled(host: &Host) -> SedResult<()> {
+	if host.is_cancelled() { Err(SedError::new(4, "interrupted")) } else { Ok(()) }
+}
+
+/// Handle address 0 read before the first line of the input, or of each file
+/// under `-s` and `-i`.
 fn process_address_0(
 	commands: Option<Rc<RefCell<Command>>>,
 	output: &mut OutputBuffer,
@@ -8897,15 +8926,16 @@ fn process_address_0(
 }
 
 #[allow(clippy::cognitive_complexity)]
-/// Process a single input file
+/// Process a single input file. `at_start` is true until the first line of
+/// the input is read.
 fn process_file(
 	commands: Option<Rc<RefCell<Command>>>,
 	reader: &mut LineReader,
 	output: &mut OutputBuffer,
 	context: &mut ProcessingContext,
 	host: &mut Host,
+	at_start: &mut bool,
 ) -> SedResult<()> {
-	process_address_0(commands.clone(), output, &context.paths)?;
 	let separator = context.separator();
 
 	// Loop over the input lines as pattern space.
@@ -8913,8 +8943,9 @@ fn process_file(
 		// snapshot-backed input never
 		// touches the (cancel-aware) stdin reader, so poll the host cancel
 		// flag here to keep long file runs abortable.
-		if host.is_cancelled() {
-			break;
+		check_cancelled(host)?;
+		if std::mem::take(at_start) {
+			process_address_0(commands.clone(), output, &context.paths)?;
 		}
 		context.line_number += 1;
 		context.substitution_made = false;
@@ -8964,6 +8995,8 @@ fn process_file(
 					// Branch to the specified label or end if none is given.
 					let target = extract_variant!(command, BranchTarget);
 					if target.is_some() {
+						// The script may loop without reading a line.
+						check_cancelled(host)?;
 						// New command to execute
 						current.clone_from(target);
 						continue;
@@ -8977,14 +9010,9 @@ fn process_file(
 					// a `first~step` one write it on each line they run on.
 					// Only this command's own range counts, and it has ended when
 					// it is no longer latched (a negated `c` runs outside it). A
-					// range still open when the input ends, and not merely one of
-					// several files read as one, ends there.
+					// range still open when the input ends writes nothing.
 					pattern.clear();
-					let range_end = command.start_line.is_none()
-						|| matches!(command.addr2, Some(Address::StepMatch(_)))
-						|| ((context.last_file || context.separate)
-							&& reader.last_line().map_err(|e| read_error(&context.input_name, &e))?);
-					if range_end {
+					if command.start_line.is_none() {
 						let text = extract_variant!(command, Text);
 						output.write_script_text(text)?;
 					}
@@ -9011,6 +9039,7 @@ fn process_file(
 				'D' => {
 					// Delete the first record and restart without reading input.
 					if let Some(pos) = memchr(separator, pattern.as_bytes()) {
+						check_cancelled(host)?;
 						let (s, _) = pattern.fields_mut();
 						s.drain(..=pos);
 						current.clone_from(&commands);
@@ -9153,6 +9182,7 @@ fn process_file(
 					let target = extract_variant!(command, BranchTarget);
 					context.substitution_made = false;
 					if target.is_some() {
+						check_cancelled(host)?;
 						// New command to execute
 						current.clone_from(target);
 						continue;
@@ -9247,16 +9277,27 @@ fn reset_latched_address_ranges(range_commands: &mut [Rc<RefCell<Command>>]) {
 
 /// Open the next readable input file, returning the directory operands met
 /// before it. Unreadable files are reported as GNU does and set exit status 2
-/// without stopping the run.
+/// without stopping the run. `skip_empty` passes over empty files too, so that
+/// the last line is found before them; a pipe is not read to tell.
 fn open_next_input<'p>(
 	paths: &mut std::slice::Iter<'p, PathBuf>,
 	host: &mut Host,
 	context: &ProcessingContext,
+	skip_empty: bool,
 ) -> (Vec<(&'p PathBuf, io::Error)>, Option<(&'p PathBuf, LineReader<'static>)>) {
 	let mut directories = Vec::new();
 	for path in paths.by_ref() {
 		match LineReader::open_with_host(path, host, context.separator(), context.unbuffered) {
-			Ok(reader) => return (directories, Some((path, reader))),
+			Ok(mut reader) => {
+				let is_empty = skip_empty
+					&& path.as_os_str() != "-"
+					&& (path.as_os_str() == "/dev/null"
+						|| host.fs().metadata(host.resolve(path)).is_ok_and(|meta| meta.is_file()))
+					&& reader.last_line().is_ok_and(|end| end);
+				if !is_empty {
+					return (directories, Some((path, reader)));
+				}
+			},
 			Err(e) if e.kind() == io::ErrorKind::IsADirectory => directories.push((path, e)),
 			Err(e) => host.error(format_args!("can't read {}: {}", path.display(), strip_errno(&e)), 2),
 		}
@@ -9297,8 +9338,9 @@ pub fn process_all_files(
 	// last line; per-file processing opens each file only when it is reached.
 	let lookahead = !context.separate && !context.in_place;
 	let mut paths = files.iter();
-	let (mut directories, mut next) = open_next_input(&mut paths, host, context);
+	let (mut directories, mut next) = open_next_input(&mut paths, host, context, false);
 	let mut first = true;
+	let mut at_start = true;
 
 	loop {
 		check_directories(directories, lookahead, context)?;
@@ -9306,7 +9348,7 @@ pub fn process_all_files(
 			break;
 		};
 		if lookahead {
-			(directories, next) = open_next_input(&mut paths, host, context);
+			(directories, next) = open_next_input(&mut paths, host, context, true);
 			context.last_file = next.is_none();
 		} else {
 			directories = Vec::new();
@@ -9323,11 +9365,16 @@ pub fn process_all_files(
 			// Reset hold space for separate file processing
 			context.hold.content.clear();
 			context.hold.terminated = true;
+
+			for source in context.line_sources.values() {
+				source.borrow_mut().rewind();
+			}
+			at_start = true;
 		}
 
 		context.input_name.clone_from(path);
 		context.looked_past_input = false;
-		process_file(commands.clone(), &mut reader, output, context, host)?;
+		process_file(commands.clone(), &mut reader, output, context, host, &mut at_start)?;
 		// A pending `N` at the end of a file read ahead into the next one.
 		context.looked_past_input |= context.input_action.is_some();
 
@@ -9349,7 +9396,7 @@ pub fn process_all_files(
 			break;
 		}
 		if !lookahead {
-			(directories, next) = open_next_input(&mut paths, host, context);
+			(directories, next) = open_next_input(&mut paths, host, context, false);
 		}
 	}
 

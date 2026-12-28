@@ -67,31 +67,48 @@ impl LineOrder {
 	}
 }
 
-struct OrderChecker {
-	last_line:   Vec<u8>,
-	file_num:    FileNumber,
-	check_order: bool,
-	has_error:   bool,
+/// One operand: its current line and the two before it, which the order check
+/// looks at.
+struct Side<'r, 'a> {
+	reader:    &'r mut LineReader<'a>,
+	name:      &'r OsStr,
+	file_num:  FileNumber,
+	/// The current line; empty at the end of the input.
+	line:      Vec<u8>,
+	/// The line before it and the one before that; empty when there is none.
+	previous:  [Vec<u8>; 2],
+	has_error: bool,
 }
 
-impl OrderChecker {
-	fn new(file_num: FileNumber, check_order: bool) -> Self {
-		Self { last_line: Vec::new(), file_num, check_order, has_error: false }
+impl<'r, 'a> Side<'r, 'a> {
+	fn new(
+		reader: &'r mut LineReader<'a>,
+		name: &'r OsStr,
+		file_num: FileNumber,
+	) -> Result<Self, String> {
+		let mut line = Vec::new();
+		read_context(reader, &mut line, name)?;
+		Ok(Self { reader, name, file_num, line, previous: [Vec::new(), Vec::new()], has_error: false })
 	}
 
-	fn verify_order(&mut self, line: &[u8], order: &LineOrder, stderr: &mut impl Write) -> bool {
-		if self.last_line.is_empty() {
-			self.last_line = line.to_vec();
-			return true;
-		}
-		let ordered = order.cmp(line, &self.last_line).is_ge();
-		if !ordered && !self.has_error {
+	/// Steps to the next line and, when `check`, compares it with the one
+	/// before. At the end of the input the last two lines are compared again:
+	/// they were read before the line in hand turned out to have no pair.
+	fn advance(&mut self, check: bool, order: &LineOrder, stderr: &mut impl Write) -> Result<(), String> {
+		self.previous.swap(0, 1);
+		std::mem::swap(&mut self.previous[0], &mut self.line);
+		self.line.clear();
+		read_context(self.reader, &mut self.line, self.name)?;
+		let (before, after) = if self.line.is_empty() {
+			(&self.previous[1], &self.previous[0])
+		} else {
+			(&self.previous[0], &self.line)
+		};
+		if check && !self.has_error && !before.is_empty() && order.cmp(before, after).is_gt() {
 			let _ = writeln!(stderr, "comm: file {} is not in sorted order", self.file_num.as_str());
 			self.has_error = true;
 		}
-		self.last_line.clear();
-		self.last_line.extend_from_slice(line);
-		ordered || !self.check_order
+		Ok(())
 	}
 }
 
@@ -114,38 +131,6 @@ impl<'a> LineReader<'a> {
 	}
 }
 
-fn files_identical(fs: &BlockingFs, path1: &Path, path2: &Path) -> io::Result<bool> {
-	let m1 = fs.metadata(path1)?;
-	let m2 = fs.metadata(path2)?;
-	if !m1.is_file() || !m2.is_file() || m1.len() != m2.len() {
-		return Ok(false);
-	}
-	let mut a = BufReader::new(fs.open(path1)?);
-	let mut b = BufReader::new(fs.open(path2)?);
-	let mut ba = [0; 8192];
-	let mut bb = [0; 8192];
-	loop {
-		let na = loop {
-			match a.read(&mut ba) {
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				r => break r?,
-			}
-		};
-		let nb = loop {
-			match b.read(&mut bb) {
-				Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
-				r => break r?,
-			}
-		};
-		if na != nb || ba[..na] != bb[..nb] {
-			return Ok(false);
-		}
-		if na == 0 {
-			return Ok(true);
-		}
-	}
-}
-
 fn write_delimited(writer: &mut impl Write, delim: &[u8], line: &[u8]) -> io::Result<()> {
 	writer.write_all(delim)?;
 	writer.write_all(line)
@@ -163,7 +148,6 @@ fn compare(
 	delim: &str,
 	opts: &ArgMatches,
 	order: &LineOrder,
-	identical: bool,
 	stdout: &mut impl Write,
 	stderr: &mut impl Write,
 ) -> Result<bool, String> {
@@ -172,66 +156,52 @@ fn compare(
 		usize::from(!opts.get_flag(options::COLUMN_1))
 			+ usize::from(!opts.get_flag(options::COLUMN_2)),
 	);
-	let (mut ra, mut rb) = (Vec::new(), Vec::new());
-	let mut na = read_context(a, &mut ra, name1)?;
-	let mut nb = read_context(b, &mut rb, name2)?;
+	let mut one = Side::new(a, name1, FileNumber::One)?;
+	let mut two = Side::new(b, name2, FileNumber::Two)?;
 	let (mut n1, mut n2, mut n3) = (0usize, 0usize, 0usize);
 	let explicit = opts.get_flag(options::CHECK_ORDER);
-	let should_check = !opts.get_flag(options::NO_CHECK_ORDER) && (explicit || !identical);
-	let (mut c1, mut c2) = (
-		OrderChecker::new(FileNumber::One, explicit),
-		OrderChecker::new(FileNumber::Two, explicit),
-	);
-	let mut delayed_error = false;
-	while na != 0 || nb != 0 {
-		let ord = match (na, nb) {
-			(0, _) => Ordering::Greater,
-			(_, 0) => Ordering::Less,
-			_ => order.cmp(&ra, &rb),
+	let unchecked = opts.get_flag(options::NO_CHECK_ORDER);
+	// Without `--check-order`, disorder counts only once a line had no pair.
+	let mut seen_unpairable = false;
+	while !one.line.is_empty() || !two.line.is_empty() {
+		let ord = match (one.line.is_empty(), two.line.is_empty()) {
+			(true, _) => Ordering::Greater,
+			(_, true) => Ordering::Less,
+			_ => order.cmp(&one.line, &two.line),
 		};
 		match ord {
 			Ordering::Less => {
-				if should_check && !c1.verify_order(&ra, order, stderr) {
-					break;
-				}
 				if !opts.get_flag(options::COLUMN_1) {
-					stdout.write_all(&ra).map_err(|e| format!("write error: {e}"))?;
+					stdout.write_all(&one.line).map_err(|e| format!("write error: {e}"))?;
 				}
-				ra.clear();
-				na = read_context(a, &mut ra, name1)?;
 				n1 += 1;
 			},
 			Ordering::Greater => {
-				if should_check && !c2.verify_order(&rb, order, stderr) {
-					break;
-				}
 				if !opts.get_flag(options::COLUMN_2) {
-					write_delimited(&mut *stdout, col2.as_bytes(), &rb)
+					write_delimited(&mut *stdout, col2.as_bytes(), &two.line)
 						.map_err(|e| format!("write error: {e}"))?;
 				}
-				rb.clear();
-				nb = read_context(b, &mut rb, name2)?;
 				n2 += 1;
 			},
 			Ordering::Equal => {
-				if should_check
-					&& (!c1.verify_order(&ra, order, stderr) || !c2.verify_order(&rb, order, stderr))
-				{
-					break;
-				}
 				if !opts.get_flag(options::COLUMN_3) {
-					write_delimited(&mut *stdout, col3.as_bytes(), &ra)
+					write_delimited(&mut *stdout, col3.as_bytes(), &one.line)
 						.map_err(|e| format!("write error: {e}"))?;
 				}
-				ra.clear();
-				rb.clear();
-				na = read_context(a, &mut ra, name1)?;
-				nb = read_context(b, &mut rb, name2)?;
 				n3 += 1;
 			},
 		}
-		if (c1.has_error || c2.has_error) && !explicit {
-			delayed_error = true;
+		seen_unpairable |= ord.is_ne();
+		let check = !unchecked && (explicit || seen_unpairable);
+		if ord.is_le() {
+			one.advance(check, order, stderr)?;
+		}
+		if ord.is_ge() && !(explicit && one.has_error) {
+			two.advance(check, order, stderr)?;
+		}
+		if explicit && (one.has_error || two.has_error) {
+			stdout.flush().map_err(|e| format!("write error: {e}"))?;
+			return Ok(false);
 		}
 	}
 	if opts.get_flag(options::TOTAL) {
@@ -240,10 +210,8 @@ fn compare(
 			.map_err(|e| format!("write error: {e}"))?;
 	}
 	stdout.flush().map_err(|e| format!("write error: {e}"))?;
-	if should_check && (c1.has_error || c2.has_error) {
-		if delayed_error {
-			let _ = writeln!(stderr, "comm: input is not in sorted order");
-		}
+	if one.has_error || two.has_error {
+		let _ = writeln!(stderr, "comm: input is not in sorted order");
 		Ok(false)
 	} else {
 		Ok(true)
@@ -298,11 +266,6 @@ impl Utility for Comm {
 			return 1;
 		}
 		let delim = if delimiters[0].is_empty() { "\0" } else { delimiters[0] };
-		let identical = if name1 == "-" || name2 == "-" {
-			false
-		} else {
-			files_identical(&fs, &path1, &path2).unwrap_or(false)
-		};
 		let ending = LineEnding::from_zero_flag(self.matches.get_flag(options::ZERO_TERMINATED));
 		let order = LineOrder { collator: shell_collator(host), ending: ending.into() };
 		// Taken before the `LineReader`s below hold `&mut host.stdin`; a
@@ -348,7 +311,6 @@ impl Utility for Comm {
 			delim,
 			&self.matches,
 			&order,
-			identical,
 			&mut stdout,
 			&mut host.stderr,
 		) {

@@ -44,7 +44,7 @@ impl GitRoot {
 		Some(Self { path, dirs })
 	}
 
-	#[cfg(any())] // upstream test code: not built in CodeMCP
+	#[cfg(test)]
 	fn with_dirs(path: &str, dirs: &[&'static str]) -> Self {
 		Self { path: PathBuf::from(path), dirs: dirs.to_vec() }
 	}
@@ -249,7 +249,7 @@ pub fn git_install_root(git: &Path) -> Option<PathBuf> {
 	Some(root.to_path_buf())
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::path::{Path, PathBuf};
 

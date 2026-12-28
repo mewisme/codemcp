@@ -175,7 +175,7 @@ const fn is_gnu_syntax(arg: &[u8]) -> bool {
 	(arg.len() > 1 && arg[0] == b'-') || matches!(arg, b"(" | b")" | b"!")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::speaks_shadowed_program;
 

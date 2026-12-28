@@ -5,10 +5,12 @@
 use std::{
 	ffi::{OsStr, OsString},
 	io::{BufWriter, Read, Seek, SeekFrom, Write},
+	sync::atomic::Ordering,
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use memchr::memmem;
+use regex_automata::{Anchored, Input, meta};
 use thiserror::Error;
 use uucore::display::Quotable;
 
@@ -25,7 +27,7 @@ mod options {
 enum TacError {
 	/// A regular expression given by the user is invalid.
 	#[error("invalid regular expression: {0}")]
-	InvalidRegex(regex::Error),
+	InvalidRegex(String),
 	/// An error opening a file for reading.
 	#[error("failed to open {} for reading: {}", .0.quote(), strip_errno(.1))]
 	Open(OsString, std::io::Error),
@@ -146,11 +148,19 @@ fn show(host: &mut Host, error: &TacError) {
 /// Prints lines of a buffer in reverse, with the line separator given as a regex.
 fn buffer_tac_regex(
 	data: &[u8],
-	pattern: &regex::bytes::Regex,
+	pattern: &meta::Regex,
 	before: bool,
 	host: &mut Host,
 ) -> std::io::Result<()> {
+	let cancelled = host.cancel_flag();
 	let mut out = BufWriter::new(&mut host.stdout);
+
+	// Nothing before the leftmost match can match in the whole input. A
+	// separator the input does not hold, the usual mistake, ends here.
+	let Some(first) = pattern.find(data) else {
+		out.write_all(data)?;
+		return out.flush();
+	};
 
 	// As we scan from right to left, this limits each search to bytes before the
 	// separator found on the previous iteration.
@@ -160,9 +170,16 @@ fn buffer_tac_regex(
 	let mut following_line_start = data.len();
 
 	for i in (0..data.len()).rev() {
-		if let Some(match_) = pattern.find_at(&data[..this_line_end], i)
-			&& match_.start() == i
-		{
+		if this_line_end == data.len() && i < first.start() {
+			break;
+		}
+		if i % 4096 == 0 && cancelled.load(Ordering::Relaxed) {
+			return Ok(());
+		}
+		// Anchored: a search that may start later would read on to the next
+		// separator from every position.
+		let input = Input::new(&data[..this_line_end]).range(i..).anchored(Anchored::Yes);
+		if let Some(match_) = pattern.search(&input) {
 			this_line_end = i;
 			let separator_len = match_.end() - match_.start();
 			if before {
@@ -327,10 +344,23 @@ fn tac(
 ) -> Result<(), TacError> {
 	let maybe_pattern = if regex {
 		Some(
-			regex::bytes::RegexBuilder::new(&translate_regex_flavor(separator.as_encoded_bytes()))
-				.multi_line(true)
-				.build()
-				.map_err(TacError::InvalidRegex)?,
+			meta::Regex::builder()
+				.syntax(
+					regex_automata::util::syntax::Config::new()
+						.multi_line(true)
+						.utf8(false),
+				)
+				.configure(
+					meta::Config::new()
+						.utf8_empty(false)
+						.nfa_size_limit(Some(10 * (1 << 20))),
+				)
+				.build(&translate_regex_flavor(separator.as_encoded_bytes()))
+				.map_err(|error| {
+					TacError::InvalidRegex(
+						error.syntax_error().map_or_else(|| error.to_string(), ToString::to_string),
+					)
+				})?,
 		)
 	} else {
 		None

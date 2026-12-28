@@ -52,7 +52,7 @@ pub async fn resolve_dir(fs: &codemcp_shell_vfs::Fs, path: &Path) -> Result<Path
 	Ok(canonical(fs, root).await)
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

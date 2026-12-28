@@ -1002,12 +1002,14 @@ impl<'s, F> Compiler<&'s str, F> {
                         let nulls = vars.len();
                         vars.extend(own);
                         tasks.push(Prim::Pattern(pat));
-                        let body = if pats.len() == 0 {
-                            r.take().unwrap()
+                        // An error in the body of any alternative but the last selects the
+                        // next one, so a tail call must not leave that body.
+                        let (body, scope) = if pats.len() == 0 {
+                            (r.take().unwrap(), tr)
                         } else {
-                            parse::clone_term(r.as_ref().unwrap())
+                            (parse::clone_term(r.as_ref().unwrap()), TailScope::default())
                         };
-                        tasks.push(Prim::ScopedTerm(vars, body, tr));
+                        tasks.push(Prim::ScopedTerm(vars, body, scope));
                         meta.push(nulls);
                     }
                     seq(tasks, move |_c, vals| {

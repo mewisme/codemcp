@@ -507,6 +507,252 @@ fn utilities_take_the_null_device_as_an_operand() {
     }
 }
 
+/// `env`, `xargs` and `find -exec` find a program as the shell itself does: by a name without its extension.
+#[cfg(windows)]
+#[test]
+fn a_batch_file_runs_by_its_bare_name_through_a_utility() {
+    let dir = Dir::new();
+    dir.write("bin/hello.cmd", "@echo off\r\necho hello %1\r\n");
+    dir.write("bin/both.bat", "@echo off\r\necho bat\r\n");
+    dir.write("bin/both.cmd", "@echo off\r\necho cmd\r\n");
+    let path = dir.path().join("bin");
+    for (script, stdout) in [
+        ("hello a", "hello a\n"),
+        ("env hello a", "hello a\n"),
+        ("env X=1 hello a", "hello a\n"),
+        ("env -u PATHEXT hello a", "hello a\n"),
+        ("echo a | xargs hello", "hello a\n"),
+        ("find . -maxdepth 0 -exec hello a ';'", "hello a\n"),
+        ("env PATHEXT='.EXE;.CMD' both", "cmd\n"),
+        ("env ./bin/hello a", "hello a\n"),
+    ] {
+        let out = with_path(&dir, script, path.to_str().unwrap(), "");
+        assert_eq!(
+            (text(&out.stdout).as_str(), out.code),
+            (stdout, Some(0)),
+            "{script}: {out:?}"
+        );
+    }
+    let out = with_path(&dir, "env hell a", path.to_str().unwrap(), "");
+    assert_eq!(out.code, Some(127), "{out:?}");
+}
+
+/// Runs the test `name` of this program again as a process of its own, with `INNER` set and without a console window.
+fn in_a_process_of_its_own(name: &str, prepare: impl FnOnce(&mut std::process::Command)) {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args([name, "--exact", "--nocapture"])
+        .env("INNER", name)
+        .stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut child, 0x0800_0000);
+    prepare(&mut child);
+    let out = child.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn is_inner(name: &str) -> bool {
+    std::env::var_os("INNER").is_some_and(|inner| inner == name)
+}
+
+/// Failure mode (Windows): the worker's hidden console answered for `/dev/tty`, so a read waited for a key nobody could
+/// press, until the time limit, and what was written there was lost with status 0.
+#[test]
+fn the_shell_has_no_terminal() {
+    const NAME: &str = "the_shell_has_no_terminal";
+    if !is_inner(NAME) {
+        return in_a_process_of_its_own(NAME, |_| {});
+    }
+    let dir = Dir::new();
+    for shell in ["", "zsh -fc "] {
+        for command in [
+            "read -r x </dev/tty",
+            "echo x >/dev/tty",
+            "cat </dev/tty",
+            "cat /dev/tty",
+        ] {
+            let script = if shell.is_empty() {
+                command.to_owned()
+            } else {
+                format!("{shell}'{command}'")
+            };
+            let out = run(dir.path(), &script, json!({}), 5_000);
+            assert!(!out.timed_out, "{script}: {out:?}");
+            assert!(out.code.is_some_and(|code| code != 0), "{script}: {out:?}");
+            assert!(!out.stderr.is_empty(), "{script}: {out:?}");
+        }
+    }
+}
+
+/// Failure mode: the walk kept up to 1024 directories open whatever the process may open, and with fewer left out what it
+/// could not open.
+#[cfg(unix)]
+#[test]
+fn a_search_of_a_wide_tree_stays_within_the_open_file_limit() {
+    const NAME: &str = "a_search_of_a_wide_tree_stays_within_the_open_file_limit";
+    const DIRS: usize = 1500;
+    if !is_inner(NAME) {
+        return in_a_process_of_its_own(NAME, |child| {
+            use std::os::unix::process::CommandExt as _;
+            // SAFETY: `setrlimit` is async-signal-safe and reads a value the closure owns.
+            #[allow(unsafe_code)]
+            unsafe {
+                child.pre_exec(|| {
+                    unsafe extern "C" {
+                        fn setrlimit(resource: i32, limit: *const [u64; 2]) -> i32;
+                    }
+                    // `RLIMIT_NOFILE` is 7 on Linux and 8 on macOS and the BSDs.
+                    let resource = if cfg!(target_os = "linux") { 7 } else { 8 };
+                    if setrlimit(resource, &[256, 256]) == 0 {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::last_os_error())
+                    }
+                });
+            }
+        });
+    }
+    let dir = Dir::new();
+    for i in 0..DIRS {
+        for sub in ["a", "b", "c"] {
+            dir.write(&format!("tree/{i}/{sub}/f"), "needle\n");
+        }
+    }
+    let found = format!("{}\n", DIRS * 3);
+    for script in [
+        "grep -r needle tree | wc -l | tr -d ' '",
+        "rg needle tree | wc -l | tr -d ' '",
+        "fd -t f . tree | wc -l | tr -d ' '",
+    ] {
+        let out = run(dir.path(), script, json!({}), 60_000);
+        assert_eq!(
+            (text(&out.stdout), out.stderr.as_str()),
+            (found.clone(), ""),
+            "{script}"
+        );
+    }
+}
+
+/// Makes the link `name` to a directory that does not exist.
+fn dangling_link(dir: &Dir, name: &str) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("nothing", dir.path().join(name)).unwrap();
+    #[cfg(windows)]
+    {
+        // A junction, which needs no privilege.
+        let target = dir.path().join("gone");
+        std::fs::create_dir(&target).unwrap();
+        let made = std::process::Command::new("cmd.exe")
+            .args(["/c", "mklink", "/J"])
+            .args([dir.path().join(name), target.clone()])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        std::fs::remove_dir(target).unwrap();
+    }
+}
+
+#[test]
+fn a_followed_link_that_leads_nowhere_is_not_passed_over_in_silence() {
+    let dir = Dir::new();
+    dir.write("a.txt", "needle\n");
+    dangling_link(&dir, "broken");
+    for (script, stdout, code) in [
+        ("fd -L . | sort", "a.txt\nbroken\n", 0),
+        ("fd -L -t l", "broken\n", 0),
+        ("rg -L -l needle", "a.txt\n", 2),
+        ("grep -Rl needle .", "./a.txt\n", 2),
+    ] {
+        let out = dir.sh(script);
+        assert_eq!(
+            (text(&out.stdout).as_str(), out.code),
+            (stdout, Some(code)),
+            "{script}: {out:?}"
+        );
+        assert_eq!(
+            out.stderr.contains("broken"),
+            code == 2,
+            "{script}: {out:?}"
+        );
+    }
+    // Not followed, or left out before it is opened.
+    for script in [
+        "rg -l needle",
+        "grep -rl needle .",
+        "grep -Rl --include='*.txt' needle .",
+    ] {
+        let out = dir.sh(script);
+        assert_eq!(
+            (out.stderr.as_str(), out.code),
+            ("", Some(0)),
+            "{script}: {out:?}"
+        );
+    }
+}
+
+/// Failure mode: such a line in any repository overflowed the stack and ended the worker.
+#[test]
+fn an_ignore_file_cannot_end_the_worker() {
+    const N: usize = 100_000;
+    let dir = Dir::new();
+    dir.write(
+        ".ignore",
+        format!(
+            "{}none\n{}none{}\n{}\nleft-out\n",
+            "*".repeat(N),
+            "{".repeat(N),
+            "}".repeat(N),
+            "*a".repeat(N)
+        ),
+    );
+    dir.write("aaaa", "needle\n");
+    dir.write("left-out", "needle\n");
+    for script in ["rg -l needle", "fd ."] {
+        let out = dir.sh(script);
+        assert_eq!(
+            (text(&out.stdout).as_str(), out.code),
+            ("aaaa\n", Some(0)),
+            "{script}: {:?}",
+            out.stderr.get(..200)
+        );
+    }
+}
+
+#[test]
+fn a_perl_pattern_with_a_repeated_group_matches_a_long_line() {
+    let dir = Dir::new();
+    dir.write("long", format!("{}\n", "ab".repeat(50_000)));
+    for script in ["rg -c -P '^(?:a|b)*$' long", "grep -c -P '^(?:a|b)*$' long"] {
+        let out = dir.sh(script);
+        assert_eq!(
+            (text(&out.stdout).as_str(), out.code),
+            ("1\n", Some(0)),
+            "{script}: {out:?}"
+        );
+    }
+}
+
+/// `$!` of a job that runs inside the shell names no process of the system.
+#[test]
+fn tail_waits_for_a_job_inside_the_shell() {
+    gives(
+        ": >log; (sleep 1.5; echo last >>log) & tail --pid=$! -f log; echo end",
+        "last\nend\n",
+        0,
+    );
+    // One that ended already.
+    gives(
+        "echo x >log; (exit 0) & p=$!; wait $p; tail --pid=$p -f log; echo end",
+        "x\nend\n",
+        0,
+    );
+}
+
 /// Appends to the file `beat` until the file `stop` exists, at most half a minute.
 fn beat() {
     use std::io::Write as _;

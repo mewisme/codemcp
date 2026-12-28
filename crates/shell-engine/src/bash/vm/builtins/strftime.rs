@@ -113,6 +113,10 @@ const fn weeks_in_year(y: i64) -> u32 {
 	}
 }
 
+/// The widest field of a conversion. The shells give `strftime` a buffer of
+/// 128 bytes (zsh a few more), and drop what does not fit.
+const MAX_WIDTH: usize = 4096;
+
 /// `strftime(fmt)` at `secs` since the epoch in a zone `offset` seconds
 /// east of UTC named `abbr`.
 pub fn format(fmt: &[u8], secs: i64, offset: i32, abbr: &[u8]) -> Vec<u8> {
@@ -158,9 +162,13 @@ fn render(fmt: &[u8], tm: &Tm<'_>, out: &mut Vec<u8>) {
 		while fmt.get(i).is_some_and(u8::is_ascii_digit) {
 			i += 1;
 		}
-		let width = std::str::from_utf8(&fmt[wstart..i])
-			.ok()
-			.and_then(|w| w.parse::<usize>().ok());
+		// Digits that do not parse are too many, unless there are none.
+		let width = (i > wstart).then(|| {
+			std::str::from_utf8(&fmt[wstart..i])
+				.ok()
+				.and_then(|w| w.parse::<usize>().ok())
+				.map_or(MAX_WIDTH, |w| w.min(MAX_WIDTH))
+		});
 		if matches!(fmt.get(i), Some(b'E' | b'O')) {
 			i += 1;
 		}

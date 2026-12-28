@@ -286,10 +286,16 @@ pub fn exec(
 				if let Some(list) = cmd.redirs {
 					// Opens: `CmdExpanded` reads the clock after them.
 					k.clock_stale();
+					if unit.mode.dialect() == crate::bash::ids::Dialect::Bash
+						&& let Err(err) = scope_redir_vars(k, vp, cx, &unit.redirs[list as usize])
+					{
+						k.fail(err);
+						return Flow::Discard(1);
+					}
 					// Redirections do not see the command's temporary
 					// environment (bash `expanding_redir`).
 					let at = state::scope_count(&k.root, vp).saturating_sub(1);
-					let hidden = if st(vp).scoped && !cmd.assigns.is_empty() {
+					let hidden = if st(vp).scoped && !cmd.assigns.is_empty() && !st(vp).argv.is_empty() {
 						state::pop_scope(&mut k.root, cx.store, vp)
 					} else {
 						None
@@ -417,6 +423,41 @@ pub fn exec(
 			},
 		}
 	}
+}
+
+/// A command without words (`{v}>file`): bash performs its redirections in a
+/// child, so what they store in `{var}` is gone with the command. The
+/// variables get a temporary scope here that starts with their values.
+fn scope_redir_vars(
+	k: &mut Kernel,
+	vp: &mut Vproc,
+	cx: &mut Cx<'_>,
+	redirs: &[ir::RedirIr],
+) -> Result<(), StoreError> {
+	let e = st(vp);
+	if e.scoped || !e.argv.is_empty() {
+		return Ok(());
+	}
+	let mut vars = VarMap::default();
+	for r in redirs {
+		let ir::RedirFdIr::Var(name) = &r.fd else {
+			continue;
+		};
+		let base = builtins::split_subscript(name).0;
+		let base = match state::deref(&k.root, cx.store, vp, base)? {
+			state::Deref::To { name, .. } => name,
+			_ => BString::from(base),
+		};
+		let old = state::lookup_declared(&k.root, cx.store, vp, &base)?.cloned();
+		vars.insert(base, old);
+	}
+	if vars.is_empty() {
+		return Ok(());
+	}
+	st(vp).scoped = true;
+	let scope = Scope { vars, positional: None, func: None, zsh: None };
+	state::push_scope(&mut k.root, cx.store, vp, scope);
+	Ok(())
 }
 
 /// An assignment statement of plain scalar values (`i=$((i+1))`,
@@ -2187,23 +2228,23 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 			Some(Search::NotFound) => {
 				sc.io().search = None;
 				// The host's stand-in for a missing tool, unless a not-found
-				// hook handles it; `exec` keeps its not-found handling (a
-				// process image cannot be a native).
+				// hook handles it (bash's `exec` calls none). `exec` runs it
+				// like any command, then the shell ends.
 				let exec = sc.exec.as_mut().expect("exec");
+				let replacing = exec.exec_as.is_some();
 				let rctx = ResolveCtx { has_slash: false, via: Via::Plain };
 				let target = if let Some(original) = fallback {
 					original
-				} else if exec.exec_as.is_none() && cx.host.defers_to_path(BStr::new(&name), &exec.argv)
-				{
+				} else if cx.host.defers_to_path(BStr::new(&name), &exec.argv) {
 					// A deferred command whose shadowed program `PATH` lacks:
 					// the host's own command after all.
 					resolve(k, cx, vp, &name, exec::mode_of(vp), rctx)
 						.map_or(Target::NotFound, Target::from)
-				} else if exec.exec_as.is_none()
-					&& vp.lineage.detached
+				} else if (replacing || vp.lineage.detached)
 					&& cx.host.resolve(BStr::new(&name), exec::mode_of(vp), rctx) == Resolved::SelfShell
 				{
-					// A detached tree's shell `PATH` lacks: the engine's own.
+					// The shell of `exec` or of a detached tree that `PATH`
+					// lacks: the engine's own.
 					Target::SelfShell
 				} else if exec.exec_as.is_none()
 					&& exec.via_command
@@ -2214,12 +2255,11 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 					// zsh `command NAME` runs a program: the host's utility
 					// stands in for the one `PATH` lacks.
 					found.into()
-				} else if exec.exec_as.is_none()
-					&& let Ok(Some(id)) = file_builtin(cx, vp, &name)
-				{
+				} else if let Ok(Some(id)) = file_builtin(cx, vp, &name) {
 					Target::Intrinsic(id)
-				} else if exec.exec_as.is_none()
-					&& !has_not_found_hook(cx, vp)
+				} else if replacing && let Some(id) = program_builtin(vp, &name) {
+					Target::Intrinsic(id)
+				} else if (replacing || !has_not_found_hook(cx, vp))
 					&& let Some(native) = cx.host.fallback(BStr::new(&name))
 				{
 					Target::Native(native)
@@ -2388,8 +2428,18 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 			s.stage = Stage::Output;
 			None
 		},
-		Target::SelfShell => match build_env(k, cx, vp, None) {
-			Ok(env) => super::nested::start(k, vp, cx, line, &env),
+		Target::SelfShell => match command_env(k, cx, vp, None) {
+			Ok(env) => match st(vp).exec_as.clone() {
+				Some(mut how) => {
+					// zsh is known by its name (`exec -a NAME zsh`).
+					if st(vp).argv[0] == "zsh" {
+						how.argv0 = None;
+					}
+					let argv = spawn_argv(&st(vp).argv, Some(&*how));
+					super::nested::start_as(k, vp, cx, line, &env, &argv)
+				},
+				None => super::nested::start(k, vp, cx, line, &env),
+			},
 			Err(err) => {
 				k.fail(err);
 				Some(Flow::Discard(1))
@@ -2398,7 +2448,7 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 		Target::Refused { path, code } => refused(k, vp, cx, line, &path, code),
 		Target::Tool(tool) => {
 			let (env, umask) =
-				match build_env(k, cx, vp, None).and_then(|env| Ok((env, state::umask(cx.store, vp)?))) {
+				match command_env(k, cx, vp, None).and_then(|env| Ok((env, state::umask(cx.store, vp)?))) {
 					Ok(v) => v,
 					Err(err) => {
 						k.fail(err);
@@ -2440,7 +2490,7 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 		},
 		Target::Native(native) | Target::Device(native) => {
 			let (env, umask) =
-				match build_env(k, cx, vp, None).and_then(|env| Ok((env, state::umask(cx.store, vp)?))) {
+				match command_env(k, cx, vp, None).and_then(|env| Ok((env, state::umask(cx.store, vp)?))) {
 					Ok(v) => v,
 					Err(err) => {
 						k.fail(err);
@@ -2448,8 +2498,9 @@ fn dispatch(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) 
 					},
 				};
 			let extra = extra_fds(vp);
-			let argv = st(vp).argv.clone();
-			let tag = st(vp).tag;
+			let s = st(vp);
+			let argv = spawn_argv(&s.argv, s.exec_as.as_deref());
+			let tag = s.tag;
 			let jobs = job_pids(vp, &argv);
 			let inv = Invocation {
 				argv: &argv,
@@ -2829,6 +2880,10 @@ fn zsh_restricted_external(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line
 	true
 }
 
+/// The deepest nesting of subshells a function is called in while the shells
+/// around it are all still there.
+const MAX_SUBSHELLS: u32 = 500;
+
 /// Push a function frame with its scope (positional parameters, prefix
 /// assignments as locals).
 fn call_function(
@@ -2839,11 +2894,7 @@ fn call_function(
 	line: u32,
 	name: BString,
 ) -> Option<Flow> {
-	let depth = vp
-		.frames
-		.iter()
-		.filter(|f| matches!(f.kind, FrameKind::Function { .. }))
-		.count() as u32;
+	let depth = call_depth(vp);
 	if vp.mode.dialect() == crate::bash::ids::Dialect::Zsh
 		&& let Some(flow) = zsh_funcnest(k, vp, cx, line, &name, depth)
 	{
@@ -2862,9 +2913,21 @@ fn call_function(
 		},
 	};
 	let limit = k.engine.config().max_call_depth;
+	// Recursion through subshells (`f() { (f); }`) ends sooner: each level is a
+	// process the scheduler keeps track of. One level after another ending (a
+	// background job that starts the next) is no recursion.
+	let limit = if super::subshell_depth(vp) >= MAX_SUBSHELLS && k.vprocs >= MAX_SUBSHELLS as usize {
+		0
+	} else {
+		limit
+	};
 	let max = funcnest.map_or(limit, |n| u32::try_from(n).unwrap_or(u32::MAX).min(limit));
 	if depth >= max {
-		let max = funcnest.map_or(max, |n| u32::try_from(n).unwrap_or(u32::MAX));
+		let max = if max == 0 {
+			depth
+		} else {
+			funcnest.map_or(max, |n| u32::try_from(n).unwrap_or(u32::MAX))
+		};
 		k.diag(cx, vp, line, Diag::FuncNest { name, max });
 		return Some(Flow::Discard(1));
 	}
@@ -3634,7 +3697,7 @@ fn push_call(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, callee: Callee, ca
 	{
 		k.fail(err);
 	}
-	let scope = Scope { vars, positional: Some(args), func: Some(argzero.unwrap_or(name)), zsh };
+	let scope = Scope { vars, positional: Some(args.into()), func: Some(argzero.unwrap_or(name)), zsh };
 	state::push_scope(&mut k.root, cx.store, vp, scope);
 	// `$?` at the function's entry is the caller's (bash's
 	// `execute_function` leaves `last_command_exit_value` alone).
@@ -3740,11 +3803,12 @@ fn caller_warns_nested(k: &Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> Result<bool, 
 	Ok(false)
 }
 
-/// Function frames running in `vp` (the call depth).
+/// The functions running in `vp` and, for a subshell, in the shells it was
+/// forked from (the call depth, which `fork(2)` copies in bash and zsh).
 fn call_depth(vp: &Vproc) -> u32 {
-	vp.frames
+	vp.calls
 		.iter()
-		.filter(|f| matches!(f.kind, FrameKind::Function { .. }))
+		.filter(|c| matches!(c.kind, super::callstack::CallKind::Function { .. }))
 		.count() as u32
 }
 
@@ -4039,6 +4103,21 @@ fn run_builtin(
 	if id == IntrinsicId::Exec {
 		return exec_builtin(k, vp, cx, line);
 	}
+	// Woken while it waits for input: go on with that read. Running the
+	// builtin first would write its question again. `zpty` does run again:
+	// it has to see that its command ended.
+	if id != IntrinsicId::Zpty {
+		let mut sc = exec::take_scratch(vp);
+		let read = sc
+			.probing()
+			.filter(|p| matches!(p, Probe::Input { .. }))
+			.cloned();
+		let res = read.map(|p| probe::perform_mut(k, cx, vp, &mut sc, &p));
+		vp.frames.last_mut().expect("frame").scratch = Some(sc);
+		if let Some(Err(key)) = res {
+			return Some(Flow::Block(key));
+		}
+	}
 	let mut parts = 0;
 	loop {
 		let mut sc = exec::take_scratch(vp);
@@ -4272,9 +4351,46 @@ fn builtin_zsh_stop(
 	flow
 }
 
+/// What bash's `exec` runs for `argv`: a program, never a function or a
+/// builtin. The host's utility stands for the program of its name, as for a
+/// plain command; the host's own shell only where `PATH` has none.
+fn exec_target(
+	k: &mut Kernel,
+	cx: &mut Cx<'_>,
+	vp: &Vproc,
+	argv: &[BString],
+) -> Result<Target, StoreError> {
+	let name = BStr::new(&argv[0]);
+	if names_path(k, name) {
+		return Ok(Target::External(absolute(&vp.cwd, name)));
+	}
+	let rctx = ResolveCtx { has_slash: false, via: Via::Plain };
+	let found = resolve(k, cx, vp, name, exec::mode_of(vp), rctx)?;
+	if !matches!(found, Resolved::Tool(_) | Resolved::Native(_) | Resolved::Device(_))
+		|| cx.host.defers_to_path(name, argv)
+	{
+		return Ok(Target::Search);
+	}
+	let program_first = cx.host.prefers_background_program(name, &found);
+	Ok(match found {
+		Resolved::Native(native) if program_first => Target::SearchNative(native),
+		Resolved::Tool(tool) if program_first => Target::SearchTool(tool),
+		found => found.into(),
+	})
+}
+
+/// The builtin `exec` runs in place of a program of its name that `PATH`
+/// lacks: only names every system has as a program.
+fn program_builtin(vp: &Vproc, name: &[u8]) -> Option<IntrinsicId> {
+	matches!(name, b"[" | b"echo" | b"false" | b"kill" | b"printf" | b"pwd" | b"test" | b"true")
+		.then(|| IntrinsicId::lookup(name, vp.mode))
+		.flatten()
+}
+
 /// `exec [-cl] [-a name] [command [arg …]]`: without a command its
-/// redirections stay in effect; with one, the command (an external, found
-/// on `PATH`) replaces the shell, which exits with its status.
+/// redirections stay in effect; with one, the command (a program or the
+/// host's utility, [`exec_target`]) replaces the shell, which exits with its
+/// status.
 fn exec_builtin(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) -> Option<Flow> {
 	const USAGE: &[u8] =
 		b"exec: usage: exec [-cl] [-a name] [command [argument ...]] [redirection ...]\n";
@@ -4357,10 +4473,14 @@ fn exec_builtin(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, line: u32) -> O
 		// (then the shell exits); only `posixbuiltins` limits it to
 		// externals.
 		None
-	} else if names_path(k, &name) {
-		Some(Target::External(absolute(&vp.cwd, &name)))
 	} else {
-		Some(Target::Search)
+		match exec_target(k, cx, vp, &argv[i..]) {
+			Ok(target) => Some(target),
+			Err(err) => {
+				k.fail(err);
+				return Some(Flow::Discard(1));
+			},
+		}
 	};
 	let s = st(vp);
 	s.argv = argv[i..].to_vec();
@@ -4983,7 +5103,14 @@ fn finish(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op) -> Flow {
 				Flow::Discard(n)
 			}
 		},
-		Some(Transfer::Exec) => Flow::Exit(status),
+		Some(Transfer::Exec) => {
+			// The command took the shell's place: no EXIT trap is left to run.
+			vp.exit_trap_run = true;
+			if let Some(run) = vp.runs.front_mut() {
+				run.exit_trap_started = true;
+			}
+			Flow::Exit(status)
+		},
 	}
 }
 
@@ -5115,14 +5242,12 @@ fn run_interpreter(
 				Ok(ProbeResult::Path(Some(found))) => {
 					target = Some(Target::External(absolute(&vp.cwd, &found)));
 				},
-				// A process image cannot be a utility of the host.
-				Ok(_) if st(vp).exec_as.is_none() => {
+				Ok(_) => {
 					target = match cx.host.resolve(name, crate::bash::ids::ModeId::Bash, rctx) {
 						found @ (Resolved::Tool(_) | Resolved::Native(_)) => Some(found.into()),
 						_ => None,
 					};
 				},
-				Ok(_) => {},
 			}
 		}
 	}
@@ -5156,17 +5281,27 @@ fn run_interpreter(
 	None
 }
 
-/// The environment script `path` is given (`exec -c`: none).
+/// The environment of the command ([`build_env`]; `exec -c`: none).
+fn command_env(
+	k: &Kernel,
+	cx: &mut Cx<'_>,
+	vp: &mut Vproc,
+	path: Option<&BString>,
+) -> Result<EnvView, StoreError> {
+	if st(vp).exec_as.as_ref().is_some_and(|e| e.clear_env) {
+		return Ok(EnvView::new(Vec::new()));
+	}
+	build_env(k, cx, vp, path)
+}
+
+/// The environment script `path` is given ([`command_env`]).
 fn script_env(
 	k: &mut Kernel,
 	cx: &mut Cx<'_>,
 	vp: &mut Vproc,
 	path: &BString,
 ) -> Result<EnvView, Flow> {
-	if st(vp).exec_as.as_ref().is_some_and(|e| e.clear_env) {
-		return Ok(EnvView::new(Vec::new()));
-	}
-	build_env(k, cx, vp, Some(path)).map_err(|err| {
+	command_env(k, cx, vp, Some(path)).map_err(|err| {
 		k.fail(err);
 		Flow::Discard(1)
 	})
@@ -5259,12 +5394,20 @@ pub fn command_probe(
 	answer
 }
 
-/// After a failed `exec command`: the shell exits with the failure status
-/// (`Transfer::Exec`), unless it is not a subshell and `execfail` is set or
-/// it is interactive (bash's `no_exit_on_failed_exec`). Then it goes on, and
-/// the command's redirections are undone.
+/// After a failed `exec command`: the shell exits with the failure status,
+/// in bash through its EXIT trap (zsh runs none), unless it is not a subshell
+/// and `execfail` is set or it is interactive (bash's
+/// `no_exit_on_failed_exec`). Then it goes on, and the command's redirections
+/// are undone.
 fn exec_failed(k: &mut Kernel, cx: &mut Cx<'_>, vp: &mut Vproc) {
-	if st(vp).exec_as.is_none() || super::nested::in_subshell(cx.store, vp) {
+	if st(vp).exec_as.is_none() {
+		return;
+	}
+	if vp.mode.dialect() == crate::bash::ids::Dialect::Bash {
+		let s = st(vp);
+		s.control = Some(Transfer::Exit(s.status));
+	}
+	if super::nested::in_subshell(cx.store, vp) {
 		return;
 	}
 	let execfail = state::option(&mut k.root, cx.store, vp, crate::bash::store::OptId::Execfail)

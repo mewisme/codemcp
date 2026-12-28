@@ -848,6 +848,17 @@ mod chunks {
 	
 			Ok(Some(self.bytes))
 		}
+	
+		/// Appends the bytes of `other` if there is room for all of them, and
+		/// tells whether there was.
+		fn append(&mut self, other: &Self) -> bool {
+			let Some(room) = self.buffer[self.bytes..].get_mut(..other.bytes) else {
+				return false;
+			};
+			room.copy_from_slice(other.get_buffer());
+			self.bytes += other.bytes;
+			true
+		}
 	}
 	
 	/// An abstraction layer on top of [`BytesChunk`] mainly to simplify filling
@@ -920,15 +931,17 @@ mod chunks {
 			// if possible
 			while chunk.fill(reader)?.is_some() {
 				self.bytes += chunk.bytes as u64;
-				self.chunks.push_back(chunk.clone());
+				// A writer that does not buffer gives a few bytes a read, which
+				// would each take a whole chunk.
+				if !self.chunks.back_mut().is_some_and(|last| last.append(&chunk)) {
+					self.chunks.push_back(chunk.clone());
+				}
 	
-				if let Some(first) =
+				while let Some(first) =
 					self.chunks.pop_front_if(|first| self.bytes - first.bytes as u64 > self.num_print)
 				{
 					chunk = first;
 					self.bytes -= chunk.bytes as u64;
-				} else {
-					*chunk = BytesChunk::new();
 				}
 			}
 	
@@ -1096,6 +1109,16 @@ mod chunks {
 			}
 		}
 	
+		/// Appends `other` if there is room for all of it; see
+		/// [`BytesChunk::append`].
+		fn append(&mut self, other: &Self) -> bool {
+			let appended = self.chunk.append(&other.chunk);
+			if appended {
+				self.lines += other.lines;
+			}
+			appended
+		}
+	
 		/// Calculates the offset in bytes within this buffer from the offset in
 		/// number of lines. The resulting offset is 0-based and points to the byte
 		/// after the delimiter.
@@ -1194,16 +1217,17 @@ mod chunks {
 	
 			while chunk.fill(reader)?.is_some() {
 				self.lines += chunk.lines as u64;
-				self.chunks.push_back(chunk.clone());
+				// As in [`BytesChunkBuffer::fill`].
+				if !self.chunks.back_mut().is_some_and(|last| last.append(&chunk)) {
+					self.chunks.push_back(chunk.clone());
+				}
 	
-				if let Some(first) =
+				while let Some(first) =
 					self.chunks.pop_front_if(|first| self.lines - first.lines as u64 > self.num_print)
 				{
 					chunk = first;
 	
 					self.lines -= chunk.lines as u64;
-				} else {
-					*chunk = LinesChunk::new(self.delimiter);
 				}
 			}
 	
@@ -1253,6 +1277,62 @@ mod chunks {
 		}
 	}
 	
+	#[cfg(test)]
+	mod small_reads {
+		use std::io::{self, BufReader, Read};
+
+		use super::{BUFFER_SIZE, BytesChunkBuffer, LinesChunkBuffer};
+
+		/// Gives `0` one byte a read, with a newline after every `line` bytes.
+		struct Drip {
+			left: usize,
+			line: usize,
+		}
+
+		impl Read for Drip {
+			fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+				if self.left == 0 {
+					return Ok(0);
+				}
+				buffer[0] = if self.left % self.line == 0 { b'\n' } else { b'0' };
+				self.left -= 1;
+				Ok(1)
+			}
+		}
+
+		#[test]
+		fn reads_of_one_byte_share_a_chunk() {
+			let bytes = 10 * BUFFER_SIZE;
+			let drip = |line| BufReader::new(Drip { left: bytes, line });
+
+			let mut kept = BytesChunkBuffer::new(bytes as u64);
+			kept.fill(&mut drip(100)).unwrap();
+			assert_eq!(kept.chunks.len(), 10);
+			let mut out = Vec::new();
+			kept.print(&mut out).unwrap();
+			assert_eq!(out.len(), bytes);
+
+			// One line that never ends, then lines of 100 bytes, of which the last lacks its
+			// newline.
+			for (line, count) in [(usize::MAX, bytes), (100, 99)] {
+				let mut kept = LinesChunkBuffer::new(b'\n', 1);
+				kept.fill(&mut drip(line)).unwrap();
+				assert!(kept.chunks.len() <= 10, "{}", kept.chunks.len());
+				let mut out = Vec::new();
+				kept.write(&mut out).unwrap();
+				assert_eq!(out.len(), count);
+			}
+
+			// The bytes asked for start in the middle of a chunk.
+			let mut kept = BytesChunkBuffer::new(BUFFER_SIZE as u64 + 5);
+			kept.fill(&mut drip(100)).unwrap();
+			assert!(kept.chunks.len() <= 3, "{}", kept.chunks.len());
+			let mut out = Vec::new();
+			kept.print(&mut out).unwrap();
+			assert_eq!(out.len(), BUFFER_SIZE + 5);
+		}
+	}
+
 	#[cfg(any())] // upstream test code: not built in CodeMCP
 	mod tests {
 		use crate::tail::chunks::{BUFFER_SIZE, BytesChunk};
@@ -1591,6 +1671,9 @@ mod follow {
 			watch: Option<Watch>,
 			pub files: FileHandling,
 		
+			/// Whether the process `pid` still runs, for a job the shell runs
+			/// itself, which the operating system does not know.
+			pub shell_process: Option<Arc<AtomicBool>>,
 			pub pid: platform::Pid,
 			pub stdout: StreamWriter,
 			pub stderr: OpenFile,
@@ -1614,7 +1697,18 @@ mod follow {
 					0
 				};
 		
-				Self { retry, follow, use_polling, watch: None, files, pid, stdout, stderr, cancel }
+				Self {
+					retry,
+					follow,
+					use_polling,
+					watch: None,
+					files,
+					shell_process: None,
+					pid,
+					stdout,
+					stderr,
+					cancel,
+				}
 			}
 		
 			pub fn from(
@@ -1777,8 +1871,9 @@ mod follow {
 			fn check_all(&mut self, settings: &Settings) -> TailResult<bool> {
 				let mut read_some = false;
 				for input in &settings.inputs {
-					let InputKind::File(path) = input.kind() else {
-						continue;
+					let path = match input.kind() {
+						InputKind::File(path) if path != Path::new(text::DEV_STDIN) => path.as_path(),
+						_ => Path::new(text::DASH),
 					};
 					if self.files.contains_key(path) {
 						read_some |= self.check(path, settings, false)?;
@@ -1818,7 +1913,8 @@ mod follow {
 					self.files.get_mut(path).unchanged_stats = 0;
 					return Ok(true);
 				}
-				if changed || !self.follow_name() {
+				// Standard input has a handle and no name.
+				if changed || !self.follow_name() || path == Path::new(text::DASH) {
 					return Ok(false);
 				}
 				let data = self.files.get_mut(path);
@@ -1996,8 +2092,14 @@ mod follow {
 				if observer.cancel.load(Ordering::Relaxed) {
 					return Ok(());
 				}
-				// With `--pid=p`, tail stops once process p is gone.
-				if observer.pid != 0 && process.is_dead() {
+				// With `--pid=p`, tail stops once process p is gone, after a last
+				// look at what it wrote.
+				let dead = match &observer.shell_process {
+					Some(running) => !running.load(Ordering::Acquire),
+					None => observer.pid != 0 && process.is_dead(),
+				};
+				if dead {
+					observer.check_all(settings)?;
 					return Ok(());
 				}
 				let now = Instant::now();
@@ -2560,7 +2662,10 @@ use clap::ArgMatches;
 use memchr::{memchr_iter, memrchr_iter};
 use uucore::display::Quotable;
 
-use crate::host::{Host, Utility, matches_parser};
+use crate::{
+	host::{Host, Stdin, Utility, matches_parser, strip_errno},
+	openfile::OpenFile,
+};
 
 use args::{FilterMode, Settings, Signum};
 use chunks::ReverseChunks;
@@ -2911,6 +3016,8 @@ fn uu_tail(settings: &Settings, host: &mut Host) -> TailResult<()> {
 		host.stderr_clone(),
 		host.cancel_flag(),
 	);
+	observer.shell_process =
+		u64::try_from(settings.pid).ok().and_then(|pid| host.shell_process(pid));
 
 	observer.start(settings, host)?;
 
@@ -2936,7 +3043,14 @@ fn uu_tail(settings: &Settings, host: &mut Host) -> TailResult<()> {
 	}
 	observer.stdout.flush()?;
 
-	if settings.follow.is_some() {
+	let is_stdin = |input: &Input| match input.kind() {
+		InputKind::Stdin => true,
+		InputKind::File(path) => cfg!(unix) && path == Path::new(text::DEV_STDIN),
+	};
+	let only_stdin = settings.inputs.iter().all(is_stdin);
+	if settings.follow.is_some()
+		&& (!only_stdin || observer.files.contains_key(Path::new(text::DASH)))
+	{
 		/*
 		POSIX specification regarding tail -f
 		If the input file is a regular file or if the file operand specifies a FIFO, do not
@@ -3013,9 +3127,8 @@ fn tail_file(
 		#[cfg(not(unix))]
 		let open_result = fs.open(path);
 
-		match open_result {
-			Ok(mut file) => {
-				let st = file.metadata()?;
+		match open_result.and_then(|file| file.metadata().map(|st| (file, st))) {
+			Ok((mut file, st)) => {
 				let blksize_limit =
 					uucore::fs::sane_blksize::sane_blksize(st.blksize().unwrap_or_default());
 				header_printer.print_input(input, &mut observer.stdout);
@@ -3036,18 +3149,16 @@ fn tail_file(
 					observer.add_bad_path(path, input.display_name.as_str(), false)?;
 				}
 			},
-			Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-				observer.add_bad_path(path, input.display_name.as_str(), false)?;
-				let message = format!("cannot open '{}' for reading: {e}", input.display_name);
-				let _ = writeln!(observer.stderr, "tail: {message}");
-				host.fail(1);
-			},
+			// The operands after it are still printed.
 			Err(e) => {
 				observer.add_bad_path(path, input.display_name.as_str(), false)?;
-				return Err(TailError::message(format!(
-					"cannot open '{}' for reading: {e}",
-					input.display_name
-				)));
+				let _ = writeln!(
+					observer.stderr,
+					"tail: cannot open '{}' for reading: {}",
+					input.display_name,
+					strip_errno(&e)
+				);
+				host.fail(1);
 			},
 		}
 	}
@@ -3103,12 +3214,33 @@ fn tail_stdin(
 	header_printer: &mut HeaderPrinter,
 	input: &Input,
 	observer: &mut Observer,
-	stdin: &mut impl Read,
+	stdin: &mut Stdin,
 ) -> TailResult<()> {
 	header_printer.print_input(input, &mut observer.stdout);
-	let mut reader = BufReader::new(stdin);
-	unbounded_tail(&mut reader, settings, &mut observer.stdout)?;
+	unbounded_tail(&mut BufReader::new(&mut *stdin), settings, &mut observer.stdout)?;
+	// A regular file is followed through this handle, which shares its position.
+	// The end of a pipe is final: `-f` is ignored there, as POSIX asks.
+	if settings.follow.is_some()
+		&& let Some(file) = regular_file(stdin.file())
+	{
+		observer.add_path(
+			Path::new(text::DASH),
+			input.display_name.as_str(),
+			Some(BufReader::new(file)),
+			true,
+		)?;
+	}
 	Ok(())
+}
+
+/// Another handle on `file` if it is a regular file.
+fn regular_file(file: &OpenFile) -> Option<codemcp_shell_vfs::File> {
+	let file = match file {
+		OpenFile::File(file) => file.try_clone().ok()?.into(),
+		OpenFile::Vfs(file) => file.try_clone().ok()?,
+		OpenFile::Stream(_) => return None,
+	};
+	file.metadata().is_ok_and(|metadata| metadata.is_file()).then_some(file)
 }
 
 /// Find the index after the given number of instances of a given byte.
@@ -3261,25 +3393,25 @@ fn bounded_tail(
 			backwards_thru_file(file, *count, *delimiter);
 		},
 		FilterMode::Lines(Signum::Positive(count), delimiter) if count > &1 => {
-			let i = forwards_thru_file(file, *count - 1, *delimiter).unwrap();
-			file.seek(SeekFrom::Start(i as u64)).unwrap();
+			let i = forwards_thru_file(file, *count - 1, *delimiter)?;
+			file.seek(SeekFrom::Start(i as u64))?;
 		},
 		FilterMode::Lines(Signum::MinusZero, _) => {
-			file.seek(SeekFrom::End(0)).unwrap();
+			file.seek(SeekFrom::End(0))?;
 		},
 		FilterMode::Bytes(Signum::Negative(count)) => {
-			if file.seek(SeekFrom::End(-(*count as i64))).is_err() {
-				file.seek(SeekFrom::Start(0)).unwrap();
-			}
+			let len = file.seek(SeekFrom::End(0))?;
+			file.seek(SeekFrom::Start(len.saturating_sub(*count)))?;
 			limit = Some(*count);
 		},
 		FilterMode::Bytes(Signum::Positive(count)) if count > &1 => {
 			// GNU `tail` seems to index bytes and lines starting at 1, not
 			// at 0. It seems to treat `+0` and `+1` as the same thing.
-			file.seek(SeekFrom::Start(*count - 1)).unwrap();
+			let len = file.seek(SeekFrom::End(0))?;
+			file.seek(SeekFrom::Start((*count - 1).min(len)))?;
 		},
 		FilterMode::Bytes(Signum::MinusZero) => {
-			file.seek(SeekFrom::End(0)).unwrap();
+			file.seek(SeekFrom::End(0))?;
 		},
 		_ => {},
 	}

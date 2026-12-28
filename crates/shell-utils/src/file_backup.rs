@@ -10,19 +10,15 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-#[cfg(any(feature = "util.cp", feature = "util.mv"))]
 use clap::ArgMatches;
 use codemcp_shell_vfs::{BlockingFs, child_path, file_name, parent_path, with_file_name};
 use uucore::backup_control::BackupMode;
-#[cfg(any(feature = "util.cp", feature = "util.mv"))]
 use uucore::{backup_control, display::Quotable};
 
-#[cfg(any(feature = "util.cp", feature = "util.mv"))]
 use crate::host::Host;
 
 /// Resolves a `--backup` CONTROL word (unique prefixes allowed); the error is
 /// the GNU diagnostic naming `origin`.
-#[cfg(any(feature = "util.cp", feature = "util.mv"))]
 fn match_backup_method(method: &str, origin: &str) -> Result<BackupMode, String> {
 	let matches = backup_control::BACKUP_CONTROL_VALUES
 		.iter()
@@ -48,7 +44,6 @@ fn match_backup_method(method: &str, origin: &str) -> Result<BackupMode, String>
 
 /// The backup mode selected by the `uucore::backup_control::arguments` flags,
 /// falling back to the shell's `VERSION_CONTROL`.
-#[cfg(any(feature = "util.cp", feature = "util.mv"))]
 pub(crate) fn determine_backup_mode(matches: &ArgMatches, host: &Host) -> Result<BackupMode, String> {
 	let cli_method = matches
 		.get_one::<String>(backup_control::arguments::OPT_BACKUP)
@@ -74,7 +69,6 @@ pub(crate) fn determine_backup_mode(matches: &ArgMatches, host: &Host) -> Result
 
 /// The backup suffix from `-S`, else the shell's `SIMPLE_BACKUP_SUFFIX`, else
 /// `~`; a suffix containing `/` falls back to `~`.
-#[cfg(any(feature = "util.cp", feature = "util.mv"))]
 pub(crate) fn determine_backup_suffix(matches: &ArgMatches, host: &Host) -> String {
 	let suffix = matches
 		.get_one::<String>(backup_control::arguments::OPT_SUFFIX)

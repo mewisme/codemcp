@@ -155,6 +155,7 @@ fn patcompile(
 		special: charsset(opts),
 		nsync: 0,
 		ncount: 0,
+		depth: 0,
 	};
 	if file {
 		c.globflags = state.0;
@@ -349,6 +350,10 @@ fn zstrtol(p: &[u8], mut i: usize) -> (i64, usize) {
 	(if neg { v.wrapping_neg() } else { v }, i)
 }
 
+/// Levels of groups and `^` a pattern may nest; each takes some of the
+/// compiler's stack.
+const MAX_DEPTH: u32 = 1000;
+
 /// The state of one compilation (zsh's `patparse`, `patnpar`, `patcode`,
 /// `patflags`, `patglobflags`, `zpc_special` and the header's
 /// `globflags`).
@@ -374,6 +379,8 @@ struct Compiler<'p> {
 	nsync:     u16,
 	/// Count slots allocated so far.
 	ncount:    u16,
+	/// Levels being compiled, at most [`MAX_DEPTH`].
+	depth:     u32,
 }
 
 impl Compiler<'_> {
@@ -627,6 +634,17 @@ impl Compiler<'_> {
 		starter
 	}
 
+	/// Compile with `f` one level down; 0, an error, below [`MAX_DEPTH`].
+	fn nested(&mut self, f: impl FnOnce(&mut Self) -> usize) -> usize {
+		if self.depth == MAX_DEPTH {
+			return 0;
+		}
+		self.depth += 1;
+		let node = f(self);
+		self.depth -= 1;
+		node
+	}
+
 	/// zsh `patcompbranch`: the pieces up to `|`, `)`, `~` or the end.
 	/// Returns the first node, 0 on error.
 	fn compbranch(&mut self, flagp: &mut u8, paren: bool) -> usize {
@@ -684,7 +702,7 @@ impl Compiler<'_> {
 			} else if c == self.special[ZPC_HAT] {
 				// ^pat: anything but pat, compiled as *~pat.
 				self.parse += 1;
-				latest = self.compnot(false, &mut flags);
+				latest = self.nested(|c| c.compnot(false, &mut flags));
 			} else {
 				latest = self.comppiece(&mut flags, paren);
 			}
@@ -871,9 +889,9 @@ impl Compiler<'_> {
 					let mut flags2 = 0u8;
 					starter = if kshchar == i32::from(b'!') {
 						// !(foo) is an extendedglob ^ in parentheses.
-						self.compnot(true, &mut flags2)
+						self.nested(|c| c.compnot(true, &mut flags2))
 					} else {
-						self.compswitch(true, &mut flags2)
+						self.nested(|c| c.compswitch(true, &mut flags2))
 					};
 					if starter == 0 {
 						return 0;
@@ -889,7 +907,7 @@ impl Compiler<'_> {
 				BNULLKEEP => {
 					// A backslash kept for output matches no character; the
 					// rest can no longer be a pure string.
-					let next = self.comppiece(flagp, paren);
+					let next = self.nested(|c| c.comppiece(flagp, paren));
 					*flagp &= !P_PURESTR;
 					return next;
 				},

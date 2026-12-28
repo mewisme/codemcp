@@ -231,13 +231,13 @@ impl Lifecycle {
 	}
 
 	/// Whether KILL was sent (by the escalation or [`Lifecycle::signalled`]).
-	#[cfg(any())] // upstream test code: not built in CodeMCP
+	#[cfg(test)]
 	pub const fn kill_sent(&self) -> bool {
 		self.kill_sent
 	}
 
 	/// Output pumps that have not drained yet.
-	#[cfg(all(any(), unix))]
+	#[cfg(all(test, unix))]
 	pub const fn draining(&self) -> usize {
 		self.draining
 	}
@@ -328,7 +328,7 @@ impl Tracker {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::{sync::Arc, task::Wake};
 

@@ -262,6 +262,15 @@ impl<'s> Parser<'s> {
 		let mut split: Option<Box<AsgSplit>> = None;
 		let mut sub: Option<(usize, usize, Span)> = None;
 		let mut first = true;
+		if let Some(c) = self.procsub_after.take() {
+			// `(`, the `<` or `>` before it being the end of an alias.
+			self.bump();
+			let (body, _) = self.comsub(b')', false)?;
+			let part = self.t.procsub(c == b'>', body);
+			acc.push(&mut self.t, part);
+			scan = Scan::No;
+			first = false;
+		}
 		loop {
 			// A run of ordinary bytes in the current buffer.
 			if self.pos < self.buf.len() {

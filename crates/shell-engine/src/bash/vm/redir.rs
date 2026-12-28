@@ -76,6 +76,13 @@ pub fn apply(
 	let zsh = unit.mode.dialect() == Dialect::Zsh;
 	let multios =
 		zsh && state::zsh_option(&mut k.root, cx.store, vp, ZshOpt::Multios).unwrap_or(true);
+	// A bash command without words: its `{var}` fds close with it (bash
+	// performs the redirections in a child).
+	let bare = !zsh
+		&& scratch(vp)
+			.exec
+			.as_ref()
+			.is_some_and(|e| e.argv.is_empty());
 	loop {
 		// Read without creating the progress: an empty list needs none.
 		let done = scratch(vp).io.as_ref().map_or(0, |io| io.redir.done);
@@ -153,7 +160,8 @@ pub fn apply(
 				res => res?,
 			}
 		}
-		if let RedirFdIr::Var(name) = &r.fd
+		if !bare
+			&& let RedirFdIr::Var(name) = &r.fd
 			&& !state::option(&mut k.root, cx.store, vp, OptId::VarredirClose).unwrap_or(false)
 			&& let Some(fd) = var_fd(k, vp, cx, name)
 		{
@@ -407,6 +415,22 @@ fn set_fd(vp: &mut Vproc, fd: i32, h: Option<FdRef>) {
 	vp.fds.set(fd, h);
 }
 
+/// The highest number a redirection may name plus one where no lower limit
+/// is set: the fd table has a slot for every number below the highest used.
+const MAX_FDS: u64 = 65_536;
+
+/// Whether `fd` can be opened: it is below the limit of open files, as
+/// `dup2(2)` wants it.
+fn below_limit(vp: &Vproc, fd: u32) -> bool {
+	let limit = vp
+		.rlimits
+		.iter()
+		.find(|(res, ..)| *res == crate::bash::host::Rlimit::Nofile)
+		.and_then(|&(_, soft, _)| soft)
+		.unwrap_or(MAX_FDS);
+	u64::from(fd) < limit.min(MAX_FDS)
+}
+
 /// The fd a redirection targets; `{var}` allocates one ≥ 10 and stores it
 /// (`closing`: reads the fd it holds).
 fn target_fd(
@@ -419,6 +443,10 @@ fn target_fd(
 ) -> Result<i32, Diag> {
 	match &r.fd {
 		RedirFdIr::Default => Ok(default_fd(r.op)),
+		RedirFdIr::Num(n) if !closing && !below_limit(vp, *n) => {
+			let err = std::io::Error::other(crate::bash::fd::BadFd);
+			Err(Diag::Io { path: BString::from(n.to_string()), err })
+		},
 		RedirFdIr::Num(n) => Ok(*n as i32),
 		RedirFdIr::Var(name) => {
 			if closing {
@@ -967,6 +995,9 @@ fn zsh_target_fd(
 ) -> Result<i32, Diag> {
 	match &r.fd {
 		RedirFdIr::Default => Ok(default_fd(r.op)),
+		RedirFdIr::Num(n) if !below_limit(vp, *n) => {
+			Err(zsh_msg(format!("{n}: bad file descriptor")))
+		},
 		RedirFdIr::Num(n) => Ok(*n as i32),
 		RedirFdIr::Var(name) => {
 			let readonly = state::lookup_declared(&k.root, cx.store, vp, name)

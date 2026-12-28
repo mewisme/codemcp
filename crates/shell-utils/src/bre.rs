@@ -86,6 +86,25 @@ pub(crate) enum RangeCase {
 pub(crate) enum Encoding {
 	Utf8,
 	Bytes,
+	/// As `Bytes`, in a pattern that holds characters of [`raw_char`].
+	RawBytes,
+}
+
+/// Where the characters start that stand for the bytes of a pattern that are
+/// not UTF-8: private ones that no text uses, in the order of the bytes.
+const RAW_BYTES: u32 = 0x10_FF00;
+
+/// The character that stands for `byte`, one of `0x80`-`0xFF` that is not part
+/// of UTF-8 text, while a pattern is translated.
+#[cfg(feature = "util.grep")]
+pub(crate) fn raw_char(byte: u8) -> char {
+	char::from_u32(RAW_BYTES + u32::from(byte)).unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+/// The byte `c` stands for, if it is one of [`raw_char`]'s.
+pub(crate) fn raw_byte(c: char) -> Option<u8> {
+	let byte = u32::from(c).checked_sub(RAW_BYTES)?;
+	u8::try_from(byte).ok().filter(|byte| !byte.is_ascii())
 }
 
 /// A pattern the BRE dialect cannot express.
@@ -503,7 +522,7 @@ const fn group_bit(group: u32) -> u16 {
 /// UTF-8 bytes, each a character, so a quantifier, stacked or not, repeats
 /// only the last byte, as GNU grep reads it in the C locale.
 fn push_literal(result: &mut String, c: char, encoding: Encoding) -> usize {
-	if encoding == Encoding::Utf8 || c.is_ascii() {
+	if encoding == Encoding::Utf8 || c.is_ascii() || (encoding == Encoding::RawBytes && raw_byte(c).is_some()) {
 		let start = result.len();
 		result.push(c);
 		return start;
@@ -700,7 +719,7 @@ fn push_bracket_expression(
 				// so several elements.
 				let mut body = result[body_start + 2..].chars();
 				let symbol = body.next().ok_or(BreError::InvalidCollation)?;
-				if body.next().is_some() || (encoding == Encoding::Bytes && !symbol.is_ascii()) {
+				if body.next().is_some() || (encoding != Encoding::Utf8 && !symbol.is_ascii()) {
 					return Err(BreError::InvalidCollation);
 				}
 				result.truncate(body_start);
@@ -1039,9 +1058,10 @@ fn push_bracket_folding_dotless_i(written: &mut String, chars: &mut Peekable<Cha
 }
 
 /// Translate bracket expressions in an ERE, their ranges as `case` reads them
-/// ([`RangeCase`]), rejecting repetition without an operand and the other
-/// patterns glibc refuses. Both tools read a non-interval `{` as a literal;
-/// grep also reads an unopened `)` as one, where sed rejects it.
+/// ([`RangeCase`]), rejecting the patterns glibc refuses. Both tools read a
+/// non-interval `{` as a literal; grep also reads an unopened `)` as one and
+/// leaves out a repetition without an operand (`*b`, `a|{2}b`), where sed
+/// rejects both.
 #[cfg(any(feature = "util.grep", feature = "util.sed"))]
 pub(crate) fn ere_to_rust(
 	pattern: &str,
@@ -1060,9 +1080,12 @@ pub(crate) fn ere_to_rust(
 	let mut group_starts = Vec::new();
 	let mut piece_start = 0usize;
 	let mut after_repeat = false;
+	// Whether the previous token was an anchor, which only grep repeats.
+	let mut after_anchor = false;
 	while let Some(c) = chars.next() {
 		let token_start = result.len();
 		let was_repeat = std::mem::take(&mut after_repeat);
+		let was_anchor = std::mem::take(&mut after_anchor);
 		match c {
 			'\\' => {
 				result.push(c);
@@ -1073,7 +1096,15 @@ pub(crate) fn ere_to_rust(
 						{
 							return Err(BreError::InvalidBackReference);
 						}
-						result.push(next);
+						if !grep && next.is_ascii_digit() {
+							// Apart from a digit after it: `\10` is `\1` and `0`.
+							// grep wraps its back-references itself.
+							result.insert_str(token_start, "(?:");
+							result.push(next);
+							result.push(')');
+						} else {
+							result.push(next);
+						}
 					},
 					None => return Err(BreError::TrailingBackslash),
 				}
@@ -1108,8 +1139,16 @@ pub(crate) fn ere_to_rust(
 				groups.alternative();
 				has_atom = false;
 			},
-			'^' | '$' => has_atom = false,
+			// GNU grep repeats an anchor, which then may be left out: `^*a` is `a`.
+			'^' | '$' => {
+				has_atom = grep;
+				after_anchor = true;
+				piece_start = token_start;
+			},
 			'*' | '+' | '?' if !has_atom => {
+				if grep {
+					continue;
+				}
 				return Err(BreError::RepetitionOperandMissing);
 			},
 			'*' | '+' | '?' => {
@@ -1117,6 +1156,13 @@ pub(crate) fn ere_to_rust(
 				after_repeat = true;
 			},
 			'{' => match classify_brace(chars.clone()) {
+				Brace::Interval if !has_atom && grep => {
+					chars.by_ref().find(|&next| next == '}');
+					continue;
+				},
+				Brace::Invalid(error @ BreError::IntervalTooBig) if !has_atom && grep => {
+					return Err(error);
+				},
 				Brace::Interval | Brace::Invalid(BreError::IntervalTooBig) if !has_atom => {
 					return Err(BreError::RepetitionOperandMissing);
 				},
@@ -1136,7 +1182,7 @@ pub(crate) fn ere_to_rust(
 					after_repeat = true;
 					continue;
 				},
-				Brace::Invalid(error) if has_atom => return Err(error),
+				Brace::Invalid(error) if has_atom && !was_anchor => return Err(error),
 				// glibc reads a brace with nothing to repeat as a literal.
 				Brace::Literal | Brace::Invalid(_) => {
 					result.push('\\');
@@ -1477,12 +1523,12 @@ mod tests {
 
 	// ── ERE operand validation ───────────────────────────────────────────────
 
-	#[cfg(feature = "util.grep")]
+	#[cfg(feature = "util.sed")]
 	#[test]
 	fn ere_rejects_repetition_with_no_operand() {
 		for pattern in ["^+", "^*", "^?", "^{2}", "*x", "+", "(+)", "a|+b", "(|+)"] {
 			assert_eq!(
-				ere_to_rust(pattern, true, RangeCase::Exact, Encoding::Utf8),
+				ere_to_rust(pattern, false, RangeCase::Exact, Encoding::Utf8),
 				Err(BreError::RepetitionOperandMissing),
 				"{pattern}"
 			);
@@ -1537,12 +1583,12 @@ mod tests {
 		assert!(ere_to_rust("(a)+{1}|b**", false, RangeCase::Exact, Encoding::Utf8).is_ok());
 	}
 
-	#[cfg(feature = "util.grep")]
+	#[cfg(feature = "util.sed")]
 	#[test]
 	fn ere_rejects_only_intervals_that_really_open() {
 		for pattern in ["{1}", "^{2}", "{3,}", "{4,5}", "(|{6})", "{,5}"] {
 			assert_eq!(
-				ere_to_rust(pattern, true, RangeCase::Exact, Encoding::Utf8),
+				ere_to_rust(pattern, false, RangeCase::Exact, Encoding::Utf8),
 				Err(BreError::RepetitionOperandMissing),
 				"{pattern}"
 			);

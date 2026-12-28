@@ -245,11 +245,145 @@ fn sed_in_place_change_keeps_the_new_text() {
     }
 }
 
-/// A range that is open when the input ends: here the text is still written, once, where GNU sed drops it.
+/// Runs each `(script, stdout)` in a directory of its own; every output is that of GNU sed 4.9.
+#[track_caller]
+fn check_scripts(cases: &[(&str, &str)]) {
+    for (script, stdout) in cases {
+        let out = Dir::new().sh(script);
+        assert_eq!(
+            (out.code, out.stdout.as_str(), out.stderr.as_str()),
+            (Some(0), *stdout, ""),
+            "{script}"
+        );
+    }
+}
+
 #[test]
-fn sed_change_ends_an_open_range_with_the_input() {
-    check(5, &[("'2,9c X'", "1 X"), ("'2,/none/c X'", "1 X")]);
-    assert_eq!(sed("'2,9c X'", &["1\n2\n3\n", "4\n5\n"]), "1\nX\n");
+fn sed_step_is_one_address() {
+    check_scripts(&[
+        (r#"seq 9 | sed '0~4,+1d'"#, "1\n2\n3\n6\n7\n"),
+        (r#"seq 9 | sed '1~2q'"#, "1\n"),
+        (r#"seq 9 | sed -n '2~3,5p'"#, "2\n3\n4\n5\n8\n"),
+        (r#"seq 9 | sed -n '/2/,0~4p'"#, "2\n3\n4\n"),
+        (r#"seq 9 | sed '0~3,/7/d'"#, "1\n2\n8\n"),
+        (r#"seq 9 | sed '2 ~ 3 d'"#, "1\n3\n4\n6\n7\n9\n"),
+        (r#"seq 9 | sed '2~0d'"#, "1\n3\n4\n5\n6\n7\n8\n9\n"),
+        (r#"seq 9 | sed '2~4!d'"#, "2\n6\n"),
+        (r#"seq 9 | sed '2~3,4c X'"#, "1\nX\nX\n6\n7\nX\n9\n"),
+        (r#"seq 2 | sed '2~2i A'"#, "1\nA\n2\n"),
+        (r#"seq 3 | sed '2~2='"#, "1\n2\n2\n3\n"),
+    ]);
+    for script in ["sed '/2/~3d'", "sed '$~2d'", "sed '0,2~2d'"] {
+        let out = Dir::new().sh(&format!("{script} < /dev/null"));
+        assert_eq!((out.code, out.stdout.as_str()), (Some(1), ""), "{script}");
+    }
+}
+
+#[test]
+fn sed_change_drops_the_text_of_a_range_that_never_ends() {
+    check_scripts(&[
+        (r#"seq 5 | sed '2,9c X'"#, "1\n"),
+        (r#"seq 5 | sed '2,/none/c X'"#, "1\n"),
+        (r#"seq 5 | sed '/3/,/none/c X'"#, "1\n2\n"),
+        // A range that starts on the last line is open too, unless it ends there.
+        (r#"seq 5 | sed '/5/,$c X'"#, "1\n2\n3\n4\nX\n"),
+        (r#"seq 5 | sed '5,$c X'"#, "1\n2\n3\n4\nX\n"),
+        (r#"seq 5 | sed '/5/,/5/c X'"#, "1\n2\n3\n4\n"),
+        (r#"seq 5 | sed '5,9c X'"#, "1\n2\n3\n4\n"),
+        (r#"seq 5 | sed '$,+1c X'"#, "1\n2\n3\n4\n"),
+        (
+            r#"seq 3 > a; seq 4 6 > b; sed '3,$c X' a b; sed -s '3,$c X' a b"#,
+            "1\n2\nX\n1\n2\nX\n4\n5\nX\n",
+        ),
+        (r#"seq 3 > a; seq 4 6 > b; sed '2,/none/c X' a b"#, "1\n"),
+        (
+            r#"seq 3 > a; seq 4 6 > b; sed -s '2,/none/c X' a b"#,
+            "1\n4\n",
+        ),
+    ]);
+}
+
+#[test]
+fn sed_reads_several_files_as_one_input_or_each_as_its_own() {
+    check_scripts(&[
+        (
+            r#"seq 2 > a; seq 3 4 > b; printf 'x\ny\nz\n' > r; sed '0r r' a b"#,
+            "x\ny\nz\n1\n2\n3\n4\n",
+        ),
+        (
+            r#"seq 2 > a; seq 3 4 > b; printf 'x\ny\nz\n' > r; sed -s '0r r' a b"#,
+            "x\ny\nz\n1\n2\nx\ny\nz\n3\n4\n",
+        ),
+        (
+            r#": > e; seq 3 4 > b; echo x > r; sed '0r r' e b"#,
+            "x\n3\n4\n",
+        ),
+        (
+            r#"seq 2 > a; seq 3 4 > b; printf 'x\ny\nz\n' > r; sed 'R r' a b"#,
+            "1\nx\n2\ny\n3\nz\n4\n",
+        ),
+        (
+            r#"seq 2 > a; seq 3 4 > b; printf 'x\ny\nz\n' > r; sed -s 'R r' a b"#,
+            "1\nx\n2\ny\n3\nx\n4\ny\n",
+        ),
+        (
+            r#"seq 2 > a; seq 3 4 > b; printf 'x\ny\nz\n' > r; sed -i 'R r' a b; cat a b"#,
+            "1\nx\n2\ny\n3\nx\n4\ny\n",
+        ),
+        (r#"seq 2 > a; : > e; sed '$d' a e"#, "1\n"),
+        (
+            r#"seq 2 > a; : > e; seq 3 4 > b; sed '$d' a e e b e"#,
+            "1\n2\n3\n",
+        ),
+        (r#"seq 2 > a; sed '$d' a /dev/null"#, "1\n"),
+        (r#"seq 2 > a; : > e; sed -n '$=' a e"#, "2\n"),
+        (r#"seq 3 > a; : > e; sed 'N;N;s/\n/-/g' a e"#, "1-2-3\n"),
+    ]);
+}
+
+#[test]
+fn sed_reads_an_escape_of_no_character_as_text() {
+    check_scripts(&[
+        (r#"echo uD800 | sed 's/\uD800/x/'"#, "x\n"),
+        (r#"echo UFFFFFFFF | sed 's/\UFFFFFFFF/x/'"#, "x\n"),
+        (r#"echo 1 | sed 's/1/[\uDFFF]/'"#, "[DFFF]\n"),
+    ]);
+    // Nothing follows the `\c` that ends the script.
+    for script in [r"s/a\c", r"y/a\c", r"s/a/b\c", r"s/[a\c", r"a foo\c"] {
+        let out = Dir::new().sh(&format!("echo a | sed '{script}'"));
+        assert_eq!((out.code, out.stdout.as_str()), (Some(1), ""), "{script}");
+        assert!(
+            out.stderr.starts_with("sed: -e expression #1, char "),
+            "{out:?}"
+        );
+    }
+}
+
+/// A script that loops without reading a line ends with its command, and leaves the file it edits as it was.
+#[test]
+fn sed_loop_ends_when_it_is_cancelled() {
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for script in [":a;ba", r":a;s/x/x/;ta", r"s/^/\n/;D"] {
+            let dir = Dir::new();
+            dir.write("f", "x\n");
+            let printed = dir.sh(&format!("timeout 0.5 sed '{script}' f; echo $?"));
+            let edited = dir.sh(&format!("timeout 0.5 sed -i '{script}' f; echo $?"));
+            let _ = done.send((script, printed, edited, dir.read("f")));
+        }
+    });
+    for _ in 0..3 {
+        // Without a check in the loop the worker never ends.
+        let (script, printed, edited, file) = ended
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("sed goes on after the cancellation");
+        assert_eq!(printed.stdout, "124\n", "{script}");
+        assert_eq!(
+            (edited.stdout.as_str(), file),
+            ("124\n", b"x\n".to_vec()),
+            "{script}"
+        );
+    }
 }
 
 /// Asserts that `cat` refused `inputs`, in that order, and reported nothing else.

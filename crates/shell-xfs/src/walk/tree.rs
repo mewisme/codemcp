@@ -953,7 +953,7 @@ impl Cx {
 	/// Records a failure at the current path to report, then `owed` (if any)
 	/// and the path restore to `saved`.
 	fn error(&mut self, error: io::Error, owed: Option<Post>, saved: (usize, usize)) -> Emit {
-		self.error = Some(DirError { path: as_path(&self.abs).to_path_buf(), error });
+		self.error = Some(DirError { path: as_path(&self.abs).to_path_buf(), error, link: false });
 		self.after = match owed {
 			Some(post) => After::Post { post, restore: saved },
 			None => After::Restore(saved),

@@ -529,7 +529,12 @@ impl<'a> Lexer<'a> {
 				chars.push(b'=');
 			},
 		}
-		while self.ch != b'/' {
+		// Within `[…]`, where a `/` is a member: where the list starts in
+		// `chars`, its first `]` being a member too, and the kind of the
+		// `[:class:]`, `[.x.]` or `[=x=]` being read there, or 0.
+		let mut list = None;
+		let mut class = 0;
+		while self.ch != b'/' || list.is_some() {
 			let mut c = self.ch;
 			if c == 0 {
 				return self.illegal("didn't find end slash in regex");
@@ -546,12 +551,37 @@ impl<'a> Lexer<'a> {
 				if c == 0 {
 					return self.illegal("didn't find end slash in regex");
 				}
+			} else if let Some(start) = list {
+				if class != 0 {
+					if c == b']' && chars.last() == Some(&class) {
+						class = 0;
+					}
+				} else if c == b'^' && chars.len() == start && chars.last() == Some(&b'[') {
+					list = Some(start + 1);
+				} else if c == b']' && chars.len() > start {
+					list = None;
+				} else if c == b'[' {
+					class = self.class_kind();
+				}
+			} else if c == b'[' {
+				list = Some(chars.len() + 1);
 			}
 			chars.push(c);
 			self.next();
 		}
 		self.next();
 		Token { pos, tok: Tok::Regex, val: chars }
+	}
+
+	/// The kind of the class that the `[` just reached opens within a bracket
+	/// expression, `:` for `[:alpha:]`, or 0 when it is an ordinary member.
+	fn class_kind(&self) -> u8 {
+		let rest = self.src.get(self.offset..).unwrap_or_default();
+		let line = rest.split(|&c| c == b'\n').next().unwrap_or_default();
+		match line.split_first() {
+			Some((&kind @ (b':' | b'.' | b'='), name)) if name.windows(2).skip(1).any(|w| w == [kind, b']']) => kind,
+			_ => 0,
+		}
 	}
 
 	fn next(&mut self) {
@@ -616,8 +646,9 @@ pub(super) fn unescape(s: &[u8]) -> Vec<u8> {
 /// the `quote` byte or the end, advancing `*index`.
 ///
 /// Escapes: `\n \t \r \a \b \f \v \\ \" \/`, `\ooo` octal, `\xHH` hex,
-/// `\uHHHH` Unicode. Any other escaped character keeps its backslash, as in
-/// onetrue-awk, so `"\."` is still a literal dot when used as a regex.
+/// `\uHHHH` Unicode. An escaped newline continues the string on the next line.
+/// Any other escaped character keeps its backslash, as in onetrue-awk, so
+/// `"\."` is still a literal dot when used as a regex.
 fn parse_string(quote: u8, src: &[u8], index: &mut usize) -> Result<Vec<u8>, &'static str> {
 	let ch = |i: usize| src.get(i).copied().unwrap_or(0);
 	let mut chars = Vec::with_capacity(32);
@@ -653,6 +684,8 @@ fn parse_string(quote: u8, src: &[u8], index: &mut usize) -> Result<Vec<u8>, &'s
 			b'"' => chars.push(b'"'),
 			b'\'' => chars.push(b'\''),
 			b'/' => chars.push(b'/'),
+			b'\n' => {},
+			b'\r' if ch(*index + 1) == b'\n' => *index += 1,
 			b'x' => {
 				let Some(first) = hex_digit(ch(*index + 1)) else {
 					return Err("1 or 2 hex digits expected");

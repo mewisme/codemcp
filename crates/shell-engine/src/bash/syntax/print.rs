@@ -188,12 +188,6 @@ enum Node<'a> {
 		cmd: Command<'a>,
 		fl:  Fl,
 	},
-	/// The `if` arms from `from` on, then the `else` body (an `elif` chain
-	/// prints as nested `if`s).
-	IfTail {
-		if_:  If<'a>,
-		from: usize,
-	},
 	List {
 		items: Seq<'a, ListItem<'a>>,
 		split: usize,
@@ -226,6 +220,13 @@ impl Node<'_> {
 			_ => Fl { time: false, posix: false, invert: false, stderr: false },
 		}
 	}
+}
+
+/// What is left to print of a connection.
+enum Step<'a> {
+	/// The connector, then the second side.
+	Between(Option<Node<'a>>, Conn),
+	End,
 }
 
 /// A list as bash connects it; newlines remain connections inside command
@@ -384,25 +385,37 @@ impl<'a> Bp<'a> {
 		self.was_heredoc = true;
 	}
 
-	/// `make_command_string_internal`.
+	/// `make_command_string_internal`, with the connections of a list, an
+	/// `&&` chain or a pipeline on a work list: only nesting takes stack.
 	fn mcsi(&mut self, node: Option<&Node<'a>>) {
-		let Some(node) = node else { return };
-		if self.skip_this_indent > 0 {
-			self.skip_this_indent -= 1;
-		} else {
-			self.indent(self.indentation);
-		}
-		let fl = node.flags();
-		if fl.time {
-			self.put(b"time ");
-			if fl.posix {
-				self.put(b"-p ");
+		let mut next = node.copied();
+		let mut todo: Vec<Step<'a>> = Vec::new();
+		loop {
+			if let Some(node) = next.take() {
+				next = self.node(node, &mut todo);
+				continue;
+			}
+			match todo.pop() {
+				Some(Step::Between(second, conn)) => {
+					self.connector(second.is_some(), conn);
+					next = second;
+				},
+				Some(Step::End) => {
+					if self.printing_connection == 1 {
+						self.print_deferred_macro(b"");
+					}
+					self.printing_connection -= 1;
+				},
+				None => return,
 			}
 		}
-		if fl.invert {
-			self.put(b"! ");
-		}
-		match *node {
+	}
+
+	/// Print a command, or open a connection: its first side is returned, the
+	/// rest goes on `todo`.
+	fn node(&mut self, node: Node<'a>, todo: &mut Vec<Step<'a>>) -> Option<Node<'a>> {
+		self.begin(node.flags());
+		let (first, second, conn) = match node {
 			Node::List { items, split, nl, tail } => {
 				let first = list_items(items.take(split), nl, false).expect("nonempty prefix");
 				let second = list_items(items.skip(split), nl, tail);
@@ -415,7 +428,7 @@ impl<'a> Bp<'a> {
 				} else {
 					Conn::Semi
 				};
-				self.connection(&first, second.as_ref(), conn);
+				(first, second, conn)
 			},
 			Node::Async { items, base, nl, tail } => {
 				if tail {
@@ -424,7 +437,7 @@ impl<'a> Bp<'a> {
 					} else {
 						Node::Async { items, base, nl, tail: false }
 					};
-					self.connection(&first, None, async_conn(items.last().expect("chain").sep()));
+					(first, None, async_conn(items.last().expect("chain").sep()))
 				} else {
 					let prefix = items.take(items.len() - 1);
 					let first = if prefix.len() == base {
@@ -434,40 +447,57 @@ impl<'a> Bp<'a> {
 					};
 					let last = items.last().expect("chain").and_or();
 					let second = and_or_node(last, last.rest().len());
-					self.connection(
-						&first,
-						Some(&second),
-						async_conn(prefix.last().expect("prefix").sep()),
-					);
+					(first, Some(second), async_conn(prefix.last().expect("prefix").sep()))
 				}
 			},
 			Node::AndOr { ao, end } => {
 				let first = and_or_node(ao, end - 1);
-				let (op, pipeline) = ao.rest().nth(end - 1).expect("and-or connection");
-				let second = pipeline_node(pipeline, 0);
-				let conn = if op == AndOrOp::And {
+				let pipeline = ao.pipelines().get(end).expect("and-or connection");
+				let conn = if pipeline.connector() == Some(AndOrOp::And) {
 					Conn::And
 				} else {
 					Conn::Or
 				};
-				self.connection(&first, Some(&second), conn);
+				(first, Some(pipeline_node(pipeline, 0)), conn)
 			},
 			Node::Pipe { pipeline, start, .. } => {
 				let stage = pipeline.stages().get(start).expect("pipeline stage");
 				let first =
 					Node::Cmd { cmd: stage, fl: Fl { stderr: stage.pipe_stderr(), ..Fl::default() } };
-				let second = pipeline_node(pipeline, start + 1);
-				self.connection(&first, Some(&second), Conn::Pipe);
+				(first, Some(pipeline_node(pipeline, start + 1)), Conn::Pipe)
 			},
-			Node::IfTail { if_, from } => self.if_cmd(if_, from),
-			Node::Cmd { cmd, fl } => self.command(cmd, fl),
+			Node::Cmd { cmd, fl } => {
+				self.command(cmd, fl);
+				return None;
+			},
+		};
+		self.skip_this_indent += 1;
+		self.printing_connection += 1;
+		todo.push(Step::End);
+		todo.push(Step::Between(second, conn));
+		Some(first)
+	}
+
+	/// The indentation and the prefixes of a node.
+	fn begin(&mut self, fl: Fl) {
+		if self.skip_this_indent > 0 {
+			self.skip_this_indent -= 1;
+		} else {
+			self.indent(self.indentation);
+		}
+		if fl.time {
+			self.put(b"time ");
+			if fl.posix {
+				self.put(b"-p ");
+			}
+		}
+		if fl.invert {
+			self.put(b"! ");
 		}
 	}
 
-	fn connection(&mut self, first: &Node<'a>, second: Option<&Node<'a>>, c: Conn) {
-		self.skip_this_indent += 1;
-		self.printing_connection += 1;
-		self.mcsi(Some(first));
+	/// What stands between the two sides of a connection.
+	fn connector(&mut self, second: bool, c: Conn) {
 		match c {
 			Conn::Amp | Conn::Disown | Conn::Pipe => {
 				let s: &[u8] = match c {
@@ -476,14 +506,14 @@ impl<'a> Bp<'a> {
 					_ => b" |",
 				};
 				self.print_deferred(s);
-				if c == Conn::Pipe || second.is_some() {
+				if c == Conn::Pipe || second {
 					self.put(b" ");
 					self.skip_this_indent += 1;
 				}
 			},
 			Conn::And | Conn::Or => {
 				self.print_deferred(if c == Conn::And { b" && " } else { b" || " });
-				if second.is_some() {
+				if second {
 					self.skip_this_indent += 1;
 				}
 			},
@@ -515,17 +545,12 @@ impl<'a> Bp<'a> {
 					if c == Conn::Semi {
 						self.put(b" ");
 					}
-					if second.is_some() {
+					if second {
 						self.skip_this_indent += 1;
 					}
 				}
 			},
 		}
-		self.mcsi(second);
-		if self.printing_connection == 1 {
-			self.print_deferred_macro(b"");
-		}
-		self.printing_connection -= 1;
 	}
 
 	fn command(&mut self, cmd: Command<'a>, fl: Fl) {
@@ -548,7 +573,7 @@ impl<'a> Bp<'a> {
 			},
 			CommandKind::Case(c) => self.case(c),
 			CommandKind::While(w) => self.while_cmd(w),
-			CommandKind::If(i) => self.if_cmd(i, 0),
+			CommandKind::If(i) => self.if_cmd(i),
 			CommandKind::Arith(a) => {
 				self.put(b"((");
 				self.put(a.src());
@@ -729,46 +754,55 @@ impl<'a> Bp<'a> {
 		self.newline(b"done");
 	}
 
-	fn if_cmd(&mut self, if_: If<'a>, from: usize) {
-		let mut arms = if_.arms().skip(from);
-		let Some(arm) = arms.next() else {
-			return;
-		};
-		let more = arms.len() > 0;
-		self.put(b"if ");
-		self.skip_this_indent += 1;
-		let node = list_node(arm.cond, self.printing_comsub);
-		self.mcsi(node.as_ref());
-		self.print_deferred_macro(b"");
-		self.semicolon();
-		if self.was_heredoc {
-			self.indent(INDENT_AMOUNT);
-			self.put(b"then\n");
-			self.was_heredoc = false;
-		} else {
-			self.put(b" then\n");
-		}
-		self.indentation += INDENT_AMOUNT;
-		let node = list_node(arm.body, self.printing_comsub);
-		self.mcsi(node.as_ref());
-		self.print_deferred_macro(b"");
-		self.indentation -= INDENT_AMOUNT;
-		let false_case = if more {
-			Some(Node::IfTail { if_, from: from + 1 })
-		} else {
-			if_.else_body()
-				.and_then(|e| list_node(e, self.printing_comsub))
-		};
-		if let Some(fc) = false_case {
+	/// An `elif` chain prints as nested `if`s.
+	fn if_cmd(&mut self, if_: If<'a>) {
+		let arms = if_.arms();
+		let depth = arms.len();
+		for (k, arm) in arms.enumerate() {
+			if k > 0 {
+				self.semicolon();
+				self.newline(b"else\n");
+				self.indentation += INDENT_AMOUNT;
+				self.begin(Fl::default());
+			}
+			self.put(b"if ");
+			self.skip_this_indent += 1;
+			let node = list_node(arm.cond, self.printing_comsub);
+			self.mcsi(node.as_ref());
+			self.print_deferred_macro(b"");
 			self.semicolon();
-			self.newline(b"else\n");
+			if self.was_heredoc {
+				self.indent(INDENT_AMOUNT);
+				self.put(b"then\n");
+				self.was_heredoc = false;
+			} else {
+				self.put(b" then\n");
+			}
 			self.indentation += INDENT_AMOUNT;
-			self.mcsi(Some(&fc));
+			let node = list_node(arm.body, self.printing_comsub);
+			self.mcsi(node.as_ref());
 			self.print_deferred_macro(b"");
 			self.indentation -= INDENT_AMOUNT;
 		}
-		self.semicolon();
-		self.newline(b"fi");
+		if let Some(node) = if_
+			.else_body()
+			.and_then(|e| list_node(e, self.printing_comsub))
+		{
+			self.semicolon();
+			self.newline(b"else\n");
+			self.indentation += INDENT_AMOUNT;
+			self.mcsi(Some(&node));
+			self.print_deferred_macro(b"");
+			self.indentation -= INDENT_AMOUNT;
+		}
+		for k in 0..depth {
+			if k > 0 {
+				self.print_deferred_macro(b"");
+				self.indentation -= INDENT_AMOUNT;
+			}
+			self.semicolon();
+			self.newline(b"fi");
+		}
 	}
 
 	fn cond(&mut self, e: CondExpr<'_>) {

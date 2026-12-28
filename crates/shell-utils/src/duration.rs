@@ -39,7 +39,7 @@ pub fn parse_duration(input: &str) -> Option<Duration> {
 	Duration::try_from_secs_f64(value * multiplier).map_or(Some(Duration::MAX), Some)
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::time::Duration;
 

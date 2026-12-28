@@ -24,6 +24,7 @@ use crate::bash::{
 	Image,
 	host::Rlimit,
 	ids::{JobId, Vpid},
+	params::Params,
 	store::{
 		Attrs, Change, Elem, Key, KeyBuf, MiscKey, OptId, Record, StateStore, StoreError, Table,
 		VarValue, ZshScope,
@@ -215,10 +216,12 @@ impl Var {
 		}
 	}
 
-	/// Highest index + 1 of an indexed array (0 when empty).
+	/// Highest index + 1 of an indexed array (0 when empty). After the last
+	/// index there is (`i64::MAX`) it wraps to a negative number, which no
+	/// element can have; adding a negative subscript wraps back.
 	pub fn next_index(&self) -> i64 {
 		match &self.value {
-			VarValue::Indexed(items) => items.last().map_or(0, |(i, _)| i + 1),
+			VarValue::Indexed(items) => items.last().map_or(0, |(i, _)| i.wrapping_add(1)),
 			VarValue::Str(_) => 1,
 			VarValue::Assoc(_) => 0,
 		}
@@ -257,7 +260,7 @@ pub struct Scope {
 	/// Local variables (`None`: declared local, unset).
 	pub vars:       VarMap,
 	/// Positional parameters of a function call (`None`: inherited).
-	pub positional: Option<Vec<BString>>,
+	pub positional: Option<Params>,
 	/// Function name (`FUNCNAME`); `None` for a temporary environment.
 	pub func:       Option<BString>,
 	/// What a zsh-dialect or mode-switching call restores on return
@@ -697,7 +700,8 @@ impl Root {
 
 	/// Replace the root positional parameters (outside any function).
 	pub fn set_positional(&mut self, store: &mut dyn StateStore, params: Vec<BString>) {
-		self.set_record(store, KeyBuf::Misc(MiscKey::Positional), Some(Record::Words(params)));
+		let rec = Record::Params(params.into());
+		self.set_record(store, KeyBuf::Misc(MiscKey::Positional), Some(rec));
 	}
 
 	/// Set a root option.
@@ -741,7 +745,7 @@ pub fn root_misc(store: &mut dyn StateStore, key: MiscKey) -> Result<Option<&[u8
 /// [`StoreError`] when the store fails or the record is no list.
 pub fn root_positional(store: &mut dyn StateStore) -> Result<&[BString], StoreError> {
 	match store.get(Key::Misc(MiscKey::Positional))? {
-		Some(Record::Words(w)) => Ok(w.as_slice()),
+		Some(Record::Params(p)) => Ok(p),
 		Some(_) => Err(StoreError::Shape { table: Table::Misc }),
 		None => Ok(&[]),
 	}
@@ -1352,7 +1356,7 @@ impl VarEdit<'_> {
 			Self::Push(elems) => {
 				var.attrs = var.attrs.without(Attrs::INVISIBLE);
 				if let VarValue::Indexed(items) = &mut var.value {
-					let first = items.last().map_or(0, |(i, _)| i + 1);
+					let first = items.last().map_or(0, |(i, _)| i.wrapping_add(1));
 					items.extend((first..).zip(elems));
 				}
 			},
@@ -1440,7 +1444,7 @@ fn fast_edit<'e>(edit: &VarEdit<'e>, cur: &Var) -> Option<Fast<'e>> {
 		VarEdit::Number { elem, value } => (elem, value, false),
 		VarEdit::Push(_) => {
 			return match &cur.value {
-				VarValue::Indexed(items) => Some(Fast::Push(items.last().map_or(0, |(i, _)| i + 1))),
+				VarValue::Indexed(_) => Some(Fast::Push(cur.next_index())),
 				_ => Some(Fast::Nothing),
 			};
 		},
@@ -1740,7 +1744,8 @@ pub fn store_var_below(
 }
 
 /// `unset name` with bash's dynamic scoping: a variable local to the
-/// running function stays declared but unset (it keeps hiding outer ones);
+/// running function stays declared but unset (it keeps hiding outer ones),
+/// unless it is the call's own prefix assignment, which goes;
 /// one local to a calling function is removed from that scope, revealing
 /// the next outer variable, unless `keep_outer_locals` (`shopt -s
 /// localvar_unset`) treats it like the running function's own.
@@ -1769,14 +1774,40 @@ pub fn unset_var(
 			});
 			put_scope(root, store, vp, at, name, kept);
 		},
-		Ok(Some((In::Vec(i), false, _))) => {
-			vp.scopes[i].vars.remove(name);
-		},
-		Ok(Some((In::Store(depth), false, _))) => {
-			root.write(store, Change::Del(local_key(depth, name)));
+		Ok(Some((at, false, _))) => {
+			let below = match at {
+				In::Vec(i) => i.checked_sub(1).map(In::Vec),
+				In::Store(depth) => depth.checked_sub(1).map(In::Store),
+			};
+			unbind(root, store, vp, at, name);
+			// The prefix assignment of a function call (`x=1 f`) is bound twice:
+			// in the function's scope and in the command's temporary one.
+			let twice = (|| -> Result<Option<In>, StoreError> {
+				let Some(below) = below.filter(|_| vp.mode.dialect() == crate::bash::ids::Dialect::Bash)
+				else {
+					return Ok(None);
+				};
+				let call = scope_is_func(store, vp, at)? && !scope_is_func(store, vp, below)?;
+				Ok(call.then_some(below))
+			})();
+			match twice {
+				Ok(Some(below)) => unbind(root, store, vp, below, name),
+				Ok(None) => {},
+				Err(err) => root.fail(err),
+			}
 		},
 		Ok(None) => put_outer(root, store, vp, name, None),
 		Err(err) => root.fail(err),
+	}
+}
+
+/// Remove `name` from scope `at`, showing the next outer variable.
+fn unbind(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc, at: In, name: &[u8]) {
+	match at {
+		In::Vec(i) => {
+			vp.scopes[i].vars.remove(name);
+		},
+		In::Store(depth) => root.write(store, Change::Del(local_key(depth, name))),
 	}
 }
 
@@ -1794,13 +1825,20 @@ fn unset_target(
 	};
 	let current_func = level_at(root, store, vp, name, Level::Local)?;
 	let temp = !scope_is_func(store, vp, at)?;
-	let keep = Some(at) == current_func || keep_outer_locals || temp;
 	let var = match at {
 		In::Vec(i) => vp.scopes[i].vars.get(name).cloned().flatten(),
 		In::Store(depth) => match store.get(local_key(depth, name))? {
 			Some(Record::Var(v)) => Some(v.clone()),
 			_ => None,
 		},
+	};
+	// bash forgets a prefix assignment (`x=1 f`, not made a local since); zsh
+	// restores the variable when the command ends, so it stays unset.
+	let prefix = temp || var.as_ref().is_some_and(|v| v.attrs.contains(Attrs::TEMP));
+	let keep = if prefix && vp.mode.dialect() == crate::bash::ids::Dialect::Bash {
+		false
+	} else {
+		Some(at) == current_func || keep_outer_locals || temp
 	};
 	Ok(Some((at, keep, var)))
 }
@@ -2472,7 +2510,7 @@ pub fn positional_ref<'a>(
 		return Ok(p);
 	}
 	match image.get(Key::Misc(MiscKey::Positional)) {
-		Some(Record::Words(w)) => Ok(w.as_slice()),
+		Some(Record::Params(p)) => Ok(p),
 		Some(_) => Err(StoreError::Shape { table: Table::Misc }),
 		None => Ok(&[]),
 	}
@@ -2494,16 +2532,43 @@ pub fn set_positional(
 		};
 		match found {
 			Ok(Some((depth, func, zsh))) => {
-				let rec = Record::Scope { func, positional: Some(params), zsh };
+				let rec = Record::Scope { func, positional: Some(params.into()), zsh };
 				root.write(store, Change::Put(Key::Scope(depth), rec));
 			},
 			Ok(None) => root.set_positional(store, params),
 			Err(err) => root.fail(err),
 		}
 	} else if let Some(scope) = vp.scopes.iter_mut().rev().find(|s| s.positional.is_some()) {
-		scope.positional = Some(params);
+		scope.positional = Some(params.into());
 	} else if let Some(image) = &mut vp.image {
-		image.put(Key::Misc(MiscKey::Positional), Record::Words(params));
+		image.put(Key::Misc(MiscKey::Positional), Record::Params(params.into()));
+	}
+}
+
+/// Drop the first `n` positional parameters of `vp`'s current level, which
+/// has that many (`shift`).
+pub fn shift_positional(root: &mut Root, store: &mut dyn StateStore, vp: &mut Vproc, n: usize) {
+	if n == 0 {
+		return;
+	}
+	let key = Key::Misc(MiscKey::Positional);
+	if vp.image.is_none() {
+		match root_params_scope(root, store) {
+			Ok(Some(depth)) => root.write(store, Change::ShiftParams(Key::Scope(depth), n)),
+			Ok(None) => root.write(store, Change::ShiftParams(key, n)),
+			Err(err) => root.fail(err),
+		}
+	} else if let Some(params) = vp
+		.scopes
+		.iter_mut()
+		.rev()
+		.find_map(|s| s.positional.as_mut())
+	{
+		params.drop_front(n);
+	} else if let Some(Record::Params(params)) =
+		vp.image.as_mut().and_then(|image| image.record_mut(key))
+	{
+		params.drop_front(n);
 	}
 }
 
@@ -2589,7 +2654,7 @@ pub fn set_scope_zsh(
 				.map(|(func, positional, _)| (func.cloned(), positional.map(<[BString]>::to_vec)));
 			match header {
 				Ok((func, positional)) => {
-					let rec = Record::Scope { func, positional, zsh };
+					let rec = Record::Scope { func, positional: positional.map(Params::from), zsh };
 					root.write(store, Change::Put(Key::Scope(depth), rec));
 				},
 				Err(err) => root.fail(err),
@@ -2812,7 +2877,11 @@ pub fn scope_positional(
 	i: usize,
 ) -> Result<Option<Vec<BString>>, StoreError> {
 	Ok(match scope_in(vp, i) {
-		In::Vec(i) => vp.scopes.get(i).and_then(|s| s.positional.clone()),
+		In::Vec(i) => vp
+			.scopes
+			.get(i)
+			.and_then(|s| s.positional.as_deref())
+			.map(<[BString]>::to_vec),
 		In::Store(depth) => root_scope(store, depth)?.1.map(<[BString]>::to_vec),
 	})
 }
@@ -2828,7 +2897,7 @@ pub fn set_scope_positional(
 	match scope_in(vp, i) {
 		In::Vec(i) => {
 			if let Some(s) = vp.scopes.get_mut(i) {
-				s.positional = params;
+				s.positional = params.map(Params::from);
 			}
 		},
 		In::Store(depth) => {
@@ -2841,7 +2910,7 @@ pub fn set_scope_positional(
 			}
 			match scope_func(store, vp, i).and_then(|func| Ok((func, scope_zsh(store, vp, i)?))) {
 				Ok((func, zsh)) => {
-					let rec = Record::Scope { func, positional: params, zsh };
+					let rec = Record::Scope { func, positional: params.map(Params::from), zsh };
 					root.write(store, Change::Put(Key::Scope(depth), rec));
 				},
 				Err(err) => root.fail(err),
@@ -2922,7 +2991,7 @@ fn read_scope(store: &mut dyn StateStore, vp: &Vproc, i: usize) -> Result<Scope,
 	}
 	Ok(Scope {
 		vars,
-		positional: scope_positional(store, vp, i)?,
+		positional: scope_positional(store, vp, i)?.map(Params::from),
 		func: scope_func(store, vp, i)?,
 		zsh: scope_zsh(store, vp, i)?,
 	})

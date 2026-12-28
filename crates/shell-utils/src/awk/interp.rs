@@ -6,7 +6,7 @@ use std::{
 	cmp::Ordering,
 	ffi::OsString,
 	future::Future,
-	io::{self, BufWriter, Seek as _, SeekFrom, Write as _},
+	io::{self, BufWriter, Write as _},
 	path::PathBuf,
 	pin::Pin,
 	rc::Rc,
@@ -31,7 +31,7 @@ use super::{
 	value::{Bytes, Value, push_number},
 };
 use crate::{
-	host::{Host, RunningCommand, ShellCommand, StreamWriter, strip_errno},
+	host::{CommandStatus, Host, RunningCommand, ShellCommand, StreamWriter, strip_errno},
 	openfile::Fd,
 };
 
@@ -117,13 +117,13 @@ enum OutKind {
 	Stdout,
 	Stderr,
 	File(BufWriter<codemcp_shell_vfs::File>),
-	/// `print | cmd`: collected, run when closed.
-	Pipe(Vec<u8>),
+	/// `print | cmd`: the command and the pipe it reads.
+	Pipe { writer: BufWriter<io::PipeWriter>, command: RunningCommand },
 }
 
 struct Output {
 	kind:  OutKind,
-	/// Opening order, so pipes left open run in order at exit.
+	/// Opening order, so pipes left open end in order at exit.
 	order: u64,
 }
 
@@ -136,8 +136,9 @@ struct Input {
 const MAX_FIELD: f64 = 10_000_000.0;
 /// Deepest user-function call nesting.
 const MAX_DEPTH: usize = 50_000;
-/// How many interpreter reentries through delegated AST operations run as
-/// native polls before one hands its body to [`crate::deep::run`]'s heap queue.
+/// How many interpreter reentries through delegated AST operations and nested
+/// operands run as native polls before one hands its body to
+/// [`crate::deep::run`]'s heap queue.
 /// Debug builds descend at every call: their unoptimized frames are large
 /// enough to matter well before the release interval does.
 #[cfg(debug_assertions)]
@@ -590,7 +591,7 @@ impl<'a> Interp<'a> {
 	}
 
 	/// Closes every stream: input commands are reaped, files flushed, and
-	/// pipes still open run in the order they were opened.
+	/// the commands of pipes still open end in the order they were opened.
 	pub fn close_all(&mut self) -> R<()> {
 		let inputs = std::mem::take(&mut self.inputs);
 		for (_, input) in inputs {
@@ -859,10 +860,7 @@ impl<'a> Interp<'a> {
 			OutKind::Stdout => self.stdout.write_all(data),
 			OutKind::Stderr => self.host.stderr.write_all(data),
 			OutKind::File(file) => file.write_all(data),
-			OutKind::Pipe(buffer) => {
-				buffer.extend_from_slice(data);
-				Ok(())
-			},
+			OutKind::Pipe { writer, .. } => writer.write_all(data),
 		};
 		result.map_err(|err| self.write_error(&err))
 	}
@@ -872,7 +870,7 @@ impl<'a> Interp<'a> {
 			return error(format!("can't write to reader stream {}", display(name)));
 		}
 		let out = match (kind, &name[..]) {
-			(Redirect::Pipe, _) => OutKind::Pipe(Vec::new()),
+			(Redirect::Pipe, _) => self.open_pipe(name)?,
 			(_, b"-" | b"/dev/stdout") => OutKind::Stdout,
 			(_, b"/dev/stderr") => OutKind::Stderr,
 			(_, path) => {
@@ -895,8 +893,8 @@ impl<'a> Interp<'a> {
 		Ok(())
 	}
 
-	/// Flushes a closed output stream (running a collected pipe); its
-	/// `close()` status.
+	/// Flushes a closed output stream, and waits for the command of a pipe;
+	/// its `close()` status.
 	fn close_output(&mut self, name: &[u8], kind: OutKind) -> R<i32> {
 		Ok(match kind {
 			OutKind::Stdout => self.stdout.flush().map_err(|err| self.write_error(&err)).map(|()| 0)?,
@@ -908,7 +906,20 @@ impl<'a> Interp<'a> {
 					-1
 				},
 			},
-			OutKind::Pipe(data) => self.run_pipe(name, &data)?,
+			OutKind::Pipe { mut writer, command } => {
+				let flushed = self.flush_all();
+				if let Err(err) = writer.flush()
+					// The command may end without reading everything.
+					&& err.kind() != io::ErrorKind::BrokenPipe
+				{
+					self.warn(format!("error writing to {}: {}", display(name), strip_errno(&err)));
+				}
+				// The command sees the end of its input.
+				drop(writer);
+				let status = self.command_status(command.wait())?;
+				flushed?;
+				status
+			},
 		})
 	}
 
@@ -917,20 +928,30 @@ impl<'a> Interp<'a> {
 		let _ = writeln!(self.host.stderr, "awk: {message}");
 	}
 
-	/// Flushes stdout and every output file, so commands see output in order.
+	/// Flushes stdout, then every output file and pipe, so commands see output
+	/// in order.
 	fn flush_all(&mut self) -> R<()> {
-		for output in self.outputs.values_mut() {
-			if let OutKind::File(file) = &mut output.kind {
-				let _ = file.flush();
-			}
-		}
 		let _ = self.host.stderr.flush();
-		self.stdout.flush().map_err(|err| self.write_error(&err))
+		let flushed = self.stdout.flush();
+		for output in self.outputs.values_mut() {
+			let _ = match &mut output.kind {
+				OutKind::File(file) => file.flush(),
+				OutKind::Pipe { writer, .. } => writer.flush(),
+				OutKind::Stdout | OutKind::Stderr => Ok(()),
+			};
+		}
+		flushed.map_err(|err| self.write_error(&err))
 	}
 
 	/// Runs a command through the shell; its exit status.
 	fn run_shell(&mut self, command: ShellCommand) -> R<i32> {
-		match self.host.run_command(command) {
+		let ran = self.host.run_command(command);
+		self.command_status(ran)
+	}
+
+	/// The exit status of a command that ran, or could not.
+	fn command_status(&mut self, ran: io::Result<CommandStatus>) -> R<i32> {
+		match ran {
 			Ok(status) => Ok(status.code()),
 			Err(err) if err.kind() == io::ErrorKind::Interrupted => Err(Stop::Cancelled),
 			Err(err) => {
@@ -940,21 +961,26 @@ impl<'a> Interp<'a> {
 		}
 	}
 
-	/// Runs `print | cmd` output: `cmd` with the collected data on stdin.
-	fn run_pipe(&mut self, command: &[u8], data: &[u8]) -> R<i32> {
+	/// Starts `print | cmd`'s command with its stdin on a pipe we write.
+	#[cfg(any(unix, windows))]
+	fn open_pipe(&mut self, command: &Bytes) -> R<OutKind> {
 		self.flush_all()?;
-		let file = tempfile::tempfile().and_then(|mut file| {
-			file.write_all(data)?;
-			file.seek(SeekFrom::Start(0))?;
-			Ok(file)
+		let started = io::pipe().and_then(|(reader, writer)| {
+			let command = self.host.spawn_command(shell(command).stdin(Fd::from(reader)))?;
+			Ok(OutKind::Pipe { writer: BufWriter::new(writer), command })
 		});
-		match file {
-			Ok(file) => self.run_shell(shell(command).stdin(Fd::File(file))),
-			Err(err) => {
-				self.warn(format!("can't run {}: {}", display(command), strip_errno(&err)));
-				Ok(-1)
-			},
-		}
+		started.map_err(|err| {
+			if err.kind() == io::ErrorKind::Interrupted {
+				Stop::Cancelled
+			} else {
+				Stop::Error(format!("can't run {}: {}", display(command), strip_errno(&err)))
+			}
+		})
+	}
+
+	#[cfg(not(any(unix, windows)))]
+	fn open_pipe(&mut self, command: &Bytes) -> R<OutKind> {
+		error(format!("can't run {}: commands are not supported on this platform", display(command)))
 	}
 
 	// ── Expressions ─────────────────────────────────────────────────────
@@ -1214,7 +1240,17 @@ impl<'a> Interp<'a> {
 			Some(value) => value,
 			None => match expr {
 				Expr::UserCall { func, args, .. } => self.call_user(*func, args).await,
-				_ => self.eval_boxed(expr).await,
+				_ => {
+					self.poll_depth += 1;
+					let operand = self.poll_depth.is_multiple_of(DESCEND_EVERY);
+					let value = if operand {
+						crate::deep::descend(self.eval_boxed(expr)).await
+					} else {
+						self.eval_boxed(expr).await
+					};
+					self.poll_depth -= 1;
+					value
+				},
 			},
 		}
 	}
@@ -1989,7 +2025,7 @@ impl<'a> Interp<'a> {
 					OutKind::Stdout => self.stdout.flush(),
 					OutKind::Stderr => self.host.stderr.flush(),
 					OutKind::File(file) => file.flush(),
-					OutKind::Pipe(_) => Ok(()),
+					OutKind::Pipe { writer, .. } => writer.flush(),
 				};
 				Ok(if result.is_ok() { 0 } else { -1 })
 			},

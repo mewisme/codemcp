@@ -20,5 +20,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 flume = "0.12"
 bytes = "1"
 
+[dev-dependencies]
+codemcp-shell-utils = { path = "../shell-utils", default-features = false }
+
 [lints]
 workspace = true

@@ -793,7 +793,13 @@ fn denial_text(error: &io::Error) -> String {
 fn is_missing_under_force(e: &io::Error, options: &Options) -> bool {
 	options.force
 		&& !matches!(options.interactive, InteractiveMode::Always | InteractiveMode::Once)
-		&& matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+		&& (matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) || names_no_file(e))
+}
+
+/// Whether `e` says that Windows allows no file of this name, as for a pattern
+/// that matched nothing (`rm -f *.o`): such a file does not exist.
+fn names_no_file(e: &io::Error) -> bool {
+	cfg!(windows) && e.kind() == io::ErrorKind::InvalidFilename
 }
 
 /// Helper to handle errors with force mode consideration
@@ -1271,25 +1277,22 @@ pub fn remove(host: &mut Host, files: &[&OsStr], options: &Options) -> bool {
 			Ok(metadata) => {
 				if metadata.is_dir() {
 					handle_dir(host, file, options)
-				} else if is_symlink_dir(&metadata.file_type()) {
+				} else if is_symlink_dir(&metadata.file_type())
+					&& uucore::fs::path_ends_with_terminator(file)
+				{
+					// `link/` names the directory the link leads to.
 					remove_dir(host, file, options)
 				} else {
 					remove_file(host, file, options)
 				}
 			},
 
-			Err(_e) => {
-				// TODO: actually print out the specific error
-				// TODO: When the error is not about missing files
-				// (e.g., permission), even rm -f should fail with
-				// outputting the error, but there's no easy way.
-				if options.force {
-					false
-				} else {
-					show_error!(host, "{}", RmError::CannotRemoveNoSuchFile(filename.to_os_string()));
-					true
-				}
+			Err(e) if is_missing_under_force(&e, options) => false,
+			Err(e) if e.kind() == io::ErrorKind::NotFound || names_no_file(&e) => {
+				show_error!(host, "{}", RmError::CannotRemoveNoSuchFile(filename.to_os_string()));
+				true
 			},
+			Err(e) => show_removal_error(host, e, file),
 		}
 		.bitor(had_err);
 	}
@@ -1469,7 +1472,6 @@ fn remove_dir_recursive_with_provider(
 				// or junction to one; an entry of unknown type is looked up.
 				error |= match entry.file_type() {
 					Ok(file_type) if file_type.is_dir() => remove_dir_tree(host, &child, options, root_dev),
-					Ok(file_type) if is_symlink_dir(&file_type) => remove_dir(host, &child, options),
 					Ok(_) => remove_file(host, &child, options),
 					Err(_) => remove_dir_recursive(host, &child, options, root_dev),
 				};

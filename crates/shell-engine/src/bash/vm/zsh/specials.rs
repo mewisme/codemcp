@@ -808,7 +808,8 @@ pub fn make_local(ex: &mut Expander<'_, '_>, sp: Special, name: &[u8], scope: us
 			PmFlags::FFLOAT => 'F',
 			_ => 'i',
 		};
-		VarValue::Str(BString::from(format!("{}:{c}{base}", ex.k.start_ns)))
+		let start = ex.k.seconds_start(ex.cx.store, ex.vp);
+		VarValue::Str(BString::from(format!("{start}:{c}{base}")))
 	} else {
 		match get(ex, sp)? {
 			Some(PValue::Scalar(s)) => VarValue::Str(s),
@@ -853,10 +854,7 @@ pub fn restore_locals(ex: &mut Expander<'_, '_>) -> X<()> {
 			let text = var.as_scalar().unwrap_or_default();
 			let (start, ty) = text.split_once_str(":").unwrap_or((text, &b"i"[..]));
 			if let Some(start) = std::str::from_utf8(start).ok().and_then(|s| s.parse().ok()) {
-				ex.k.start_ns = start;
-				ex.k
-					.root
-					.set_misc(ex.cx.store, MiscKey::StartNs, num(start));
+				ex.k.set_seconds_start(ex.cx.store, ex.vp, start);
 			}
 			let flags = match ty.first() {
 				Some(b'E') => PmFlags::EFLOAT,
@@ -1013,9 +1011,11 @@ pub fn get(ex: &mut Expander<'_, '_>, sp: Special) -> X<Option<PValue>> {
 		Special::Ppid => scalar(num(ex.cx.host.ppid())),
 		Special::Random => scalar(num(ex.k.next_random(ex.cx.store) & 0x7fff)),
 		Special::Seconds => {
-			// Wrapping: an assignment may put the start before the host
-			// clock's origin (or after it: a negative value).
-			let ns = ex.cx.host.now_ns().wrapping_sub(ex.k.start_ns) as i64;
+			// An assignment may put the start before the host clock's origin
+			// (or after it: a negative value).
+			let now = i128::from(ex.cx.host.now_ns());
+			let start = ex.k.seconds_start(ex.cx.store, ex.vp);
+			let ns = i64::try_from(now - start).unwrap_or(i64::MAX);
 			let (ty, base) = seconds_type(ex)?;
 			if ty == PmFlags::INTEGER {
 				let secs = ns.div_euclid(1_000_000_000);
@@ -1716,10 +1716,8 @@ pub fn set(ex: &mut Expander<'_, '_>, sp: Special, name: &[u8], value: PValue) -
 				// Nanoseconds (`as` saturates).
 				(d * 1e9) as i64
 			};
-			let now = ex.cx.host.now_ns();
-			ex.k.start_ns = now.wrapping_sub(ns as u64);
-			let v = ex.k.start_ns;
-			ex.k.root.set_misc(ex.cx.store, MiscKey::StartNs, num(v));
+			let start = i128::from(ex.cx.host.now_ns()) - i128::from(ns);
+			ex.k.set_seconds_start(ex.cx.store, ex.vp, start);
 		},
 		Special::Example(p) => {
 			crate::bash::vm::builtins::zsh_mod_example::param_set(ex, p, value)?;
@@ -1761,6 +1759,15 @@ pub fn set(ex: &mut Expander<'_, '_>, sp: Special, name: &[u8], value: PValue) -
 			let PValue::Hash(h) = value else {
 				return Ok(());
 			};
+			// zsh `setaliases` empties the table first.
+			if let Some(PValue::Hash(old)) = get(ex, sp)? {
+				let kept: hashbrown::HashSet<&[u8]> = h.iter().map(|(k, _)| k.as_slice()).collect();
+				for (k, _) in old {
+					if !kept.contains(k.as_slice()) {
+						unset_elem(ex, sp, &k)?;
+					}
+				}
+			}
 			for (k, v) in h {
 				let key = match sp {
 					Special::Aliases => KeyBuf::Alias(k),
@@ -1822,6 +1829,39 @@ pub fn set(ex: &mut Expander<'_, '_>, sp: Special, name: &[u8], value: PValue) -
 		_ => return Err(Stop::Fail(Diag::Readonly { name: BString::from(name) })),
 	}
 	Ok(())
+}
+
+/// zsh/parameter's `unsetpmalias`, `unsetpmsalias`, `unsetpmfunction`,
+/// `unsetpmcommand` and `unsetpmoption`: remove (an option: turn off)
+/// element `key` of the special table `sp`; `false` for another special,
+/// whose set function takes the table without the element.
+///
+/// # Errors
+/// [`Stop::Store`] when the state cannot be read.
+pub fn unset_elem(ex: &mut Expander<'_, '_>, sp: Special, key: &[u8]) -> X<bool> {
+	let name = BString::from(key);
+	let record = match sp {
+		Special::Aliases => KeyBuf::Alias(name),
+		Special::Galiases | Special::Saliases => {
+			KeyBuf::ZshAlias { suffix: sp == Special::Saliases, name }
+		},
+		Special::Commands => KeyBuf::CmdHash(name),
+		Special::Functions => {
+			if state::record(ex.cx.store, ex.vp, Key::Func(key.as_bstr()))?.is_none() {
+				return Ok(true);
+			}
+			// A function named `TRAPNAL` is that trap.
+			crate::bash::vm::builtins::trap::func_changing(ex.k, ex.cx, ex.vp, key, false)?;
+			KeyBuf::Func(name)
+		},
+		Special::Options => {
+			set_option(ex, key, b"off")?;
+			return Ok(true);
+		},
+		_ => return Ok(false),
+	};
+	state::store_record(&mut ex.k.root, ex.cx.store, ex.vp, record, None);
+	Ok(true)
 }
 
 /// zsh/parameter `setpmfunctions` (`functions=(…)`, `functions+=(…)`)

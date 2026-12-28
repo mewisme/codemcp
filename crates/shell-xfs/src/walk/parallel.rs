@@ -53,8 +53,26 @@ use crate::{
 };
 
 /// Directory handles kept open so pending children can open relative to
-/// them; past the cap, children open by absolute path.
-const MAX_RETAINED_DIRS: usize = 1024;
+/// them; past the cap, children open by absolute path. On Unix at most a
+/// quarter of the descriptors this process may open, read once: the files
+/// searched meanwhile, other walks of a pipeline and the shell need theirs.
+fn max_retained_dirs() -> usize {
+	const MAX: usize = 1024;
+	#[cfg(unix)]
+	{
+		static LIMIT: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
+			let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+			// SAFETY: `limit` is a valid, writable `rlimit`.
+			if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
+				return MAX;
+			}
+			usize::try_from(limit.rlim_cur / 4).map_or(MAX, |quarter| quarter.min(MAX))
+		});
+		*LIMIT
+	}
+	#[cfg(not(unix))]
+	MAX
+}
 
 /// What a walk does with entries: [`super::walk`] visits and produces output,
 /// [`super::collect`] filters and keeps, a search ([`super::walk_sink`])
@@ -799,7 +817,11 @@ impl<K: Sink> Ctx<K> {
 		// SAFETY: job paths live in scratch arenas, which the context keeps
 		// until the walk is finished.
 		let path = self.fs.join(&self.root, unsafe { rel.get() });
-		self.shared.errors.lock().push(DirError { path, error });
+		self
+			.shared
+			.errors
+			.lock()
+			.push(DirError { path, error, link: false });
 	}
 
 	/// Lists and visits `job`, then keeps going with the first subdirectory
@@ -965,7 +987,7 @@ impl<K: Sink> Ctx<K> {
 			cache.store(&mut st.session, &st.abs, &dir, stamp, &listing, names, ignores.as_ref());
 		}
 		let dir = Arc::new(dir);
-		let share = self.retained.load(Ordering::Relaxed) < MAX_RETAINED_DIRS;
+		let share = self.retained.load(Ordering::Relaxed) < max_retained_dirs();
 		let items = self
 			.emit(st, dir_job, &listing, frame.as_ref(), share.then_some(&dir))
 			.await;
@@ -1019,13 +1041,26 @@ impl<K: Sink> Ctx<K> {
 			}
 			let (mut file_type, mut size, mut mtime) = (record.file_type, record.size, record.mtime);
 			if file_type == FileType::Symlink && opts.follow_links {
-				let Some((target, info)) = follow(session, abs, &self.fs, &self.root, rel, name).await
-				else {
-					continue;
-				};
-				file_type = target;
-				size = (target == FileType::File).then_some(info.size);
-				mtime = Some(info.stamp.mtime);
+				match follow(session, abs, &self.fs, &self.root, rel, name).await {
+					Followed::To(target, info) => {
+						file_type = target;
+						size = (target == FileType::File).then_some(info.size);
+						mtime = Some(info.stamp.mtime);
+					},
+					// The link itself, as listed.
+					Followed::Failed(error)
+						if opts.keep_dangling_links && error.kind() == io::ErrorKind::NotFound => {},
+					Followed::Failed(error) => {
+						join_child_into(&self.fs, &self.root, rel, name, abs);
+						self
+							.shared
+							.errors
+							.lock()
+							.push(DirError { path: abs.clone(), error, link: true });
+						continue;
+					},
+					Followed::Skip => continue,
+				}
 			}
 			let is_dir = file_type == FileType::Dir;
 			volatile.truncate(stem);
@@ -1217,9 +1252,19 @@ struct DirJob {
 	out:   Option<Out>,
 }
 
+/// What a symlink leads to ([`follow`]).
+enum Followed {
+	/// A file or a directory.
+	To(FileType, FileInfo),
+	/// Nothing that can be looked at: a dangling link, a target in a directory
+	/// the user cannot search, links that name each other.
+	Failed(io::Error),
+	/// A special file, or a directory enclosing the link.
+	Skip,
+}
+
 /// Resolves the symlink `name` in the walk-relative directory `dir` for
-/// [`Options::follow_links`]: `None` for dangling links, links to special
-/// files, and links to `dir` or one of its ancestors.
+/// [`Options::follow_links`].
 async fn follow(
 	session: &mut Session,
 	abs: &mut PathBuf,
@@ -1227,13 +1272,19 @@ async fn follow(
 	root: &Path,
 	dir: &[u8],
 	name: &[u8],
-) -> Option<(FileType, FileInfo)> {
+) -> Followed {
 	join_child_into(fs, root, dir, name, abs);
-	let info = session.stat(abs.as_path(), true).await.ok()?;
-	match info.file_type? {
-		FileType::File => Some((FileType::File, info)),
-		FileType::Dir => {
-			let target = session.identify(abs.as_path()).await.ok()?;
+	let info = match session.stat(abs.as_path(), true).await {
+		Ok(info) => info,
+		Err(error) => return Followed::Failed(error),
+	};
+	match info.file_type {
+		Some(FileType::File) => Followed::To(FileType::File, info),
+		Some(FileType::Dir) => {
+			let target = match session.identify(abs.as_path()).await {
+				Ok(target) => target,
+				Err(error) => return Followed::Failed(error),
+			};
 			// Cycles are rare and shallow: identify the enclosing directories
 			// only when a linked directory needs checking.
 			let mut up = dir;
@@ -1244,15 +1295,15 @@ async fn follow(
 					.await
 					.is_ok_and(|id| id == target)
 				{
-					return None;
+					return Followed::Skip;
 				}
 				if up.is_empty() {
-					return Some((FileType::Dir, info));
+					return Followed::To(FileType::Dir, info);
 				}
 				up = &up[..memchr::memrchr(b'/', up).unwrap_or(0)];
 			}
 		},
-		FileType::Symlink => None,
+		Some(FileType::Symlink) | None => Followed::Skip,
 	}
 }
 

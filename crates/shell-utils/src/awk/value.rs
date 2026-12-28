@@ -74,19 +74,20 @@ fn trim(s: &[u8]) -> &[u8] {
 	&s[start..end]
 }
 
-/// Parses `+inf`, `-nan` and friends (a sign is required, as in gawk).
+/// Parses `+inf`, `-nan` and friends (a sign is required, as in gawk), but not
+/// the start of another word: `-info` and `+nancy` are no numbers.
 fn signed_special(s: &[u8]) -> Option<(f64, usize)> {
 	let (&sign, rest) = s.split_first()?;
 	if sign != b'+' && sign != b'-' || rest.len() < 3 {
 		return None;
 	}
 	let negative = sign == b'-';
-	let word = &rest[..3];
-	if word.eq_ignore_ascii_case(b"inf") {
-		let len = if rest.len() >= 8 && rest[..8].eq_ignore_ascii_case(b"infinity") { 9 } else { 4 };
-		Some((if negative { f64::NEG_INFINITY } else { f64::INFINITY }, len))
+	let end = rest.iter().position(|c| !c.is_ascii_alphanumeric() && *c != b'_').unwrap_or(rest.len());
+	let word = &rest[..end];
+	if word.eq_ignore_ascii_case(b"inf") || word.eq_ignore_ascii_case(b"infinity") {
+		Some((if negative { f64::NEG_INFINITY } else { f64::INFINITY }, 1 + end))
 	} else if word.eq_ignore_ascii_case(b"nan") {
-		Some((f64::NAN, 4))
+		Some((f64::NAN, 1 + end))
 	} else {
 		None
 	}
@@ -169,6 +170,8 @@ pub(super) fn push_number(out: &mut Vec<u8>, n: f64, fmt: &[u8]) {
 		out.extend_from_slice(if n < 0.0 { b"-inf".as_slice() } else { b"inf".as_slice() });
 	} else if n == n.trunc() && n.abs() < 9.2e18 {
 		let _ = write!(out, "{}", n as i64);
+	} else if n == n.trunc() {
+		let _ = write!(out, "{n:.0}");
 	} else if fmt == b"%.6g" {
 		super::format::push_float(out, n, b'g', 6, super::format::Flags::default());
 	} else {
@@ -210,6 +213,6 @@ mod tests {
 		assert_eq!(fmt(-0.5), "-0.5");
 		assert_eq!(fmt(1.0 / 3.0), "0.333333");
 		assert_eq!(fmt(123456789.5), "1.23457e+08");
-		assert_eq!(fmt(1e30), "1e+30");
+		assert_eq!(fmt(1e30), "1000000000000000019884624838656");
 	}
 }

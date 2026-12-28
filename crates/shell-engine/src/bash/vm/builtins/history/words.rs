@@ -141,27 +141,57 @@ fn redir_tail(s: &[u8], j: usize) -> usize {
 
 /// The end of the construct opened before `i` with `open`, closed by
 /// `close`: past the matching close, quotes skipped.
-fn balanced(s: &[u8], mut i: usize, open: u8, close: u8) -> usize {
-	let mut depth = 1;
-	while i < s.len() {
-		let c = s[i];
-		match c {
-			b'\\' => i += 1,
-			b'\'' => i = quote_end(s, i + 1, b'\''),
-			b'"' => i = dquote_end(s, i + 1),
-			b'`' => i = quote_end(s, i + 1, b'`'),
-			_ if c == open => depth += 1,
-			_ if c == close => {
-				depth -= 1;
-				if depth == 0 {
-					return i + 1;
+fn balanced(s: &[u8], i: usize, open: u8, close: u8) -> usize {
+	closed(s, i, Open::Group { open, close, depth: 1 }).unwrap_or(s.len())
+}
+
+/// A construct [`closed`] looks for the end of.
+enum Open {
+	/// `"…"`.
+	Quote,
+	/// A bracketed one with `depth` brackets of its kind open.
+	Group { open: u8, close: u8, depth: usize },
+}
+
+/// The position after the end of `first`, which was opened before `i`; `None`
+/// when it is not closed. Quotes and substitutions nest, on a stack of their
+/// own: a text can hold any number of them.
+fn closed(s: &[u8], mut i: usize, first: Open) -> Option<usize> {
+	let mut stack = vec![first];
+	while let (Some(&c), Some(top)) = (s.get(i), stack.last_mut()) {
+		i += 1;
+		match (top, c) {
+			(_, b'\\') => i += 1,
+			(_, b'`') => i = quote_end(s, i, b'`') + 1,
+			(Open::Quote, b'"') => {
+				stack.pop();
+			},
+			(Open::Quote, b'$') => {
+				let close = match s.get(i) {
+					Some(b'(') => b')',
+					Some(b'{') => b'}',
+					_ => continue,
+				};
+				stack.push(Open::Group { open: s[i], close, depth: 1 });
+				i += 1;
+			},
+			(Open::Quote, _) => {},
+			(Open::Group { .. }, b'\'') => i = quote_end(s, i, b'\'') + 1,
+			(Open::Group { .. }, b'"') => stack.push(Open::Quote),
+			(Open::Group { open, depth, .. }, c) if c == *open => *depth += 1,
+			(Open::Group { close, depth, .. }, c) if c == *close => {
+				*depth -= 1;
+				if *depth == 0 {
+					stack.pop();
 				}
 			},
-			_ => {},
+			(Open::Group { .. }, _) => {},
 		}
-		i += 1;
+		if stack.is_empty() {
+			return Some(i);
+		}
 	}
-	s.len()
+	None
 }
 
 /// The position of the closing `q` at or after `i` (the end of input when
@@ -177,18 +207,8 @@ fn quote_end(s: &[u8], mut i: usize, q: u8) -> usize {
 }
 
 /// The position of the closing `"` at or after `i`.
-fn dquote_end(s: &[u8], mut i: usize) -> usize {
-	while i < s.len() && s[i] != b'"' {
-		match s[i] {
-			b'\\' => i += 1,
-			b'$' if s.get(i + 1) == Some(&b'(') => i = balanced(s, i + 2, b'(', b')') - 1,
-			b'$' if s.get(i + 1) == Some(&b'{') => i = balanced(s, i + 2, b'{', b'}') - 1,
-			b'`' => i = quote_end(s, i + 1, b'`'),
-			_ => {},
-		}
-		i += 1;
-	}
-	i.min(s.len())
+fn dquote_end(s: &[u8], i: usize) -> usize {
+	closed(s, i, Open::Quote).map_or(s.len(), |end| end - 1)
 }
 
 /// The end of the word starting at `i`.

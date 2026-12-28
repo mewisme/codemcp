@@ -2,9 +2,10 @@
 //!
 //! The host sends one `execute` frame at a time (it queues the rest) and receives that run's output as `stdout` frames
 //! followed by `done`. In this mode the engine's session API merges the script's stdout and stderr into one text
-//! stream, so everything arrives as `stdout` frames. A `cancel` frame stops the run in flight and keeps the session;
-//! a closed channel or a malformed frame ends the session.
+//! stream, so everything arrives as `stdout` frames. A `cancel` frame stops the oldest run that has not ended, also one
+//! that has not started yet, and keeps the session; a closed channel or a malformed frame ends the session.
 
+use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -13,11 +14,72 @@ use codemcp_shell_engine::cancel::{AbortReason, AbortToken, CancelToken};
 use codemcp_shell_engine::shell::{Shell, ShellRunOptions};
 
 use crate::frame::{Frame, Kind, MAX_DATA};
-use crate::{Cancel, Done, Execute, Failure, Inbound, Out, exit, valid_execute};
+use crate::{Cancel, Done, Execute, Failure, Inbound, Out, STACK, exit, valid_execute};
 
 enum Job {
     Run(Box<Execute>),
     Quit,
+}
+
+/// A run the host asked for that has not ended.
+#[derive(Default)]
+struct Pending {
+    /// A cancel came before the run published its token.
+    cancelled: bool,
+    abort: Option<AbortToken>,
+}
+
+/// The runs that have not ended, oldest first. The dispatcher adds a run as its frame arrives, so a cancel that comes
+/// right behind it finds it however late the run itself starts, and a cancel that comes after a run ended finds none:
+/// frames are handled in order.
+#[derive(Clone, Default)]
+struct Runs(Arc<Mutex<VecDeque<Pending>>>);
+
+impl Runs {
+    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<Pending>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn queued(&self) {
+        self.lock().push_back(Pending::default());
+    }
+
+    /// The oldest run starts: `abort` stops it, at once if a cancel already came.
+    fn started(&self, abort: AbortToken) {
+        if let Some(run) = self.lock().front_mut() {
+            if run.cancelled {
+                abort.abort(AbortReason::Signal);
+            }
+            run.abort = Some(abort);
+        }
+    }
+
+    fn ended(&self) {
+        self.lock().pop_front();
+    }
+
+    /// Stops the oldest run.
+    fn cancel(&self) {
+        if let Some(run) = self.lock().front_mut() {
+            run.cancel();
+        }
+    }
+
+    /// Stops every run: the session ends.
+    fn cancel_all(&self) {
+        self.lock().iter_mut().for_each(Pending::cancel);
+    }
+}
+
+impl Pending {
+    fn cancel(&mut self) {
+        self.cancelled = true;
+        if let Some(abort) = &self.abort {
+            abort.abort(AbortReason::Signal);
+        }
+    }
 }
 
 /// Serves runs until the host closes the channel. `rx` carries the frames after the hello.
@@ -28,52 +90,45 @@ pub(crate) fn serve_session<W: Write + Send + 'static>(
 ) -> i32 {
     let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        .thread_stack_size(STACK)
         .enable_all()
         .build()
     else {
         return exit::ENGINE;
     };
-    let current: Arc<Mutex<Option<AbortToken>>> = Arc::new(Mutex::new(None));
+    let runs = Runs::default();
     let (jobs_tx, jobs_rx) = mpsc::channel::<Job>();
     let dispatcher = {
-        let current = current.clone();
+        let runs = runs.clone();
         std::thread::spawn(move || {
             let mut expected = 1u32; // the ready frame answered hello (seq 0)
-            let stop = |current: &Arc<Mutex<Option<AbortToken>>>| {
-                if let Some(t) = current
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .as_ref()
-                {
-                    t.abort(AbortReason::Signal);
-                }
-            };
             while let Ok(msg) = rx.recv() {
                 match msg {
                     Inbound::Frame(f) if f.nonce == nonce && f.seq == expected => {
                         expected = expected.wrapping_add(1);
                         match handle(&f) {
                             Some(Job::Run(e)) => {
+                                runs.queued();
                                 if jobs_tx.send(Job::Run(e)).is_err() {
                                     return;
                                 }
                             }
                             Some(Job::Quit) => {
-                                stop(&current);
+                                runs.cancel_all();
                                 let _ = jobs_tx.send(Job::Quit);
                                 return;
                             }
-                            None => stop(&current), // a cancel: the session survives
+                            None => runs.cancel(), // the session survives
                         }
                     }
                     _ => {
-                        stop(&current);
+                        runs.cancel_all();
                         let _ = jobs_tx.send(Job::Quit);
                         return;
                     }
                 }
             }
-            stop(&current);
+            runs.cancel_all();
             let _ = jobs_tx.send(Job::Quit);
         })
     };
@@ -81,6 +136,7 @@ pub(crate) fn serve_session<W: Write + Send + 'static>(
     let shell = Shell::new(None);
     while let Ok(Job::Run(exec)) = jobs_rx.recv() {
         if let Err(why) = valid_execute(&exec) {
+            runs.ended();
             let _ = out.json(
                 Kind::Error,
                 &Failure {
@@ -92,9 +148,22 @@ pub(crate) fn serve_session<W: Write + Send + 'static>(
             continue;
         }
         let mut token = CancelToken::new(Some(exec.timeout_ms));
-        *current
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.emplace_abort_token());
+        runs.started(token.emplace_abort_token());
+        if token.abort_reason().is_some() {
+            // Cancelled before it started: nothing of it runs.
+            runs.ended();
+            let done = Done {
+                request_id: &exec.request_id,
+                exit_code: None,
+                cancelled: true,
+                timed_out: false,
+                exited: false,
+            };
+            if out.json(Kind::Done, &done).is_err() {
+                break;
+            }
+            continue;
+        }
         let (tx, chunks) = flume::bounded::<String>(16);
         let pump = {
             let out = out.clone();
@@ -122,9 +191,7 @@ pub(crate) fn serve_session<W: Write + Send + 'static>(
         };
         let result = rt.block_on(shell.run(options, Some(tx), token));
         let _ = pump.join();
-        *current
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        runs.ended();
         let sent = match result {
             Ok(r) => out.json(
                 Kind::Done,

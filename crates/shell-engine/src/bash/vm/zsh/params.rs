@@ -593,6 +593,19 @@ pub(super) fn bad_subscript(msg: impl Into<BString>) -> Stop {
 	fail(Diag::ZshSubscript { msg: msg.into() })
 }
 
+/// The most empty elements an assignment past the end of an array may add
+/// (zsh arrays have no gaps).
+const MAX_GAP: i64 = 1 << 22;
+
+/// Refuse to fill array `name` of `len` elements up to index `i` (from 0)
+/// when that takes more than [`MAX_GAP`] empty ones.
+fn check_gap(name: &[u8], i: i64, len: usize) -> X<()> {
+	if i.saturating_sub_unsigned(len as u64) > MAX_GAP {
+		return Err(bad_subscript(format!("{}: subscript too large", name.as_bstr())));
+	}
+	Ok(())
+}
+
 /// zsh `isident`: a name, a run of digits, or either with a balanced
 /// `[…]` subscript after it (`s` untokenized or tokenized, metafied);
 /// `wide` as for [`text::ident_end`] ([`wide_idents`]).
@@ -640,7 +653,7 @@ fn dense(items: &IndexedArray) -> (Vec<BString>, bool) {
 	let Some(&(last, _)) = items.last() else {
 		return (Vec::new(), false);
 	};
-	let len = usize::try_from(last + 1).unwrap_or(0);
+	let len = usize::try_from(last).map_or(0, |last| last + 1);
 	if items.len() == len && items.first().is_some_and(|e| e.0 == 0) {
 		return (items.iter().map(|e| e.1.clone()).collect(), false);
 	}
@@ -853,6 +866,12 @@ fn getparam_in(ex: &mut Expander<'_, '_>, name: &[u8], defer: Defer) -> X<Option
 		}
 	}
 	let (var, scope) = read_var(ex, name)?;
+	if let Some(Var { value: VarValue::Indexed(items), .. }) = var
+		&& matches!(defer, Defer::None | Defer::Keyed)
+		&& let Some(&(last, _)) = items.last()
+	{
+		check_gap(name, last, items.len())?;
+	}
 	let attrs = var.map(|v| v.attrs);
 	// Only ordinary parameters need the stored value. A computed special
 	// uses its backing binding's attributes, never a copy of its value.
@@ -1329,7 +1348,9 @@ impl Value {
 		if self.end < 0 {
 			self.end += n + 1;
 		}
-		let empties = |k: i64| vec![Vec::new(); usize::try_from(k.max(0)).unwrap_or(0)];
+		// zsh copies at most this many elements of a list with one empty
+		// element (`arrdup_max(nular, …)`).
+		let empties = |k: i64| vec![Vec::new(); usize::from(k > 0)];
 		Ok(if self.end <= self.start {
 			Vec::new()
 		} else if self.start < 0 {
@@ -1832,7 +1853,7 @@ fn store_param_assignment(ex: &mut Expander<'_, '_>, pm: &Param, trace: bool) ->
 				state::lookup_declared(&ex.k.root, ex.cx.store, ex.vp, &pm.name)?,
 				Some(Var { value: VarValue::Indexed(old), .. })
 					if old.last().is_some_and(|&(last, _)| {
-						usize::try_from(last + 1).unwrap_or(0) != old.len()
+						usize::try_from(last).map_or(0, |last| last + 1) != old.len()
 							|| old.first().is_none_or(|e| e.0 != 0)
 					})
 			);
@@ -1928,6 +1949,8 @@ fn sync_tie(ex: &mut Expander<'_, '_>, pm: &Param) -> X<()> {
 		(array, indexed(items))
 	} else {
 		let items = match &pm.value {
+			// The store has the unique elements of a `typeset -U` array.
+			PValue::Array(a) if pm.flags.contains(PmFlags::UNIQUE) => uniq(a),
 			PValue::Array(a) => a.clone(),
 			v => vec![match v {
 				PValue::Scalar(s) => s.clone(),
@@ -2400,6 +2423,7 @@ impl Value {
 		if self.end < self.start {
 			self.end = self.start;
 		}
+		check_gap(&self.pm.name, self.start, old.len())?;
 		let start = usize::try_from(self.start).unwrap_or(0);
 		let end = usize::try_from(self.end).unwrap_or(0);
 		let mut new: Vec<BString> = Vec::with_capacity(start + val.len() + old.len());
@@ -3203,6 +3227,7 @@ pub(super) fn assignaparam_meta(
 					if !ksh {
 						i -= 1;
 					}
+					check_gap(&v.pm.name, i, full.len())?;
 					let i = usize::try_from(i).unwrap_or(0);
 					if full.len() <= i {
 						full.resize(i + 1, None);
@@ -3656,6 +3681,11 @@ pub fn unsetparam(ex: &mut Expander<'_, '_>, name: &[u8]) -> X<()> {
 		if v.pm.special == Some(Special::Mapfile) {
 			// zsh/mapfile's `unsetpmmapfile` removes the file.
 			return crate::bash::vm::builtins::zsh_mod_mapfile::unset(ex, &e.key);
+		}
+		if let Some(sp) = v.pm.special
+			&& specials::unset_elem(ex, sp, &e.key)?
+		{
+			return Ok(());
 		}
 		if v.pm.special.is_none() && v.pm.tied.is_none() {
 			// zsh's tables never shrink: the other entries keep their

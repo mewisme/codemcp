@@ -143,6 +143,42 @@ fn alternative_limit() {
 	assert!(Glob::new(&format!("{ok}{{a,b}}")).is_err());
 }
 
+/// Failure mode: a line of any repository's ignore file overflowed the stack
+/// of the process that read it, while parsing, expanding, matching or
+/// dropping the pattern.
+#[test]
+fn hostile_patterns_are_refused_or_matched_on_a_small_stack() {
+	const N: usize = 100_000;
+	std::thread::Builder::new()
+		.stack_size(1 << 20)
+		.spawn(|| {
+			let path = "a".repeat(300);
+			let stars = Glob::new(&"*".repeat(N)).unwrap();
+			assert!(stars.is_match(path.as_bytes()) && !stars.is_match(b"a/b"));
+			let nested = format!("{}a{}", "{".repeat(N), "}".repeat(N));
+			for refused in [
+				nested,
+				"{".repeat(N),
+				format!("{{{}}}", ",".repeat(N)),
+				"*a".repeat(N),
+				"**/a/".repeat(N),
+				"{a,*b}".repeat(N),
+				"?".repeat(N),
+			] {
+				let _ = Glob::new(&refused).unwrap_err().to_string();
+			}
+			// Long and nested patterns people write stay.
+			let deep = format!("{}a{}", "{b,".repeat(8), "}".repeat(8));
+			assert!(Glob::new(&deep).unwrap().is_match(b"a"));
+			let wild = "*a".repeat(200);
+			assert!(Glob::new(&wild).unwrap().is_match(path.as_bytes()));
+			assert!(!Glob::new(&format!("{wild}b")).unwrap().is_match(path.as_bytes()));
+		})
+		.unwrap()
+		.join()
+		.unwrap();
+}
+
 #[test]
 fn unclosed_class() {
 	assert!(Glob::new("[abc").is_err());

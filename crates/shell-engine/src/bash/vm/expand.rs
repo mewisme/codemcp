@@ -439,7 +439,17 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let mut cur = spare(&mut pool);
 		cur.reserve(cap);
 		let mut sink =
-			Sink::Fields(Fields { cur, have: false, out, ifs, globs, whole_at: false, utf8, pool });
+			Sink::Fields(Fields {
+				cur,
+				have: false,
+				spaced: false,
+				out,
+				ifs,
+				globs,
+				whole_at: false,
+				utf8,
+				pool,
+			});
 		let res = self.word(unit, w, &mut sink, false, false);
 		if let Sink::Fields(f) = &mut sink {
 			if res.is_ok() && f.have {
@@ -1313,7 +1323,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 						// element at or after it.
 						let off = match indices {
 							Some(idx) if idx.len() == all.len() => {
-								let end = idx.last().map_or(0, |&max| max + 1);
+								let end = idx.last().map_or(0, |&max| max.saturating_add(1));
 								let at = if off < 0 { off + end } else { off };
 								(0..=end)
 									.contains(&at)
@@ -1485,6 +1495,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 		let mut inner = Sink::Fields(Fields {
 			cur:      Vec::new(),
 			have:     false,
+			spaced:   false,
 			out:      &mut fields,
 			ifs:      outer.ifs.clone(),
 			globs:    None,
@@ -2554,7 +2565,7 @@ impl<'e, 'c> Expander<'e, 'c> {
 						.ok()
 						.and_then(|i| i.parse().ok())
 						.unwrap_or(0);
-					let n = if n < 0 { var.next_index() + n } else { n };
+					let n = if n < 0 { var.next_index().wrapping_add(n) } else { n };
 					if n < 0 {
 						// bash warns and expands to nothing (`${c[-4]}` of a
 						// 2-element array).
@@ -2859,7 +2870,7 @@ fn plain_element(var: &Var, index: Option<&[u8]>, list: bool) -> Val {
 				.ok()
 				.and_then(|i| i.parse().ok())
 				.unwrap_or(0);
-			var.index(if n < 0 { var.next_index() + n } else { n })
+			var.index(if n < 0 { var.next_index().wrapping_add(n) } else { n })
 		},
 	};
 	value.map_or(Val::Unset, |s| Val::Str(BString::from(s)))
@@ -2912,8 +2923,11 @@ fn dynamic_value(
 			((cx.host.random() & 0xffff_ffff) as u32).format_into(&mut NumBuffer::new()),
 		)),
 		b"SECONDS" => {
-			let s = cx.host.now_ns().saturating_sub(k.start_ns) / 1_000_000_000;
-			DynVal::Str(BString::from(s.format_into(&mut NumBuffer::new())))
+			// `local SECONDS` and a prefix assignment are plain variables.
+			if state::binding_scope(&k.root, cx.store, vp, name)?.is_some() {
+				return Ok(None);
+			}
+			DynVal::Str(BString::from(seconds(k, cx, vp).to_string()))
 		},
 		b"EPOCHSECONDS" => {
 			DynVal::Str(BString::from(cx.host.wall().secs.format_into(&mut NumBuffer::new())))
@@ -2946,6 +2960,54 @@ fn dynamic_value(
 		},
 		_ => return Ok(None),
 	}))
+}
+
+/// `$SECONDS`: whole seconds since the shell started, or since the last
+/// assignment plus its value.
+fn seconds(k: &mut Kernel, cx: &mut Cx<'_>, vp: &Vproc) -> i128 {
+	let start = k.seconds_start(cx.store, vp);
+	(i128::from(cx.host.now_ns()) - start).div_euclid(1_000_000_000)
+}
+
+/// bash `assign_seconds`: `SECONDS=text` (`+=` with `append`) at `level`
+/// makes the count go on from that value. `false` when the assignment is not
+/// to the special variable (a local, a prefix assignment, a readonly one).
+///
+/// # Errors
+/// What evaluating `text` reports: `SECONDS` is an integer variable.
+pub fn assign_seconds(
+	k: &mut Kernel,
+	cx: &mut Cx<'_>,
+	vp: &mut Vproc,
+	text: &[u8],
+	append: bool,
+	level: Level,
+) -> Result<bool, Diag> {
+	let special = (|| -> Result<bool, StoreError> {
+		let scope = match level {
+			Level::Global => None,
+			Level::Local => state::func_scope(&k.root, cx.store, vp)?,
+			Level::Dynamic => state::binding_scope(&k.root, cx.store, vp, b"SECONDS")?,
+		};
+		Ok(scope.is_none()
+			&& !state::binding(&k.root, cx.store, vp, b"SECONDS", Level::Global)?
+				.is_some_and(|v| v.attrs.contains(Attrs::READONLY)))
+	})();
+	match special {
+		Ok(true) => {},
+		Ok(false) => return Ok(false),
+		Err(err) => {
+			k.fail(err);
+			return Err(Diag::StoreFailed);
+		},
+	}
+	let mut value = i128::from(arith_value(k, cx, vp, text)?);
+	if append {
+		value += seconds(k, cx, vp);
+	}
+	let start = i128::from(cx.host.now_ns()) - value * 1_000_000_000;
+	k.set_seconds_start(cx.store, vp, start);
+	Ok(true)
 }
 
 /// Whether [`Expander::dynamic`] computes `name` (keep in sync).
@@ -3182,7 +3244,7 @@ fn slice_bounds(n: usize, off: i64, len: Option<i64>) -> Option<(usize, usize)> 
 	let end = match len {
 		None => n,
 		Some(l) if l < 0 => n + l,
-		Some(l) => (start + l).min(n),
+		Some(l) => start.saturating_add(l).min(n),
 	};
 	if end < start {
 		return None;
@@ -3743,6 +3805,9 @@ struct Fields<'o> {
 	cur:      Vec<u8>,
 	/// The current field exists (has content or a quoted part).
 	have:     bool,
+	/// `IFS` whitespace at the end of an expansion ended the last field and
+	/// nothing came since: a separator that comes next belongs to it.
+	spaced:   bool,
 	out:      &'o mut Vec<BString>,
 	/// `IFS`; `None` = unset (default).
 	ifs:      Option<Ifs>,
@@ -3789,6 +3854,7 @@ impl Fields<'_> {
 			.out
 			.push(BString::from(std::mem::replace(&mut self.cur, next)));
 		self.have = false;
+		self.spaced = false;
 		if let Some(g) = &mut self.globs {
 			// Quoted bytes are escaped in the pattern, so only active glob
 			// characters count.
@@ -3865,7 +3931,11 @@ impl Fields<'_> {
 					pending = true;
 				}
 			} else if ifs_has(ifs, c, wide) {
-				self.end();
+				if self.spaced && !self.have {
+					self.spaced = false;
+				} else {
+					self.end();
+				}
 				pending = false;
 			} else {
 				if pending {
@@ -3878,6 +3948,7 @@ impl Fields<'_> {
 		}
 		if pending {
 			self.end();
+			self.spaced = true;
 		}
 	}
 }
@@ -4169,6 +4240,13 @@ impl arith::Env for Vars<'_, '_> {
 		let (name, index) = deref_target(&target, name, index);
 		let mut buf = NumBuffer::new();
 		let text = value.format_into(&mut buf).as_bytes();
+		if name == b"SECONDS"
+			&& index.is_none()
+			&& assign_seconds(self.k, self.cx, self.vp, text, false, Level::Dynamic)
+				.map_err(|diag| arith::Error::Expand { diag: Box::new(diag) })?
+		{
+			return Ok(());
+		}
 		let cur = state::lookup_declared(&self.k.root, self.cx.store, self.vp, name)
 			.ok()
 			.flatten();
@@ -4337,6 +4415,7 @@ mod tests {
 		let mut f = Fields {
 			cur:      prefix.as_bytes().to_vec(),
 			have:     !prefix.is_empty(),
+			spaced:   false,
 			out:      &mut out,
 			ifs:      Some(Ifs::new(ifs.as_bytes())),
 			globs:    None,
@@ -4385,6 +4464,7 @@ mod tests {
 		let mut f = Fields {
 			cur:      Vec::new(),
 			have:     false,
+			spaced:   false,
 			out:      &mut out,
 			ifs:      Some(Ifs::new(b"\xac")),
 			globs:    None,

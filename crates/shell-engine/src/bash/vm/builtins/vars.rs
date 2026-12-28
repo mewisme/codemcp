@@ -204,14 +204,15 @@ fn convert(
 	} else if attrs.contains(Attrs::LOWER) {
 		v = v.to_lowercase().into();
 	} else if attrs.contains(Attrs::CAPITALIZE) {
+		// Bytes that are not UTF-8 stay as they are.
 		let lower = v.to_lowercase();
-		let mut chars = lower.chars();
-		let mut s = String::new();
-		if let Some(c) = chars.next() {
-			s.extend(c.to_uppercase());
-		}
-		s.extend(chars);
-		v = s.into();
+		let (first, size) = bstr::decode_utf8(&lower);
+		let (head, rest) = lower.split_at(size);
+		v = match first {
+			Some(c) => BString::from(c.to_uppercase().to_string()),
+			None => BString::from(head),
+		};
+		v.extend_from_slice(rest);
 	}
 	Ok(v)
 }
@@ -240,7 +241,7 @@ fn index_of(
 	}
 	let i = subscript_value(k, cx, vp, text)?;
 	if i < 0 {
-		let j = next + i;
+		let j = next.wrapping_add(i);
 		if j < 0 {
 			return Err(bad());
 		}
@@ -561,8 +562,19 @@ fn set_value_plain(
 		&& lhs.index.is_none()
 		&& let AssignValue::Scalar(v) = &value
 	{
+		if current(k, cx, vp, name, level)?.is_some_and(|v| v.attrs.contains(Attrs::READONLY)) {
+			return Err(Diag::Readonly { name: name.into() });
+		}
 		let seed = arith_value(k, cx, vp, v)?;
 		k.seed_random(cx.store, seed);
+		return Ok(());
+	}
+	// bash's `SECONDS` counts on from the assigned value (`assign_seconds`).
+	if name == b"SECONDS"
+		&& lhs.index.is_none()
+		&& let AssignValue::Scalar(v) = &value
+		&& crate::bash::vm::expand::assign_seconds(k, cx, vp, v, lhs.append, level)?
+	{
 		return Ok(());
 	}
 	let Some(value) = assign_in_place(k, cx, vp, lhs, value, level)? else {
@@ -608,6 +620,7 @@ fn set_value_plain(
 				.into(),
 		});
 	}
+	let whole = matches!(value, AssignValue::Scalar(_)) && lhs.index.is_none();
 	match (value, lhs.index) {
 		(AssignValue::Scalar(v), None) => {
 			let old = lhs
@@ -755,21 +768,29 @@ fn set_value_plain(
 								continue;
 							},
 						}
+					} else if i < 0 {
+						// Past the last index there is: the elements before it
+						// are assigned.
+						deferred.push(Diag::BadSubscript {
+							shown: element_text(name, i.to_string().as_bytes()),
+						});
+						break;
 					}
 					let old = eappend.then(|| tmp.index(i).map_or_default(BString::from));
 					let v = convert(k, cx, vp, attrs, &v, old.as_deref().map(|o| o.as_slice()))?;
 					tmp.set_index(i, v);
-					i += 1;
+					i = i.wrapping_add(1);
 				}
 				var.value = tmp.value;
 			}
 		},
 	}
 	var.attrs = var.attrs.without(Attrs::INVISIBLE);
-	// `set -a`: every assignment exports.
+	// `set -a`: every assignment exports, but not one of an array or an
+	// element.
 	match state::option(&mut k.root, cx.store, vp, OptId::Allexport) {
-		Ok(true) => var.attrs = var.attrs.with(Attrs::EXPORT),
-		Ok(false) => {},
+		Ok(true) if whole => var.attrs = var.attrs.with(Attrs::EXPORT),
+		Ok(_) => {},
 		Err(e) => {
 			k.fail(e);
 			return Err(Diag::StoreFailed);
@@ -968,7 +989,10 @@ fn assign_in_place(
 				&& indexed
 				&& elems
 					.iter()
-					.all(|(key, eappend, _)| key.is_none() && !eappend) =>
+					.all(|(key, eappend, _)| key.is_none() && !eappend)
+				// The general path reports an index past the last there is.
+				&& i64::try_from(elems.len())
+					.is_ok_and(|n| next >= 0 && next.checked_add(n).is_some()) =>
 		{
 			None
 		},
@@ -1682,7 +1706,11 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 		DeclareKind::Export | DeclareKind::Readonly => Level::Dynamic,
 	};
 	let mut status = 0;
-	if print && !args.iter().any(|a| a.contains(&b'=')) {
+	// With operands `export -p` and `readonly -p` ignore the `-p`, and
+	// `declare -p` never assigns (`declare -p a=b` looks for `a=b`) but for a
+	// compound value, which bash assigns while it expands the words.
+	let queries = matches!(kind, DeclareKind::Declare | DeclareKind::Local);
+	if print && queries && ctx.compound.is_empty() {
 		let mut out = Vec::new();
 		for name in o.rest {
 			// `local -p NAME` reports the running function's own variable.
@@ -1704,6 +1732,18 @@ pub fn declare(ctx: &mut Ctx<'_, '_>, args: &[BString], kind: DeclareKind) -> R 
 		return done(status);
 	}
 	let first = args.len() - o.rest.len();
+	// One case attribute replaces the others; two at once clear all of them.
+	let cases = Attrs::UPPER
+		.with(Attrs::LOWER)
+		.with(Attrs::CAPITALIZE);
+	match (on.bits() & cases.bits()).count_ones() {
+		0 => {},
+		1 => off = off.with(cases.without(on)),
+		_ => {
+			on = on.without(cases);
+			off = off.with(cases);
+		},
+	}
 	for (j, arg) in o.rest.iter().enumerate() {
 		let compound_word = ctx.compound.contains(&((1 + first + j) as u32));
 		if kind == DeclareKind::Local && arg.as_slice() == b"-" {
@@ -2997,7 +3037,7 @@ pub fn unset(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 							continue;
 						},
 					};
-					let i = if i < 0 { next + i } else { i };
+					let i = if i < 0 { next.wrapping_add(i) } else { i };
 					if i < 0 {
 						ctx.err(Diag::Usage {
 							msg: format!("[{}]: bad array subscript", idx.as_bstr()).into(),
@@ -3053,15 +3093,13 @@ pub fn shift(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			},
 		},
 	};
-	let mut params = ctx.positional()?;
-	if n > params.len() {
+	if n > state::positional_ref(&ctx.k.root, ctx.cx.store, ctx.vp)?.len() {
 		if ctx.option(OptId::ShiftVerbose)? {
 			ctx.err(Diag::Usage { msg: format!("{n}: shift count out of range").into() });
 		}
 		return done(1);
 	}
-	params.drain(..n);
-	state::set_positional(&mut ctx.k.root, ctx.cx.store, ctx.vp, params);
+	state::shift_positional(&mut ctx.k.root, ctx.cx.store, ctx.vp, n);
 	done(0)
 }
 
@@ -3117,7 +3155,8 @@ pub fn set(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 						ctx.err(Diag::Usage {
 							msg: format!("{}: invalid option name", name.as_bstr()).into(),
 						});
-						return done(1);
+						ctx.usage_error = true;
+						return done(2);
 					};
 					changes.push((opt, on));
 				} else {

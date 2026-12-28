@@ -490,12 +490,15 @@ impl Sequence {
 					} else {
 						a.saturating_sub(off)
 					};
-					let text = if v < 0 {
-						format!("-{:0w$}", v.unsigned_abs(), w = width.saturating_sub(1))
-					} else {
-						format!("{v:0width$}")
-					};
-					text.bytes().map(Tok::Ch).collect()
+					// Padded here: a format width has a limit of its own.
+					let digits = v.unsigned_abs().to_string();
+					let sign = usize::from(v < 0);
+					let zeros = width.saturating_sub(digits.len() + sign);
+					std::iter::repeat_n(b'-', sign)
+						.chain(std::iter::repeat_n(b'0', zeros))
+						.chain(digits.bytes())
+						.map(Tok::Ch)
+						.collect()
 				})
 				.collect(),
 			Self::Chars { a, b, step } => (0..=a.abs_diff(b) / step)
