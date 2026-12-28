@@ -465,22 +465,11 @@ impl<'a> Parser<'a> {
 	}
 
 	fn expr(&mut self) -> PResult<Expr> {
-		self.assign(Self::getline)
+		self.assign(Self::cond)
 	}
 
 	fn print_expr(&mut self) -> PResult<Expr> {
 		self.assign(Self::print_cond)
-	}
-
-	/// `cond [| getline [lvalue]]`
-	fn getline(&mut self) -> PResult<Expr> {
-		self.pending_left = None;
-		let left = self.cond()?;
-		if self.tok == Tok::Pipe {
-			self.pending_left = Some(left);
-			return self.cond();
-		}
-		Ok(left)
 	}
 
 	fn assign(&mut self, higher: Level<'a>) -> PResult<Expr> {
@@ -522,24 +511,24 @@ impl<'a> Parser<'a> {
 	}
 
 	fn cond(&mut self) -> PResult<Expr> {
-		self.ternary(Self::or)
+		self.ternary(Self::or, Self::expr)
 	}
 
 	fn print_cond(&mut self) -> PResult<Expr> {
-		self.ternary(Self::print_or)
+		self.ternary(Self::print_or, Self::print_expr)
 	}
 
-	fn ternary(&mut self, higher: Level<'a>) -> PResult<Expr> {
+	fn ternary(&mut self, higher: Level<'a>, branch: Level<'a>) -> PResult<Expr> {
 		let expr = higher(self)?;
 		if self.tok != Tok::Question {
 			return Ok(expr);
 		}
 		self.next()?;
 		self.optional_newlines()?;
-		let yes = self.expr()?;
+		let yes = branch(self)?;
 		self.expect(Tok::Colon)?;
 		self.optional_newlines()?;
-		let no = self.expr()?;
+		let no = branch(self)?;
 		Ok(Expr::Cond(Box::new(expr), Box::new(yes), Box::new(no)))
 	}
 
@@ -612,15 +601,22 @@ impl<'a> Parser<'a> {
 	}
 
 	fn compare(&mut self) -> PResult<Expr> {
-		self.compare_level(&[Tok::Equals, Tok::NotEquals, Tok::Less, Tok::Lte, Tok::Gte, Tok::Greater])
+		self.compare_level(Self::getline, &[
+			Tok::Equals,
+			Tok::NotEquals,
+			Tok::Less,
+			Tok::Lte,
+			Tok::Gte,
+			Tok::Greater,
+		])
 	}
 
 	fn print_compare(&mut self) -> PResult<Expr> {
-		self.compare_level(&[Tok::Equals, Tok::NotEquals, Tok::Less, Tok::Lte, Tok::Gte])
+		self.compare_level(Self::concat, &[Tok::Equals, Tok::NotEquals, Tok::Less, Tok::Lte, Tok::Gte])
 	}
 
-	fn compare_level(&mut self, ops: &[Tok]) -> PResult<Expr> {
-		let expr = self.concat()?;
+	fn compare_level(&mut self, higher: Level<'a>, ops: &[Tok]) -> PResult<Expr> {
+		let expr = higher(self)?;
 		if !self.matches(ops) {
 			return Ok(expr);
 		}
@@ -633,8 +629,29 @@ impl<'a> Parser<'a> {
 			_ => BinOp::Gt,
 		};
 		self.next()?;
-		let right = self.concat()?;
+		let right = higher(self)?;
 		Ok(Expr::Binary(Box::new(expr), op, Box::new(right)))
+	}
+
+	/// `concat {| getline [lvalue]}`, which binds tighter than comparisons, so
+	/// `x && "cmd" | getline` runs `cmd`. What was read is an operand like any
+	/// other: `"cmd" | getline x + 1` adds to the status.
+	fn getline(&mut self) -> PResult<Expr> {
+		let mut expr = self.concat()?;
+		while self.tok == Tok::Pipe {
+			// `!"cmd" | getline` negates the status, as in mawk: the command
+			// is never the negation of a string.
+			let (command, negated) = match expr {
+				Expr::Unary(UnOp::Not, command) => (*command, true),
+				command => (command, false),
+			};
+			self.pending_left = Some(command);
+			expr = self.concat()?;
+			if negated {
+				expr = Expr::Unary(UnOp::Not, Box::new(expr));
+			}
+		}
+		Ok(expr)
 	}
 
 	fn concat(&mut self) -> PResult<Expr> {
