@@ -1,0 +1,31 @@
+import type { Cue } from "../../timeline/cue.ts";
+import { ATTEMPTS, DIAG, DIVE, DOCK, HITS, IGNITE, NOTE, OUTPUT, PANEL, READ, REFS, SEARCH, TEST } from "./timing.ts";
+
+export const cues: readonly Cue[] = [
+  { f: -10, kind: "whoosh", dur: 50, pan: -0.5 },
+  { f: 16, kind: "pop", gain: 0.6 },
+  { f: 34, kind: "pop", gain: 0.6 },
+  { f: 56, kind: "tick", pan: 0.3 },
+  { f: 122, kind: "whoosh", dur: 26, gain: 0.5 },
+  { f: SEARCH, kind: "tick", pan: -0.6 },
+  { f: SEARCH + 4, kind: "scan", dur: 56 },
+  ...HITS.map((f, i): Cue => ({ f, kind: "pop", gain: 0.55, pan: [0, -0.4, 0.45][i] })),
+  { f: READ, kind: "tick", pan: -0.6 },
+  { f: READ, kind: "whoosh", dur: DOCK - READ + 20 },
+  { f: DOCK + 20, kind: "click", gain: 0.6 },
+  { f: DOCK + 34, kind: "pop", gain: 0.7 },
+  { f: REFS, kind: "tick", pan: -0.6 },
+  { f: REFS + 12, kind: "pop" },
+  { f: DIAG, kind: "tick", pan: -0.6 },
+  { f: DIAG + 14, kind: "tick", pan: 0.4 },
+  { f: TEST, kind: "tick", pan: -0.6 },
+  { f: PANEL, kind: "whoosh", dur: 24, gain: 0.7 },
+  { f: OUTPUT[0], kind: "error" },
+  { f: OUTPUT[1], kind: "impact" },
+  { f: OUTPUT[2], kind: "tick" },
+  { f: DIVE, kind: "riser", dur: IGNITE - DIVE },
+  { f: DIVE, kind: "whoosh", dur: 50 },
+  { f: IGNITE, kind: "impact", gain: 1.2 },
+  { f: NOTE, kind: "pop" },
+  ...ATTEMPTS.map((f): Cue => ({ f, kind: "error", gain: 0.55 })),
+];
