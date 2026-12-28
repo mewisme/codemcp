@@ -177,6 +177,26 @@ impl Hub {
         self.waits.revoke(principal_prefix);
     }
 
+    /// The same check for a call that waited after it was bound: the owner may have revoked the grant, or moved it to
+    /// another workspace, while the approval was open.
+    pub(crate) fn recheck_oauth_grant(
+        &self,
+        principal: &str,
+        workspace: &str,
+    ) -> Result<(), ProtocolError> {
+        if self
+            .oauth_manager()
+            .and_then(|m| m.grant_workspace(principal))
+            .is_none()
+        {
+            return Err(ProtocolError::new(
+                ErrorCode::ApprovalDenied,
+                "the access of this connection was revoked before the call ran; nothing ran",
+            ));
+        }
+        self.check_oauth_workspace(principal, workspace)
+    }
+
     /// A grant is valid for the workspace it was approved for only; the call must be bound to that workspace.
     pub(crate) fn check_oauth_workspace(
         &self,

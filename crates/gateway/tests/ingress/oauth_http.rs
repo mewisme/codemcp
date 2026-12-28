@@ -2753,3 +2753,156 @@ async fn owner_created_client_authenticates_with_basic_or_post_and_dies_with_its
     );
     e.g.shutdown().await;
 }
+
+// ---- an approval that is answered after the grant was revoked ------------------------------------------------------
+
+/// The person and the workspace host of these tests: a write waits for its answer until the test lets go, an `execute`
+/// cell runs until the test ends it, and every write that reached the host is counted.
+#[derive(Default)]
+struct Late {
+    asked: std::sync::atomic::AtomicUsize,
+    written: std::sync::atomic::AtomicUsize,
+    cell: Mutex<Option<String>>,
+    answered: (Mutex<bool>, std::sync::Condvar),
+    ended: (Mutex<bool>, std::sync::Condvar),
+}
+
+impl Late {
+    fn until(gate: &(Mutex<bool>, std::sync::Condvar)) {
+        let open = gate.0.lock().unwrap();
+        drop(
+            gate.1
+                .wait_timeout_while(open, Duration::from_secs(20), |open| !*open)
+                .unwrap(),
+        );
+    }
+    fn open(gate: &(Mutex<bool>, std::sync::Condvar)) {
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+    }
+    fn responder(self: &Arc<Self>, consent: Responder) -> Responder {
+        let me = Arc::clone(self);
+        Arc::new(move |e| match e.method.as_deref() {
+            Some("ui.approve") => {
+                if e.payload["tool"] == "write_file" {
+                    me.asked.fetch_add(1, Ordering::SeqCst);
+                    Self::until(&me.answered);
+                }
+                Some(Ok(json!({
+                    "approvalId": e.payload["approvalId"],
+                    "fingerprint": e.payload["fingerprint"],
+                    "decision": "allowOnce",
+                })))
+            }
+            Some("host.exec") if e.payload["tool"] == "execute" => {
+                *me.cell.lock().unwrap() =
+                    Some(e.payload["operationId"].as_str().unwrap().to_owned());
+                Self::until(&me.ended);
+                Some(Ok(
+                    json!({"content": [], "structuredContent": {"state": "completed"}}),
+                ))
+            }
+            Some("host.exec") if e.payload["tool"] == "write_file" => {
+                me.written.fetch_add(1, Ordering::SeqCst);
+                Some(Ok(json!({"content": [], "structuredContent": {}})))
+            }
+            Some("ui.approve.withdraw" | "host.cancel") => Some(Ok(json!({}))),
+            _ => consent(e),
+        })
+    }
+}
+
+async fn late_env(name: &str) -> (Env, Arc<Late>, Tokens) {
+    let mut c = cfg(&temp_state_dir(name));
+    c.approval_timeout = Duration::from_secs(20);
+    let dir = c.state_dir.clone();
+    let g = start(c).await.unwrap();
+    let script = Script::new(Act::Approve(ALL_SCOPES.to_vec()));
+    let late = Arc::new(Late::default());
+    let responder = late.responder(window(script.clone()));
+    let e = boot_as(g, dir, script, responder, Some(dev(&ALL_SCOPES)), true).await;
+    let t = connect_client(&e, "Late", "read write execute network control").await;
+    (e, late, t)
+}
+
+/// Revokes the only grant there is.
+async fn revoke_it(e: &Env) {
+    let grants = e.w.request("oauth.grants", json!({})).await.payload;
+    let id = grants["grants"][0]["id"].clone();
+    let r = e.w.request("oauth.revoke", json!({"grantId": id})).await;
+    assert_eq!(r.payload["revoked"], true, "{:?}", r.error);
+}
+
+const LATE_WRITE: fn() -> Value = || json!({"path": "a.txt", "content": "x"});
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_given_after_the_grant_was_revoked_runs_nothing() {
+    // A client that never fetched the tool list knows no tickets: its call waits inside the request.
+    let (e, late, t) = late_env("oauth-late-inline").await;
+    let (r, ()) = tokio::join!(e.call(&t.access, "write_file", LATE_WRITE()), async {
+        eventually(|| late.asked.load(Ordering::SeqCst) == 1, "the prompt").await;
+        revoke_it(&e).await;
+        Late::open(&late.answered);
+    });
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["result"]["isError"], true, "{v}");
+    assert!(
+        v["result"]["structuredContent"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("revoked"),
+        "{v}"
+    );
+    assert_eq!(late.written.load(Ordering::SeqCst), 0);
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_that_became_a_ticket_ends_with_its_grant() {
+    let (e, late, t) = late_env("oauth-late-ticket").await;
+    e.mcp(&t.access, "tools/list", json!({})).await;
+    let v = sc(&e, &t.access, "write_file", LATE_WRITE()).await;
+    assert_eq!(v["status"], "pending_approval", "{v}");
+    assert_eq!(e.g.hub.ops.pending_count(), 1);
+    revoke_it(&e).await;
+    eventually(
+        || e.g.hub.ops.pending_count() == 0,
+        "the prompt to be withdrawn",
+    )
+    .await;
+    Late::open(&late.answered);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(late.written.load(Ordering::SeqCst), 0);
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_for_the_code_of_a_cell_ends_with_the_grant_of_the_cell() {
+    let (e, late, t) = late_env("oauth-late-cell").await;
+    let cell = e.call(
+        &t.access,
+        "execute",
+        json!({"language": "py", "code": "tool.write_file(path='a.txt', content='x')"}),
+    );
+    let (_, r) = tokio::join!(cell, async {
+        eventually(|| late.cell.lock().unwrap().is_some(), "the cell").await;
+        let parent = late.cell.lock().unwrap().clone().unwrap();
+        let (r, ()) = tokio::join!(
+            e.w.request(
+                "eval.toolCall",
+                json!({"parentOperationId": parent, "requestId": "c1", "tool": "write_file", "args": LATE_WRITE()}),
+            ),
+            async {
+                eventually(|| late.asked.load(Ordering::SeqCst) == 1, "the prompt").await;
+                revoke_it(&e).await;
+                Late::open(&late.answered);
+            }
+        );
+        Late::open(&late.ended);
+        r
+    });
+    let refused = r.error.expect("the write is refused");
+    assert!(refused.message.contains("revoked"), "{refused:?}");
+    assert_eq!(late.written.load(Ordering::SeqCst), 0);
+    e.g.shutdown().await;
+}
