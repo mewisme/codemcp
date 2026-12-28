@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "122cb77ae5a8e20ca2531780aa785229a6a4af69d9de60120dbbd7f9c21eee35",
+  "digest": "4b0fe7b0967b6232a0cfd11b4e7fd7b0fb2d073622cd1d536aab98a061ea34cb",
   "tools": [
     {
       "name": "artifact_read",
@@ -886,8 +886,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "5a2076fe3ad49ded8f638ae7d819ee6ee5f4311802a0d5a9c37cdd7d253f2786",
-      "bytes": 6381
+      "revision": "7115fc77081f592cd680dfb57fec97b638b60cff151c4d553f273668ea18d014",
+      "bytes": 6749
     },
     {
       "id": "context/skills",

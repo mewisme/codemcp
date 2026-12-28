@@ -245,7 +245,8 @@ export interface SkillContent {
 export async function readSkill(skills: SkillInfo[], rawName: string, resource: string | undefined, expectedRevision?: string, root?: number, label: (root: number) => string = (i) => `root ${i}`): Promise<SkillContent> {
   const name = rawName.startsWith("/") ? rawName.slice(1) : rawName; // exact slash activation: "/skill-name"
   const skill = selectSkill(skills, name, root, label);
-  const cap = (s: string): { s: string; truncated: boolean } => (Buffer.byteLength(s) > MAX_FILE ? { s: Buffer.from(s).subarray(0, MAX_FILE).toString("utf8"), truncated: true } : { s, truncated: false });
+  // `stream` makes the decoder hold back a character the cut would split, instead of ending the text with a replacement character.
+  const cap = (s: string): { s: string; truncated: boolean } => (Buffer.byteLength(s) > MAX_FILE ? { s: new TextDecoder("utf-8", { ignoreBOM: true }).decode(Buffer.from(s).subarray(0, MAX_FILE), { stream: true }), truncated: true } : { s, truncated: false });
   if (resource === undefined) {
     const file = join(skill.dir, "SKILL.md");
     // Checked again: it may have been replaced by a link or grown since discovery.

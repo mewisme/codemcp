@@ -1639,7 +1639,12 @@ fn native_contents(uri: &str, payload: &Value) -> Result<Vec<Value>, ToolFailure
         meta["codemcp/nextOffset"] = json!(n);
         meta["codemcp/continueWith"] = json!("resource_read");
     }
-    for k in ["sourceComplete", "droppedChars", "expiresInMs"] {
+    for k in [
+        "sourceComplete",
+        "droppedChars",
+        "sourceTruncated",
+        "expiresInMs",
+    ] {
         if let Some(v) = sc.get(k) {
             meta[format!("codemcp/{k}")] = v.clone();
         }

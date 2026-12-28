@@ -41,8 +41,9 @@ Tối đa 256 ký tự; segment thường gồm chữ, số, `.`, `_`, `:`, `-`,
 - `offset` là byte offset UTF-8, page không cắt giữa ký tự; result trả offset thực tế.
 - `checksum` bao phủ toàn văn bản. Khi đọc trang tiếp, truyền `expectedChecksum`; nếu nội dung đổi, trả `Conflict` và **không trả page**, tránh ghép hai version. Đọc lại từ offset 0.
 - `sourceComplete:false` nghĩa là source vẫn tăng (process/artifact); `droppedChars` là số ký tự bị bỏ đầu buffer.
+- `sourceTruncated:true` nghĩa là tool phía sau resource đã cắt kết quả ở giới hạn riêng của nó (diff trên 1 MiB, patch của commit trên 1 MB, file skill trên 256 KiB, hơn 100 thay đổi được ghi). Khi đó `complete:true` chỉ cho biết bạn đã đọc hết phần được trả; muốn lấy phần còn lại, gọi tool với phạm vi hẹp hơn, ví dụ `paths` của `git_diff`.
 - Resource trên 8 MiB trả `PayloadTooLarge`; dùng `process_output` / `artifact_read` để paging.
-- `resources/read` native trả tối đa 262144 byte; resource dài trả trang đầu với `_meta` gồm `codemcp/partial:true`, `codemcp/nextOffset`, `codemcp/totalBytes` và `codemcp/checksum`. Tiếp tục bằng `resource_read`.
+- `resources/read` native trả tối đa 262144 byte; resource dài trả trang đầu với `_meta` gồm `codemcp/partial:true`, `codemcp/nextOffset`, `codemcp/totalBytes` và `codemcp/checksum`. Tiếp tục bằng `resource_read`. Nguồn bị cắt được đánh dấu `codemcp/sourceTruncated:true` tại đó.
 - Unknown URI trả `-32602` (`-32002` ở legacy) và cùng thông báo để không lộ dữ liệu.
 
 ## Completion và subscription

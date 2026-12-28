@@ -2,6 +2,7 @@
 // grants access: every case checks who is asking, which activation and whether the object still lives.
 import { ChangeJournal } from "../src/workspace/changes.js";
 import { GitDraftStore } from "../src/workspace/drafts.js";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -276,6 +277,71 @@ describe("typed, bounded and exact", () => {
     expect(text(r)).toContain("codemcp://tools/<name>");
     expect(r.structuredContent["mimeType"]).toBe("text/markdown");
     for (const uri of ["codemcp:///", "codemcp://?x", "codemcp://#x", "codemcp:// ", "codemcp://%2e"]) await expect(read(uri)).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+
+describe("a source its tool cut", () => {
+  let repo: string;
+  let repoCtx: ToolCtx;
+  let sha: string;
+  const git = (...args: string[]): string => execFileSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@example.com", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@example.com" } });
+  const readRepo = (uri: string) => CATALOG["resource_read"]!.run({ uri, maxBytes: 262_144 }, repoCtx, env("resource_read"));
+  beforeAll(() => {
+    repo = join(base, "repo");
+    mkdirSync(repo);
+    git("init", "-q", "-b", "main", "--template=");
+    writeFileSync(join(repo, "f.txt"), "one\n");
+    git("add", "f.txt");
+    git("commit", "-q", "-m", "feat: add f\n\nWhy it was added.");
+    sha = git("rev-parse", "HEAD").trim();
+    repoCtx = { ...ctx(), roots: [{ name: "repo", uri: uriOf(repo), scheme: "file", authority: "", index: 0 }] };
+  });
+
+  it("says so for a skill file over the limit and never ends inside a character", async () => {
+    writeFileSync(join(work, ".github", "skills", "release", "huge.md"), "€".repeat(100_000));
+    let offset: number | null = 0;
+    let got = "";
+    let sc: Record<string, unknown> = {};
+    while (offset !== null) {
+      const r = await read("codemcp://skills/release/huge.md", { offset, maxBytes: 262_144 });
+      sc = r.structuredContent;
+      offset = sc["nextOffset"] as number | null;
+      got += text(r).replace(/\n\n\[more: [^\]]+\]$/, "");
+    }
+    expect(sc).toMatchObject({ complete: true, sourceTruncated: true });
+    expect(got).toBe("€".repeat(Math.floor((256 * 1024) / 3)));
+    expect((await read("codemcp://skills/release")).structuredContent).not.toHaveProperty("sourceTruncated");
+  });
+
+  it("asks Git for its largest page and says when a working tree diff is larger still", async () => {
+    writeFileSync(join(repo, "f.txt"), `${"x".repeat(99)}\n`.repeat(5000));
+    const whole = (await readRepo("codemcp://git/diff")).structuredContent;
+    expect(whole["totalBytes"]).toBeGreaterThan(500_000); // over the tool's default page
+    expect(whole).not.toHaveProperty("sourceTruncated");
+    writeFileSync(join(repo, "f.txt"), `${"x".repeat(99)}\n`.repeat(12_000));
+    expect((await readRepo("codemcp://git/diff")).structuredContent).toMatchObject({ sourceTruncated: true });
+  });
+
+  it("reads a commit with its header and message before the patch", async () => {
+    const t = text(await readRepo(`codemcp://git/commits/${sha}`));
+    expect(t.startsWith(`commit ${sha}\nAuthor: Ann <ann@example.com>\nDate:   `)).toBe(true);
+    expect(t).toContain("\n\n    feat: add f\n\n    Why it was added.\n\n");
+    expect(t.indexOf("+one")).toBeGreaterThan(t.indexOf("Why it was added."));
+  });
+
+  it("lists up to 100 recorded changes and says when there are more", async () => {
+    const changes = new ChangeJournal();
+    const c = { ...repoCtx, changes };
+    const list = async () => {
+      const r = await CATALOG["resource_read"]!.run({ uri: "codemcp://changes", maxBytes: 262_144 }, c, env("resource_read"));
+      const listed: Record<string, unknown> = JSON.parse(text(r));
+      return { count: listed["count"], cut: r.structuredContent["sourceTruncated"] };
+    };
+    const add = (i: number): unknown => changes.record({ ...env("write_file"), operationId: `op${i}` }, [{ rootUri: uriOf(repo), path: `n${i}.txt`, kind: "create", before: null, after: "x\n", verified: true, dirty: false, saved: true }]);
+    for (let i = 0; i < 100; i++) add(i);
+    expect(await list()).toEqual({ count: 100, cut: undefined });
+    add(100);
+    expect(await list()).toEqual({ count: 100, cut: true });
   });
 });
 

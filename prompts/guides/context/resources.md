@@ -49,6 +49,7 @@ guides:
 - The result has `mimeType`, `totalBytes`, `checksum` (`sha256:...` of the whole text), `complete` and `nextOffset` (null at the end); a text footer says `[more: offset=N of M bytes]` and is not part of the bytes.
 - To read the rest, call again with `offset` = `nextOffset`. Pass `expectedChecksum` from the first page: if the content changed meanwhile the read fails with `Conflict` and returns no page; restart from offset 0.
 - `sourceComplete: false` means the source (a running process, a growing artifact) is still producing output, so the checksum will change.
+- `sourceTruncated: true` (`_meta` `codemcp/sourceTruncated` in a native read) means the backing tool cut its answer at its own limit: diff 1 MiB, commit patch 1 MB, skill file 256 KiB, 100 recorded changes. `complete: true` then covers only what was returned. Do not treat it as the whole; narrow the request with the tool itself (for example `paths` of `git_diff`).
 - A resource over 8 MiB fails with `PayloadTooLarge`; use `process_output` or `artifact_read` with offsets.
 - A native `resources/read` returns up to 262144 bytes. A larger resource comes back as its first page with `_meta` `codemcp/partial: true`, `codemcp/nextOffset` and `codemcp/checksum`; continue with `resource_read`.
 - Objects with a lifetime (proposals, plans, drafts, artifacts) report `expiresInMs` where the store knows it.

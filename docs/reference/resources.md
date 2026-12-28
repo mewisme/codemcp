@@ -51,9 +51,13 @@ characters are rejected. A URI is never fetched, never opened by the operating s
   `Conflict` and returns **no page**, so pages of two versions are never mixed. Restart from offset 0.
 - `sourceComplete: false` means the source is still producing output (a running process, a growing artifact). `droppedChars` is
   the number of characters a process discarded from the start of its bounded buffer.
+- `sourceTruncated: true` means the tool behind the resource cut its answer at its own limit (a diff over 1 MiB, a commit patch
+  over 1 MB, a skill file over 256 KiB, more than 100 recorded changes). `complete: true` then only means you have read all of
+  what was returned; use the tool with a narrower request, such as `paths` of `git_diff`, for the rest.
 - A text over 8 MiB fails with `PayloadTooLarge`; page it with `process_output` or `artifact_read`.
 - Native `resources/read` returns up to 262144 bytes. A larger resource comes back as its first page with `_meta`
   `codemcp/partial: true`, `codemcp/nextOffset`, `codemcp/totalBytes` and `codemcp/checksum`; continue with `resource_read`.
+  A cut source is marked `codemcp/sourceTruncated: true` there.
 - An unknown or unmatched reference answers `-32602` (`-32002` in the legacy MCP eras) with the same message every time.
 
 ## Completion and subscriptions

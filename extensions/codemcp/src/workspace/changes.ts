@@ -479,12 +479,15 @@ export async function changesList(a: Record<string, unknown>, c: ToolCtx, env: E
   const root = typeof a["root"] === "number" ? a["root"] : undefined;
   const rootUri = root === undefined ? undefined : c.roots[root]?.uri;
   if (root !== undefined && rootUri === undefined) throw new ProtocolError("InvalidRequest", `no workspace root at index ${root}`);
-  const recs = c.changes.list(env.callerId, {
+  const limit = clip(a["limit"], 20, 100);
+  // One more than asked for tells whether older records were left out.
+  const found = c.changes.list(env.callerId, {
     path, rootUri,
     operationId: typeof a["operationId"] === "string" ? a["operationId"] : undefined,
     id: typeof a["id"] === "string" ? a["id"] : undefined,
-    limit: clip(a["limit"], 20, 100),
+    limit: limit + 1,
   });
+  const recs = found.slice(0, limit);
   // A file is reported under the current index of its folder, and not at all once the folder is no longer open. Under a path
   // policy a record shows only files the agent may read. A record left with no file is hidden; without a policy, one that
   // never had any (a command ran) is shown.
@@ -501,5 +504,5 @@ export async function changesList(a: Record<string, unknown>, c: ToolCtx, env: E
     files: r.files,
   }));
   const text = rows.length === 0 ? "No recorded changes for this caller in this workspace activation. Changes made before the editor window loaded, by other callers, by commands or by the user are not listed." : `${rows.length} recorded change(s); evidence "verified" means CodeMCP applied the edit and read the result back from the editor; "observed" means the outcome could not be confirmed.`;
-  return { content: [{ type: "text", text }], structuredContent: { count: rows.length, changes: rows, note: "Only edits applied through CodeMCP tools are recorded. Source text is never stored." } };
+  return { content: [{ type: "text", text }], structuredContent: { count: rows.length, truncated: found.length > limit, changes: rows, note: "Only edits applied through CodeMCP tools are recorded. Source text is never stored." } };
 }

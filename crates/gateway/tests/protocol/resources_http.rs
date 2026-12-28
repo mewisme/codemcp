@@ -87,7 +87,7 @@ fn window(seen: Seen) -> Responder {
         let (text, sc) = if uri.ends_with("/p-big/output") {
             (
                 "first page\n\n[more: offset=10 of 25 bytes]".to_owned(),
-                json!({"mimeType": "text/plain", "checksum": "sha256:aa", "totalBytes": 25, "offset": 0, "nextOffset": 10, "complete": false, "sourceComplete": false, "droppedChars": 7}),
+                json!({"mimeType": "text/plain", "checksum": "sha256:aa", "totalBytes": 25, "offset": 0, "nextOffset": 10, "complete": false, "sourceComplete": false, "droppedChars": 7, "sourceTruncated": true}),
             )
         } else if uri == "codemcp://git/diff" {
             (
@@ -227,6 +227,7 @@ async fn a_resource_larger_than_one_page_is_marked_partial_and_never_presented_a
     assert_eq!(c["_meta"]["codemcp/continueWith"], "resource_read");
     assert_eq!(c["_meta"]["codemcp/droppedChars"], 7);
     assert_eq!(c["_meta"]["codemcp/sourceComplete"], false);
+    assert_eq!(c["_meta"]["codemcp/sourceTruncated"], true);
     g.shutdown().await;
 }
 

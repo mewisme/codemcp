@@ -36,6 +36,8 @@ export interface Resolved {
   sourceComplete?: boolean;
   /** Characters the source discarded before this text (a bounded process buffer). The text is what remains, not the whole. */
   droppedChars?: number;
+  /** The backing tool cut its answer at its own limit: the text is the beginning of the source, not the whole. */
+  sourceTruncated?: boolean;
 }
 
 interface Ctx {
@@ -147,6 +149,28 @@ async function wholeArtifact(id: string, call: CallTool): Promise<Resolved> {
 }
 
 const text = (t: string, source: string, extra: Partial<Resolved> = {}): Resolved => ({ text: t, source, ...extra });
+
+/** What a tool that may cut its answer says about having done so. */
+const cut = (r: ToolResult): Partial<Resolved> => (r.structuredContent["truncated"] === true ? { sourceTruncated: true } : {});
+
+/** The largest page each cutting tool gives (its input schema's maximum): a resource asks for all it can get. */
+const MAX_GIT_DIFF = 1_048_576;
+const MAX_GIT_SHOW = 1_000_000;
+const MAX_CHANGES = 100;
+
+async function gitDiff(root: number, x: Ctx): Promise<Resolved> {
+  const r = await x.call("git_diff", { root, maxBytes: MAX_GIT_DIFF });
+  return text(firstText(r), "git_diff", cut(r));
+}
+
+/** A commit as `git show` prints it: header and message, then the patch. */
+async function gitCommit(sha: string, root: () => number, x: Ctx): Promise<Resolved> {
+  if (!SHA.test(sha)) throw bad("a commit is named by 7 to 64 hexadecimal characters");
+  const r = await x.call("git_show", { rev: sha, root: root(), maxBytes: MAX_GIT_SHOW });
+  const field = (k: string): string => { const v = r.structuredContent[k]; return typeof v === "string" ? v : ""; };
+  const message = field("message").split("\n").map((l) => (l === "" ? "" : `    ${l}`)).join("\n");
+  return text(`commit ${field("commit")}\nAuthor: ${field("author")} <${field("email")}>\nDate:   ${field("date")}\n\n${message}\n\n${firstText(r)}`, "git_show", cut(r));
+}
 
 /** Reads through the workspace's plan store as the asking agent; the store only holds this workspace's plans, so a foreign id is as unknown as a missing one. */
 function planStore(method: string, args: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): Record<string, unknown> {
@@ -263,7 +287,10 @@ const HANDLERS: ResourceHandler[] = [
     mimeType: "text/markdown",
     privacy: "workspace",
     lifecycle: "revisioned",
-    resolve: async (p, x) => text(firstText(await x.call("skill_read", { name: p["name"] })), "skill_read"),
+    resolve: async (p, x) => {
+      const r = await x.call("skill_read", { name: p["name"] });
+      return text(firstText(r), "skill_read", cut(r));
+    },
   },
   {
     id: "skills.file",
@@ -273,7 +300,10 @@ const HANDLERS: ResourceHandler[] = [
     mimeType: "text/plain",
     privacy: "workspace",
     lifecycle: "revisioned",
-    resolve: async (p, x) => text(firstText(await x.call("skill_read", { name: p["name"], resource: p["path"] })), "skill_read", { mimeType: mimeOfPath(p["path"]!) }),
+    resolve: async (p, x) => {
+      const r = await x.call("skill_read", { name: p["name"], resource: p["path"] });
+      return text(firstText(r), "skill_read", { mimeType: mimeOfPath(p["path"]!), ...cut(r) });
+    },
   },
   {
     id: "memory.item",
@@ -356,7 +386,7 @@ const HANDLERS: ResourceHandler[] = [
     mimeType: "text/x-diff",
     privacy: "workspace",
     lifecycle: "revisioned",
-    resolve: async (_p, x) => text(firstText(await x.call("git_diff", { root: 0 })), "git_diff"),
+    resolve: (_p, x) => gitDiff(0, x),
   },
   {
     id: "git.status",
@@ -376,10 +406,7 @@ const HANDLERS: ResourceHandler[] = [
     mimeType: "text/x-diff",
     privacy: "workspace",
     lifecycle: "immutable",
-    resolve: async ({ sha }, x) => {
-      if (!SHA.test(sha!)) throw bad("a commit is named by 7 to 64 hexadecimal characters");
-      return text(firstText(await x.call("git_show", { rev: sha, root: 0 })), "git_show");
-    },
+    resolve: ({ sha }, x) => gitCommit(sha!, () => 0, x),
   },
   {
     id: "git.root.diff",
@@ -389,7 +416,7 @@ const HANDLERS: ResourceHandler[] = [
     mimeType: "text/x-diff",
     privacy: "workspace",
     lifecycle: "revisioned",
-    resolve: async ({ rootId }, x) => text(firstText(await x.call("git_diff", { root: rootIndex(x.env, rootId!) })), "git_diff"),
+    resolve: async ({ rootId }, x) => gitDiff(rootIndex(x.env, rootId!), x),
   },
   {
     id: "git.root.status",
@@ -409,10 +436,7 @@ const HANDLERS: ResourceHandler[] = [
     mimeType: "text/x-diff",
     privacy: "workspace",
     lifecycle: "immutable",
-    resolve: async ({ rootId, sha }, x) => {
-      if (!SHA.test(sha!)) throw bad("a commit is named by 7 to 64 hexadecimal characters");
-      return text(firstText(await x.call("git_show", { rev: sha, root: rootIndex(x.env, rootId!) })), "git_show");
-    },
+    resolve: ({ rootId, sha }, x) => gitCommit(sha!, () => rootIndex(x.env, rootId!), x),
   },
   {
     id: "changes.list",
@@ -422,7 +446,10 @@ const HANDLERS: ResourceHandler[] = [
     mimeType: "application/json",
     privacy: "principal",
     lifecycle: "ephemeral",
-    resolve: async (_p, x) => text(json((await x.call("changes_list", {})).structuredContent), "changes_list"),
+    resolve: async (_p, x) => {
+      const r = await x.call("changes_list", { limit: MAX_CHANGES });
+      return text(json(r.structuredContent), "changes_list", cut(r));
+    },
   },
   {
     id: "changes.item",
@@ -674,6 +701,7 @@ export async function resourceRead(a: Record<string, unknown>, c: ToolCtx, env: 
       complete: !more,
       ...(r.sourceComplete === undefined ? {} : { sourceComplete: r.sourceComplete }),
       ...(r.droppedChars === undefined ? {} : { droppedChars: r.droppedChars }),
+      ...(r.sourceTruncated === undefined ? {} : { sourceTruncated: r.sourceTruncated }),
       ...(r.expiresInMs !== undefined ? { expiresInMs: r.expiresInMs } : {}),
     },
   };
