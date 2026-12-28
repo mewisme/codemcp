@@ -47,9 +47,13 @@ pub(crate) fn codeset_is_utf8(name: &str) -> bool {
 
 /// Whether the shell's `LC_CTYPE` is a UTF-8 locale the system can load: the
 /// multibyte character rules GNU utilities switch on after `setlocale`.
+///
+/// Where no variable names a locale, as on Windows and in editors started
+/// outside a terminal, text is UTF-8: Cygwin's and MSYS2's rule, and what
+/// `rg` and `awk` assume in the same script. `LC_ALL=C` still asks for bytes.
 pub(crate) fn ctype_is_utf8(host: &Host) -> bool {
 	let Some(name) = shell_locale(host, "LC_CTYPE") else {
-		return false;
+		return true;
 	};
 	#[cfg(unix)]
 	if !locale_loadable(name, libc::LC_CTYPE_MASK) {

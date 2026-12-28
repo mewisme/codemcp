@@ -865,7 +865,7 @@ fn operand_path(host: &Host, operand: Option<&std::ffi::OsStr>) -> Option<PathBu
 }
 
 fn is_c_locale(host: &Host) -> bool {
-	shell_locale(host, "LC_CTYPE").is_none_or(|locale| locale == "C" || locale == "POSIX")
+	shell_locale(host, "LC_CTYPE").is_some_and(|locale| locale == "C" || locale == "POSIX")
 }
 
 fn app() -> Command {

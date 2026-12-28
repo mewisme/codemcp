@@ -8,6 +8,7 @@
 
 
 use std::{
+	borrow::Cow,
 	ffi::{OsStr, OsString},
 	fmt,
 	io::{self, SeekFrom, Write},
@@ -33,7 +34,7 @@ use codemcp_shell_xfs::{
 	walk,
 };
 use crate::bre;
-use crate::host::{AsyncUtility, Host, StdoutFile, StreamWriter, strip_errno};
+use crate::host::{AsyncUtility, Host, StdoutFile, StreamWriter, forward_slash_display, strip_errno};
 use crate::locale;
 use crate::longest::Longest;
 use crate::root_guard;
@@ -590,7 +591,8 @@ fn path_suffix_matches(matcher: &GlobMatcher, path: &Path) -> bool {
 	}
 }
 
-fn last_index(matches: &ArgMatches, id: &str) -> Option<usize> {
+/// The position on the command line of the last use of the option `id`.
+pub(crate) fn last_index(matches: &ArgMatches, id: &str) -> Option<usize> {
 	if matches.value_source(id) != Some(ValueSource::CommandLine) {
 		return None;
 	}
@@ -768,49 +770,72 @@ fn normalize_context_args(argv: Vec<OsString>) -> Vec<OsString> {
 	normalized
 }
 
-/// Build a matcher, falling back to a literal match for a pattern whose
-/// back-reference the engine cannot run. Any other refusal is an error: the
-/// BRE translation has already rejected malformed patterns.
-///
-/// `fallbacks` supplies the text to escape when the corresponding entry of
-/// `patterns` will not compile. The two differ for a BRE, where `patterns`
-/// holds the translated form: a back-reference cannot be compiled by
-/// `grep-regex` at all, and escaping the TRANSLATION would make `\(a\)\1`
-/// match the text `(a)\1` rather than the bytes the user typed. The literal
-/// fallback must reproduce the user's pattern, which is what it did before the
-/// translation step existed. `utf8` is the locale's, as for [`for_locale`].
-fn build_default_matcher<P: AsRef<str>, F: AsRef<str>>(
-	builder: &RegexMatcherBuilder,
-	patterns: &[P],
-	fallbacks: &[F],
-	utf8: bool,
-) -> Result<(RegexMatcher, Option<Vec<String>>), String> {
-	debug_assert_eq!(patterns.len(), fallbacks.len());
-	let error = match builder.build_many(patterns) {
-		Ok(matcher) => return Ok((matcher, None)),
-		// Every pattern parsed, so none falls back, and built again they are
-		// no smaller.
-		Err(error) if exceeds_size_limit(&error) => return Err(engine_error_message(&error)),
-		Err(error) => error,
-	};
-	let sanitized: Vec<String> = patterns
-		.iter()
-		.zip(fallbacks.iter())
-		.map(|(pattern, fallback)| {
-			let pattern = pattern.as_ref();
-			match builder.build(pattern) {
-				Ok(_) => Ok(pattern.to_owned()),
-				Err(_) if has_backreference(pattern) => {
-					Ok(for_locale(regex::escape(fallback.as_ref()), utf8))
-				},
-				Err(error) => Err(engine_error_message(&error)),
-			}
-		})
-		.collect::<Result<_, _>>()?;
+/// A PCRE2 builder with the options `-P` and patterns with back-references share.
+fn pcre_builder(host: &Host, cli: &GrepArgs, ignore_case: bool, utf8: bool) -> PcreMatcherBuilder {
+	let mut builder = PcreMatcherBuilder::new();
 	builder
-		.build_many(&sanitized)
-		.map(|matcher| (matcher, Some(sanitized)))
-		.map_err(|_| engine_error_message(&error))
+		.caseless(ignore_case)
+		.word(cli.word && !cli.line_regexp)
+		.whole_line(cli.line_regexp)
+		.utf(utf8)
+		.ucp(utf8)
+		.ascii_bsd(true)
+		.jit_if_available(pcre2_jit_enabled(host.var("CODEMCP_PCRE2_JIT")));
+	builder
+}
+
+/// A matcher for `patterns`, translated BREs or EREs at least one of which
+/// holds a back-reference, which the `regex` crate cannot run: PCRE2 runs
+/// them, under its match limit. `builder` still judges the rest of each
+/// pattern, so a malformed one is refused with the same message either way.
+fn build_backreference_matcher<P: AsRef<str>>(
+	builder: &RegexMatcherBuilder,
+	pcre: &PcreMatcherBuilder,
+	patterns: &[P],
+) -> Result<Engine, String> {
+	let without: Vec<String> = patterns
+		.iter()
+		.map(|pattern| rewrite_escapes(pattern.as_ref(), |c| matches!(c, '1'..='9').then(|| "(?:)".into())))
+		.collect();
+	builder.build_many(&without).map_err(|error| engine_error_message(&error))?;
+	// Each pattern counts its groups from 1: `(?|…)` restarts the count in
+	// every alternative.
+	let mut joined = String::from("(?|");
+	for (index, pattern) in patterns.iter().enumerate() {
+		if index > 0 {
+			joined.push('|');
+		}
+		joined.push_str("(?:");
+		joined.push_str(&rewrite_escapes(pattern.as_ref(), |c| match c {
+			// Braced, so that a digit after it is not read as part of it.
+			'1'..='9' => Some(format!(r"\g{{{c}}}").into()),
+			// Escapes that PCRE2 reads otherwise than the `regex` crate.
+			'<' => Some(r"(?:\b(?=\w))".into()),
+			'>' => Some(r"(?:\b(?<=\w))".into()),
+			'v' => Some(r"\x0B".into()),
+			_ => None,
+		}));
+		joined.push(')');
+	}
+	joined.push(')');
+	pcre.build(&joined).map(Engine::Pcre).map_err(|error| error.to_string())
+}
+
+/// `pattern` with each `\c` for which `replace(c)` names a text replaced by it.
+fn rewrite_escapes(pattern: &str, replace: impl Fn(char) -> Option<Cow<'static, str>>) -> String {
+	let mut written = String::with_capacity(pattern.len() + 16);
+	let mut chars = pattern.chars();
+	while let Some(c) = chars.next() {
+		let escaped = if c == '\\' { chars.next() } else { None };
+		match escaped {
+			None => written.push(c),
+			Some(next) => match replace(next) {
+				Some(text) => written.push_str(&text),
+				None => written.extend([c, next]),
+			},
+		}
+	}
+	written
 }
 
 /// What extends the matches `-o` prints to the longest ones, for a matcher
@@ -842,12 +867,6 @@ fn has_backreference(pattern: &str) -> bool {
 		}
 	}
 	false
-}
-
-/// Whether the engine refused a program bigger than its size limit, which
-/// `grep-regex` reports in a line of its own, never with a pattern's text.
-fn exceeds_size_limit(error: &grep_regex::Error) -> bool {
-	error.to_string().starts_with("compiled regex exceeds size limit")
 }
 
 /// One line for an error the regex engine raised after translation: GNU's
@@ -955,16 +974,7 @@ fn build_matcher(
 		// `\d` under `-P` in every locale. The builtin turns UCP on where it
 		// reads the input as UTF-8, and sets `PCRE2_EXTRA_ASCII_BSD` in every
 		// locale, save where the linked PCRE2 is older than 10.43 and lacks it.
-		let mut builder = PcreMatcherBuilder::new();
-		builder
-			.caseless(ignore_case)
-			.word(cli.word && !cli.line_regexp)
-			.whole_line(cli.line_regexp)
-			.utf(utf8)
-			.ucp(utf8)
-			.ascii_bsd(true)
-			.jit_if_available(pcre2_jit_enabled(host.var("CODEMCP_PCRE2_JIT")));
-		return builder
+		return pcre_builder(host, cli, ignore_case, utf8)
 			.build_many(patterns)
 			.map(|matcher| (Engine::Pcre(matcher), None))
 			.map_err(|error| error.to_string());
@@ -1014,12 +1024,6 @@ fn build_matcher(
 		// the operator and a bare `+` is a literal. Translating through the
 		// shared BRE module is what makes `grep 'fo+'` mean "fo+" and
 		// `grep '^+'` mean a leading plus, as GNU and BSD grep both do.
-		//
-		// The ORIGINAL patterns are handed to the fallback. `grep-regex`
-		// cannot compile a back-reference, so `\(a\)\1` falls back to a
-		// literal match, and it has to be the user's own text - escaping the
-		// translated `(a)\1` would silently match different bytes than before
-		// this translation step existed.
 		let translated: Vec<String> = patterns
 			.iter()
 			.map(|pattern| {
@@ -1028,15 +1032,20 @@ fn build_matcher(
 			})
 			.collect::<Result<_, _>>()
 			.map_err(|error: bre::BreError| error.gnu_message().to_owned())?;
+		if translated.iter().any(|pattern| has_backreference(pattern)) {
+			let pcre = pcre_builder(host, cli, ignore_case, utf8);
+			return build_backreference_matcher(&builder, &pcre, &translated).map(|matcher| (matcher, None));
+		}
 		if locale_utf8
 			&& let Some(letters) = utf8_letter_patterns(&translated, ignore_case)
-			&& let Ok((matcher, used)) =
-				build_default_matcher(&utf8_classes_builder(&builder), &letters, patterns, utf8)
+			&& let Ok(matcher) = utf8_classes_builder(&builder).build_many(&letters)
 		{
-			return Ok(found(matcher, &used.unwrap_or(letters)));
+			return Ok(found(matcher, &letters));
 		}
-		return build_default_matcher(&builder, &translated, patterns, utf8)
-			.map(|(matcher, used)| found(matcher, &used.unwrap_or(translated)));
+		return builder
+			.build_many(&translated)
+			.map(|matcher| found(matcher, &translated))
+			.map_err(|error| engine_error_message(&error));
 	}
 
 	let patterns = patterns
@@ -1053,6 +1062,10 @@ fn build_matcher(
 				.map_err(|error| error.gnu_message().to_owned())
 		})
 		.collect::<Result<Vec<_>, _>>()?;
+	if patterns.iter().any(|pattern| has_backreference(pattern)) {
+		return build_backreference_matcher(&builder, &pcre_builder(host, cli, ignore_case, utf8), &patterns)
+			.map(|matcher| (matcher, None));
+	}
 	if locale_utf8
 		&& let Some(letters) = utf8_letter_patterns(&patterns, ignore_case)
 		&& let Ok(matcher) = utf8_classes_builder(&builder).build_many(&letters)
@@ -1383,12 +1396,47 @@ const READ_CHUNK: usize = 64 * 1024;
 /// reads this much of standard input before it lists it.
 const FIRST_READ: usize = 96 * 1024;
 
+/// The printed name of `path`, found below `operand` (resolved to `resolved`;
+/// empty for the implicit working directory).
 fn display_path_for_operand(operand: &OsStr, resolved: &Path, path: &Path) -> PathBuf {
 	let rel = path.strip_prefix(resolved).unwrap_or(path);
+	if operand.is_empty() && rel.is_empty() {
+		return PathBuf::from(".");
+	}
+	let mut display = PathBuf::new();
+	join_display(&mut display, operand, rel);
+	display
+}
+
+/// Writes the printed name of `rel` below `operand` into `out`, reusing its
+/// allocation. A name joined from the two has `/` separators on Windows too,
+/// like the shell's other path-printing utilities, so `| xargs` and
+/// `| while read` can use it; `operand` alone stays as given.
+fn join_display(out: &mut PathBuf, operand: &OsStr, rel: &Path) {
+	out.clear();
+	out.push(operand);
 	if rel.is_empty() {
-		PathBuf::from(operand)
-	} else {
-		Path::new(operand).join(rel)
+		return;
+	}
+	let given = operand.as_encoded_bytes();
+	if cfg!(windows) && (given.starts_with(br"\\?\") || given.starts_with(br"\\.\")) {
+		// Windows reads `/` as an ordinary character in such a path.
+		out.extend(rel.components());
+		return;
+	}
+	let name = out.as_mut_os_string();
+	let joined = match given {
+		[] | [.., b'/'] => true,
+		// `C:` names the drive's working directory, `C:/` its root.
+		[.., b'\\'] | [_, b':'] => cfg!(windows),
+		_ => false,
+	};
+	if !joined {
+		name.push("/");
+	}
+	name.push(rel);
+	if let Some(slashed) = forward_slash_display(out) {
+		*out = slashed;
 	}
 }
 
@@ -1716,11 +1764,11 @@ impl<M: Matcher + Send + Sync + 'static> DirSearch<M> {
 		grouped: bool,
 	) -> FileSearch {
 		let listed = self.listed.as_ref().expect("a directory search lists its files");
-		let rel = listed.files.get(index).path;
+		let entry = listed.files.get(index);
 		let (mut path, mut display) = (std::mem::take(&mut worker.path), std::mem::take(&mut worker.display));
-		listed.layer.join_into(&mut path, &self.resolved, rel);
+		listed.layer.join_into(&mut path, &self.resolved, entry.path);
 		if listed.layer.is_native() {
-			listed.layer.join_into(&mut display, Path::new(&self.operand), rel);
+			join_display(&mut display, &self.operand, entry.rel_path());
 		} else {
 			display = display_path_for_operand(&self.operand, &self.resolved, &path);
 		}
@@ -2007,15 +2055,22 @@ async fn collect_rule_specs(
 	let mut dirs = Vec::new();
 	if let Some(indices) = matches.indices_of("include_dir") {
 		for (index, pattern) in indices.zip(&cli.include_dir) {
-			dirs.push(RuleSpec { index, include: true, pattern: pattern.clone() });
+			dirs.push(RuleSpec { index, include: true, pattern: directory_name(pattern).to_owned() });
 		}
 	}
 	if let Some(indices) = matches.indices_of("exclude_dir") {
 		for (index, pattern) in indices.zip(&cli.exclude_dir) {
-			dirs.push(RuleSpec { index, include: false, pattern: pattern.clone() });
+			dirs.push(RuleSpec { index, include: false, pattern: directory_name(pattern).to_owned() });
 		}
 	}
 	Ok((files, dirs))
+}
+
+/// A `--exclude-dir` or `--include-dir` glob without the slashes a shell's
+/// completion leaves at its end, as GNU grep reads it.
+fn directory_name(pattern: &str) -> &str {
+	let name = pattern.trim_end_matches('/');
+	if name.is_empty() { pattern } else { name }
 }
 
 fn compile_rules(mut specs: Vec<RuleSpec>) -> Result<Vec<PathRule>, String> {
@@ -2023,7 +2078,9 @@ fn compile_rules(mut specs: Vec<RuleSpec>) -> Result<Vec<PathRule>, String> {
 	specs
 		.into_iter()
 		.map(|spec| {
+			// `fnmatch` reads a malformed glob, such as `[a`, as plain text.
 			Glob::new(&spec.pattern)
+				.or_else(|_| Glob::new(&globset::escape(&spec.pattern)))
 				.map(|glob| PathRule { include: spec.include, matcher: glob.compile_matcher() })
 				.map_err(|error| format!("{}: {error}", spec.pattern))
 		})
@@ -2177,12 +2234,16 @@ async fn search_stdin<M: Matcher>(
 	(result, Ok(()))
 }
 
+/// `implicit_dir` says `files` is the working directory a recursive search
+/// takes when no operand is given: no rule excludes it, and names print
+/// without a `./`.
 #[allow(clippy::too_many_arguments)]
 async fn execute_search<M: Matcher + Clone + Send + Sync + 'static>(
 	host: &mut Host,
 	cli: &GrepArgs,
 	matcher: &M,
 	files: &[OsString],
+	implicit_dir: bool,
 	directory_action: DirectoryAction,
 	follow_links: bool,
 	rules: &PathRules,
@@ -2250,10 +2311,10 @@ async fn execute_search<M: Matcher + Clone + Send + Sync + 'static>(
 		match fs.metadata(&resolved).await {
 			Ok(metadata) if metadata.is_dir() => match directory_action {
 				DirectoryAction::Recurse => {
-					if rules.allows_dir(Path::new(operand)) {
+					if implicit_dir || rules.allows_dir(Path::new(operand)) {
 						match search_dir(
 							host,
-							operand.as_os_str(),
+							if implicit_dir { OsStr::new("") } else { operand },
 							&resolved,
 							matcher,
 							&builder,
@@ -2362,8 +2423,9 @@ impl AsyncUtility for Grep {
 		},
 	};
 	let directory_action = resolve_directory_action(&cli, &matches);
+	let implicit_dir = files.is_empty() && directory_action == DirectoryAction::Recurse;
 	if files.is_empty() {
-		files.push(OsString::from(if directory_action == DirectoryAction::Recurse {
+		files.push(OsString::from(if implicit_dir {
 			"."
 		} else {
 			"-"
@@ -2483,6 +2545,7 @@ impl AsyncUtility for Grep {
 			&cli,
 			&matcher,
 			&files,
+			implicit_dir,
 			directory_action,
 			follow_links,
 			&rules,
@@ -2494,6 +2557,7 @@ impl AsyncUtility for Grep {
 			&cli,
 			&matcher,
 			&files,
+			implicit_dir,
 			directory_action,
 			follow_links,
 			&rules,

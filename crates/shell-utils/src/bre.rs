@@ -9,8 +9,8 @@ use std::{iter::Peekable, str::Chars};
 ///
 /// `sed` compiles with `fancy-regex`, which does; `grep` compiles with
 /// `grep-regex` (the `regex` crate), which does not. When back-references are
-/// unsupported the sequence is passed through unchanged, leaving the caller's
-/// own compilation failure to decide what happens next.
+/// unsupported the sequence is passed through unchanged, and the caller
+/// decides what to do with it; `grep` hands such a pattern to PCRE2.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[allow(dead_code, reason = "each variant is used by a different utility feature")]
 pub(crate) enum Backrefs {
