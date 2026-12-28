@@ -75,7 +75,8 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs the version check, notices check, lint and typecheck once, and on Linux (x64 and arm64) and
-Windows runners the tests, host suites on VS Code 1.82.0, Stable and Insiders, packaging, `verify:vsix`, clean-install smoke,
+Windows runners the tests, host suites on VS Code 1.82.0 and Stable, packaging, `verify:vsix`, clean-install smoke,
 checksums and SBOM, and uploads the packages as artifacts. A separate job runs `pnpm audit --prod` and `cargo deny check`.
-`ci-macos.yml` runs the same per-package jobs on the macOS arm64 and x64 runners; it is reported on its own and does not gate a
-release, because those runners are often unavailable. Both call `platform.yml`. Nothing in them publishes.
+The same per-package jobs (`platform.yml`) run on the macOS arm64 and x64 runners; they do not gate a release, because those
+runners are often unavailable: a release requires only the `Release gate` job. VS Code Insiders runs in an advisory job.
+Nothing in it publishes.

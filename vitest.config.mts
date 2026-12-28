@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 
@@ -8,6 +9,6 @@ export default defineConfig({
     include: ["packages/*/test/**/*.test.ts", "extensions/*/test/**/*.test.ts", "integration-tests/test/**/*.test.ts"],
     environment: "node",
     // Hosted runners are slow and share their disks: process-spawning tests get room there (files that need more call vi.setConfig).
-    ...(process.env["CI"] ? { testTimeout: 60_000, hookTimeout: 60_000, maxWorkers: 2 } : {}),
+    ...(process.env["CI"] ? { testTimeout: 60_000, hookTimeout: 60_000, maxWorkers: Math.min(4, availableParallelism()) } : {}),
   },
 });

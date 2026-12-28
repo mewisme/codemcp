@@ -141,7 +141,10 @@ describe.skipIf(!net)("Camoufox from the real mewisme/camoucat-mirror release", 
 
       const t1 = Date.now();
       const cargo = spawnSync("cargo", ["test", "--locked", "--no-fail-fast", "-p", "codemcp-camoufox", "-p", "codemcp-browser", "-p", "codemcp-gateway", ...BROWSER_TESTS.flatMap((name) => ["--test", name]), "--", "--nocapture", "--test-threads=1"], { cwd: repoRoot, env: { ...process.env, CODEMCP_CAMOUFOX_EXE: h.path }, encoding: "utf8", timeout: 2_400_000, maxBuffer: 64 * 1024 * 1024 });
-      process.stderr.write(`launch: cargo exit ${cargo.status} in ${Date.now() - t1} ms\n${(cargo.stdout + cargo.stderr).split("\n").filter((l) => /test |SKIPPED|ok\.|FAILED|error/.test(l)).slice(-12).join("\n")}\n`);
+      const lines = (cargo.stdout + cargo.stderr).split("\n");
+      // What a panic says is on the lines after it, which a filter by words would drop.
+      const panics = lines.flatMap((l, i) => (l.includes("panicked at") ? lines.slice(i, i + 6) : []));
+      process.stderr.write(`launch: cargo exit ${cargo.status} in ${Date.now() - t1} ms\n${[...panics, ...lines.filter((l) => /test |SKIPPED|ok\.|FAILED|error/.test(l)).slice(-12)].join("\n")}\n`);
       expect(cargo.status).toBe(0);
       expect(cargo.stdout + cargo.stderr).not.toContain("SKIPPED");
     } finally {

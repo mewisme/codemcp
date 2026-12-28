@@ -1,0 +1,6 @@
+# The CI profile of cargo-nextest (.github/workflows/platform.yml). `cargo test` does not read this file.
+[profile.ci]
+# Every failure of a run, not the first.
+fail-fast = false
+# A test that hangs is named after a minute and ended after ten. No retries: a flaky test is a defect.
+slow-timeout = { period = "60s", terminate-after = 10 }

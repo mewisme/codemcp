@@ -1,5 +1,5 @@
 # The jobs that run once per released package: Rust tests, extension tests and the release build. Called by ci.yml (Linux and
-# Windows, which the release gate requires) and by ci-macos.yml (macOS, which it does not: hosted macOS runners are scarce).
+# Windows, which the release gate requires, and once more for macOS, which it does not: hosted macOS runners are scarce).
 name: platform
 
 on:
@@ -9,9 +9,22 @@ on:
         description: JSON list of {os, target} pairs
         required: true
         type: string
+      rust_targets:
+        description: the pairs whose Rust tests run in one job each; defaults to all targets
+        required: false
+        type: string
+      windows_shards:
+        description: build the Windows Rust tests once and run them in two jobs
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+env:
+  # No debuginfo in what the tests compile: it costs compile and link time and cache space. A panic still names its line.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   # Rust tests run beside the build job (not after it): they compile their own test profile. Python and Bun are for the real-kernel
@@ -23,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.targets) }}
+        include: ${{ fromJSON(inputs.rust_targets || inputs.targets) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -47,12 +60,95 @@ jobs:
           key: rust-tests
           cache-on-failure: true
           cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: nextest@0.9.154
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run test:rust
+      # nextest runs the test executables side by side, each test in a process of its own. The workspace has no doctests.
+      - run: cargo nextest run --workspace --locked --profile ci
         env:
           CODEMCP_REQUIRE_RUNTIMES: "1"
-          # Browser fixture tests launch real Chrome; serialize them on hosted macOS/Windows.
-          RUST_TEST_THREADS: ${{ runner.os == 'Linux' && '8' || '1' }}
+          NEXTEST_TEST_THREADS: ${{ runner.os == 'Linux' && '8' || '4' }}
+
+  rust-archive:
+    name: Build Rust tests (win32-x64)
+    if: inputs.windows_shards
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Temporary files on the fast drive
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.101.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: rust-tests
+          cache-on-failure: true
+          cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: nextest@0.9.154
+      - run: pnpm install --frozen-lockfile
+      - run: cargo nextest archive --workspace --locked --archive-file rust-tests.tar.zst
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-tests-win32-x64
+          path: rust-tests.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  rust-shards:
+    name: Rust tests (win32-x64, ${{ matrix.shard }}/2)
+    needs: rust-archive
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Temporary files on the fast drive
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.101.0
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: nextest@0.9.154
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: rust-tests-win32-x64
+      # Unpacked into the checkout, so the paths compiled into the tests are the ones of the build.
+      - run: cargo nextest run --archive-file rust-tests.tar.zst --extract-to . --extract-overwrite --partition count:${{ matrix.shard }}/2 --profile ci
+        env:
+          CODEMCP_REQUIRE_RUNTIMES: "1"
+          NEXTEST_TEST_THREADS: "4"
 
   # Tests run against a DEBUG gateway and native module (a fraction of the release compile, and the dev profile is what
   # `cargo test` already compiles). The release build that ships is compiled, packaged and smoke-tested in the parallel build-test job.
@@ -64,6 +160,12 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.targets) }}
     steps:
+      - name: Temporary files on the fast drive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -88,9 +190,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: runner.os != 'macOS'
         with:
-          key: integration
+          # Also restored by the Insiders job of ci.yml.
+          shared-key: integration
           cache-on-failure: true
           cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - run: node scripts/build-native.mjs --debug
       - run: pnpm run build:ts
@@ -106,13 +210,18 @@ jobs:
         run: pnpm run test:ts
         env:
           CODEMCP_REQUIRE_RUNTIMES: "1"
-      # Official Microsoft Visual Studio Code only: 1.82.0 (the oldest supported), Stable and Insiders (see integration-tests/run.mjs).
-      - name: Extension host tests on VS Code 1.82.0, Stable and Insiders (Linux, virtual display)
+      # Official Microsoft Visual Studio Code only: 1.82.0 (the oldest supported) and Stable (see integration-tests/run.mjs).
+      # Insiders changes daily and runs in the advisory job of ci.yml.
+      - name: Extension host tests on VS Code 1.82.0 and Stable (Linux, virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run -a pnpm run test:host
-      - name: Extension host tests on VS Code 1.82.0, Stable and Insiders
+        env:
+          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
+      - name: Extension host tests on VS Code 1.82.0 and Stable
         if: runner.os != 'Linux'
         run: pnpm run test:host
+        env:
+          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
 
   # The release build: the slowest step of the workflow, so it runs beside the tests instead of before them.
   build-test:
@@ -125,6 +234,12 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.targets) }}
     steps:
+      - name: Temporary files on the fast drive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -142,6 +257,7 @@ jobs:
           shared-key: build-test-manylinux2014
           cache-on-failure: true
           cache-all-crates: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       # On Linux the binaries are compiled in an old image, so that they load on every supported distribution.
       - run: node scripts/build-native.mjs --container
@@ -151,12 +267,16 @@ jobs:
         run: pnpm run package
       - name: Verify packages (no developer paths, credentials or private references)
         run: pnpm run verify:vsix
-      - name: Clean install of the package into VS Code 1.82.0, Stable and Insiders (Linux, virtual display)
+      - name: Clean install of the package into VS Code 1.82.0 and Stable (Linux, virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run -a node integration-tests/smoke.mjs
-      - name: Clean install of the package into VS Code 1.82.0, Stable and Insiders
+        env:
+          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
+      - name: Clean install of the package into VS Code 1.82.0 and Stable
         if: runner.os != 'Linux'
         run: node integration-tests/smoke.mjs
+        env:
+          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
       - name: Checksums, SBOM and manifest (nothing is published)
         run: pnpm run release:manifest
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

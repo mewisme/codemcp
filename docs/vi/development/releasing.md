@@ -24,10 +24,10 @@ Tag là version thêm tiền tố `v`. Tag đuôi `-legacy` thuộc sản phẩm
 - Commit gắn tag không nằm trên lịch sử nhánh mặc định;
 - Các component không đồng bộ version;
 - Release notes chưa bỏ trạng thái unreleased;
-- Không có run `ci` green ở đúng commit (hoặc ancestor green gần nhất chỉ khác file CI bỏ qua như `CHANGELOG.md`, community files, issue templates, `CODEOWNERS`);
+- Không có run `ci` nào của đúng commit pass job `Release gate` (hoặc ancestor green gần nhất chỉ khác file CI bỏ qua như `CHANGELOG.md`, community files, issue templates, `CODEOWNERS`);
 - Các blocker còn lại chưa được owner sign-off. **CI green không tự miễn trừ blocker.**
 
-Workflow build và smoke-test `win32-x64`, `linux-x64`, `linux-arm64` trên OS runner riêng. Lint/typecheck/test suites không chạy lặp lại trong release vì preflight yêu cầu `ci` green trước; test macOS ở `ci-macos` không bắt buộc. Sau đó tổng hợp artifact, kiểm tra VSIX/release set, tạo `SHA256SUMS.txt`, `SBOM.cdx.json`, `release-manifest.json`, `RELEASE_NOTES.md`.
+Workflow build và smoke-test `win32-x64`, `linux-x64`, `linux-arm64` trên OS runner riêng. Lint/typecheck/test suites không chạy lặp lại trong release vì preflight yêu cầu job `Release gate` của `ci` đã pass; các job macOS không nằm trong đó. Sau đó tổng hợp artifact, kiểm tra VSIX/release set, tạo `SHA256SUMS.txt`, `SBOM.cdx.json`, `release-manifest.json`, `RELEASE_NOTES.md`.
 
 **GitHub Environment `marketplace-production` phải được bảo vệ** bằng reviewer và environment variable `CODEMCP_RELEASE_ENABLED=true`; thiếu điều kiện sẽ không publish.
 

@@ -11,6 +11,13 @@ const STARTED: &str = "started";
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // What cargo-nextest asks of a test executable with its own `main`: the tests it holds, none of them ignored.
+    if args.iter().any(|a| a == "--list") {
+        if !args.iter().any(|a| a == "--ignored") {
+            println!("abandoned_opens_and_probes_leave_nothing_behind: test");
+        }
+        return;
+    }
     if let Some(i) = args.iter().position(|a| a == "--profile") {
         let pid = std::process::id().to_string();
         std::fs::write(Path::new(&args[i + 1]).join(STARTED), pid).unwrap();

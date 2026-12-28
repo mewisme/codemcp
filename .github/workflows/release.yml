@@ -63,7 +63,12 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          GREEN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=${DEFAULT_BRANCH}&event=push&status=success&per_page=100" --jq '.workflow_runs[].head_sha')"
+          # A commit is green when the "Release gate" job of one of its recent runs succeeded, whatever the rest of the run does.
+          GREEN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=${DEFAULT_BRANCH}&event=push&per_page=30" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"' |
+            while read -r run sha; do
+              passed="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Release gate" and .conclusion == "success")] | length')"
+              if [ "$passed" != "0" ]; then echo "$sha"; fi
+            done)"
           printf '%s\n' "$GREEN" | node scripts/release-gate.mjs "$COMMIT"
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -117,6 +122,8 @@ jobs:
           shared-key: build-test-manylinux2014
           cache-on-failure: true
           cache-all-crates: true
+          # A cache saved by a tag run is never restored.
+          save-if: "false"
       - run: pnpm install --frozen-lockfile
       # The addresses of the Mew telemetry and diagnostics services are baked into the gateway at build time (option_env!); a
       # build without them never sends anything, which is what development and CI builds do.
@@ -137,15 +144,19 @@ jobs:
       - run: pnpm run build:ts
       - run: pnpm run verify:prompts
       # Lint, typecheck, the test suites and the host tests already passed in ci at this exact code on Linux and Windows
-      # (preflight requires it; macOS is tested by ci-macos, which does not gate), so they are not run again here.
+      # (preflight requires it; the macOS jobs of ci do not gate), so they are not run again here.
       - run: pnpm run package
       - run: pnpm run verify:vsix
       - name: Clean VSIX install (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node integration-tests/smoke.mjs
+        env:
+          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
       - name: Clean VSIX install (Windows, macOS)
         if: runner.os != 'Linux'
         run: node integration-tests/smoke.mjs
+        env:
+          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-vsix-${{ env.TARGET }}

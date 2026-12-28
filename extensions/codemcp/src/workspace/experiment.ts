@@ -190,7 +190,8 @@ export class ExperimentStore {
         const link = /^gitdir: (.+)$/m.exec(await readFile(join(path, ".git"), "utf8"))?.[1];
         if (link !== undefined) await this.isolation()?.remove(dirname(dirname(resolve(path, link))), path, scratch);
       } catch { /* the repository is gone or was moved: the files are removed below */ }
-      await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => undefined);
+      // A busy machine holds files of an ended process for seconds (Windows).
+      await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined);
     }
   }
 

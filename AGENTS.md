@@ -159,15 +159,15 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 ## Important Files
 - Entry points: `crates/gateway/src/{main,run}.rs`, `crates/native-workspace/src/lib.rs`, `extensions/codemcp/src/extension.ts` → `workspace/activate.ts`, `ui/activate.ts`.
 - Core: `gateway/src/{backend,hub,conn,governance,tools,config}.rs`, `coordinator/src/{store,lock}.rs`, `mcp/src/{server,facade}.rs`, `extensions/codemcp/src/workspace/{host,catalog,fsguard,files,git,runner,native}.ts`, `extensions/codemcp/src/ui/{bridge,coordination,approvals,models,panels,gateway}.ts`.
-- Config: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `tsconfig.base.json`, `eslint.config.mjs`, `vitest.config.mts`, `deny.toml`, `pnpm-workspace.yaml`, `.github/workflows/{ci,ci-macos,platform,release}.yml`, `extensions/codemcp/package.json`.
+- Config: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `tsconfig.base.json`, `eslint.config.mjs`, `vitest.config.mts`, `deny.toml`, `pnpm-workspace.yaml`, `.github/workflows/{ci,platform,release}.yml`, `extensions/codemcp/package.json`.
 - Scripts: `scripts/{build-native,bundle,package,verify-vsix,verify-release-set,vsix-policy,release,release-notes,prompts,sync-versions,check-l10n,verify-notices,components,native-binaries,check-node-floor,workflow-policy,dev-ctl}.mjs`; `live-oauth.mjs` needs a running editor, never in CI.
 
 ## Runtime/Tooling Preferences
 - Node ≥ 22, **pnpm 12.23** (workspaces `packages/*`, `extensions/*`, `integration-tests`, `marketing`), TypeScript ~6.0, Rust **1.101.0**, esbuild (cjs, node20, `vscode` external). Install scripts are allow-listed.
 - `engines.vscode ^1.82.0` and `@types/vscode` 1.82.0: newer APIs don't compile; feature-detect in try/catch. Public stable APIs only; no editor-brand detection. Node 18.15 floor: `AbortSignal.any` via `workspace/abort-any.ts`, no `Promise.withResolvers`.
 - Targets `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`; one `.node` + gateway per target. Release builds remap paths (`trim-paths`, `CFLAGS`). Extension and gateway versions and protocol must match.
-- CI jobs: `checks`, `platforms`, `live-provisioning` (advisory), `live-browser` (advisory), `audit`; `platforms` calls `platform.yml` (`rust-tests`, `integration`, `build-test` push only) for Linux and Windows, `ci-macos.yml` calls it for macOS and never gates a release; Python 3.12, Bun 1.4.5, `CODEMCP_REQUIRE_RUNTIMES=1`; actions SHA-pinned.
-- `release.yml`: tag `v<ver>` on the default branch, matching versions, green `ci` for the commit; publish gated by `vars.CODEMCP_RELEASE_ENABLED`; macOS packages are built and added to the release afterwards, each on its own.
+- CI jobs: `checks`, `platforms` and `macos` (both call `platform.yml`: nextest Rust tests, Windows in two shards from one archive; `integration` on VS Code 1.82.0 and Stable; `build-test` push only), `audit`, `gate` ("Release gate": needs `checks`, `platforms`, `audit`; macOS never gates), advisory `insiders`, `live-provisioning`, `live-browser`; Python 3.12, Bun 1.4.5, `CODEMCP_REQUIRE_RUNTIMES=1`; actions SHA-pinned.
+- `release.yml`: tag `v<ver>` on the default branch, matching versions, a passed `Release gate` job of `ci` for the commit; publish gated by `vars.CODEMCP_RELEASE_ENABLED`; macOS packages are built and added to the release afterwards, each on its own.
 
 ## Testing & QA
 - **Frameworks/layers:** `cargo test --workspace` · vitest (`packages/*/test`, `extensions/*/test`, `integration-tests/test`; no coverage config) · host suites (`integration-tests/host/suite-*.cjs`) · smoke and WSL runs.

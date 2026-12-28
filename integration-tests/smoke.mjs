@@ -13,7 +13,7 @@ const target = `${process.platform}-${process.arch}`;
 const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 const vsix = [join(root, "dist-vsix", `codemcp-${version}-${target}.vsix`)];
 for (const f of vsix) if (!existsSync(f)) throw new Error(`missing ${f.replace(root, ".")}; run \`pnpm package\``);
-const versions = (process.argv.includes("--versions") ? process.argv[process.argv.indexOf("--versions") + 1] : "1.82.0,stable,insiders").split(",");
+const versions = (process.argv.includes("--versions") ? process.argv[process.argv.indexOf("--versions") + 1] : process.env.CODEMCP_VSCODE_VERSIONS || "1.82.0,stable,insiders").split(",");
 // No Rust toolchain: drop every PATH entry that mentions cargo or rustup
 const cleanPath = (process.env.PATH ?? "").split(delimiter).filter((p) => !/cargo|rustup/i.test(p)).join(delimiter);
 let failed = 0;
