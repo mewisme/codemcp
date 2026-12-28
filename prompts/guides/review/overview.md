@@ -16,17 +16,17 @@ A review is an immutable snapshot of a diff plus findings about its added lines.
 
 ## Start a review
 
-- `review_diff`: uncommitted changes against HEAD (`against` may be `index` or `staged`; `paths` narrows).
+- `review_diff`: uncommitted changes against HEAD (`against` may be `index` or `staged`; `paths` narrows). New files that Git does not track yet are reviewed too, except with `staged`.
 - `review_commit`: one commit (`rev`, HEAD by default).
 - `review_branch`: HEAD against the merge base of `base`.
 
-Each returns a `reviewId` immediately with static-only findings. An empty diff or one larger than 2 MB is refused with `InvalidRequest`. Reviews belong to the caller and workspace activation that created them, last one hour, and at most 20 are kept.
+Each returns a `reviewId` immediately with static-only findings. An empty diff or one larger than 2 MB is refused with `InvalidRequest`. New files that no longer fit in the 2 MB, or cannot be read, are named in `unreviewed`. Text that is not saved in the editor is not reviewed; those files are named in `unsaved`. Reviews belong to the caller and workspace activation that created them, last one hour, and at most 20 are kept.
 
 Static checks run over added lines and the editor's diagnostics: unresolved conflict markers (P0), credential-like text (P0, masked in output), credential or local-state files in the change (P1), leftover `debugger` statements (P2), and diagnostics on added lines (error P1, warning P2, other P3). They are heuristics. "Clean" means only that these checks found nothing; no model has read the change.
 
 ## Findings
 
-Each has severity P0 (must fix) to P3, confidence, path, line, title, evidence and `source` (`static` or `imported`). Findings are checked against the files again every time; one whose line text no longer matches is `stale` and does not count toward the verdict. Duplicates at the same place and title merge, keeping the highest confidence.
+Each has severity P0 (must fix) to P3, confidence, path, line, title, evidence and `source` (`static` or `imported`). Findings on uncommitted changes are checked again every time, against the file on disk or, with `staged`, the index; one whose line text no longer matches is `stale` and is not counted. Findings of a commit or branch are never stale: what they describe does not change. Duplicates at the same place and title merge, keeping the highest confidence.
 
 ## Import
 
@@ -34,7 +34,7 @@ Each has severity P0 (must fix) to P3, confidence, path, line, title, evidence a
 
 ## Status and verdict
 
-`review_status` returns the `verdict`: `blocking` (a live P0 or P1), `attention` (a live P2) or `clean`. It also reports `mode` (always `static-only`) and `problems` such as dropped findings.
+`review_status` returns the `verdict`, the first that applies: `blocking` (a live P0 or P1), `outdated` (a P0 or P1 is stale: its line changed or moved, which does not prove it was fixed; start a new review), `incomplete` (new files were not reviewed, or findings beyond 200 are not listed), `attention` (a live P2) or `clean`. `problems` says in words what was left out. `mode` is always `static-only`.
 
 ## Example
 

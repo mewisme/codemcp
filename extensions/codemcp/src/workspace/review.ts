@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import { rootFsPath } from "./cwd.js";
+import { readDiff, textLines } from "./diff-lines.js";
 import { snapshot } from "./edit.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { runGitRaw } from "./git.js";
 import { requireRootIndex } from "./roots.js";
-import { diffOf, type DiffSource } from "./gitops.js";
+import { MAX_DIFF, diffOf, unsavedPaths, untracked, type DiffSource } from "./gitops.js";
 import { maskSecrets } from "./redact.js";
 
 type Args = Record<string, unknown>;
@@ -24,7 +26,7 @@ export interface Finding {
   evidence: string;
   /** How the finding came to be: this host's static checks or an imported report. */
   source: "static" | "imported";
-  /** The text of the line at the time of the review; used to notice later edits. */
+  /** The text of the line at the time of the review, used to notice later edits; null when the finding is not about one line. */
   lineText: string | null;
 }
 
@@ -34,6 +36,7 @@ interface Review {
   generation: number;
   /** URI of the reviewed folder: the review's paths are relative to it, wherever it is listed now. */
   rootUri: string;
+  source: DiffSource;
   createdAt: number;
   description: string;
   head: string | null;
@@ -41,12 +44,19 @@ interface Review {
   /** Added lines of the reviewed diff: path → line number → text. */
   added: Map<string, Map<number, string>>;
   files: { path: string; status: "added" | "deleted" | "modified"; binary: boolean }[];
+  /** New files whose content was not reviewed (too large in total, unreadable or not a plain file). */
+  unreviewed: string[];
+  /** Findings that did not fit in the review. */
+  dropped: number;
   findings: Finding[];
 }
 
 const TTL_MS = 60 * 60_000;
 const MAX_REVIEWS = 20;
 const MAX_FINDINGS = 200;
+/** New files read for one review; the rest is named as not reviewed. */
+const MAX_NEW_FILES = 1000;
+const MAX_NAMED = 50;
 
 export class ReviewStore {
   private readonly items = new Map<string, Review>();
@@ -85,43 +95,13 @@ export class ReviewStore {
   }
 }
 
-const unquote = (p: string): string => (p.startsWith('"') ? (JSON.parse(p) as string) : p);
-
 /** The added lines (with their new line numbers) and the files of a unified diff. */
 export function parseAdded(diff: string): { added: Map<string, Map<number, string>>; files: Review["files"] } {
-  const added = new Map<string, Map<number, string>>();
-  const files: Review["files"] = [];
-  let cur: Map<number, string> | undefined;
-  let line = 0;
-  let pending: { path: string; status: "added" | "deleted" | "modified"; binary: boolean } | undefined;
-  const flush = (): void => {
-    if (pending) files.push(pending);
-    pending = undefined;
+  const parsed = readDiff(diff);
+  return {
+    added: new Map(parsed.filter((f) => f.hunks.length > 0).map((f) => [f.path, new Map(f.hunks.flatMap((h) => [...h]))])),
+    files: parsed.map(({ path, status, binary }) => ({ path, status, binary })),
   };
-  for (const raw of diff.split("\n")) {
-    if (raw.startsWith("diff --git ")) {
-      flush();
-      cur = undefined;
-      const m = /^diff --git (?:"a\/.*"|a\/\S+) ((?:"b\/.*")|b\/.+)$/.exec(raw);
-      const path = m ? unquote(m[1]!).replace(/^b\//, "") : "";
-      pending = { path, status: "modified", binary: false };
-    } else if (pending && raw.startsWith("new file mode")) pending.status = "added";
-    else if (pending && raw.startsWith("deleted file mode")) pending.status = "deleted";
-    else if (pending && (raw.startsWith("Binary files ") || raw.startsWith("GIT binary patch"))) pending.binary = true;
-    else if (raw.startsWith("@@ ")) {
-      const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-      line = h ? Number(h[1]) : 0;
-      if (pending && !cur) {
-        cur = new Map();
-        added.set(pending.path, cur);
-      }
-    } else if (cur && line > 0) {
-      if (raw.startsWith("+") && !raw.startsWith("+++")) cur.set(line++, raw.slice(1));
-      else if (raw.startsWith(" ")) line++;
-    }
-  }
-  flush();
-  return { added, files: files.filter((f) => f.path !== "") };
 }
 
 const fid = (source: string, path: string, line: number, title: string): string => createHash("sha1").update(`${source}|${path}|${line}|${title.toLowerCase()}`).digest("hex").slice(0, 10);
@@ -129,10 +109,10 @@ const fid = (source: string, path: string, line: number, title: string): string 
 /** Deterministic checks over the added lines. These are heuristics and are labelled static-only. */
 export function staticFindings(r: Pick<Review, "added" | "files">): Finding[] {
   const out: Finding[] = [];
-  const add = (severity: Severity, title: string, path: string, line: number, lineText: string, evidence: string, confidence: number): void =>
+  const add = (severity: Severity, title: string, path: string, line: number, lineText: string | null, evidence: string, confidence: number): void =>
     void out.push({ id: fid("static", path, line, title), severity, title, path, line, confidence, evidence, source: "static", lineText });
   for (const f of r.files) {
-    if (f.status !== "deleted" && isSensitivePath(splitRelative(f.path))) add("P1", "A credential or local-state file is part of the change", f.path, 1, "", `${f.path} looks like a credential or local-state file`, 0.8);
+    if (f.status !== "deleted" && isSensitivePath(f.path.split("/"))) add("P1", "A credential or local-state file is part of the change", f.path, 1, null, `${f.path} looks like a credential or local-state file`, 0.8);
   }
   for (const [path, lines] of r.added) {
     for (const [n, text] of lines) {
@@ -144,15 +124,22 @@ export function staticFindings(r: Pick<Review, "added" | "files">): Finding[] {
   return out;
 }
 
-/** Diagnostics on added lines of the reviewed files, as findings. */
-export function diagnosticFindings(c: ToolCtx, r: Pick<Review, "added" | "rootUri">): Finding[] {
+/**
+ * Diagnostics on added lines of the reviewed files, as findings. They describe the text in the editor, so one counts only
+ * where that text still is the reviewed line.
+ */
+async function diagnosticFindings(c: ToolCtx, r: Pick<Review, "added" | "rootUri">): Promise<Finding[]> {
   const out: Finding[] = [];
+  const texts = new Map<string, string[]>();
   const base = r.rootUri.replace(/\/+$/, "") + "/";
   for (const d of c.editor.diagnostics()) {
     if (!d.uri.startsWith(base)) continue;
     const rel = decodeURIComponent(d.uri.slice(base.length));
     const text = r.added.get(rel)?.get(d.line);
     if (text === undefined) continue;
+    let now = texts.get(d.uri);
+    if (!now) texts.set(d.uri, (now = await snapshot(c, d.uri).then((x) => textLines(x.text), () => [])));
+    if (now[d.line - 1] !== text) continue;
     const severity: Severity = d.severity === "error" ? "P1" : d.severity === "warning" ? "P2" : "P3";
     const title = `${d.source ?? "diagnostic"}${d.code !== undefined ? ` ${d.code}` : ""}: ${d.message}`.slice(0, 200);
     out.push({ id: fid("static", rel, d.line, title), severity, title, path: rel, line: d.line, confidence: 0.9, evidence: `Reported by the editor's language tooling on an added line.`, source: "static", lineText: text });
@@ -178,17 +165,58 @@ export function reviewOverview(r: Review): Record<string, unknown> {
   return { id: r.id, description: r.description, head: r.head?.slice(0, 10) ?? null, mode: "static-only", counts, createdAt: r.createdAt };
 }
 
+type Reviewed = Pick<Review, "added" | "files" | "unreviewed"> & { digest: string };
+
+/**
+ * Adds the new files Git does not track yet, as `git add` would. `budget` is what the diff left of the size limit. A file that
+ * is not read is named in `unreviewed`; a credential file is only named, never read.
+ */
+async function addNewFiles(c: ToolCtx, cwd: string, root: number, paths: string[], budget: number, r: Reviewed): Promise<void> {
+  const names = (await untracked(c, cwd)).filter((p) => paths.length === 0 || paths.some((f) => p === f || p.startsWith(`${f}/`)));
+  const digest = createHash("sha256").update(r.digest);
+  for (const [i, path] of names.entries()) {
+    digest.update(`\0${path}\0`);
+    if (isSensitivePath(path.split("/"))) {
+      r.files.push({ path, status: "added", binary: false });
+      continue;
+    }
+    const bytes = i < MAX_NEW_FILES ? await readNewFile(c, root, path, budget) : undefined;
+    if (!bytes) {
+      r.unreviewed.push(path);
+      continue;
+    }
+    budget -= bytes.length;
+    digest.update(bytes);
+    const binary = bytes.subarray(0, 8000).includes(0);
+    r.files.push({ path, status: "added", binary });
+    if (!binary) r.added.set(path, new Map(textLines(new TextDecoder().decode(bytes)).map((l, n) => [n + 1, l])));
+  }
+  r.digest = digest.digest("hex");
+}
+
+async function readNewFile(c: ToolCtx, root: number, path: string, max: number): Promise<Uint8Array | undefined> {
+  try {
+    const t = await resolveTarget(c.files, c.roots, path, root, true);
+    const s = await c.files.stat(t.uri);
+    return s.kind === "file" && s.size <= max ? await c.files.readDisk(t.uri) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** `review_diff`, `review_commit`, `review_branch`: an immutable snapshot of the diff plus the static-only findings. */
 export const reviewStart = (kind: "diff" | "commit" | "branch") => async (a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> => {
   const root = typeof a["root"] === "number" ? a["root"] : 0;
   const cwd = rootFsPath(c.roots, root);
   const rootUri = c.roots[root]!.uri;
-  const d = await diffOf(c, cwd, sourceOf(a, kind));
-  if (d.text.trim() === "") throw new ProtocolError("InvalidRequest", "there is nothing to review: the diff is empty");
-  const { added, files } = parseAdded(d.text);
-  const base = { rootUri, description: d.description, head: d.head, diffDigest: createHash("sha256").update(d.text).digest("hex").slice(0, 16), added, files };
-  const findings = sortFindings([...staticFindings({ added, files }), ...diagnosticFindings(c, { added, rootUri })]).slice(0, MAX_FINDINGS);
-  const review = c.reviews.create(env, { ...base, findings });
+  const source = sourceOf(a, kind);
+  const d = await diffOf(c, cwd, source);
+  const reviewed: Reviewed = { ...parseAdded(d.text), unreviewed: [], digest: createHash("sha256").update(d.text).digest("hex") };
+  if (source.kind === "worktree" && source.against !== "staged") await addNewFiles(c, cwd, root, source.paths, MAX_DIFF - Buffer.byteLength(d.text), reviewed);
+  if (reviewed.files.length === 0 && reviewed.unreviewed.length === 0) throw new ProtocolError("InvalidRequest", "there is nothing to review: the diff is empty");
+  const { added, files, unreviewed, digest } = reviewed;
+  const findings = sortFindings([...staticFindings({ added, files }), ...(await diagnosticFindings(c, { added, rootUri }))]);
+  const review = c.reviews.create(env, { rootUri, source, description: d.description, head: d.head, diffDigest: digest.slice(0, 16), added, files, unreviewed, dropped: Math.max(0, findings.length - MAX_FINDINGS), findings: findings.slice(0, MAX_FINDINGS) });
   return summarize(review, c);
 };
 
@@ -223,7 +251,10 @@ export async function reviewImport(a: Args, c: ToolCtx, env: ExecutionEnvelope):
       }
       const severity: Severity = x.level === "error" ? "P1" : x.level === "warning" ? "P2" : "P3";
       const title = `${tool}${x.ruleId ? ` ${x.ruleId}` : ""}: ${String(x.message?.text ?? "finding")}`.slice(0, 200);
-      if (r.findings.length >= MAX_FINDINGS) break;
+      if (r.findings.length >= MAX_FINDINGS) {
+        r.dropped++;
+        continue;
+      }
       r.findings.push({ id: fid("imported", rel, line as number, title), severity, title, path: parts.join("/"), line: line as number, confidence: 0.6, evidence: `Imported from ${tool}; not verified by CodeMCP.`, source: "imported", lineText: r.added.get(parts.join("/"))?.get(line as number) ?? null });
       imported++;
     }
@@ -250,36 +281,63 @@ export function mergeFindings(list: Finding[]): { findings: Finding[]; merged: n
   return { findings: sortFindings([...byPlace.values()]), merged };
 }
 
+/**
+ * Lines of a reviewed file as they are now in the place that was reviewed: the index for staged changes, the file on disk for the
+ * working tree. Undefined when the file is not there.
+ */
+async function currentLines(c: ToolCtx, root: number, source: DiffSource & { kind: "worktree" }, path: string): Promise<string[] | undefined> {
+  try {
+    if (source.against === "staged") {
+      const r = await runGitRaw(["--no-pager", "cat-file", "blob", `:./${path}`], rootFsPath(c.roots, root), c.signal);
+      return r.code === 0 ? textLines(r.stdout.toString("utf8")) : undefined;
+    }
+    const t = await resolveTarget(c.files, c.roots, path, root, true);
+    return textLines(new TextDecoder().decode(await c.files.readDisk(t.uri)));
+  } catch {
+    if (c.signal.aborted) throw new ProtocolError("Cancelled", "the review was cancelled");
+    return undefined;
+  }
+}
+
+const named = (paths: string[]): string => `${paths.slice(0, MAX_NAMED).join(", ")}${paths.length > MAX_NAMED ? ` and ${paths.length - MAX_NAMED} more` : ""}`;
+
 async function summarize(r: Review, c: ToolCtx): Promise<ToolResult> {
   const root = requireRootIndex(c.roots, r.rootUri);
   const { findings, merged } = mergeFindings(r.findings);
+  const { source } = r;
+  const current = new Map<string, string[] | undefined>();
   const out: (Finding & { stale: boolean })[] = [];
   for (const f of findings) {
     let stale = false;
-    if (f.lineText !== null) {
-      try {
-        const t = await resolveTarget(c.files, c.roots, f.path, root, false);
-        const now = (await snapshot(c, t.uri)).text.split(/\r?\n/)[f.line - 1];
-        stale = now !== f.lineText;
-      } catch {
-        stale = true;
-      }
+    // A commit or a branch never changes under its review; only the index and the working tree can move on.
+    if (source.kind === "worktree" && f.lineText !== null) {
+      if (!current.has(f.path)) current.set(f.path, await currentLines(c, root, source, f.path));
+      stale = current.get(f.path)?.[f.line - 1] !== f.lineText;
     }
     // What leaves this host is masked: a review must not become a way to read a credential back out of the diff.
     const m = (t: string): string => maskSecrets(t, []);
     out.push({ ...f, stale, title: m(f.title), evidence: m(f.evidence), lineText: f.lineText === null ? null : m(f.lineText) });
   }
   const live = out.filter((f) => !f.stale);
-  const verdict = live.some((f) => f.severity === "P0" || f.severity === "P1") ? "blocking" : live.some((f) => f.severity === "P2") ? "attention" : "clean";
+  const blocks = (f: Finding): boolean => f.severity === "P0" || f.severity === "P1";
+  const outdated = out.filter((f) => f.stale && blocks(f)).length;
+  const verdict = live.some(blocks) ? "blocking" : outdated > 0 ? "outdated" : r.unreviewed.length > 0 || r.dropped > 0 ? "incomplete" : live.some((f) => f.severity === "P2") ? "attention" : "clean";
+  const unsaved = source.kind === "worktree" && source.against !== "staged" ? unsavedPaths(c, root, r.files.map((f) => f.path), source.paths) : [];
+  const problems = [
+    ...(outdated > 0 ? [`${outdated} P0 or P1 finding(s) are stale: the lines changed or moved, which does not prove they were fixed. Start a new review.`] : []),
+    ...(r.unreviewed.length > 0 ? [`${r.unreviewed.length} new file(s) were not reviewed (over the 2 MB limit of a review, unreadable or not a plain file): ${named(r.unreviewed)}`] : []),
+    ...(r.dropped > 0 ? [`${r.dropped} finding(s) beyond the first ${MAX_FINDINGS} are not listed`] : []),
+    ...(unsaved.length > 0 ? [`Unsaved changes in the editor are not part of this review: ${named(unsaved)}`] : []),
+  ];
   const note = "Static-only: deterministic checks over added lines and editor diagnostics. No model reviewed this change; 'clean' means these checks found nothing.";
   const counts = Object.fromEntries(ORDER.map((s) => [s, live.filter((f) => f.severity === s).length]));
   return {
-    content: [{ type: "text", text: `Review ${r.id} (${r.description}): ${verdict}. ${ORDER.map((s) => `${s}:${String(counts[s])}`).join(" ")}${out.length - live.length > 0 ? `, ${out.length - live.length} stale` : ""}. ${note}\n\n${out.map((f) => `${f.severity} ${f.path}:${f.line}${f.stale ? " (stale)" : ""} ${f.title} [${f.source}, confidence ${f.confidence}]`).join("\n")}` }],
-    structuredContent: { reviewId: r.id, verdict, mode: "static-only", note, snapshot: { description: r.description, head: r.head, diffDigest: r.diffDigest, files: r.files }, counts, findings: out, mergedDuplicates: merged },
+    content: [{ type: "text", text: `Review ${r.id} (${r.description}): ${verdict}. ${ORDER.map((s) => `${s}:${String(counts[s])}`).join(" ")}${out.length - live.length > 0 ? `, ${out.length - live.length} stale` : ""}. ${note}${problems.map((p) => `\nProblem: ${p}`).join("")}\n\n${out.map((f) => `${f.severity} ${f.path}:${f.line}${f.stale ? " (stale)" : ""} ${f.title} [${f.source}, confidence ${f.confidence}]`).join("\n")}` }],
+    structuredContent: { reviewId: r.id, verdict, mode: "static-only", note, problems, unreviewed: r.unreviewed.slice(0, 500), unsaved, snapshot: { description: r.description, head: r.head, diffDigest: r.diffDigest, files: r.files }, counts, findings: out, mergedDuplicates: merged },
   };
 }
 
-/** `review_status`: the current findings, checked again against the files as they are now. */
+/** `review_status`: the current findings, checked again against what was reviewed as it is now. */
 export async function reviewStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
   return summarize(r, c);

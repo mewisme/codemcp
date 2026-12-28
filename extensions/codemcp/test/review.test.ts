@@ -40,9 +40,11 @@ beforeAll(() => {
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 beforeEach(() => {
-  rmSync(repo, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   mkdirSync(repo);
   editor.diagnosticsList = [];
+  open.clear();
+  editor.active = { openDocuments: [] };
   g("init", "-q", "-b", "main");
   g("config", "user.email", "t@example.com");
   g("config", "user.name", "T");
@@ -59,6 +61,22 @@ describe("diff parsing", () => {
     expect([...r.added.get("x.ts")!]).toEqual([[2, "b"], [12, "m"], [13, "n"]]);
     expect([...r.added.get("new.txt")!]).toEqual([[1, "one"], [2, "two"]]);
     expect(r.files).toEqual([{ path: "x.ts", status: "modified", binary: false }, { path: "new.txt", status: "added", binary: false }, { path: "bin.png", status: "modified", binary: true }]);
+  });
+
+  it("reads names with spaces, quotes and other alphabets, under any prefix", () => {
+    const one = (header: string, name: string): string => `diff --git ${header}\n--- a/x\n+++ ${name}\n@@ -0,0 +1 @@\n+x\n`;
+    const paths = (d: string): string[] => parseAdded(d).files.map((f) => f.path);
+    expect(paths(one("a/my file.ts b/my file.ts", "b/my file.ts\t"))).toEqual(["my file.ts"]);
+    expect(paths(one('"a/s\\303\\240i.ts" "b/s\\303\\240i.ts"', '"b/s\\303\\240i.ts"'))).toEqual(["sài.ts"]);
+    expect(paths(one('"a/q\\"t\\\\.ts" "b/q\\"t\\\\.ts"', '"b/q\\"t\\\\.ts"'))).toEqual(['q"t\\.ts']);
+    expect(paths(one("i/a b.ts w/a b.ts", "w/a b.ts\t"))).toEqual(["a b.ts"]);
+    // no `+++` line to take the name from
+    expect(paths('diff --git a/a b.png b/a b.png\nBinary files a/a b.png and b/a b.png differ\ndiff --git "a/\\303\\240.sh" "b/\\303\\240.sh"\nold mode 100644\nnew mode 100755\n')).toEqual(["a b.png", "à.sh"]);
+  });
+
+  it("keeps numbering past added lines that look like headers, blank context and CRLF", () => {
+    const r = parseAdded("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,5 @@\n a\r\n+++ b\r\n\n--- gone\r\n+d\r\n+=======\r\n");
+    expect([...r.added.get("x")!]).toEqual([[2, "++ b"], [4, "d"], [5, "======="]]);
   });
 
   it("merges duplicates and keeps the most severe of contradictory reports", () => {
@@ -114,6 +132,113 @@ describe("static review", () => {
     await expect(run("review_status", { reviewId: id }, "mallory")).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
+  it("counts findings in files with CRLF line endings", async () => {
+    writeFileSync(join(repo, "app.ts"), "export const a = 1;\r\n<<<<<<< HEAD\r\n=======\r\n>>>>>>> other\r\n");
+    const r = await run("review_diff", {});
+    expect(sc(r)["verdict"]).toBe("blocking");
+    expect(findings(r).map((f) => [f.line, f.stale])).toEqual([[2, false], [3, false], [4, false]]);
+  });
+
+  it.each([["noprefix"], ["mnemonicPrefix"]])("reviews files with spaces and other alphabets in their names when the user set diff.%s", async (setting) => {
+    g("config", `diff.${setting}`, "true");
+    g("config", "commit.gpgsign", "false");
+    const names = ["my file.ts", "thư mục/tài liệu.ts"];
+    mkdirSync(join(repo, "thư mục"));
+    for (const n of names) writeFileSync(join(repo, n), "<<<<<<< HEAD\n");
+    g("add", ".");
+    const seen = (r: Awaited<ReturnType<typeof run>>): string[] => findings(r).map((f) => f.path).sort();
+    const staged = await run("review_diff", { against: "staged" });
+    expect(sc(staged)["verdict"]).toBe("blocking");
+    expect(seen(staged)).toEqual(names);
+    g("commit", "-q", "-m", "feat: names");
+    expect(seen(await run("review_commit", {}))).toEqual(names);
+    expect(seen(await run("review_branch", { base: "HEAD~1" }))).toEqual(names);
+  });
+
+  it("reviews a committed file whose name needs quoting", async () => {
+    g("config", "core.protectNTFS", "false");
+    const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], { cwd: repo, encoding: "utf8", input: "<<<<<<< HEAD\n" }).trim();
+    execFileSync("git", ["update-index", "-z", "--index-info"], { cwd: repo, input: `100644 ${oid}\tsay "hi".ts\0` });
+    g("commit", "-q", "-m", "feat: quote");
+    const r = await run("review_commit", {});
+    expect(sc(r)["verdict"]).toBe("blocking");
+    expect(findings(r)[0]!.path).toBe('say "hi".ts');
+  });
+
+  it("reviews new files that were never added, and names the ones it could not read", async () => {
+    writeFileSync(join(repo, "new.ts"), "const a = 1;\n<<<<<<< HEAD\n");
+    const r = await run("review_diff", {});
+    expect(sc(r)["verdict"]).toBe("blocking");
+    expect(findings(r)[0]).toMatchObject({ path: "new.ts", line: 2, stale: false });
+    expect((sc(r)["snapshot"] as { files: unknown[] }).files).toEqual([{ path: "new.ts", status: "added", binary: false }]);
+    await expect(run("review_diff", { paths: ["app.ts"] })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("review_diff", { against: "staged" })).rejects.toMatchObject({ code: "InvalidRequest" });
+
+    writeFileSync(join(repo, "new.ts"), "const a = 1;\n");
+    writeFileSync(join(repo, "big.txt"), "x".repeat(2_000_001));
+    const partial = await run("review_diff", {});
+    expect(sc(partial)).toMatchObject({ verdict: "incomplete", unreviewed: ["big.txt"], problems: [expect.stringContaining("big.txt")] });
+    expect(JSON.stringify(partial.content)).toContain("big.txt");
+  });
+
+  it("names a new credential file without reading it", async () => {
+    writeFileSync(join(repo, ".env"), "TOKEN=1\n");
+    const r = await run("review_diff", {});
+    expect(sc(r)["verdict"]).toBe("blocking");
+    expect(findings(r)).toMatchObject([{ path: ".env", stale: false, title: expect.stringContaining("credential or local-state file") }]);
+  });
+
+  it("refuses a diff over the limit instead of reviewing a part of it", async () => {
+    writeFileSync(join(repo, "app.ts"), "// line\n".repeat(300_000));
+    await expect(run("review_diff", {})).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("larger than 2 MB") });
+    g("commit", "-qam", "feat: big");
+    await expect(run("review_commit", {})).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("nothing was reviewed") });
+    await expect(run("review_branch", { base: "HEAD~1" })).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("nothing was reviewed") });
+  });
+
+  it("says so when there are more findings than it lists", async () => {
+    writeFileSync(join(repo, "app.ts"), "debugger;\n".repeat(230));
+    const r = await run("review_diff", {});
+    expect(sc(r)["verdict"]).toBe("incomplete");
+    expect(sc(r)["problems"]).toEqual(["30 finding(s) beyond the first 200 are not listed"]);
+  });
+
+  it("judges a commit, a branch and the index by themselves, not by the file being worked on", async () => {
+    g("checkout", "-q", "-b", "feature");
+    const bad = "debugger;\nconst apiKey = 'sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD';\n";
+    writeFileSync(join(repo, "app.ts"), bad);
+    g("add", ".");
+    writeFileSync(join(repo, "app.ts"), `// a new first line\n${bad}`);
+    const staged = await run("review_diff", { against: "staged" });
+    expect(sc(staged)["verdict"]).toBe("blocking");
+    expect(findings(staged).map((f) => [f.severity, f.stale])).toEqual([["P0", false], ["P2", false]]);
+    g("commit", "-q", "-m", "feat: bad");
+    for (const r of [await run("review_commit", {}), await run("review_branch", { base: "main" })]) {
+      expect(sc(r)["verdict"]).toBe("blocking");
+      expect(findings(r).every((f) => !f.stale)).toBe(true);
+    }
+  });
+
+  it("reads the file on disk, not unsaved editor text, and never calls a stale blocking finding clean", async () => {
+    writeFileSync(join(repo, "app.ts"), "<<<<<<< HEAD\n");
+    open.set(`${uriOf(repo)}/app.ts`, { text: "fixed\n", dirty: true, version: 2 });
+    const r = await run("review_diff", {});
+    expect(sc(r)).toMatchObject({ verdict: "blocking", unsaved: ["app.ts"] });
+    open.clear();
+    writeFileSync(join(repo, "app.ts"), "// moved down\n<<<<<<< HEAD\n");
+    const again = await run("review_status", { reviewId: sc(r)["reviewId"] });
+    expect(findings(again)[0]).toMatchObject({ stale: true });
+    expect(sc(again)).toMatchObject({ verdict: "outdated", problems: [expect.stringContaining("Start a new review")] });
+  });
+
+  it("takes a diagnostic only where the editor still shows the reviewed line", async () => {
+    writeFileSync(join(repo, "app.ts"), "export const x = 1;\n");
+    g("commit", "-qam", "feat: x");
+    writeFileSync(join(repo, "app.ts"), "// other text\nexport const x = 1;\n");
+    editor.diagnosticsList = [{ uri: `${uriOf(repo)}/app.ts`, line: 1, column: 1, severity: "error", message: "about the comment" }];
+    expect(sc(await run("review_commit", {}))["verdict"]).toBe("clean");
+  });
+
   it("reviews a commit and a branch against a base", async () => {
     g("checkout", "-q", "-b", "feature");
     writeFileSync(join(repo, "feat.ts"), "export const x = 1;\ndebugger;\n");
@@ -126,6 +251,19 @@ describe("static review", () => {
     expect(findings(b)).toHaveLength(1);
     await expect(run("review_branch", { base: "--output=x" })).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(run("review_commit", { rev: "nonexistent" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("reviews what a merge commit changed itself", async () => {
+    writeFileSync(join(repo, "app.ts"), "one\n");
+    g("commit", "-qam", "feat: one");
+    g("checkout", "-q", "-b", "side", "HEAD~1");
+    writeFileSync(join(repo, "app.ts"), "two\n");
+    g("commit", "-qam", "feat: two");
+    try { g("merge", "-q", "main"); } catch { /* conflicts */ }
+    g("commit", "-qam", "merge with the markers left in");
+    const r = await run("review_commit", {});
+    expect(sc(r)["verdict"]).toBe("blocking");
+    expect(findings(r).map((f) => [f.path, f.line])).toEqual([["app.ts", 1], ["app.ts", 3], ["app.ts", 5]]);
   });
 
   it("imports SARIF findings, dropping locations outside the workspace", async () => {

@@ -293,7 +293,7 @@ export class ChangeJournal {
         const map = align(base?.d ?? [], next.d);
         added = map.reduce((n, m) => n + (m < 0 ? 1 : 0), 0);
         removed = (base?.d.length ?? 0) - (next.d.length - added);
-        this.store(key, t.settled === undefined ? next : this.reconcile(next, t.rootUri, t.path, t.settled, 0, -1));
+        this.store(key, t.settled === undefined ? next : this.reconcile(next, t.settled, 0, -1));
         tracked = true;
       } else {
         this.drop(key);

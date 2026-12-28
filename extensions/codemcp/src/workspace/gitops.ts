@@ -8,9 +8,9 @@ import { rootFsPath } from "./cwd.js";
 import { proposalFromEdits } from "./edit.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { DIFF_NAMES, DIFF_TEXT, digestGit, excluding, gitArgs, NOT_FETCHED, runGitRaw, type GitRun } from "./git.js";
-import { isSensitivePath, reportedSegments, splitRelative } from "./fsguard.js";
+import { isSensitivePath, joinUri, reportedSegments, splitRelative } from "./fsguard.js";
 import { maskSecrets, secretValues, StreamMasker } from "./redact.js";
-import { requireRootIndex, rootIndexOf } from "./roots.js";
+import { relativeToRoot, requireRootIndex, rootIndexOf } from "./roots.js";
 import type { NativeApi } from "./native.js";
 import { draftGroups, draftRoot } from "./drafts.js";
 
@@ -166,7 +166,7 @@ export async function snapshot(c: ToolCtx, cwd: string): Promise<Snapshot> {
 
 const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
 const DIFF = ["diff", ...DIFF_TEXT, "--no-renames"];
-const MAX_DIFF = 2_000_000;
+export const MAX_DIFF = 2_000_000;
 
 /** The diff of the folder as Git printed it: its bytes are the change, so it is only decoded to be shown. */
 export async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | "staged", paths: string[]): Promise<Buffer> {
@@ -250,7 +250,7 @@ export async function diffOf(c: ToolCtx, cwd: string, s: DiffSource): Promise<{ 
   const commit = await commitOf(c, cwd, rev);
   const args = s.kind === "commit" ? [...SHOW, ...DIFF_TEXT, "--no-renames", "--patch", commit, "--"] : [...DIFF, `${commit}...HEAD`, "--"];
   const r = await git(c, cwd, args, { maxBytes: MAX_DIFF, partial: true });
-  if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB");
+  if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB; nothing was reviewed. Review smaller commits one at a time");
   return { text: text(r), head: snap.head, description: s.kind === "commit" ? `commit ${rev}` : `branch against ${rev}` };
 }
 
@@ -265,6 +265,19 @@ export async function untracked(c: ToolCtx, cwd: string): Promise<string[]> {
   return text(r).split("\0").filter(Boolean);
 }
 
+/** Whether the editor holds text of a file that is not on disk, so Git does not see it. */
+const isUnsaved = (c: ToolCtx, rootUri: string, path: string): boolean => c.files.openDocument(joinUri(rootUri, path.split("/")))?.dirty === true;
+
+/** Files of a folder with unsaved text in the editor: those among `known` and any other open document, below `under` when it names something. */
+export function unsavedPaths(c: ToolCtx, root: number, known: readonly string[], under: readonly string[]): string[] {
+  const out = new Set(known.filter((p) => isUnsaved(c, c.roots[root]!.uri, p)));
+  for (const d of c.editor.activeContext().openDocuments) {
+    const at = d.dirty ? relativeToRoot(c.roots, d.uri, root) : undefined;
+    if (at?.root === root) out.add(at.path);
+  }
+  return [...out].filter((p) => under.length === 0 || under.some((u) => p === u || p.startsWith(`${u}/`))).sort();
+}
+
 function relPaths(a: Args): string[] {
   const p = a["paths"];
   if (p === undefined) return [];
@@ -277,12 +290,16 @@ function relPaths(a: Args): string[] {
 /** `git_hunks`: changed files and their hunks with stable ids, plus what is untracked and what the user has staged. */
 export async function gitHunks(a: Args, c: ToolCtx): Promise<ToolResult> {
   const vcs = need(c);
-  const cwd = rootFsPath(c.roots, num(a, "root", 0));
+  const root = num(a, "root", 0);
+  const cwd = rootFsPath(c.roots, root);
+  const paths = relPaths(a);
   const against = a["against"] === "index" || a["against"] === "staged" ? (a["against"] as "index" | "staged") : "head";
-  const files = changedFiles(vcs, await diffAgainst(c, cwd, against, relPaths(a)));
+  const files = changedFiles(vcs, await diffAgainst(c, cwd, against, paths));
   const snap = await snapshot(c, cwd);
   const out = files.map((f) => ({ path: f.path, oldPath: f.oldPath, status: f.status, binary: f.binary, modeChange: f.modeChange, hunks: f.hunks, sensitive: isSensitiveName(f.path) || vcs.forbiddenPath(f.path) !== null, selectable: reportedSegments(f.path) !== undefined }));
-  return result({ against, base: snap, files: out, untracked: (await untracked(c, cwd)).slice(0, 500), userStaged: await userStaged(c, cwd) }, `${out.length} changed file(s), ${out.reduce((n, f) => n + f.hunks.length, 0)} hunk(s) against ${against}.`);
+  const fresh = await untracked(c, cwd);
+  const unsaved = unsavedPaths(c, root, [...out.map((f) => f.path), ...fresh], paths);
+  return result({ against, base: snap, files: out, untracked: fresh.slice(0, 500), userStaged: await userStaged(c, cwd), unsaved }, `${out.length} changed file(s), ${out.reduce((n, f) => n + f.hunks.length, 0)} hunk(s) against ${against}.${unsaved.length > 0 ? ` ${unsaved.length} file(s) have unsaved changes in the editor that are not included.` : ""}`);
 }
 
 
@@ -445,12 +462,13 @@ export async function planDetail(c: ToolCtx, id: string): Promise<{ text: string
   const cwd = idx === undefined ? undefined : rootFsPath(c.roots, idx);
   const intact = cwd !== undefined && (await checkoutOf(c, cwd).catch(() => undefined)) === p.checkout;
   const now = intact ? await snapshot(c, cwd).catch(() => undefined) : undefined;
-  const stale = now === undefined || now.head !== p.base.head || now.branch !== p.base.branch || now.indexDigest !== p.base.indexDigest;
+  const unsaved = Object.keys(p.contents).filter((f) => isUnsaved(c, p.rootUri, f));
+  const stale = unsaved.length > 0 || now === undefined || now.head !== p.base.head || now.branch !== p.base.branch || now.indexDigest !== p.base.indexDigest;
   const lines = p.order.map((n, i) => {
     const g = p.groups[n]!;
     return `${i + 1}. ${g.message}\n   ${g.files.map((f) => (f.hunks ? `${f.path} (${f.hunks.length} hunk(s))` : f.path)).join(", ")}${g.evidence.length > 0 ? `\n   evidence: ${g.evidence.join(", ")}` : ""}`;
   });
-  return { text: `${stale ? "STALE: the repository changed since the plan; applying will be refused.\n" : ""}Branch ${p.base.branch ?? "(detached)"}; commits in order:\n${lines.join("\n")}\nYour own staged changes are not included${p.includeStaged ? " (except those the plan names)" : ""}. Hooks run. Nothing is pushed.`, stale };
+  return { text: `${!stale ? "" : unsaved.length > 0 ? `STALE: unsaved changes in the editor (${unsaved.join(", ")}); applying will be refused.\n` : "STALE: the repository changed since the plan; applying will be refused.\n"}Branch ${p.base.branch ?? "(detached)"}; commits in order:\n${lines.join("\n")}\nYour own staged changes are not included${p.includeStaged ? " (except those the plan names)" : ""}. Hooks run. Nothing is pushed.`, stale };
 }
 
 /** Full text of a stored commit plan for resource reads. */
@@ -562,6 +580,7 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
     for (const f of g.files) {
       const sensitive = isSensitivePath(splitRelative(f.path)) ? "a credential file" : vcs.forbiddenPath(f.path);
       if (sensitive) { problem(gi + 1, "forbidden-path", `${f.path} is ${sensitive} and is never committed by CodeMCP`, f.path); continue; }
+      if (isUnsaved(c, rootUri, f.path)) { problem(gi + 1, "unsaved", `${f.path} has unsaved changes in the editor, which a commit would leave out; save the file first`, f.path); continue; }
       const d = byPath.get(f.path);
       const isNew = fresh.has(f.path);
       if (!d && !isNew) { problem(gi + 1, "unchanged", `${f.path} has no uncommitted change`, f.path); continue; }
@@ -635,6 +654,8 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
 // ---- applying -----------------------------------------------------------------------------------------------------
 
 const fail = (msg: string): ProtocolError => new ProtocolError("Conflict", msg);
+
+const named = (paths: string[]): string => `${paths.slice(0, 10).join(", ")}${paths.length > 10 ? ", …" : ""}`;
 
 /** Runs `f` with a throw-away index that starts at `head` (or empty): the user's index can never be part of it. */
 async function withAltIndex<T>(c: ToolCtx, cwd: string, head: string | null, f: (alt: string) => Promise<T>): Promise<T> {
@@ -833,11 +854,13 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
   if (before.branch === null) throw fail("HEAD is detached; nothing was committed");
   // The approved content is immutable: a file edited, replaced or relinked after the plan is never committed as if approved.
   const planned = Object.keys(plan.contents);
+  const unsaved = planned.filter((p) => isUnsaved(c, plan.rootUri, p));
+  if (unsaved.length > 0) throw fail(`unsaved changes in the editor would be left out of the commit: ${named(unsaved)}; nothing was committed. Save the files and plan again.`);
   const now = await worktreeEntries(c, cwd, planned, before.head);
   const edited = planned.filter((p) => !same(now.get(p), plan.contents[p]));
   if (edited.length > 0) {
     c.commitPlans.discard(plan.id);
-    throw fail(`files changed after the plan was approved: ${edited.slice(0, 10).join(", ")}${edited.length > 10 ? ", …" : ""}; nothing was committed. Plan again.`);
+    throw fail(`files changed after the plan was approved: ${named(edited)}; nothing was committed. Plan again.`);
   }
   if (plan.sourceTree !== null && (await worktreeRevision(c, cwd, before.head)) !== plan.sourceTree) {
     c.commitPlans.discard(plan.id);

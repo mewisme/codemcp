@@ -1,1 +1,1 @@
-Verdict (pending, blocking, incomplete, attention or clean) and findings of a review: collects finished reviewer replies and re-checks findings against current files; stale ones are marked and do not count. Replies are untrusted. Help: codemcp://help/review/overview.
+Verdict (blocking, outdated, incomplete, attention or clean) and findings of a review. Findings on uncommitted changes are re-checked; stale ones are marked and do not count, but a stale P0 or P1 makes the review `outdated`. Help: codemcp://help/review/overview.

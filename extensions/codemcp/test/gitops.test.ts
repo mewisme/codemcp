@@ -163,6 +163,34 @@ describe("applying", () => {
     return { planId: r["planId"] as string, planDigest: r["planDigest"] as string };
   };
 
+  it("refuses to plan or apply over unsaved editor text", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    write("fresh.txt", "new\n");
+    const doc = (p: string): string => `${uriOf(repo)}/${p}`;
+    const groups = [{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }] }];
+    try {
+      open.set(doc("src/a.rs"), { text: "newer\n", dirty: true, version: 2 });
+      open.set(doc("fresh.txt"), { text: "newer\n", dirty: true, version: 2 });
+      editor.active = { openDocuments: [{ uri: doc("src/b.rs"), dirty: true }, { uri: doc("docs/guide.md"), dirty: false }] };
+      const hunks = await run("git_hunks", {});
+      expect(sc(hunks)["unsaved"]).toEqual(["fresh.txt", "src/a.rs", "src/b.rs"]);
+      expect(sc(await run("git_hunks", { paths: ["docs"] }))["unsaved"]).toEqual([]);
+      expect(sc(await run("git_commit_plan", { groups }))).toMatchObject({ valid: false, problems: [{ group: 1, code: "unsaved", path: "src/a.rs" }] });
+
+      open.clear();
+      const p = await plan(groups);
+      open.set(doc("src/a.rs"), { text: "newer\n", dirty: true, version: 3 });
+      expect(await planDetail(ctx(), p.planId)).toMatchObject({ stale: true, text: expect.stringContaining("unsaved changes in the editor (src/a.rs)") });
+      await expect(run("git_commit_apply", p)).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("src/a.rs") });
+      expect(g("log", "--oneline").trim().split("\n")).toHaveLength(1);
+      open.clear();
+      expect(sc(await run("git_commit_apply", p))).toMatchObject({ applied: true });
+    } finally {
+      open.clear();
+      editor.active = { openDocuments: [] };
+    }
+  });
+
   it("commits selected files and leaves the user's staged entry and unrelated changes byte-identical", async () => {
     write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
     write("src/b.rs", lines(5) + "user staged\n");
