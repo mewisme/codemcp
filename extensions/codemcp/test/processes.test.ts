@@ -25,6 +25,44 @@ const gone: Termination = { outcome: "gone", survivors: 0, method: "taskkill" };
 const survivors: Termination = { outcome: "survivors", survivors: 2, method: "taskkill" };
 const unknown: Termination = { outcome: "unknown", survivors: 0, method: "taskkill" };
 
+describe("ProcessSupervisor records", () => {
+  it("keeps absolute offsets while the kept output is cut, and never less than the last 512 Ki characters", async () => {
+    let feed: ((chunk: string, stream: "out" | "err") => void) | undefined;
+    const s = new ProcessSupervisor(Date.now, { run: (o) => { feed = o.onData; return new Promise(() => undefined); } });
+    const r = s.start(env(), opts);
+    let all = "";
+    for (let i = 0; all.length < 1_500_000; i++) {
+      const chunk = `line ${i} ${"x".repeat(i % 4000)}\n`;
+      all += chunk;
+      feed!(chunk, "out");
+      if (r.totalChars !== all.length || r.droppedChars + r.output.length !== all.length || r.output.length < Math.min(all.length, 512 * 1024) || r.output.length > 640 * 1024) throw new Error(`chunk ${i}`);
+    }
+    expect(r.droppedChars).toBeGreaterThan(0);
+    expect(r.output === all.slice(r.droppedChars)).toBe(true);
+  });
+
+  it("shows a subagent run only what it started, and the caller also what its runs started", async () => {
+    const s = new ProcessSupervisor(Date.now, { run: () => new Promise(() => undefined), confirmMs: 1 });
+    const [one, two] = [{ ...env(), agentId: "run-1" }, { ...env(), agentId: "run-2" }];
+    const parents = s.start(env(), opts);
+    const mine = s.start(one, opts);
+    const siblings = s.start(two, opts);
+    expect(s.list(one).map((r) => r.id)).toEqual([mine.id]);
+    expect(s.get(one, mine.id)).toBe(mine);
+    for (const other of [parents, siblings]) {
+      expect(() => s.get(one, other.id)).toThrow(/no such process/);
+      await expect(s.cancel(one, other.id)).rejects.toMatchObject({ code: "InvalidRequest" });
+    }
+    expect(s.list(env()).map((r) => r.id)).toEqual([parents.id, mine.id, siblings.id]);
+  });
+
+  it("says that the limit of running processes is shared", () => {
+    const s = new ProcessSupervisor(Date.now, { run: () => new Promise(() => undefined) });
+    for (let i = 0; i < 8; i++) s.start(env(), opts);
+    expect(() => s.start({ ...env(), callerId: "other" }, opts)).toThrow(/shared by all callers/);
+  });
+});
+
 describe("ProcessSupervisor cancellation", () => {
   it("confirms only a tree that is demonstrably gone", async () => {
     const s = new ProcessSupervisor(Date.now, { run: scripted(gone), confirmMs: 500 });

@@ -256,7 +256,7 @@ export async function testFailures(a: Args, c: ToolCtx, env: ExecutionEnvelope):
     const stored = r.meta["outputMode"];
     const mode = outputModeOf(a, stored === "auto" || stored === "raw" || stored === "optimized" ? stored : "raw");
     const budget = typeof a["maxOutputTokens"] === "number" ? { maxOutputTokens: a["maxOutputTokens"] } : typeof r.meta["maxOutputTokens"] === "number" ? { maxOutputTokens: r.meta["maxOutputTokens"] } : {};
-    const whole = r.droppedChars === 0 && r.output.length <= 512 * 1024;
+    const whole = r.droppedChars === 0;
     const shaped = mode !== "raw" && whole ? optimizeOutput({ command: r.command, exitCode: r.exitCode, text: r.output, sourceComplete: true, outputMode: mode, rawReadable: true, minimize: c.minimize, ...budget }) : undefined;
     const tail = shaped?.applied === "optimized" ? shaped.text : r.output.slice(-4000);
     return result({ runId: r.id, itemized: false, reportStatus: f.status, failures: [], outputTail: tail, exitCode: r.exitCode, ...(shaped?.applied === "optimized" ? { outputCondensedBy: shaped.filterName } : {}) }, `No report: failures cannot be itemized (${f.status}). ${shaped?.applied === "optimized" ? "Condensed output" : "Last output"}:\n${tail}`);

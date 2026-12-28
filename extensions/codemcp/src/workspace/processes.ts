@@ -32,7 +32,7 @@ export interface ProcessRecord {
   endedAt: number | undefined;
   /** What is known about the end of the process tree after a timeout or cancellation killed it. */
   termination: Termination | undefined;
-  /** Output kept for paging: the most recent MAX_OUTPUT characters. */
+  /** Output kept for paging: at least the most recent MAX_OUTPUT characters. */
   output: string;
   /** Characters dropped from the front of `output` (so offsets are absolute). */
   droppedChars: number;
@@ -61,6 +61,8 @@ export interface StartOptions {
 }
 
 const MAX_OUTPUT = 512 * 1024;
+/** How far the kept output may outgrow MAX_OUTPUT before it is cut back to it: cutting copies the whole text, so not every chunk does. */
+const OUTPUT_SLACK = MAX_OUTPUT / 4;
 const MAX_RUNNING = 8;
 const MAX_RECORDS = 50;
 const RETAIN_MS = 60 * 60_000;
@@ -100,7 +102,7 @@ export class ProcessSupervisor {
     this.prune();
     let running = 0;
     for (const l of this.live.values()) if (l.record.state === "running") running++;
-    if (running >= MAX_RUNNING) throw new ProtocolError("RateLimited", `at most ${MAX_RUNNING} processes may run at once`);
+    if (running >= MAX_RUNNING) throw new ProtocolError("RateLimited", `at most ${MAX_RUNNING} processes may run at once, shared by all callers; stop one of yours or try again when one has ended`);
     const record: ProcessRecord = {
       id: `proc-${this.now().toString(36)}-${(++this.seq).toString(36)}`,
       caller: env.callerId,
@@ -130,13 +132,13 @@ export class ProcessSupervisor {
       o.log?.write(stream, chunk);
       record.totalChars += chunk.length;
       record.output += chunk;
-      if (record.output.length > MAX_OUTPUT) {
+      if (record.output.length > MAX_OUTPUT + OUTPUT_SLACK) {
         const cut = record.output.length - MAX_OUTPUT;
         record.droppedChars += cut;
         record.output = record.output.slice(cut);
       }
       o.spill?.write(chunk);
-      o.terminal?.write(chunk.replace(/\r?\n/g, "\r\n"));
+      o.terminal?.write(chunk);
     };
     const run = this.deps.run ?? runCommand;
     const done = run({ command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: abort.signal, ...(o.backend ? { backend: o.backend } : {}), ...(o.fallback ? { fallback: true } : {}), ...(o.workerBinary ? { workerBinary: o.workerBinary } : {}), onData, onSpawn: (pid) => { record.pid = pid; }, onTermination: (t) => { record.termination = t; } }).then(
@@ -165,15 +167,20 @@ export class ProcessSupervisor {
     return record;
   }
 
-  /** The record for `env`'s caller and activation; anything else looks like it does not exist. */
+  /** Whether `env` may see `r`: the caller sees what it and its subagent runs started, a run only what it started itself. */
+  private sees(env: ExecutionEnvelope, r: ProcessRecord): boolean {
+    return r.caller === env.callerId && r.generation === env.activationGeneration && (env.agentId === undefined || r.agentId === env.agentId);
+  }
+
+  /** The record for `env`'s caller, subagent run and activation; anything else looks like it does not exist. */
   get(env: ExecutionEnvelope, id: string): ProcessRecord {
     const l = this.live.get(id);
-    if (!l || l.record.caller !== env.callerId || l.record.generation !== env.activationGeneration) throw new ProtocolError("InvalidRequest", "no such process (it may have expired, or belong to another caller or workspace activation)");
+    if (!l || !this.sees(env, l.record)) throw new ProtocolError("InvalidRequest", "no such process (it may have expired, or belong to another caller or workspace activation)");
     return l.record;
   }
 
   list(env: ExecutionEnvelope): ProcessRecord[] {
-    return [...this.live.values()].map((l) => l.record).filter((r) => r.caller === env.callerId && r.generation === env.activationGeneration);
+    return [...this.live.values()].map((l) => l.record).filter((r) => this.sees(env, r));
   }
 
   /** Every caller's records of one activation generation (the trusted operations view). */
