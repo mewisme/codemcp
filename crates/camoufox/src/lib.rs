@@ -18,4 +18,5 @@ pub use browser::{Browser, LaunchOptions};
 pub use config::CamouConfig;
 pub use error::{Error, Result};
 pub use page::Page;
+pub use page_ops::button_bit;
 pub use screencast::{Screencast, ScreencastFrame, ScreencastOptions};

@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 /// Streams one window may have at once.
@@ -42,7 +42,7 @@ pub(crate) const BYTES_PER_SECOND: usize = 3 * 1024 * 1024;
 pub(crate) const MAX_FRAME_DATA: usize = 900 * 1024;
 /// How long a window may hold a frame unacknowledged before the stream is closed.
 pub(crate) const ACK_TIMEOUT: Duration = Duration::from_secs(20);
-/// Input events waiting for the page; moves beyond this are dropped, never queued.
+/// Input events waiting for the page. Beyond this a pointer move is dropped and any other event waits for room.
 const INPUT_QUEUE: usize = 64;
 
 /// What the stream task is waiting for.
@@ -59,18 +59,59 @@ enum Phase {
     Paced(Instant),
 }
 
-pub(crate) enum Cmd {
-    Ack(u64),
+/// What keeps its order: input, and the start and end of control.
+enum Cmd {
     Control(bool, oneshot::Sender<Result<(), BrowserError>>),
     Input(ViewerInput),
-    Close(&'static str),
+}
+
+/// The window's end of a stream. An acknowledgement and the end have ways of their own, so input that waits for a busy page
+/// can neither lose nor delay them.
+struct Outbox {
+    tx: mpsc::Sender<Cmd>,
+    /// The sequence of the last acknowledged frame.
+    ack: watch::Sender<u64>,
+    /// Why the stream has to end, once it has to.
+    end: watch::Sender<Option<&'static str>>,
+}
+
+/// The stream task's end.
+struct Inbox {
+    rx: mpsc::Receiver<Cmd>,
+    ack: watch::Receiver<u64>,
+    end: watch::Receiver<Option<&'static str>>,
+}
+
+fn lines() -> (Outbox, Inbox) {
+    let (tx, rx) = mpsc::channel(INPUT_QUEUE);
+    let (ack, acked) = watch::channel(0);
+    let (end, ended) = watch::channel(None);
+    (
+        Outbox { tx, ack, end },
+        Inbox {
+            rx,
+            ack: acked,
+            end: ended,
+        },
+    )
+}
+
+impl Outbox {
+    /// Asks the stream to end; the first reason stays.
+    fn close(&self, reason: &'static str) {
+        self.end.send_if_modified(|r| {
+            let first = r.is_none();
+            r.get_or_insert(reason);
+            first
+        });
+    }
 }
 
 struct Entry {
     window: String,
     session: String,
     workspace: String,
-    tx: mpsc::Sender<Cmd>,
+    out: Outbox,
 }
 
 /// The live streams of this gateway.
@@ -102,24 +143,24 @@ impl Viewers {
         self.map().values().filter(|e| e.session == session).count()
     }
 
-    fn tx_of(&self, window: &str, stream: &str) -> Result<mpsc::Sender<Cmd>, ProtocolError> {
+    /// Runs `f` on the stream when it belongs to `window`.
+    fn with<T>(
+        &self,
+        window: &str,
+        stream: &str,
+        f: impl FnOnce(&Outbox) -> T,
+    ) -> Result<T, ProtocolError> {
         self.map()
             .get(stream)
             .filter(|e| e.window == window)
-            .map(|e| e.tx.clone())
+            .map(|e| f(&e.out))
             .ok_or_else(|| bad("unknown stream"))
     }
 
     /// Asks every stream matching `which` to end with `reason`.
     fn end_where(&self, reason: &'static str, which: impl Fn(&Entry) -> bool) {
-        let senders: Vec<mpsc::Sender<Cmd>> = self
-            .map()
-            .values()
-            .filter(|e| which(e))
-            .map(|e| e.tx.clone())
-            .collect();
-        for tx in senders {
-            let _ = tx.try_send(Cmd::Close(reason));
+        for e in self.map().values().filter(|e| which(e)) {
+            e.out.close(reason);
         }
     }
 }
@@ -260,10 +301,8 @@ impl Hub {
                     .get("seq")
                     .and_then(Value::as_u64)
                     .ok_or_else(|| bad("seq is required"))?;
-                let _ = self
-                    .viewers
-                    .tx_of(window, stream_id)?
-                    .try_send(Cmd::Ack(seq));
+                self.viewers
+                    .with(window, stream_id, |o| o.ack.send_replace(seq))?;
                 Ok(json!({}))
             }
             "viewer.control" => {
@@ -271,7 +310,7 @@ impl Hub {
                     .get("on")
                     .and_then(Value::as_bool)
                     .ok_or_else(|| bad("on is required"))?;
-                let tx = self.viewers.tx_of(window, stream_id)?;
+                let tx = self.viewers.with(window, stream_id, |o| o.tx.clone())?;
                 let (reply, rx) = oneshot::channel();
                 tx.send(Cmd::Control(on, reply))
                     .await
@@ -295,16 +334,21 @@ impl Hub {
             }
             "viewer.input" => {
                 let ev = parse_input(p.get("input").ok_or_else(|| bad("input is required"))?)?;
-                let dropped = self
-                    .viewers
-                    .tx_of(window, stream_id)?
-                    .try_send(Cmd::Input(ev))
-                    .is_err();
+                let tx = self.viewers.with(window, stream_id, |o| o.tx.clone())?;
+                // A later move makes up for a dropped one; a lost click or key release would not be made up for.
+                let dropped = if matches!(ev, ViewerInput::Move { .. }) {
+                    tx.try_send(Cmd::Input(ev)).is_err()
+                } else {
+                    tx.send(Cmd::Input(ev))
+                        .await
+                        .map_err(|_| bad("unknown stream"))?;
+                    false
+                };
                 Ok(json!({"dropped": dropped}))
             }
             "viewer.close" => {
-                let tx = self.viewers.tx_of(window, stream_id)?;
-                let _ = tx.try_send(Cmd::Close("closed"));
+                self.viewers
+                    .with(window, stream_id, |o| o.close("closed"))?;
                 Ok(json!({}))
             }
             _ => Err(ProtocolError::new(
@@ -353,7 +397,7 @@ impl Hub {
             "vw-{}",
             self.viewers.next.fetch_add(1, Ordering::Relaxed) + 1
         );
-        let (tx, rx) = mpsc::channel(INPUT_QUEUE);
+        let (out, inbox) = lines();
         {
             // Admitted under the lock, so two quick opens cannot both pass the limits.
             let mut map = self.viewers.map();
@@ -375,7 +419,7 @@ impl Hub {
                     window: window.to_owned(),
                     session: s.id.clone(),
                     workspace: s.workspace.clone(),
-                    tx,
+                    out,
                 },
             );
         }
@@ -405,7 +449,7 @@ impl Hub {
         let (w, st, sess) = (window.to_owned(), stream.clone(), s.id.clone());
         let tab = view.tab_id().to_owned();
         tokio::spawn(async move {
-            let reason = run_stream(&hub, &w, &st, view, rx, fps).await;
+            let reason = run_stream(&hub, &w, &st, view, inbox, fps).await;
             hub.viewers.map().remove(&st);
             hub.viewer_event(
                 &w,
@@ -422,8 +466,30 @@ impl Hub {
 }
 
 /// Resolves once the session is closing.
-async fn closed(rx: &mut tokio::sync::watch::Receiver<bool>) {
+async fn closed(rx: &mut watch::Receiver<bool>) {
     let _ = rx.wait_for(|c| *c).await;
+}
+
+/// Resolves with the reason once the stream has to end.
+async fn ended(rx: &mut watch::Receiver<Option<&'static str>>) -> &'static str {
+    rx.wait_for(Option::is_some)
+        .await
+        .ok()
+        .and_then(|r| *r)
+        .unwrap_or("closed")
+}
+
+/// Replaces a pointer move by the newest of the moves that wait right behind it, so a page that was busy is not walked
+/// through every old position. Also returns the command that ended the run of moves, which is next.
+fn newest_move(mut ev: ViewerInput, rx: &mut mpsc::Receiver<Cmd>) -> (ViewerInput, Option<Cmd>) {
+    while matches!(ev, ViewerInput::Move { .. }) {
+        match rx.try_recv() {
+            Ok(Cmd::Input(m @ ViewerInput::Move { .. })) => ev = m,
+            Ok(other) => return (ev, Some(other)),
+            Err(_) => break,
+        }
+    }
+    (ev, None)
 }
 
 /// Pumps frames to the window until the stream ends; returns why it ended.
@@ -432,13 +498,14 @@ async fn run_stream(
     window: &str,
     stream: &str,
     mut view: ViewerStream,
-    mut rx: mpsc::Receiver<Cmd>,
+    mut inbox: Inbox,
     fps: u32,
 ) -> &'static str {
     let min_interval = Duration::from_millis(1000 / u64::from(fps));
     let mut closing = view.closing();
     let mut phase = Phase::Frame;
     let mut seq = 0u64;
+    let mut next: Option<Cmd> = None;
     let reason = loop {
         // What the stream is waiting for besides commands: a frame, an acknowledgement, or the pacing deadline.
         let deadline = match &phase {
@@ -448,25 +515,27 @@ async fn run_stream(
         };
         tokio::select! {
             biased;
-            cmd = rx.recv() => match cmd {
-                None => break "closed",
-                Some(Cmd::Close(r)) => break r,
-                Some(Cmd::Ack(a)) => {
-                    if let Phase::Ack { seq: s, since, bytes } = phase
-                        && a == s
-                    {
-                        let by_bytes = Duration::from_micros(
-                            u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(1_000_000)
-                                / u64::try_from(BYTES_PER_SECOND).unwrap_or(1),
-                        );
-                        phase = Phase::Paced(since + min_interval.max(by_bytes));
-                    }
+            reason = ended(&mut inbox.end) => break reason,
+            () = closed(&mut closing) => break "session_closed",
+            Ok(()) = inbox.ack.changed() => {
+                let acked = *inbox.ack.borrow_and_update();
+                if let Phase::Ack { seq: s, since, bytes } = phase
+                    && acked == s
+                {
+                    let by_bytes = Duration::from_micros(
+                        u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(1_000_000)
+                            / u64::try_from(BYTES_PER_SECOND).unwrap_or(1),
+                    );
+                    phase = Phase::Paced(since + min_interval.max(by_bytes));
                 }
+            }
+            cmd = async { match next.take() { Some(c) => Some(c), None => inbox.rx.recv().await } } => match cmd {
+                None => break "closed",
                 Some(Cmd::Control(on, reply)) => {
                     let out = if on {
                         view.take_control()
                     } else {
-                        view.release_control();
+                        view.release_control().await;
                         Ok(())
                     };
                     let ok = out.is_ok();
@@ -476,7 +545,15 @@ async fn run_stream(
                     }
                 }
                 Some(Cmd::Input(ev)) => {
-                    if let Err(e) = view.input(ev).await {
+                    let (ev, after) = newest_move(ev, &mut inbox.rx);
+                    next = after;
+                    // The page may take long to answer: the end of the stream does not wait for it.
+                    let out = tokio::select! {
+                        biased;
+                        reason = ended(&mut inbox.end) => break reason,
+                        out = view.input(ev) => out,
+                    };
+                    if let Err(e) = out {
                         // The reason is a fixed sentence; no page data is in it.
                         hub.viewer_event(window, "viewer.state", &json!({
                             "streamId": stream, "controlling": view.controlling(), "notice": e.kind(),
@@ -484,9 +561,10 @@ async fn run_stream(
                     }
                 }
             },
-            () = closed(&mut closing) => break "session_closed",
             frame = view.next_frame(), if matches!(phase, Phase::Frame) => {
-                let Some(f) = frame else { break "session_closed" };
+                let Some(f) = frame else {
+                    break if *closing.borrow() { "session_closed" } else { "tab_closed" };
+                };
                 if f.data.len() > MAX_FRAME_DATA {
                     // Too large for one event: skipped, but the browser is told it may capture the next one.
                     hub.viewer_event(window, "viewer.state", &json!({
@@ -499,7 +577,7 @@ async fn run_stream(
                 let bytes = f.data.len();
                 let sent = hub.viewer_event(window, "viewer.frame", &json!({
                     "streamId": stream, "seq": seq, "width": f.width, "height": f.height,
-                    "timestampMs": f.timestamp_ms, "data": f.data,
+                    "timestampMs": f.timestamp_ms, "data": &*f.data,
                 }));
                 if !sent { break "window_closed"; }
                 phase = Phase::Ack { seq, since: Instant::now(), bytes };
@@ -520,6 +598,57 @@ async fn run_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(x: f64) -> Cmd {
+        Cmd::Input(ViewerInput::Move { x, y: 0.0 })
+    }
+
+    #[tokio::test]
+    async fn a_full_input_queue_loses_neither_an_acknowledgement_nor_the_end() {
+        let viewers = Viewers::default();
+        let (out, mut inbox) = lines();
+        viewers.map().insert(
+            "vw-1".into(),
+            Entry {
+                window: "w".into(),
+                session: "s".into(),
+                workspace: "/a".into(),
+                out,
+            },
+        );
+        let tx = viewers.with("w", "vw-1", |o| o.tx.clone()).unwrap();
+        while tx.try_send(at(1.0)).is_ok() {}
+
+        viewers
+            .with("w", "vw-1", |o| o.ack.send_replace(7))
+            .unwrap();
+        viewers.end_where("workspace_changed", |e| e.window == "w");
+        viewers.with("w", "vw-1", |o| o.close("closed")).unwrap();
+        assert_eq!(*inbox.ack.borrow_and_update(), 7);
+        assert_eq!(ended(&mut inbox.end).await, "workspace_changed");
+        assert!(viewers.with("other", "vw-1", |_| ()).is_err());
+    }
+
+    #[test]
+    fn waiting_moves_collapse_to_the_newest_and_nothing_else_is_skipped() {
+        let (out, mut inbox) = lines();
+        let up = Cmd::Input(ViewerInput::Up {
+            x: 3.0,
+            y: 0.0,
+            button: 0,
+        });
+        for c in [at(2.0), at(3.0), up, at(4.0)] {
+            assert!(out.tx.try_send(c).is_ok());
+        }
+        let first = ViewerInput::Move { x: 1.0, y: 0.0 };
+        let (ev, after) = newest_move(first, &mut inbox.rx);
+        assert!(matches!(ev, ViewerInput::Move { x, .. } if x == 3.0));
+        assert!(matches!(after, Some(Cmd::Input(ViewerInput::Up { .. }))));
+        assert!(matches!(
+            inbox.rx.try_recv(),
+            Ok(Cmd::Input(ViewerInput::Move { .. }))
+        ));
+    }
 
     #[test]
     fn input_is_validated_field_by_field() {

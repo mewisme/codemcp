@@ -12,6 +12,16 @@ use std::time::Duration;
 /// in by default. It works only when the browser runs with `allowMainWorld` (see [`crate::config`]).
 pub const MAIN_WORLD_PREFIX: &str = "mw:";
 
+/// The bit of a button (`0` left, `1` middle, `2` right) in `MouseEvent.buttons`.
+#[must_use]
+pub fn button_bit(button: u32) -> u32 {
+    match button {
+        0 => 1,
+        1 => 4,
+        _ => 2,
+    }
+}
+
 impl Page {
     /// Reads the tab's observation rings.
     pub fn observed<T>(&self, f: impl FnOnce(&Observed) -> T) -> T {
@@ -119,17 +129,20 @@ impl Page {
         .map(drop)
     }
 
-    /// One pointer event with a chosen button (`0` left, `1` middle, `2` right).
-    pub async fn mouse_button(&self, kind: &str, x: f64, y: f64, button: u32) -> Result<()> {
-        let mask = match button {
-            0 => 1,
-            1 => 4,
-            _ => 2,
-        };
-        let (buttons, count) = match kind {
-            "mousedown" => (mask, 1),
-            "mouseup" => (0, 1),
-            _ => (0, 0),
+    /// One pointer event with a chosen button (`0` left, `1` middle, `2` right). `held` is the mask of the buttons that
+    /// were down before it ([`button_bit`]); a move reports exactly those.
+    pub async fn mouse_button(
+        &self,
+        kind: &str,
+        x: f64,
+        y: f64,
+        button: u32,
+        held: u32,
+    ) -> Result<()> {
+        let (button, buttons, count) = match kind {
+            "mousedown" => (button, held | button_bit(button), 1),
+            "mouseup" => (button, held & !button_bit(button), 1),
+            _ => (0, held, 0),
         };
         self.call(
             "Page.dispatchMouseEvent",

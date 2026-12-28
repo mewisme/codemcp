@@ -10,12 +10,16 @@
 use crate::driver::CfTab;
 use crate::error::BrowserError;
 use crate::manager::{Manager, Session, SessionSummary, lock, now_ms};
-use codemcp_camoufox::{Screencast, ScreencastFrame, ScreencastOptions};
+use codemcp_camoufox::{Screencast, ScreencastFrame, ScreencastOptions, button_bit};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tokio::task::JoinHandle;
 
 /// The longest text one input event may carry (a pasted word, not a document).
 const MAX_TEXT: usize = 256;
+/// How long the end of control waits for a busy page to take the releases of what was still held.
+const RELEASE_WAIT: Duration = Duration::from_secs(3);
 
 /// One input event of the person, in frame pixels.
 #[derive(Debug, Clone)]
@@ -73,6 +77,13 @@ pub enum ViewerInput {
     Text(String),
 }
 
+/// A key this viewer pressed and did not release.
+struct HeldKey {
+    key: String,
+    code: String,
+    key_code: u32,
+}
+
 /// A running live view of one tab.
 pub struct ViewerStream {
     session: Arc<Session>,
@@ -82,6 +93,10 @@ pub struct ViewerStream {
     frame: (u32, u32),
     viewport: Option<((u32, u32), (u32, u32))>,
     controlling: bool,
+    keys: Vec<HeldKey>,
+    /// Mask of the buttons that are down ([`button_bit`]) and the last pointer position, in the page.
+    buttons: u32,
+    pointer: (f64, f64),
 }
 
 impl Manager {
@@ -160,6 +175,9 @@ impl Manager {
             frame: (0, 0),
             viewport: None,
             controlling: false,
+            keys: Vec::new(),
+            buttons: 0,
+            pointer: (0.0, 0.0),
         })
     }
 }
@@ -241,8 +259,45 @@ impl ViewerStream {
         }
     }
 
-    /// Gives control back. What the agent knew of the page is stale now, so its element references are retired.
-    pub fn release_control(&mut self) {
+    /// Gives control back: first everything the person still holds down is released in the page, so that nothing they
+    /// pressed changes what the agent does next.
+    pub async fn release_control(&mut self) {
+        let _ = tokio::time::timeout(RELEASE_WAIT, async {
+            for sent in self.release_held() {
+                let _ = sent.await;
+            }
+        })
+        .await;
+        self.hand_back();
+    }
+
+    /// Sends the release of every held key and button, each in a task that outlives an impatient caller.
+    fn release_held(&mut self) -> Vec<JoinHandle<()>> {
+        let mut sent = Vec::new();
+        let (x, y) = self.pointer;
+        for button in 0..3 {
+            if self.buttons & button_bit(button) != 0 {
+                let (tab, held) = (self.tab.clone(), self.buttons);
+                self.buttons &= !button_bit(button);
+                sent.push(tokio::spawn(async move {
+                    let _ = tab.page.mouse_button("mouseup", x, y, button, held).await;
+                }));
+            }
+        }
+        for k in self.keys.drain(..) {
+            let tab = self.tab.clone();
+            sent.push(tokio::spawn(async move {
+                let _ = tab
+                    .page
+                    .key_event("keyup", &k.key, &k.code, k.key_code, None)
+                    .await;
+            }));
+        }
+        sent
+    }
+
+    /// Ends the exclusive hold. What the agent knew of the page is stale now, so its element references are retired.
+    fn hand_back(&mut self) {
         if !self.controlling {
             return;
         }
@@ -307,14 +362,31 @@ impl ViewerStream {
                 {
                     return Err(BrowserError::InvalidRequest("invalid key event".to_owned()));
                 }
+                let held = self.keys.iter().position(|k| {
+                    if code.is_empty() {
+                        k.key == *key
+                    } else {
+                        k.code == *code
+                    }
+                });
+                if *down {
+                    if held.is_none() {
+                        self.keys.push(HeldKey {
+                            key: key.clone(),
+                            code: code.clone(),
+                            key_code: *key_code,
+                        });
+                    }
+                    return page
+                        .key_event("keydown", key, code, *key_code, text.as_deref())
+                        .await
+                        .map_err(fail);
+                }
+                // The browser matches a release to its press by `key`, which Shift may have changed in between.
+                let pressed = held.map(|i| self.keys.swap_remove(i));
+                let key = pressed.as_ref().map_or(key, |k| &k.key);
                 return page
-                    .key_event(
-                        if *down { "keydown" } else { "keyup" },
-                        key,
-                        code,
-                        *key_code,
-                        text.as_deref(),
-                    )
+                    .key_event("keyup", key, code, *key_code, None)
                     .await
                     .map_err(fail);
             }
@@ -347,15 +419,22 @@ impl ViewerStream {
         match ev {
             ViewerInput::Move { x, y } => {
                 let (x, y) = map(x, y);
-                page.mouse_event("mousemove", x, y).await
+                self.pointer = (x, y);
+                page.mouse_button("mousemove", x, y, 0, self.buttons).await
             }
             ViewerInput::Down { x, y, button } => {
                 let (x, y) = map(x, y);
-                page.mouse_button("mousedown", x, y, button.min(2)).await
+                let (button, held) = (button.min(2), self.buttons);
+                self.pointer = (x, y);
+                self.buttons |= button_bit(button);
+                page.mouse_button("mousedown", x, y, button, held).await
             }
             ViewerInput::Up { x, y, button } => {
                 let (x, y) = map(x, y);
-                page.mouse_button("mouseup", x, y, button.min(2)).await
+                let (button, held) = (button.min(2), self.buttons);
+                self.pointer = (x, y);
+                self.buttons &= !button_bit(button);
+                page.mouse_button("mouseup", x, y, button, held).await
             }
             ViewerInput::Wheel { x, y, dx, dy } => {
                 let (x, y) = map(x, y);
@@ -369,7 +448,7 @@ impl ViewerStream {
 
     /// Stops the capture and releases control.
     pub async fn stop(mut self) {
-        self.release_control();
+        self.release_control().await;
         if let Some(cast) = self.cast.take() {
             cast.stop().await;
         }
@@ -378,6 +457,9 @@ impl ViewerStream {
 
 impl Drop for ViewerStream {
     fn drop(&mut self) {
-        self.release_control();
+        if tokio::runtime::Handle::try_current().is_ok() {
+            self.release_held();
+        }
+        self.hand_back();
     }
 }

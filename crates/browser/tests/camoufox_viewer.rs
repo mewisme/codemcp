@@ -111,7 +111,7 @@ async fn a_person_watches_and_controls_a_headless_session() {
     v.input(ViewerInput::Up { x, y, button: 0 })
         .await
         .expect("up");
-    v.release_control();
+    v.release_control().await;
     assert_eq!(eval("document.title").await.expect("title"), "clicked");
 
     // Ending the session ends the stream.

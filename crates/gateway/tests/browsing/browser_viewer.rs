@@ -339,3 +339,237 @@ async fn flow(exe: String) {
     assert!(list.payload["sessions"].as_array().unwrap().is_empty());
     assert!(list.payload["limits"]["maxTabs"].as_u64().unwrap() > 0);
 }
+
+/// A window with one headless session open and its page watched.
+struct Rig {
+    wa: Client,
+    m: Mcp,
+    base: String,
+    sid: String,
+    _g: codemcp_gateway::run::Running,
+}
+
+impl Rig {
+    async fn new(tag: &str) -> Option<Self> {
+        let Ok(exe) = std::env::var("CODEMCP_CAMOUFOX_EXE") else {
+            println!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
+            return None;
+        };
+        let dir = temp_state_dir(tag);
+        let g = start(cfg(&dir)).await.unwrap();
+        let wa = Client::connect(&dir, "wa", approving()).await;
+        wa.register("/proj/a").await;
+        wa.activate().await;
+        let r = wa
+            .request(
+                "browser.configure",
+                json!({"camoufoxExecutable": exe, "allowPrivateNetwork": true}),
+            )
+            .await;
+        assert!(r.error.is_none(), "{r:?}");
+        let v: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("mcp-endpoint.json")).unwrap()).unwrap();
+        let m = Mcp {
+            url: v["url"].as_str().unwrap().to_owned(),
+            token: v["token"].as_str().unwrap().to_owned(),
+        };
+        let base = site();
+        let opened = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
+        assert_eq!(opened["isError"], false, "{opened}");
+        let sid = opened["structuredContent"]["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        Some(Self {
+            wa,
+            m,
+            base,
+            sid,
+            _g: g,
+        })
+    }
+
+    /// Opens a live view and waits for its first frame.
+    async fn watch(&self) -> String {
+        let r = self.ok("viewer.open", json!({"sessionId": self.sid})).await;
+        let stream = r["streamId"].as_str().unwrap().to_owned();
+        self.frames(&stream, 1).await;
+        stream
+    }
+
+    async fn ok(&self, method: &str, payload: Value) -> Value {
+        let r = self.wa.request(method, payload).await;
+        assert!(r.error.is_none(), "{method}: {r:?}");
+        r.payload
+    }
+
+    /// Waits until the stream has sent `n` frames; returns the sequence of the last one.
+    async fn frames(&self, stream: &str, n: usize) -> u64 {
+        let of = || {
+            let mut f = events(&self.wa, "viewer.frame");
+            f.retain(|e| e["streamId"] == stream);
+            f
+        };
+        until(|| of().len() >= n, "a frame").await;
+        of().last().unwrap()["seq"].as_u64().unwrap()
+    }
+
+    async fn ack(&self, stream: &str, seq: u64) {
+        self.ok("viewer.ack", json!({"streamId": stream, "seq": seq}))
+            .await;
+    }
+
+    async fn control(&self, stream: &str, on: bool) {
+        self.ok("viewer.control", json!({"streamId": stream, "on": on}))
+            .await;
+    }
+
+    async fn input(&self, stream: &str, input: Value) {
+        self.ok("viewer.input", json!({"streamId": stream, "input": input}))
+            .await;
+    }
+
+    async fn ended(&self, stream: &str) -> String {
+        let of = || {
+            let e = events(&self.wa, "viewer.ended");
+            e.into_iter().find(|e| e["streamId"] == stream)
+        };
+        until(|| of().is_some(), "the end of the stream").await;
+        of().unwrap()["reason"].as_str().unwrap().to_owned()
+    }
+
+    async fn eval(&self, expression: &str) -> Value {
+        let r = tool(
+            &self.m,
+            "browser_evaluate",
+            json!({"sessionId": self.sid, "expression": expression}),
+        )
+        .await;
+        assert_eq!(r["isError"], false, "{r}");
+        r["structuredContent"]["value"].clone()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closing_the_watched_tab_ends_its_stream() {
+    let Some(r) = Rig::new("viewer-tab").await else {
+        return;
+    };
+    let stream = r.watch().await;
+    let watched = r.ok("viewer.info", json!({"sessionId": r.sid})).await["activeTabId"].clone();
+    let url = format!("{}/", r.base);
+    let t = tool(
+        &r.m,
+        "browser_new_tab",
+        json!({"sessionId": r.sid, "url": url}),
+    )
+    .await;
+    assert_eq!(t["isError"], false, "{t}");
+    // Another tab coming or going leaves the stream alone.
+    assert!(events(&r.wa, "viewer.ended").is_empty());
+    let seq = r.frames(&stream, 1).await;
+    r.ack(&stream, seq).await;
+    let t = tool(
+        &r.m,
+        "browser_close_tab",
+        json!({"sessionId": r.sid, "tabId": watched}),
+    )
+    .await;
+    assert_eq!(t["isError"], false, "{t}");
+    assert_eq!(r.ended(&stream).await, "tab_closed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn releasing_control_releases_what_the_person_still_holds() {
+    let Some(r) = Rig::new("viewer-held").await else {
+        return;
+    };
+    r.eval("globalThis.log = []; for (const n of ['keydown', 'keyup', 'mousedown', 'mousemove', 'mouseup']) addEventListener(n, (e) => { if (!e.repeat) log.push([n, e.key ?? e.button, e.shiftKey, e.buttons ?? 0].join()); }, true); 1")
+        .await;
+    let stream = r.watch().await;
+    r.control(&stream, true).await;
+    let shift =
+        json!({"type": "key", "down": true, "key": "Shift", "code": "ShiftLeft", "keyCode": 16});
+    r.input(&stream, shift).await;
+    r.input(
+        &stream,
+        json!({"type": "down", "x": 300, "y": 300, "button": 0}),
+    )
+    .await;
+    r.input(&stream, json!({"type": "move", "x": 340, "y": 320}))
+        .await;
+    r.control(&stream, false).await;
+    let t = tool(
+        &r.m,
+        "browser_press",
+        json!({"sessionId": r.sid, "key": "Escape"}),
+    )
+    .await;
+    assert_eq!(t["isError"], false, "{t}");
+    let log = r.eval("log.join(' ')").await;
+    let log: Vec<&str> = log.as_str().unwrap().split(' ').collect();
+    let has = |start: &str, end: &str| log.iter().any(|l| l.starts_with(start) && l.ends_with(end));
+    assert!(
+        has("mousemove,0,", ",1"),
+        "a drag names its button: {log:?}"
+    );
+    assert!(has("mouseup,0,", ",0"), "{log:?}");
+    assert!(has("keyup,Shift", ""), "{log:?}");
+    assert!(
+        log.contains(&"keydown,Escape,false,0"),
+        "the agent's key carries no Shift: {log:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_busy_page_loses_neither_an_acknowledgement_nor_a_close() {
+    let Some(r) = Rig::new("viewer-busy").await else {
+        return;
+    };
+    r.eval("addEventListener('keydown', (e) => { if (e.repeat) return; const t = Date.now(); while (Date.now() - t < 4000); document.body.style.background = e.key === 'a' ? 'blue' : 'green'; }); 1")
+        .await;
+    let stream = r.watch().await;
+    r.control(&stream, true).await;
+    let key = |k: &str, down: bool| json!({"type": "key", "down": down, "key": k, "code": k, "keyCode": 65});
+    let flood = async || {
+        for x in 0..100 {
+            r.input(&stream, json!({"type": "move", "x": x, "y": 5}))
+                .await;
+        }
+    };
+    r.input(&stream, key("a", true)).await;
+    flood().await;
+    let seq = r.frames(&stream, 1).await;
+    r.ack(&stream, seq).await;
+    r.frames(&stream, 2).await;
+    r.input(&stream, key("a", false)).await;
+
+    r.input(&stream, key("b", true)).await;
+    flood().await;
+    r.ok("viewer.close", json!({"streamId": stream})).await;
+    assert_eq!(r.ended(&stream).await, "closed");
+    // The end handed control back.
+    r.eval("1").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closing_one_view_of_a_tab_leaves_the_other_running() {
+    let Some(r) = Rig::new("viewer-two").await else {
+        return;
+    };
+    let first = r.watch().await;
+    let second = r.watch().await;
+    r.ok("viewer.close", json!({"streamId": second})).await;
+    assert_eq!(r.ended(&second).await, "closed");
+    let mut seen = 1;
+    for colour in ["blue", "green"] {
+        let seq = r.frames(&first, seen).await;
+        r.ack(&first, seq).await;
+        // A frame of the old picture may still have been on its way; the next one shows the change.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        r.eval(&format!("document.body.style.background = '{colour}'; 1"))
+            .await;
+        seen = seq as usize + 1;
+    }
+    r.frames(&first, seen).await;
+}

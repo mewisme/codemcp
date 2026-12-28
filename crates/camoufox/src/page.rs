@@ -47,6 +47,8 @@ pub struct Page {
     /// What to do with a dialog: 0 = alert and beforeunload accepted, confirm and prompt dismissed; 1 = accept all;
     /// 2 = dismiss all. A dialog blocks the page, so one is always answered.
     pub(crate) dialog_mode: Arc<std::sync::atomic::AtomicU8>,
+    /// The running screencast of this tab, if any.
+    pub(crate) capture: crate::screencast::Slot,
 }
 
 impl Page {
@@ -99,6 +101,7 @@ impl Page {
             state,
             changed,
             dialog_mode,
+            capture: crate::screencast::Slot::default(),
         }
     }
 

@@ -13,6 +13,7 @@ use crate::page::{
     table_rows_js, valid_ref,
 };
 use crate::policy::{check_url, origin_of};
+use codemcp_camoufox::button_bit;
 use codemcp_camoufox::keys::parse_key;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
@@ -645,15 +646,16 @@ impl Manager {
         if !(1..=100).contains(&steps) {
             return Err(invalid("steps is between 1 and 100"));
         }
+        let held = button_bit(b);
         self.with_tab(t, |s, tab| async move {
-            self.effect(&s, tab.page.mouse_button("mousemove", start.0, start.1, b)).await?;
-            self.effect(&s, tab.page.mouse_button("mousedown", start.0, start.1, b)).await?;
+            self.effect(&s, tab.page.mouse_button("mousemove", start.0, start.1, b, 0)).await?;
+            self.effect(&s, tab.page.mouse_button("mousedown", start.0, start.1, b, 0)).await?;
             for i in 1..=steps {
                 let f = f64::from(i) / f64::from(steps);
                 let (x, y) = (start.0 + (end.0 - start.0) * f, start.1 + (end.1 - start.1) * f);
-                self.effect(&s, tab.page.mouse_button("mousemove", x, y, b)).await?;
+                self.effect(&s, tab.page.mouse_button("mousemove", x, y, b, held)).await?;
             }
-            self.effect(&s, tab.page.mouse_button("mouseup", end.0, end.1, b)).await?;
+            self.effect(&s, tab.page.mouse_button("mouseup", end.0, end.1, b, held)).await?;
             Ok(json!({"dragged": {"from": [start.0, start.1], "to": [end.0, end.1], "steps": steps}}))
         })
         .await

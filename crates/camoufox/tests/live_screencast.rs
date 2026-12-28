@@ -53,7 +53,7 @@ async fn run(headless: bool, name: &str) {
         .expect("first frame in time")
         .expect("a frame");
     let bytes = base64::engine::general_purpose::STANDARD
-        .decode(&first.data)
+        .decode(first.data.as_bytes())
         .expect("base64");
     assert_eq!(&bytes[..2], &[0xff, 0xd8], "a JPEG picture");
     assert!(first.width > 0 && first.width <= 640 && first.height > 0 && first.height <= 480);

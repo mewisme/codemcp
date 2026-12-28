@@ -34,7 +34,11 @@ const MAIN: &str = r#"<!doctype html><title>main</title>
 <div id=box style="width:120px;height:80px;overflow:auto"><div style="height:1500px">tall</div></div>
 <div id=pad style="width:300px;height:300px;background:#eee"
   onmousedown="window.log=(window.log||'')+'D'" onmouseup="window.log=(window.log||'')+'U'"
-  onmousemove="window.log=(window.log||'')+'M'">pad</div>
+  onmousemove="window.log=(window.log||'')+'M';window.held=(window.held||'')+event.buttons">pad</div>
+<div style="display:flex"><div id=card draggable=true style="width:100px;height:60px;background:#cde"
+  ondragstart="event.dataTransfer.setData('text/plain','card')">card</div>
+<div id=bin style="width:200px;height:60px;background:#dec" ondragover="event.preventDefault()"
+  ondrop="event.preventDefault();this.textContent='got '+event.dataTransfer.getData('text/plain')">bin</div></div>
 <div style="height:3000px">filler</div>
 <script>window.pageVar = 'from-page'; localStorage.setItem('seed', 'main');</script>
 </body>"#;
@@ -455,6 +459,35 @@ async fn input_reading_and_script_tools() {
     assert!(
         logged.starts_with('M') && logged.contains('D') && logged.ends_with('U'),
         "{logged} / {log}"
+    );
+    // One move to the start with nothing pressed, then every move of the drag with the left button down.
+    let held =
+        e.m.evaluate(&t, "window.held", Duration::from_secs(10), true)
+            .await
+            .unwrap()["value"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    assert!(
+        held.starts_with('0') && held.len() > 1 && held[1..].chars().all(|c| c == '1'),
+        "{held}"
+    );
+    // HTML drag and drop: the target gets the drop.
+    let at = e.m.evaluate(&t, "document.getElementById('card').scrollIntoView(), ['card', 'bin'].flatMap((id) => { const r = document.getElementById(id).getBoundingClientRect(); return [r.left + 30, r.top + 30]; })", Duration::from_secs(10), false).await.unwrap()["value"].clone();
+    let n = |i: usize| at[i].as_f64().unwrap();
+    e.m.drag(&t, (n(0), n(1)), (n(2), n(3)), 8, "left")
+        .await
+        .unwrap();
+    assert_eq!(
+        e.m.evaluate(
+            &t,
+            "document.getElementById('bin').textContent",
+            Duration::from_secs(10),
+            false
+        )
+        .await
+        .unwrap()["value"],
+        "got card"
     );
     assert!(
         e.m.drag(&t, (0.0, 0.0), (1.0, 1.0), 0, "left")

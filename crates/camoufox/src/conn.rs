@@ -39,7 +39,8 @@ pub struct Connection {
     writer: Mutex<Box<dyn AsyncWrite + Send + Unpin>>,
     pending: std::sync::Arc<Pending>,
     next_id: AtomicI64,
-    events: broadcast::Sender<Event>,
+    /// Weak: the reader task owns the channel, so the end of the pipe closes it for every subscriber.
+    events: broadcast::WeakSender<Event>,
     watcher: Watcher,
 }
 
@@ -55,18 +56,14 @@ impl Connection {
         let pending: std::sync::Arc<Pending> =
             std::sync::Arc::new(StdMutex::new(Some(HashMap::new())));
         let (events, _) = broadcast::channel(4096);
+        let weak = events.downgrade();
         let watcher = Watcher::default();
-        tokio::spawn(read_loop(
-            read,
-            pending.clone(),
-            events.clone(),
-            watcher.clone(),
-        ));
+        tokio::spawn(read_loop(read, pending.clone(), events, watcher.clone()));
         Self {
             writer: Mutex::new(Box::new(write)),
             pending,
             next_id: AtomicI64::new(1),
-            events,
+            events: weak,
             watcher,
         }
     }
@@ -79,9 +76,11 @@ impl Connection {
         rx
     }
 
-    /// Subscribes to events; lagging receivers see `RecvError::Lagged`.
+    /// Subscribes to events; lagging receivers see `RecvError::Lagged`, and `RecvError::Closed` once the pipe is gone.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
-        self.events.subscribe()
+        self.events
+            .upgrade()
+            .map_or_else(|| broadcast::channel(1).1, |events| events.subscribe())
     }
 
     /// Sends one command and waits for its result.
