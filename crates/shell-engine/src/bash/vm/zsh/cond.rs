@@ -371,7 +371,10 @@ fn pattern_match(
 		let p = zpattern::compile(ex, pat, PatFlags::NONE)?;
 		let env = zpattern::char_env(ex)?;
 		let mut caps = Captures::default();
-		let hit = p.try_match(&subject, &env.env(), Some(&mut caps)).is_some();
+		let hit = p
+			.checked_match(&subject, &env.env(), Some(&mut caps))
+			.map_err(|_| crate::bash::vm::expand::Stop::Fail(crate::bash::vm::pattern::too_deep()))?
+			.is_some();
 		if hit && (caps.whole.is_some() || caps.groups.is_some()) {
 			zpattern::set_match_vars(ex, &subject, &caps)?;
 		}

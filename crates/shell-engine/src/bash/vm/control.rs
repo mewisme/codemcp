@@ -11,7 +11,7 @@ use std::{
 	io,
 	sync::{
 		Arc,
-		atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering},
 	},
 	task::{Context, Poll, Wake, Waker},
 };
@@ -39,6 +39,9 @@ pub struct Ctl {
 	parked:     AtomicU64,
 	waiters:    Mutex<Vec<Waker>>,
 	signals:    Mutex<Vec<(SigTarget, Signal)>>,
+	/// Set by the host's side of a cancel it has not made yet
+	/// ([`ControlHandle::watch`]).
+	coming:     Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl Ctl {
@@ -50,6 +53,7 @@ impl Ctl {
 			parked:     AtomicU64::new(0),
 			waiters:    Mutex::new(Vec::new()),
 			signals:    Mutex::new(Vec::new()),
+			coming:     Mutex::new(None),
 		})
 	}
 
@@ -59,11 +63,16 @@ impl Ctl {
 		self.word.load(Ordering::Relaxed)
 	}
 
-	/// Whether a cancel waits to be applied: what one long op (a pattern
-	/// match, a directory walk) looks at, as the safepoint comes only after
-	/// it.
+	/// Whether a cancel waits to be applied, or to be requested by a host
+	/// that is inside `step`: what one long op (a pattern match, a directory
+	/// walk) looks at, as the safepoint comes only after it.
 	pub(crate) fn cancelling(&self) -> bool {
 		self.word() & CANCEL != 0
+			|| self
+				.coming
+				.lock()
+				.as_ref()
+				.is_some_and(|coming| coming.load(Ordering::Acquire))
 	}
 
 	/// Take all pending request bits.
@@ -193,6 +202,14 @@ impl ControlHandle {
 	/// The shell stays usable.
 	pub fn cancel(&self, sig: Signal) {
 		self.0.request_cancel(sig);
+	}
+
+	/// While `coming` is set, a long op ends and its process waits, so that
+	/// `step` returns. For a host that makes its cancels between steps and
+	/// is told of them on another thread; it clears the flag before it looks
+	/// for them. `None` ends the watch.
+	pub fn watch(&self, coming: Option<Arc<AtomicBool>>) {
+		*self.0.coming.lock() = coming;
 	}
 
 	/// Deliver a signal on the virtual signal bus (the `kill` builtin uses

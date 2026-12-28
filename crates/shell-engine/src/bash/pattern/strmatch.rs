@@ -830,3 +830,31 @@ impl<'a, C: Unit> Matcher<'a, C> {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The deepest match the matcher follows needs half of the 2 MiB of
+	/// stack the shell's threads have, in a debug build too.
+	#[test]
+	fn the_deepest_match_fits_in_half_the_stack() {
+		let run = |pattern: String| {
+			let wide: Vec<u32> = pattern.bytes().map(u32::from).collect();
+			std::thread::Builder::new()
+				.stack_size(1 << 20)
+				.spawn(move || {
+					let flags = EXTMATCH | CASEFOLD;
+					let bytes = strmatch(pattern.as_bytes(), b"b", flags, &|| false);
+					assert_eq!(strmatch(&wide, &[98], flags, &|| false), bytes);
+					bytes
+				})
+				.unwrap()
+				.join()
+				.unwrap()
+		};
+		assert_eq!(run("!(a)".repeat(2000)), Err(Halt::TooDeep));
+		assert_eq!(run(format!("{}a{}", "?(".repeat(2000), ")".repeat(2000))), Err(Halt::TooDeep));
+		assert_eq!(run("!(a)".repeat(200)), Ok(true));
+	}
+}

@@ -894,14 +894,27 @@ fn is_absolute(path: &[u8]) -> bool {
 
 /// Cancellation requested for one run: none, `TERM` or `KILL`.
 #[derive(Default)]
-struct CancelLevel(AtomicU8);
+struct CancelLevel {
+	level: AtomicU8,
+	/// The level was raised and the driver has not looked since: ends an op
+	/// that would keep it from looking
+	/// ([`ControlHandle::watch`](crate::bash::ControlHandle::watch)).
+	news:  Arc<AtomicBool>,
+}
 
 impl CancelLevel {
 	const KILL: u8 = 2;
 	const TERM: u8 = 1;
 
 	fn get(&self) -> u8 {
-		self.0.load(Ordering::Acquire)
+		self.level.load(Ordering::Acquire)
+	}
+
+	/// [`CancelLevel::get`] for the driver about to step the shell, and
+	/// whether an op may have ended for it.
+	fn look(&self) -> (u8, bool) {
+		let news = self.news.swap(false, Ordering::SeqCst);
+		(self.level.load(Ordering::SeqCst), news)
 	}
 }
 
@@ -915,7 +928,8 @@ struct CancelOnDrop<'a> {
 
 impl CancelOnDrop<'_> {
 	fn raise(&self, level: u8) {
-		self.level.0.fetch_max(level, Ordering::AcqRel);
+		self.level.level.fetch_max(level, Ordering::SeqCst);
+		self.level.news.store(true, Ordering::SeqCst);
 		self.waker.wake_by_ref();
 	}
 }
@@ -1188,10 +1202,11 @@ impl Driver {
 			.install([stdio.stdin, stdio.stdout, stdio.stderr], text_capture);
 		self.shell.reset_root_stdio(&mut self.host);
 		self.children.set_active(true);
+		self.shell.control().watch(Some(Arc::clone(&cancel.news)));
 		let mut applied = 0;
 		let status = loop {
 			self.take_requests();
-			let wanted = cancel.get();
+			let (wanted, news) = cancel.look();
 			if wanted > applied {
 				applied = wanted;
 				let sig = if wanted >= CancelLevel::KILL {
@@ -1207,6 +1222,10 @@ impl Driver {
 					}
 				}
 				self.shell.control().cancel(sig);
+			} else if news {
+				// That level is applied already: an op that ended for it
+				// runs again.
+				self.shell.wake().wake();
 			}
 			self.poll_tools();
 			match self.step(Budget::default()) {
@@ -1235,6 +1254,7 @@ impl Driver {
 				self.shell.control().cancel(Signal::Term);
 			}
 		}
+		self.shell.control().watch(None);
 		if applied > 0 {
 			// A cancel that raced the run's natural end is still pending:
 			// apply it now (it ends the background jobs this run started

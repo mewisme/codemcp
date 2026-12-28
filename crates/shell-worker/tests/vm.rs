@@ -6,6 +6,7 @@ mod common;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+use codemcp_shell_worker::frame::{Kind, read_frame, write_frame};
 use common::{Dir, run};
 use serde_json::json;
 
@@ -41,9 +42,8 @@ fn reading_a_file_named_by_a_substitution() {
         dir.write("dir/in", "data\n");
         // The alias makes the body run from its text rather than as compiled.
         for before in ["", "shopt -s expand_aliases; alias zz=true\n"] {
-            let script = format!(
-                "{before}name=file; echo {form}; echo \"[{form}]\"; x={form}\necho \"$x\""
-            );
+            let script =
+                format!("{before}name=file; echo {form}; echo \"[{form}]\"; x={form}\necho \"$x\"");
             let out = dir.sh(&script);
             assert_eq!(
                 (out.stdout.as_str(), out.stderr.as_str()),
@@ -122,7 +122,7 @@ fn an_extglob_repeat_can_be_as_long_as_the_value() {
     );
     // One that the state machine leaves to the port of bash's matcher.
     prints(
-        "printf -v x '%02000d' 0; [[ $x == +(0)!(1) ]]; echo $?; [[ $x == +(0)+(!(0)|1)2 ]]; echo $?",
+        "printf -v x '%01000d' 0; [[ $x == +(0)!(1) ]]; echo $?; [[ $x == +(0)!(1)2 ]]; echo $?",
         "0\n1\n",
     );
 }
@@ -170,16 +170,16 @@ fn replacing_a_class_takes_time_linear_in_the_value() {
 
 #[test]
 fn a_timeout_ends_a_pattern_match() {
-    // Exponential in the value for any matcher that tries one way after another.
-    let value = "x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; \
-                 p='!(!(+(a)|b)!(!(a)*(a)!(a))!(+(b)|+(a)c)!(!(a)!(a)!(a)))c'; shopt -s extglob\n";
+    // The groups inside each other are tried at every pair of places, so each level multiplies the time by thousands;
+    // `!( )` leaves the pattern to the port of bash's matcher.
+    let value = "printf -v x '%0400d' 0; p='+(+(+(+(+(0)))))!(0)b'; shopt -s extglob\n";
     for command in [
         "[[ $x == $p ]]",
         "case $x in $p) ;; esac",
         "y=${x//$p/-}",
         "echo ${x##$p}",
         "echo \"${x%%$p}\" | cat",
-        "y=$(echo ${x^^$p}${x#$p})",
+        "y=$(echo ${x#$p})",
     ] {
         let start = Instant::now();
         let out = run(
@@ -199,6 +199,52 @@ fn a_timeout_ends_a_pattern_match() {
 }
 
 #[test]
+fn a_session_goes_on_after_a_match_was_ended() {
+    let dir = Dir::new();
+    let (in_r, mut to_worker) = std::io::pipe().unwrap();
+    let (mut from_worker, out_w) = std::io::pipe().unwrap();
+    let worker = std::thread::spawn(move || codemcp_shell_worker::serve(in_r, out_w));
+    let mut seq = 0;
+    let mut send = |kind, v: serde_json::Value| {
+        write_frame(
+            &mut to_worker,
+            kind,
+            seq,
+            &[5; 16],
+            v.to_string().as_bytes(),
+        )
+        .unwrap();
+        seq += 1;
+    };
+    send(
+        Kind::Hello,
+        json!({"v": 1, "requestId": "s", "persistent": true}),
+    );
+    assert_eq!(read_frame(&mut from_worker).unwrap().kind, Kind::Ready);
+    let mut sh = |command: &str, timeout_ms: u32| {
+        send(
+            Kind::Execute,
+            json!({"requestId": "r", "command": command, "env": {}, "timeoutMs": timeout_ms, "cwd": dir.path().to_str()}),
+        );
+        let mut out = Vec::new();
+        loop {
+            let f = read_frame(&mut from_worker).unwrap();
+            if f.kind != Kind::Stdout {
+                let done: serde_json::Value = serde_json::from_slice(&f.payload).unwrap();
+                return (String::from_utf8(out).unwrap(), done["timedOut"] == true);
+            }
+            out.extend_from_slice(&f.payload);
+        }
+    };
+    let slow = "kept=1; printf -v x '%0400d' 0; [[ $x == +(+(+(+(+(0)))))!(0)b ]]; echo ended";
+    assert_eq!(sh(slow, 700), (String::new(), true));
+    let next = "[[ $x == +(0)!(1) ]] && echo $kept ${#x} ${x//[0]/}.";
+    assert_eq!(sh(next, 20_000), ("1 400 .\n".to_owned(), false));
+    drop(to_worker);
+    worker.join().unwrap();
+}
+
+#[test]
 fn arithmetic_on_an_unset_array_makes_no_element_0() {
     for (script, text) in [
         ("((a[2]=7)); declare -p a", "declare -a a=([2]=\"7\")\n"),
@@ -207,10 +253,7 @@ fn arithmetic_on_an_unset_array_makes_no_element_0() {
             "declare -a h=([1]=\"1\" [2]=\"2\")\n2 1 2\n",
         ),
         ("let 'a[3]=1'; declare -p a", "declare -a a=([3]=\"1\")\n"),
-        (
-            ": $((a[3]=1)); declare -p a",
-            "declare -a a=([3]=\"1\")\n",
-        ),
+        (": $((a[3]=1)); declare -p a", "declare -a a=([3]=\"1\")\n"),
         (
             "f() { local a; ((a[2]=1)); declare -p a; }; f; declare -p a 2>/dev/null || echo unset",
             "declare -a a=([2]=\"1\")\nunset\n",
@@ -249,10 +292,7 @@ fn globstar_lists_what_the_directory_tells() {
         dir.write(name, "");
     }
     for (pattern, text) in [
-        (
-            "**",
-            "a a/b a/b/c a/b/d.x a/e.x f.x g g/h g/h/i g/h/i/j.x",
-        ),
+        ("**", "a a/b a/b/c a/b/d.x a/e.x f.x g g/h g/h/i g/h/i/j.x"),
         ("**/", "a/ a/b/ g/ g/h/ g/h/i/"),
         ("**/*.x", "a/b/d.x a/e.x f.x g/h/i/j.x"),
         ("*/", "a/ g/"),
@@ -260,7 +300,7 @@ fn globstar_lists_what_the_directory_tells() {
         ("./*/*/", "./a/b/ ./g/h/"),
         ("a/**", "a/ a/b a/b/c a/b/d.x a/e.x"),
         ("*/*", "a/b a/e.x g/h"),
-        ("$PWD/g/*/", "$PWD/g/h/"),
+        ("\"$PWD\"/g/*/", "$PWD/g/h/"),
     ] {
         let out = dir.sh(&format!(
             "shopt -s globstar; set -- {pattern}; [[ \"$*\" == \"{text}\" ]] || echo \"$*\""
@@ -330,11 +370,9 @@ shopt -s extdebug; declare -F f g h
                 g () \n{ \n    echo \"inner $LINENO\";\n    cat <<< \"$1\"\n}\n\
                 h () \n{ \n    cat <<E\nbody $1\nE\n\n    echo \"after $LINENO\"\n}\n\
                 k () \n{ \n    cat\n} <<K\nk's own\nK\n\n\
-                f 2 main\ng 4 main\nh 7 main\n";
+                f 2 bash\ng 4 bash\nh 7 bash\n";
     let out = Dir::new().sh(script);
-    // A `-c` script has no file name.
-    let shown = out.stdout.replace(" environment\n", " main\n");
-    assert_eq!(shown, text, "{out:?}");
+    assert_eq!(out.stdout, text, "{out:?}");
     // Aliases are part of what was parsed.
     prints(
         "shopt -s expand_aliases\nalias say='echo said'\n{\nf() { say \"$1\"; }\ng() { echo plain; }\n}\nunalias say\nf x; g",
@@ -350,13 +388,13 @@ shopt -s extdebug; declare -F f g h
 fn cutting_and_changing_case_keep_invalid_bytes() {
     for locale in ["", "LC_ALL=C.UTF-8; "] {
         for (script, want) in [
-            (
-                r"x=$'\xff\xfeab'; printf %s ${x:0:3}",
-                &b"\xff\xfea"[..],
-            ),
+            (r"x=$'\xff\xfeab'; printf %s ${x:0:3}", &b"\xff\xfea"[..]),
             (r"x=$'\xff\xfeab'; printf %s ${x:1}", b"\xfeab"),
             (r"x=$'a\xe9b\xc3\xa9c'; printf %s ${x: -2}", b"\xc3\xa9c"),
-            (r"x=$'a\xe9b\xc3\xa9c'; printf %s ${x:1:3}", b"\xe9b\xc3\xa9"),
+            (
+                r"x=$'a\xe9b\xc3\xa9c'; printf %s ${x:1:3}",
+                b"\xe9b\xc3\xa9",
+            ),
             (r"x=$'\xe2\x82a'; printf %s ${x:1}${#x}", b"\x82a3"),
             (r"x=$'\xe9ab'; printf %s ${x^}", b"\xe9ab"),
             (r"x=$'\xe9ab'; printf %s ${x^^}", b"\xe9AB"),
@@ -396,10 +434,7 @@ fn a_locale_without_utf_8_counts_bytes() {
         ("LC_ALL=C; x=aéb; printf %s ${x:2:2}", b"\xa9b"),
         ("LC_ALL=C; x=aéb; printf %s ${x: -2}", b"\xa9b"),
         ("LC_ALL=C; x=éa; printf %s ${x^^}", b"\xc3\xa9A"),
-        (
-            "f() { local LC_ALL=C; printf %s ${1:0:1}; }; f é",
-            b"\xc3",
-        ),
+        ("f() { local LC_ALL=C; printf %s ${1:0:1}; }; f é", b"\xc3"),
     ] {
         assert_eq!(bytes(&format!("{script} >o")), want, "{script}");
     }

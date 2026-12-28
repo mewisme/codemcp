@@ -13,10 +13,12 @@ use crate::bash::{
 };
 
 /// Whether a match running in `vp` is to stop: a cancel of the command
-/// waits, and `vp` is not among what it spares (a detached tree, whose op
-/// would run again).
+/// waits, and `vp` is not among what it spares (a detached tree or an
+/// earlier command's job, whose op would run again).
 pub fn stops(k: &Kernel, vp: &Vproc) -> impl Fn() -> bool + use<> {
-	let spared = vp.lineage.detached || vp.lineage.unit.is_some();
+	let spared = vp.lineage.detached
+		|| vp.lineage.unit.is_some()
+		|| k.prior_jobs.contains(&vp.vpid);
 	let ctl: Option<Arc<Ctl>> = (!spared).then(|| Arc::clone(&k.ctl));
 	move || ctl.as_ref().is_some_and(|ctl| ctl.cancelling())
 }

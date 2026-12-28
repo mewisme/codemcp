@@ -300,9 +300,10 @@ pub(super) struct Run<'a> {
 }
 
 /// Deepest recursion of [`Run::patmatch`], which goes a few levels down for
-/// every repeat of a group: zsh ends with a stack overflow there. The
-/// threads the shell runs on have 2 MiB of stack.
-const MAX_DEPTH: u32 = 1200;
+/// every repeat of a group: zsh ends with a stack overflow there. A debug
+/// build takes under 0.8 KiB of stack a level and the threads the shell runs
+/// on have 2 MiB.
+const MAX_DEPTH: u32 = 1000;
 
 /// A match given up at [`MAX_DEPTH`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1150,5 +1151,36 @@ impl<'a> Run<'a> {
 			return false;
 		}
 		self.patmatch(next)
+	}
+}
+
+#[cfg(test)]
+mod depth_tests {
+	use super::{
+		super::{Opts, shtokenize},
+		*,
+	};
+
+	/// The deepest match the matcher follows needs half of the 2 MiB of
+	/// stack the shell's threads have, in a debug build too.
+	#[test]
+	fn the_deepest_match_fits_in_half_the_stack() {
+		for pattern in ["(0|1)#", "((0|1)#)#", "(#b)((0|1)#)#", "(#a1)(0|1)#", "(0|1)#~x"] {
+			let run = move || {
+				let opts = Opts { extended_glob: true, ..Opts::default() };
+				let mut text = pattern.as_bytes().to_vec();
+				shtokenize(&mut text, false);
+				let p = Pattern::compile(&text, PatFlags::NONE, &opts).ok().unwrap();
+				let subject = |n| [b'0'].repeat(n);
+				assert_eq!(p.checked_match(&subject(20), &CharEnv::DEFAULT, None), Ok(Some(20)));
+				assert_eq!(p.checked_match(&subject(20_000), &CharEnv::DEFAULT, None), Err(TooDeep));
+			};
+			std::thread::Builder::new()
+				.stack_size(1 << 20)
+				.spawn(run)
+				.unwrap()
+				.join()
+				.unwrap();
+		}
 	}
 }
