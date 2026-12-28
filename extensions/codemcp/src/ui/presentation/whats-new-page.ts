@@ -10,12 +10,21 @@ import { clientWire } from "./wire-ids.js";
 
 const say = (text: Localized): string => text[currentLanguage()];
 
+/** Says only what the gateway saw: a client that did not ask for the list may still have refreshed it some other way. */
+function staleText(s: Snapshot, principal: string): string {
+  const seen = s.mcp?.actual?.contacts.find((c) => c.principal === principal);
+  const at = Math.max(seen?.discoverMs ?? 0, seen?.initializeMs ?? 0);
+  return at > (seen?.listMs ?? 0)
+    ? t("presentation.whats_new.connected_without_asking", { time: new Date(at).toLocaleTimeString(currentLanguage()) })
+    : t("presentation.whats_new.refresh_then_enable_new_actions");
+}
+
 /** Warnings for clients that have not fetched the current tool list; empty when none. */
 export function staleClientBlocks(s: Snapshot): Block[] {
   return (s.mcp?.actual?.clients ?? []).map((c): Block => ({
     t: "banner", tone: "warn", icon: "debug-restart",
     title: t("presentation.whats_new.refresh_tools_of", { client: plain(c.label, 60) }),
-    text: t("presentation.whats_new.refresh_then_enable_new_actions"),
+    text: staleText(s, c.principal),
     actions: [{ label: t("presentation.whats_new.done"), icon: "check", action: "mcp.clientDismiss", target: clientWire(c.principal) }],
   }));
 }
@@ -25,7 +34,7 @@ export function staleClientRows(s: Snapshot): Row[] {
   return (s.mcp?.actual?.clients ?? []).map((c): Row => ({
     id: `client.${c.principal}`, icon: "link",
     title: t("presentation.whats_new.refresh_tools_of", { client: plain(c.label, 60) }),
-    text: t("presentation.whats_new.refresh_then_enable_new_actions"),
+    text: staleText(s, c.principal),
     button: { label: t("presentation.whats_new.mark_done"), icon: "check", action: "mcp.clientDismiss", target: clientWire(c.principal) },
   }));
 }

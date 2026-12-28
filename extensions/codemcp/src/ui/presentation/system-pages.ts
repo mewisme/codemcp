@@ -1,8 +1,10 @@
 // The Diagnostics and About pages.
 import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Check, type CheckId, type Health, type UiState } from "../models.js";
-import { t } from "../../i18n.js";
+import { currentLanguage, t } from "../../i18n.js";
+import type { Snapshot } from "../status.js";
 import { channelBadge, channelFacts, type ChannelFact, type ChannelId } from "./channels.js";
 import { plain, plainFull } from "./copy.js";
+import { clientWire } from "./wire-ids.js";
 import { type Badge, type Block, type PageHead, type Row, type Tone } from "./blocks.js";
 
 const CHECK_TONE: Record<Health, Tone> = { connected: "ok", degraded: "warn", blocked: "error", inactive: "neutral", unsupported: "neutral", notConfigured: "neutral" };
@@ -74,6 +76,20 @@ export const diagnosticsHead = (): PageHead => ({
   ],
 });
 
+/** What each MCP client asked for: tells whether a refresh in the client reached the gateway. */
+function contactBlocks(s: Snapshot): Block[] {
+  const contacts = s.mcp?.actual?.contacts ?? [];
+  if (contacts.length === 0) return [];
+  const at = (ms: number | undefined): string => (ms === undefined ? t("presentation.diagnostics.not_since_the_gateway_started") : new Date(ms).toLocaleTimeString(currentLanguage()));
+  return [{ t: "disclosure", summary: t("presentation.diagnostics.what_clients_asked_for"), blocks: [{ t: "rows", label: t("presentation.diagnostics.what_clients_asked_for"), items: contacts.map((c): Row => ({
+    id: `contact.${clientWire(c.principal)}`, title: plain(c.label, 60),
+    text: [
+      `tools/list: ${at(c.listMs)}`, `initialize: ${at(c.initializeMs)}`, `server/discover: ${at(c.discoverMs)}`,
+      ...(c.refused ? [t("presentation.diagnostics.last_refusal", { request: plain(c.refused.method, 40), code: c.refused.code, time: at(c.refused.atMs) }).replace(/ {2,}/g, " ")] : []),
+    ].join(" · "),
+  })) }] }];
+}
+
 export function diagnostics(st: UiState): Block[] {
   const checks = diagnosticsChecks(st);
   const s = st.snapshot;
@@ -140,6 +156,7 @@ export function diagnostics(st: UiState): Block[] {
       ] }],
     });
   }
+  blocks.push(...contactBlocks(s));
   return blocks;
 }
 

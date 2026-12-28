@@ -189,3 +189,58 @@ async fn a_scope_filtered_client_is_not_stale() {
     assert!(stale(&h).await.is_empty());
     h.shutdown().await;
 }
+
+/// The status row of `principal`.
+async fn contact(h: &Harness, principal: &str) -> Value {
+    let info = h.ipc("gateway.info", json!({})).await;
+    let rows = info["mcp"]["contacts"].as_array().unwrap();
+    rows.iter()
+        .find(|c| c["principal"] == principal)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_status_tells_a_client_that_only_connected_from_one_that_fetched_the_list() {
+    let dir = temp_state_dir("catalog-contact");
+    std::fs::write(
+        state_file(&dir),
+        json!({"oauth:abc": {"fingerprint": "old", "mode": "code", "listedMs": 1}}).to_string(),
+    )
+    .unwrap();
+    let h = start(dir).await;
+    assert_eq!(
+        contact(&h, "oauth:abc").await,
+        Value::Null,
+        "not heard of yet"
+    );
+
+    // What a connector sends whose session ended with the previous gateway.
+    let mut gone = h.ingress_as("oauth:abc", "oauth").await;
+    gone.session = Some("gone".into());
+    gone.request("tools/list", json!({})).await;
+    let c = contact(&h, "oauth:abc").await;
+    assert_eq!(
+        (&c["refused"]["method"], &c["refused"]["code"]),
+        (&json!("tools/list"), &json!(-32001)),
+        "{c}"
+    );
+    assert_eq!(c["listMs"], Value::Null);
+
+    // Connecting again and reading the instructions fetches no tools, so the client is still reported.
+    let modern = h.ingress_as("oauth:abc", "oauth").await;
+    modern.request("server/discover", json!({})).await;
+    let fresh = h.ingress_as("oauth:abc", "oauth").await.init().await;
+    let c = contact(&h, "oauth:abc").await;
+    assert!(
+        c["discoverMs"].is_u64() && c["initializeMs"].is_u64(),
+        "{c}"
+    );
+    assert_eq!(c["listMs"], Value::Null);
+    assert_eq!(stale_principals(&h).await, ["oauth:abc"]);
+
+    fresh.request("tools/list", json!({})).await;
+    assert!(contact(&h, "oauth:abc").await["listMs"].is_u64());
+    assert!(stale(&h).await.is_empty());
+    h.shutdown().await;
+}

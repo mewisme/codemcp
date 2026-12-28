@@ -130,6 +130,9 @@ pub trait Backend: Send + Sync {
     /// The caller was just sent the tool list of `mode`, identified by `fingerprint`
     /// ([`McpServer::catalog_fingerprint`]).
     fn tools_listed(&self, _ctx: &CallCtx, _fingerprint: &str, _mode: McpMode) {}
+    /// `caller` asked for what it caches of this server: `method` is `initialize`, `server/discover` or `tools/list`,
+    /// `refused` the JSON-RPC error code it was answered with instead.
+    fn catalog_requested(&self, _caller: &str, _method: &str, _refused: Option<i64>) {}
     /// The client cancelled request `request_id` of its session (`notifications/cancelled`).
     fn request_cancelled(&self, _caller: &str, _session: &str, _request_id: &str) {}
     /// Runs a tool. Arguments are already schema-validated.
@@ -593,7 +596,16 @@ impl McpServer {
         let Some(id) = id else {
             return self.notification(ing, method, &params);
         };
-        self.request(ing, id, method, &params).await
+        let reply = self.request(ing, id, method, &params).await;
+        if matches!(method, "initialize" | "server/discover" | "tools/list") {
+            let refused = reply
+                .body
+                .as_ref()
+                .and_then(|b| b.pointer("/error/code"))
+                .and_then(Value::as_i64);
+            self.backend.catalog_requested(ing.caller, method, refused);
+        }
+        reply
     }
 
     fn notification(&self, ing: &Ingress<'_>, method: &str, params: &Value) -> Reply {

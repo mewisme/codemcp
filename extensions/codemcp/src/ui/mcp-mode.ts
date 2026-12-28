@@ -14,6 +14,18 @@ export interface McpModeActual {
   staleSessions: number;
   /** Clients that have not fetched the current tool list. */
   clients: StaleClient[];
+  /** What each client asked for since the gateway started, newest first. */
+  contacts: ClientContact[];
+}
+
+/** When a client last asked for what it caches (`undefined`: not since the gateway started), and the last refusal. */
+export interface ClientContact {
+  principal: string;
+  label: string;
+  discoverMs?: number;
+  initializeMs?: number;
+  listMs?: number;
+  refused?: { method: string; code: number; atMs: number };
 }
 
 export interface StaleClient {
@@ -52,6 +64,17 @@ export function effectiveMcpMode(): McpModeName | undefined {
   return effective;
 }
 
+function parseContact(c: unknown): ClientContact[] {
+  const r = (typeof c === "object" && c !== null ? c : {}) as Record<string, unknown>;
+  const { principal, label } = r;
+  if (typeof principal !== "string" || typeof label !== "string") return [];
+  const out: ClientContact = { principal, label };
+  for (const k of ["discoverMs", "initializeMs", "listMs"] as const) { const v = r[k]; if (typeof v === "number") out[k] = v; }
+  const { method, code, atMs } = (typeof r["refused"] === "object" && r["refused"] !== null ? r["refused"] : {}) as Record<string, unknown>;
+  if (typeof method === "string" && typeof code === "number" && typeof atMs === "number") out.refused = { method, code, atMs };
+  return [out];
+}
+
 function parseActual(v: unknown): McpModeActual {
   const o = (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
   const mode = o["mode"];
@@ -62,7 +85,7 @@ function parseActual(v: unknown): McpModeActual {
     const { principal, label, fingerprint } = r;
     return typeof principal === "string" && typeof label === "string" && typeof fingerprint === "string" ? [{ principal, label, fingerprint }] : [];
   });
-  return { mode, toolCount: count("toolCount"), publicToolCount: count("publicToolCount"), staleSessions: count("staleSessions"), clients };
+  return { mode, toolCount: count("toolCount"), publicToolCount: count("publicToolCount"), staleSessions: count("staleSessions"), clients, contacts: (Array.isArray(o["contacts"]) ? o["contacts"] : []).flatMap(parseContact) };
 }
 
 /**

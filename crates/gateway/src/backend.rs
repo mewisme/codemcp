@@ -1792,6 +1792,10 @@ impl Backend for HubBackend {
         self.hub.catalogs.listed(&ctx.caller, fingerprint, mode);
     }
 
+    fn catalog_requested(&self, caller: &str, method: &str, refused: Option<i64>) {
+        self.hub.catalogs.requested(caller, method, refused);
+    }
+
     fn call_tool<'a>(
         &'a self,
         ctx: &'a CallCtx,

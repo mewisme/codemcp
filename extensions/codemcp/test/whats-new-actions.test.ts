@@ -73,7 +73,7 @@ function setup(seed: Record<string, unknown> = {}) {
   };
   const whatsNew = new WhatsNew({ store, version: "0.5.0", hadStorage: true, releases: RELEASES });
   let clients = [{ principal: "oauth:abc123", label: "ChatGPT", fingerprint: "f" }, { principal: "access:me@example.com", label: "CI", fingerprint: "f" }];
-  const ui = () => state({ snapshot: snap({ whatsNew: whatsNew.view(), mcp: { actual: { clients } } as never }) });
+  const ui = () => state({ snapshot: snap({ whatsNew: whatsNew.view(), mcp: { actual: { clients, contacts: [] } } as never }) });
   const listeners: (() => void)[] = [];
   const cc = new ControlCenter({
     store: { state: ui, fetch: async () => undefined, watch: () => ({ set: () => undefined, dispose: () => undefined }), onDidChange: (fn: () => void) => { listeners.push(fn); return { dispose: () => undefined }; } },

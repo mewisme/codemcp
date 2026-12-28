@@ -969,6 +969,7 @@ export interface Messages {
   "presentation.auth.access_checks_every_request": undefined;
   "presentation.auth.bearer_token": undefined;
   "presentation.auth.choose_at_least_one_method": undefined;
+  "presentation.auth.clients_lose_the_oauth_address": { count: number };
   "presentation.auth.cloudflare_access": undefined;
   "presentation.auth.cloudflare_named": undefined;
   "presentation.auth.cloudflare_quick": undefined;
@@ -1240,8 +1241,10 @@ export interface Messages {
   "presentation.diagnostics.core_services_are_connected": undefined;
   "presentation.diagnostics.failures": undefined;
   "presentation.diagnostics.gateway_information": undefined;
+  "presentation.diagnostics.last_refusal": { code: Arg; request: Arg; time: Arg };
   "presentation.diagnostics.local_window": undefined;
   "presentation.diagnostics.native_module_and_gateway": undefined;
+  "presentation.diagnostics.not_since_the_gateway_started": undefined;
   "presentation.diagnostics.open_live_log": undefined;
   "presentation.diagnostics.optional_connections_are_listed_separately": undefined;
   "presentation.diagnostics.optional_services": undefined;
@@ -1249,6 +1252,7 @@ export interface Messages {
   "presentation.diagnostics.remote_tunnels": undefined;
   "presentation.diagnostics.technical_details": undefined;
   "presentation.diagnostics.vs_code_and_workspace_host": undefined;
+  "presentation.diagnostics.what_clients_asked_for": undefined;
   "presentation.diagnostics.workspace_trusted": undefined;
   "presentation.endpoints_page.a_removed_profile_left_secrets": undefined;
   "presentation.endpoints_page.accounts_count": { count: Arg };
@@ -1482,6 +1486,7 @@ export interface Messages {
   "presentation.oauth_page.oauth_connections_are_waiting_for_your": { count: number };
   "presentation.oauth_page.oauth_lets_a_remote_mcp_client": undefined;
   "presentation.oauth_page.oauth_oauth": { oauth: Arg };
+  "presentation.oauth_page.oauth_waits_for_its_address": undefined;
   "presentation.oauth_page.on_for_local_clients_and_tests": undefined;
   "presentation.oauth_page.open_authentication_settings": undefined;
   "presentation.oauth_page.permissions_offered": undefined;
@@ -1509,6 +1514,8 @@ export interface Messages {
   "presentation.oauth_page.the_gateway_is_not_attached": undefined;
   "presentation.oauth_page.the_gateway_reported_a_problem": undefined;
   "presentation.oauth_page.the_gateway_reported_no_checks": undefined;
+  "presentation.oauth_page.the_named_tunnel_has_another_hostname": undefined;
+  "presentation.oauth_page.the_named_tunnel_is_not_connected": undefined;
   "presentation.oauth_page.the_public_url_changed": undefined;
   "presentation.oauth_page.this_is_the_first_page": undefined;
   "presentation.oauth_page.this_is_the_last_page": undefined;
@@ -1517,6 +1524,7 @@ export interface Messages {
   "presentation.oauth_page.turn_oauth_on_first": undefined;
   "presentation.oauth_page.unavailable": undefined;
   "presentation.oauth_page.unreachable": undefined;
+  "presentation.oauth_page.use_another_address": undefined;
   "presentation.oauth_page.use_my_own_https_url": undefined;
   "presentation.oauth_page.value_value2": { value2: Arg; value: Arg };
   "presentation.oauth_page.waiting_for_a_decision": undefined;
@@ -2428,6 +2436,7 @@ export interface Messages {
   "presentation.tokens.tokens_could_not_be_read": undefined;
   "presentation.tokens.under_an_hour_left": undefined;
   "presentation.whats_new.action_needed": undefined;
+  "presentation.whats_new.connected_without_asking": { time: Arg };
   "presentation.whats_new.done": undefined;
   "presentation.whats_new.highlights": undefined;
   "presentation.whats_new.mark_done": undefined;
@@ -3111,6 +3120,7 @@ export interface Messages {
   "ui.oauth.remove_the_query_or_fragment_only": undefined;
   "ui.oauth.remove_the_user_name_or_password": undefined;
   "ui.oauth.run_commands_tests_and_debug_sessions": undefined;
+  "ui.oauth.that_is_a_quick_tunnel_address": undefined;
   "ui.oauth.that_is_not_a_url_example": undefined;
   "ui.oauth.that_url_is_too_long": undefined;
   "ui.oauth.the_client_does_not_support_the": undefined;
@@ -3124,12 +3134,16 @@ export interface Messages {
   "ui.oauth.verified_document_no_host_was_given": undefined;
   "ui.oauth.write": undefined;
   "ui.oauth_consent.anyone_can_register_under_any_name": undefined;
+  "ui.oauth_consent.code_in_the_browser": undefined;
+  "ui.oauth_consent.compare_the_code": { code: Arg };
   "ui.oauth_consent.mcp_resource": undefined;
   "ui.oauth_consent.none": undefined;
   "ui.oauth_consent.nothing_granted_yet": undefined;
   "ui.oauth_consent.permissions_to_grant": undefined;
   "ui.oauth_consent.redirect_address": undefined;
   "ui.oauth_consent.redirect_host": undefined;
+  "ui.oauth_consent.request_came_from": undefined;
+  "ui.oauth_consent.started_at": undefined;
   "ui.oauth_consent.the_response_goes_to_an_address": { redirectHost: Arg };
   "ui.oauth_consent.this_allows_an_mcp_client_to": undefined;
   "ui.oauth_consent.this_server_offers_no_permission_so": undefined;
@@ -3158,6 +3172,7 @@ export interface Messages {
   "ui.oauth_flow.clients_that_connect_through_oauth_can": undefined;
   "ui.oauth_flow.codemcp_authorized_mcp_clients": undefined;
   "ui.oauth_flow.codemcp_delete_a_connector_client": undefined;
+  "ui.oauth_flow.codemcp_local_port_for_your_proxy": undefined;
   "ui.oauth_flow.codemcp_now_chooses_the_oauth_address": undefined;
   "ui.oauth_flow.codemcp_pending_oauth_connections": undefined;
   "ui.oauth_flow.codemcp_your_own_https_url_for": undefined;
@@ -3173,6 +3188,7 @@ export interface Messages {
   "ui.oauth_flow.deleted_and_revoked_connections": { label: Arg; revoked: Arg };
   "ui.oauth_flow.deleted_revoked_client": { name: Arg };
   "ui.oauth_flow.denied_approved_for_another_workspace": undefined;
+  "ui.oauth_flow.enter_a_port_from": undefined;
   "ui.oauth_flow.enter_the_redirect_uri_the_connector": undefined;
   "ui.oauth_flow.every_active_client": undefined;
   "ui.oauth_flow.expires_expires": { expires: Arg };
@@ -3221,6 +3237,8 @@ export interface Messages {
   "ui.oauth_flow.the_oauth_mcp_url_cannot_be": { value: Arg };
   "ui.oauth_flow.the_oauth_public_url_was_saved": undefined;
   "ui.oauth_flow.the_oauth_public_url_was_updated": undefined;
+  "ui.oauth_flow.the_port_your_proxy_forwards_to": undefined;
+  "ui.oauth_flow.the_revocation_was_not_saved": undefined;
   "ui.oauth_flow.the_secret_is_shown_only_now": undefined;
   "ui.oauth_flow.there_is_nothing_to_switch_to": undefined;
   "ui.oauth_flow.turn_oauth_off": undefined;

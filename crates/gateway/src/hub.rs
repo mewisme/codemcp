@@ -700,6 +700,7 @@ impl Hub {
             "publicToolCount": mcp.public_tool_count(),
             "staleSessions": mcp.stale_sessions(),
             "clients": self.stale_clients(&mcp),
+            "contacts": self.client_contacts(),
         }))
     }
 

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { effectiveMcpMode, McpMode, type McpModeName } from "../src/ui/mcp-mode.js";
+import { freshView, pageOf } from "../src/ui/presentation/pages.js";
+import { staleClientBlocks } from "../src/ui/presentation/whats-new-page.js";
+import { info, snap, state } from "./support/ui-state.js";
 
 function rig(o: { setting?: McpModeName; explicit?: boolean }) {
   const state = { setting: o.setting ?? "code", explicit: o.explicit ?? false, attachment: "1" as string | undefined, gateway: "direct" as McpModeName };
@@ -45,5 +48,32 @@ describe("MCP tool mode", () => {
     r.state.attachment = undefined;
     await r.mode.sync();
     expect(effectiveMcpMode()).toBeUndefined();
+  });
+});
+
+describe("clients whose tool list may be old", () => {
+  const client = { principal: "oauth:abc", label: "ChatGPT", fingerprint: "f1" };
+  const view = async (contact?: Record<string, unknown>) => {
+    const mode = new McpMode({
+      requested: () => "code", explicit: () => false, attachment: () => "1", log: () => undefined,
+      request: async () => ({ mcp: { mode: "code", toolCount: 90, publicToolCount: 2, staleSessions: 0, clients: [client], contacts: contact ? [{ principal: client.principal, label: client.label, ...contact }] : [] } }),
+    });
+    await mode.sync();
+    return snap({ mcp: mode.view() });
+  };
+  const notice = async (contact?: Record<string, unknown>): Promise<string> => JSON.stringify(staleClientBlocks(await view(contact)));
+
+  it("claims only what the gateway saw: not fetched, or connected without asking for the list", async () => {
+    expect(await notice()).toMatch(/has not seen it fetch the current tool list/);
+    expect(await notice({ initializeMs: 5000, listMs: null, refused: null })).toMatch(/connected at .* but did not ask for the tool list/);
+    expect(await notice({ initializeMs: 5000, listMs: 6000 })).toMatch(/has not seen it fetch/);
+  });
+
+  it("lists in Diagnostics what each client asked for and was refused", async () => {
+    const snapshot = await view({ discoverMs: 5000, refused: { method: "tools/list", code: -32001, atMs: 6000 } });
+    const page = JSON.stringify(pageOf("diagnostics", state({ snapshot, info: info() }), freshView()));
+    expect(page).toContain("What MCP clients asked for");
+    expect(page).toContain("tools/list: not since the gateway started");
+    expect(page).toContain("last refusal: tools/list -32001 at");
   });
 });

@@ -30,10 +30,43 @@ struct Record {
     dismissed: Option<String>,
 }
 
+/// When a client last asked for each thing it caches of this server, and the last such request that was refused. Kept
+/// in memory only: it answers whether a refresh in the client reached the gateway at all.
+#[derive(Debug, Clone, Default)]
+struct Contact {
+    discover_ms: Option<u64>,
+    initialize_ms: Option<u64>,
+    list_ms: Option<u64>,
+    /// Method, error code and time.
+    refused: Option<(String, i64, u64)>,
+}
+
+impl Contact {
+    fn latest_ms(&self) -> u64 {
+        [
+            self.discover_ms,
+            self.initialize_ms,
+            self.list_ms,
+            self.refused.as_ref().map(|r| r.2),
+        ]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(0)
+    }
+}
+
+/// Clients whose contacts are remembered; the one unheard of for longest makes room.
+const MAX_CONTACTS: usize = 64;
+
+/// Stands for the requests to the OAuth address that carried no valid token, so no client can be named.
+pub(crate) const UNAUTHENTICATED: &str = "oauth-unauthenticated";
+
 /// The persisted records, by principal.
 pub(crate) struct ClientCatalogs {
     path: PathBuf,
     records: Mutex<BTreeMap<String, Record>>,
+    contacts: Mutex<BTreeMap<String, Contact>>,
 }
 
 impl ClientCatalogs {
@@ -46,6 +79,34 @@ impl ClientCatalogs {
         Self {
             path,
             records: Mutex::new(records),
+            contacts: Mutex::default(),
+        }
+    }
+
+    fn contacts(&self) -> MutexGuard<'_, BTreeMap<String, Contact>> {
+        self.contacts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The client asked for something it caches (`initialize`, `server/discover` or `tools/list`); `refused` is the
+    /// error code it got instead.
+    pub(crate) fn requested(&self, principal: &str, method: &str, refused: Option<i64>) {
+        let now = now_ms();
+        let mut contacts = self.contacts();
+        if contacts.len() >= MAX_CONTACTS
+            && !contacts.contains_key(principal)
+            && let Some(oldest) = contacts
+                .iter()
+                .min_by_key(|(_, c)| c.latest_ms())
+                .map(|(p, _)| p.clone())
+        {
+            contacts.remove(&oldest);
+        }
+        let c = contacts.entry(principal.to_owned()).or_default();
+        match (refused, method) {
+            (Some(code), _) => c.refused = Some((method.to_owned(), code, now)),
+            (None, "server/discover") => c.discover_ms = Some(now),
+            (None, "initialize") => c.initialize_ms = Some(now),
+            (None, _) => c.list_ms = Some(now),
         }
     }
 
@@ -89,6 +150,7 @@ impl ClientCatalogs {
 
     /// Drops every principal starting with `prefix`.
     pub(crate) fn forget(&self, prefix: &str) {
+        self.contacts().retain(|p, _| !p.starts_with(prefix));
         let mut records = self.records();
         let before = records.len();
         records.retain(|p, _| !p.starts_with(prefix));
@@ -101,6 +163,7 @@ impl ClientCatalogs {
 fn label(principal: &str) -> &str {
     match principal {
         OPENAI_PRINCIPAL => "OpenAI tunnel",
+        UNAUTHENTICATED => "OAuth request without a valid token",
         crate::http::LOCAL_PRINCIPAL => "Local client",
         crate::http::LOCAL_NONE_PRINCIPAL => "Local client without a token",
         p if p.starts_with("oauth:") => "OAuth client",
@@ -128,7 +191,39 @@ impl Hub {
             })
     }
 
-    /// The clients holding a tool list other than the current one, as `{principal, label, fingerprint}`.
+    /// What each client asked for since the gateway started, newest contact first: times and refusal codes only.
+    pub(crate) fn client_contacts(&self) -> Vec<Value> {
+        let names: BTreeMap<String, String> = self
+            .oauth_manager()
+            .map(|o| o.grant_clients())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(principal, name, _)| (principal, name))
+            .collect();
+        let mut contacts: Vec<(String, Contact)> =
+            self.catalogs.contacts().clone().into_iter().collect();
+        contacts.sort_by_key(|(_, c)| std::cmp::Reverse(c.latest_ms()));
+        contacts
+            .into_iter()
+            .map(|(principal, c)| {
+                let name = names
+                    .get(&principal)
+                    .map(String::as_str)
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| label(&principal));
+                json!({
+                    "principal": principal,
+                    "label": name,
+                    "discoverMs": c.discover_ms,
+                    "initializeMs": c.initialize_ms,
+                    "listMs": c.list_ms,
+                    "refused": c.refused.map(|(method, code, at)| json!({"method": method, "code": code, "atMs": at})),
+                })
+            })
+            .collect()
+    }
+
+    /// The clients not known to hold the current tool list, as `{principal, label, fingerprint}`.
     pub(crate) fn stale_clients(&self, mcp: &McpServer) -> Vec<Value> {
         let current = mcp.catalog_fingerprint(mcp.mode());
         let records = self.catalogs.records().clone();
