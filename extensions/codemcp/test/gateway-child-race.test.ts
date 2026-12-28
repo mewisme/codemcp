@@ -1,13 +1,19 @@
-// A late event of an older gateway child must never change the state or the pending requests of the current one.
+// The gateway child as the extension sees it: a late event of an older child must never change the state or the pending requests
+// of the current one, a child that cannot start says why, and one that takes no connection is replaced.
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 class FakeChild extends EventEmitter {
   stdout = new PassThrough();
   stderr = new PassThrough();
   written: string[] = [];
-  stdin = { write: (s: string, cb?: (e?: Error) => void) => { this.written.push(s); cb?.(); return true; }, end: () => undefined };
+  /** Whether it ends when its stdin does. */
+  obedient = false;
+  stdin = { write: (s: string, cb?: (e?: Error) => void) => { this.written.push(s); cb?.(); return true; }, end: () => { if (this.obedient) this.emit("exit", 0); } };
   killed = false;
   kill(): boolean { this.killed = true; return true; }
   ready(pid: number): void {
@@ -16,16 +22,19 @@ class FakeChild extends EventEmitter {
 }
 
 const children: FakeChild[] = [];
+let onSpawn: (c: FakeChild) => void = () => undefined;
 vi.mock("node:child_process", () => ({
   spawn: () => {
     const c = new FakeChild();
     children.push(c);
+    onSpawn(c);
     return c;
   },
 }));
 vi.mock("node:fs", async () => ({ ...(await vi.importActual<Record<string, unknown>>("node:fs")), existsSync: () => true, chmodSync: () => undefined }));
 
 const { GatewayProcess } = await import("../src/ui/gateway.js");
+const { GatewaySupervisor } = await import("../src/ui/supervisor.js");
 
 const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
@@ -37,6 +46,45 @@ async function started(g: InstanceType<typeof GatewayProcess>, pid: number): Pro
   await p;
   return c;
 }
+
+it.each([
+  ["state_dir", /state folder/], ["storage", /cannot open its database/], ["schema_newer", /newer CodeMCP/], ["bind", /local connection/], ["something_later", /did not start/],
+])("says why the gateway could not start (%s)", async (code, reason) => {
+  children.length = 0;
+  const g = new GatewayProcess("gateway", () => undefined, {});
+  const p = g.start(5000);
+  await tick();
+  const c = children[0]!;
+  c.stdout.write(`${JSON.stringify({ v: 1, kind: "event", id: "e1", method: "start_failed", payload: { code } })}\n`);
+  await expect(p).resolves.toMatchObject({ state: "failed", reason: expect.stringMatching(reason) });
+  c.emit("exit", 1);
+  expect(g.state).toMatchObject({ state: "failed", reason: expect.stringMatching(reason) });
+});
+
+it("a ready gateway that takes no connection is ended and replaced, after a bounded number of attempts", async () => {
+  children.length = 0;
+  const dir = mkdtempSync(join(tmpdir(), "codemcp-hung-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "endpoint.json"), JSON.stringify({ endpoint: join(dir, "nobody-listens"), token: "t", pid: 1, version: "2.0.0", protocolVersion: 1 }));
+  let attempts = 0;
+  const s = new GatewaySupervisor({
+    stateDir: async () => dir, gatewayBinary: "gateway", identity: { componentVersion: "2.0.0", protocolVersion: 1 }, windowInstanceId: "w", editor: "Code",
+    maxAttempts: 8, random: () => 0, env: {},
+    sleep: async () => { attempts += 1; await tick(); },
+  });
+  onTestFinished(() => s.stop());
+  const ended: number[] = [];
+  onSpawn = (c) => {
+    c.obedient = true;
+    c.once("exit", () => ended.push(attempts));
+    c.ready(children.length);
+  };
+  onTestFinished(() => { onSpawn = () => undefined; });
+  await s.start();
+  expect(s.link.state).toBe("failed");
+  expect(children).toHaveLength(2);
+  expect(ended).toEqual([4]);
+});
 
 describe("GatewayProcess child identity", () => {
   beforeEach(() => { children.length = 0; });

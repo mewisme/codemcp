@@ -155,6 +155,35 @@ describe("the host lease the workspace host refused because the previous activat
     c.dispose();
   });
 
+  it("gets the tries again for a later activation, and is shown as not ready until the host has it", async () => {
+    vi.useFakeTimers();
+    let stopping = true;
+    const calls: unknown[] = [];
+    const c = coordination(async (_m, p) => {
+      calls.push(p["generation"]);
+      if (stopping) throw new ProtocolError("Conflict", "still stopping (terminal t1)");
+      return {};
+    });
+    let event: (method: string, payload: Record<string, unknown>) => void = () => undefined;
+    const active = (generation: number) => ({ lease: { state: "active", windowId: "me", generation, workspaceIdentity: "ws", blockedReason: null }, windows: [] });
+    await c.attach({ ...client, onEvent: (fn: typeof event) => { event = fn; } } as unknown as IpcClient, active(3));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(calls).toEqual([3, 3, 3, 3, 3, 3]);
+    expect(c.view()).toMatchObject({ state: "active", role: "holder", problem: { what: "host", reason: expect.stringContaining("terminal t1") } });
+    let shown = 0;
+    c.onDidChange(() => { shown += 1; });
+    event("state.changed", { snapshot: active(4) });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls.slice(6)).toEqual([4, 4]);
+    stopping = false;
+    shown = 0;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls.slice(6)).toEqual([4, 4, 4]);
+    expect(c.view().problem).toBeUndefined();
+    expect(shown).toBe(1);
+    c.dispose();
+  });
+
   it("gives up after a few tries instead of asking forever, and never retries other errors", async () => {
     vi.useFakeTimers();
     const calls: string[] = [];

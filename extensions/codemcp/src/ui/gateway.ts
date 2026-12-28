@@ -20,6 +20,17 @@ interface Pending {
   child: ChildProcessWithoutNullStreams;
 }
 
+/** What a gateway that could not start says about it, by the code of its `start_failed` event. */
+function startFailure(code: unknown): string {
+  switch (code) {
+    case "state_dir": return t("ui.gateway.state_folder_not_usable");
+    case "storage": return t("ui.gateway.database_not_usable");
+    case "schema_newer": return t("ui.gateway.database_of_a_newer_version");
+    case "bind": return t("ui.gateway.cannot_listen_for_windows");
+    default: return t("ui.supervisor.gateway_did_not_start");
+  }
+}
+
 /**
  * Supervises the Rust gateway as a child of the extension host. The child exits on stdin EOF, so stopping is
  * "close stdin", escalated to a kill after a grace period. There is no restart loop here; the caller decides when to start it again.
@@ -138,6 +149,10 @@ export class GatewayProcess {
     if (env.kind === "event" && env.method === "owner_busy" && this.current.state === "starting") {
       // Another gateway already owns this machine's coordination state; the caller attaches to it instead.
       this.set({ state: "busy" });
+      return;
+    }
+    if (env.kind === "event" && env.method === "start_failed" && this.current.state === "starting") {
+      this.set({ state: "failed", reason: startFailure(env.payload["code"]) });
       return;
     }
     if (env.kind === "event" && env.method === "ready" && this.current.state === "starting") {

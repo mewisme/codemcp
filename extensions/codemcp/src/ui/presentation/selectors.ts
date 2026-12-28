@@ -4,7 +4,7 @@
 import { t } from "../../i18n.js";
 import type { Health, OperationView, PolicyFacts, UiState } from "../models.js";
 import { cloudflareNamedHealth, cloudflareQuickHealth, nativeHealth, openaiHealth, redactReport } from "../models.js";
-import { computeOverall, type Snapshot } from "../status.js";
+import { computeOverall, problemDetail, type Snapshot } from "../status.js";
 import type { Button } from "./actions.js";
 import type { Tone } from "./blocks.js";
 import { ingressLabel, integrationStateWord, kindLabel, modeFallbacks, plain, span, stateLabel } from "./copy.js";
@@ -38,6 +38,12 @@ export function workspaceName(s: Snapshot): string {
 }
 
 export function workspaceSummary(s: Snapshot): Summary {
+  const lease = leaseSummary(s);
+  const p = s.coordination.problem;
+  return p ? { ...lease, status: t("presentation.connections_page.needs_attention"), detail: safe(problemDetail(p), 240), tone: "warn", health: "degraded", icon: "warning" } : lease;
+}
+
+function leaseSummary(s: Snapshot): Summary {
   const c = s.coordination;
   const title = workspaceName(s);
   const base = { id: "workspace", title };
@@ -188,7 +194,7 @@ export function readiness(st: UiState): Readiness {
   const ws = workspaceSummary(s);
   const gw = gatewaySummary(s);
   if (gw.health !== "connected") attention.push(gw);
-  if (!(s.coordination.state === "active" && s.coordination.role === "holder")) attention.push(ws);
+  if (s.coordination.problem || !(s.coordination.state === "active" && s.coordination.role === "holder")) attention.push(ws);
   const waiting = approvalsWaiting(st);
   if (waiting > 0) attention.push({ id: "approvals-waiting", title: t("presentation.selectors.approvals_are_waiting_for_you", { count: waiting }), status: t("common.waiting_for_you"), detail: t("presentation.selectors.answer_the_prompt_in_the_editor"), tone: "warn", health: "degraded", icon: "bell", actions: [{ label: t("presentation.selectors.review_operations"), icon: "pulse", action: "ui.operation.tab", target: "approvals", primary: true }] });
   const ops = operationsView(st);

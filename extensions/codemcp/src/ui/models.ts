@@ -2,7 +2,7 @@
 // derived from real state (nothing is assumed healthy), and unit-tested.
 import type { Snapshot } from "./status.js";
 import type { PendingConsent } from "./oauth-consent.js";
-import { computeOverall } from "./status.js";
+import { computeOverall, problemDetail } from "./status.js";
 import type { RunDetail, RunList, SubagentStatus } from "./subagent.js";
 import type { EndpointsState } from "./model-api.js";
 import type { CredentialIssue } from "./endpoint-credentials.js";
@@ -355,6 +355,7 @@ export function gatewayHealth(s: Snapshot): { health: Health; detail: string } {
 
 export function workspaceHealth(s: Snapshot): { health: Health; detail: string } {
   const c = s.coordination;
+  if (c.problem) return { health: "degraded", detail: problemDetail(c.problem) };
   switch (c.state) {
     case "unknown": return { health: "degraded", detail: t("common.not_attached_to_the_gateway") };
     case "blocked": return { health: "blocked", detail: t("ui.models.blocked_reconcile_to_continue", { value: c.blockedReason ?? t("common.unknown") }) };

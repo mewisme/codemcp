@@ -29,7 +29,8 @@ import { aboutFacts, IDENTITY } from "./build.js";
 import { Coordination } from "./coordination.js";
 import { TraceFeed } from "./trace-feed.js";
 import { registerTrace } from "./trace-vscode.js";
-import { resolveStateDir } from "./endpoint.js";
+import { cachedStateDir, resolveStateDir } from "./endpoint.js";
+import { environmentId, environmentName } from "./environment.js";
 import { GatewayFollower, Runtime } from "./runtime.js";
 import { computeOverall, type Snapshot } from "./status.js";
 import { GatewaySupervisor } from "./supervisor.js";
@@ -56,6 +57,7 @@ import { CamoufoxAssets } from "./camoufox-assets.js";
 import { BrowserViewers } from "./browser-viewer-vscode.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
+import { switchOn } from "./switch-on.js";
 import { t } from "../i18n.js";
 import { applyLanguage, displayLanguage } from "./language.js";
 import type { GatewayLink } from "../workspace/eval/bridge.js";
@@ -74,12 +76,6 @@ const CF_TOKEN_SECRET = "codemcp.cloudflare.namedToken";
 
 function folders(): FolderUri[] {
   return (vscode.workspace.workspaceFolders ?? []).map((f) => ({ scheme: f.uri.scheme, authority: f.uri.authority, path: f.uri.path }));
-}
-
-/** `local`, or the remote authority (`wsl+Debian`, `ssh-remote+host`): part of the workspace identity. */
-function environmentId(): string {
-  const first = vscode.workspace.workspaceFolders?.[0]?.uri;
-  return first && first.scheme !== "file" && first.authority ? first.authority : "local";
 }
 
 function problem(e: unknown): string {
@@ -123,13 +119,14 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   if (process.platform !== "win32") {
     try { chmodSync(binary, 0o755); } catch { /* read-only install: starting it will report the failure */ }
   }
+  const stateDir = cachedStateDir(() => resolveStateDir(binary));
   const waitSetting = new WaitSetting({
     global: (key) => vscode.workspace.getConfiguration("codemcp").inspect(key)?.globalValue,
     update: async (key, value) => vscode.workspace.getConfiguration("codemcp").update(key, value, vscode.ConfigurationTarget.Global),
     log,
   });
   const supervisor = new GatewaySupervisor({
-    stateDir: () => resolveStateDir(binary),
+    stateDir,
     gatewayBinary: binary,
     identity: IDENTITY,
     windowInstanceId,
@@ -155,7 +152,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const coordination = new Coordination({
     windowInstanceId,
     editor: vscode.env.appName,
-    environment: environmentId,
+    environment: () => environmentId(folders()),
+    environmentName: () => environmentName(folders(), vscode.env.remoteName),
     label: () => vscode.workspace.name ?? "(no folder)",
     folders,
     bridgeCall: (method, payload, timeoutMs) => bridge.call(method, payload, timeoutMs),
@@ -280,13 +278,13 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       store: async (v) => context.secrets.store(OPENAI_KEY_SECRET, v),
       delete: async () => context.secrets.delete(OPENAI_KEY_SECRET),
     },
-    settings: { tunnelId: () => cfg().get<string>("openai.tunnelId", ""), enabled: () => cfg().get<boolean>("openai.enabled", false), off: () => own("openai.enabled") === false },
+    settings: { tunnelId: () => cfg().get<string>("openai.tunnelId", ""), enabled: () => switchOn(cfg(), "openai.enabled"), off: () => own("openai.enabled") === false },
     request: (method, payload) => coordination.request(method, payload),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log,
   });
   const namedSettings = (): NamedSettings => ({
-    enabled: cfg().get<boolean>("cloudflare.named.enabled", false),
+    enabled: switchOn(cfg(), "cloudflare.named.enabled"),
     hostname: cfg().get<string>("cloudflare.named.hostname", ""),
     authMode: cfg().get<string>("cloudflare.named.authMode", "access") === "oauth" ? "oauth" : "access",
     teamDomain: cfg().get<string>("cloudflare.named.teamDomain", ""),
@@ -312,14 +310,14 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   /** The private descriptor the gateway publishes only while Local MCP HTTP is on. */
   const readDescriptor = async (): Promise<LocalDescriptor | undefined> => {
     try {
-      const ep = JSON.parse(await readFile(join(await resolveStateDir(binary), "mcp-endpoint.json"), "utf8")) as { url?: unknown; token?: unknown };
+      const ep = JSON.parse(await readFile(join(await stateDir(), "mcp-endpoint.json"), "utf8")) as { url?: unknown; token?: unknown };
       return typeof ep.url === "string" ? { url: ep.url, ...(typeof ep.token === "string" ? { token: ep.token } : {}) } : undefined;
     } catch {
       return undefined;
     }
   };
   const localHttp = new LocalHttp({
-    setting: () => cfg().get<boolean>("localHttp.enabled", false),
+    setting: () => switchOn(cfg(), "localHttp.enabled"),
     chosen: () => own("localHttp.enabled") !== undefined,
     update: async (enabled) => cfg().update("localHttp.enabled", enabled, vscode.ConfigurationTarget.Global),
     attachment,
@@ -373,7 +371,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     const c = cfg();
     const payload = ownBrowser.pick({
       privateHeadless: { value: c.get<string>("browser.privateMode", "headless") !== "headed", chosen: own("browser.privateMode") !== undefined },
-      allowPrivateNetwork: { value: c.get<boolean>("browser.allowPrivateNetwork", false), chosen: own("browser.allowPrivateNetwork") !== undefined },
+      allowPrivateNetwork: { value: switchOn(c, "browser.allowPrivateNetwork"), chosen: own("browser.allowPrivateNetwork") !== undefined },
     });
     const key = `${link.pid}:${JSON.stringify(payload)}`;
     if (key === browserSyncedFor) return;
@@ -391,7 +389,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     const link = rt.snapshot().link;
     if (link.state !== "attached") { attentionSyncedFor = ""; return; }
     const payload = {
-      ...ownAttention.pick({ enabled: { value: cfg().get<boolean>("approvals.notifyWhenUnfocused", true), chosen: own("approvals.notifyWhenUnfocused") !== undefined } }),
+      ...ownAttention.pick({ enabled: { value: switchOn(cfg(), "approvals.notifyWhenUnfocused"), chosen: own("approvals.notifyWhenUnfocused") !== undefined } }),
       focused: vscode.window.state.focused,
     };
     const key = `${link.pid}:${JSON.stringify(payload)}`;
@@ -405,7 +403,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const browserAssets = createAssetManager({
     root: join(context.globalStorageUri.fsPath, "browser"),
     definitions: [CAMOUFOX],
-    allowNetwork: () => cfg().get<boolean>("assets.autoDownload", true),
+    allowNetwork: () => switchOn(cfg(), "assets.autoDownload"),
   });
   const browserAssetEvents = browserAssets.onDidChange((e) => {
     const event = assetEvent(e.id, e.status);
@@ -661,7 +659,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (ev.affectsConfiguration("codemcp.cloudflare")) void cloudflareFollower.sync();
       if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp("change");
       if (ev.affectsConfiguration("codemcp.mcp.mode")) void mcpMode.apply().catch((err: unknown) => log(`MCP tool mode sync failed: ${problem(err)}`));
-      if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser("change");
+      if (ev.affectsConfiguration("codemcp.browser")) syncBrowser("change");
       if (ev.affectsConfiguration("codemcp.approvals.notifyWhenUnfocused")) syncAttention("change");
       if (ev.affectsConfiguration("codemcp.telemetry")) telemetry.sync("change");
     }),

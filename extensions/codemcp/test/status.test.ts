@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HelloResult } from "@codemcp/protocol";
 import type { CoordinationView } from "../src/ui/coordination.js";
+import { workspaceSummary } from "../src/ui/presentation/selectors.js";
 import { computeOverall, type Snapshot } from "../src/ui/status.js";
 
 const hello = (native: HelloResult["native"]): HelloResult => ({ componentVersion: "0.1.0", protocolVersion: 1, remoteName: null, platform: "win32", arch: "x64", native });
@@ -28,6 +29,17 @@ describe("computeOverall never reports healthier than reality", () => {
     expect(computeOverall(snap({ companion: { state: "incompatible", reason: "x" } })).label).toBe("version mismatch"));
   it("unavailable native module is degraded, not connected", () =>
     expect(computeOverall(snap({ companion: { state: "connected", hello: hello({ state: "unavailable", reason: "r" }) } }))).toMatchObject({ severity: "warn" }));
+  it("a blocked or waiting lease beats the native module, which has nothing to reconcile", () => {
+    const native = { companion: { state: "connected", hello: hello({ state: "unavailable", reason: "r" }) } } as const;
+    expect(computeOverall(snap({ ...native, coordination: view({ state: "blocked", blockedReason: "holderLost" }) }))).toMatchObject({ severity: "error", label: expect.stringContaining("blocked") });
+    expect(computeOverall(snap({ ...native, coordination: view({ state: "transferring", role: "holder" }) })).label).toBe("handing off");
+  });
+  it("an active window whose tool calls cannot run is not called active and fine", () => {
+    const host = snap({ coordination: view({ state: "active", role: "holder", problem: { what: "host", reason: "still stopping (terminal t1)" } }) });
+    expect(computeOverall(host)).toMatchObject({ severity: "warn", label: "active here, not ready", detail: expect.stringContaining("terminal t1") });
+    expect(workspaceSummary(host)).toMatchObject({ health: "degraded", detail: expect.stringContaining("terminal t1") });
+    expect(computeOverall(snap({ coordination: view({ problem: { what: "folders", reason: "too many folders" } }) }))).toMatchObject({ severity: "warn", detail: expect.stringContaining("too many folders") });
+  });
   it("gateway link problems beat a healthy companion", () => {
     expect(computeOverall(snap({ link: { state: "failed", reason: "r" } }))).toMatchObject({ severity: "error", label: "gateway unavailable" });
     expect(computeOverall(snap({ link: { state: "reconnecting", attempt: 2, reason: "lost" } })).severity).toBe("warn");

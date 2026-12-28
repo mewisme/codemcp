@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import type { PlanProject } from "./project-stores.js";
 import {
   ProtocolError, parseExecution, sanitizeDiagnostic,
@@ -8,7 +9,10 @@ import type { IpcClient } from "./ipc-client.js";
 export interface CoordinationDeps {
   windowInstanceId: string;
   editor: string;
+  /** Part of the workspace identity. */
   environment(): string;
+  /** What the owner is shown as the environment of this window; `environment` when absent. */
+  environmentName?(): string;
   label(): string;
   folders(): FolderUri[];
   /** Calls the workspace companion (lease fence, tool execution). */
@@ -28,7 +32,16 @@ export interface CoordinationDeps {
   detachedHoldMs?: number;
 }
 
-/** What the UI shows. Derived only from the gateway's authoritative snapshot. */
+/**
+ * Why tool calls cannot run in this window although the lease alone looks fine: the gateway did not take its `folders`, or
+ * the workspace `host` did not take the lease.
+ */
+export interface CoordinationProblem {
+  what: "folders" | "host";
+  reason: string;
+}
+
+/** What the UI shows. Derived from the gateway's authoritative snapshot and from what this window failed to deliver. */
 export interface CoordinationView {
   /** `unknown` while detached from the gateway. */
   state: LeaseState | "unknown";
@@ -38,7 +51,25 @@ export interface CoordinationView {
   blockedReason: string | null;
   windows: WireWindow[];
   youId: string;
+  /** Only while the lease is `active` or `none`: the other states say more than this. */
+  problem?: CoordinationProblem;
 }
+
+/** The longest window label the gateway takes, in bytes of UTF-8. */
+const MAX_LABEL_BYTES = 256;
+
+function fitLabel(label: string): string {
+  const bytes = Buffer.from(label, "utf8");
+  let end = Math.min(bytes.length, MAX_LABEL_BYTES);
+  while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end -= 1; // never inside a character
+  return end === bytes.length ? label : bytes.toString("utf8", 0, end);
+}
+
+const reasonOf = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : "error");
+
+/** How often, and how soon, folders the gateway did not answer for are announced again. */
+const UPDATE_RETRIES = 5;
+const UPDATE_RETRY_MS = 2000;
 
 /** How often, and how soon, a lease the host refused as "still stopping" is asked for again. */
 const SYNC_RETRIES = 5;
@@ -67,6 +98,15 @@ export class Coordination {
   private syncRetry: ReturnType<typeof setTimeout> | undefined;
   private detachedHold: ReturnType<typeof setTimeout> | undefined;
   private syncAttempts = 0;
+  /** The lease `syncAttempts` counts for: another one gets its own tries. */
+  private syncFor = "";
+  /** Why the workspace host does not have the lease this window should run under. */
+  private hostProblem: string | undefined;
+  /** Why the gateway does not have this window's folders. */
+  private folderProblem: string | undefined;
+  private updateRetry: ReturnType<typeof setTimeout> | undefined;
+  /** Counts the announcements, so the answer of an older one never overwrites a newer one's. */
+  private updates = 0;
   /** The folder list last announced and the root ids the gateway gave it, in order. */
   private announced: { folders: string; ids: string[]; names: string[] } | undefined;
 
@@ -99,6 +139,7 @@ export class Coordination {
     if (!s) return { state: "unknown", role: "unknown", holderLabel: null, generation: 0, blockedReason: null, windows: [], youId };
     const holder = s.windows.find((w) => w.isHolder);
     const held = s.lease.state === "active" || s.lease.state === "transferring";
+    const problem = this.problem(s.lease.state);
     return {
       state: s.lease.state,
       role: !held ? "nobody" : s.lease.windowId === youId ? "holder" : "other",
@@ -107,7 +148,14 @@ export class Coordination {
       blockedReason: s.lease.blockedReason,
       windows: s.windows,
       youId,
+      ...(problem ? { problem } : {}),
     };
+  }
+
+  private problem(state: LeaseState): CoordinationProblem | undefined {
+    if (state !== "active" && state !== "none") return undefined;
+    if (this.folderProblem !== undefined) return { what: "folders", reason: this.folderProblem };
+    return this.hostProblem !== undefined && this.holds() ? { what: "host", reason: this.hostProblem } : undefined;
   }
 
   /** The lease new work of this window may start under right now, or undefined (also while a handoff waits). */
@@ -159,6 +207,8 @@ export class Coordination {
       if (this.client !== client) return;
       this.client = undefined;
       this.snapshot = undefined;
+      this.folderProblem = undefined;
+      clearTimeout(this.updateRetry);
       // Nothing new can start while detached: calls come over the connection that is gone, and `execute` needs a snapshot. What
       // runs goes on, because the lease outlives its gateway. It ends when the next snapshot has no lease for this window, or here.
       clearTimeout(this.detachedHold);
@@ -170,8 +220,11 @@ export class Coordination {
       this.emit();
     });
     this.setSnapshot(initial);
-    await this.update();
+    // The link works even when the folders were refused: what waits for it must start, and the view says what is wrong.
+    await this.update().catch(() => undefined);
+    if (this.client !== client) return;
     await client.request("workspace.hostState", { connected: this.hostConnected }).catch(() => undefined);
+    if (this.client !== client) return;
     for (const l of [...this.linkListeners]) l(true);
   }
 
@@ -189,14 +242,41 @@ export class Coordination {
     });
   }
 
-  /** (Re)announces this window's folders; the gateway computes the workspace identity. */
-  async update(): Promise<void> {
+  /**
+   * (Re)announces this window's folders; the gateway computes the workspace identity. A failure is shown in the view until
+   * an announcement gets through, and is tried again a few times unless the gateway refused the folders themselves.
+   */
+  update(): Promise<void> {
+    return this.announce(UPDATE_RETRIES);
+  }
+
+  private async announce(retries: number): Promise<void> {
     const c = this.client;
     if (!c) return;
+    clearTimeout(this.updateRetry);
+    this.updates += 1;
+    const turn = this.updates;
     const folders = this.d.folders();
-    const r = await c.request("workspace.update", {
-      label: this.d.label(), environment: this.d.environment(), editor: this.d.editor, folders: folders as unknown as Record<string, unknown>[],
-    });
+    const environment = this.d.environment();
+    let r: Record<string, unknown>;
+    try {
+      r = await c.request("workspace.update", {
+        label: fitLabel(this.d.label()), environment, environmentName: this.d.environmentName?.() ?? environment, editor: this.d.editor, folders: folders as unknown as Record<string, unknown>[],
+      });
+    } catch (e) {
+      if (this.client === c && turn === this.updates) {
+        this.folderProblem = reasonOf(e);
+        this.d.log(`workspace folders not announced: ${this.folderProblem}`);
+        if (retries > 0 && !(e instanceof ProtocolError && e.code === "InvalidRequest")) {
+          this.updateRetry = setTimeout(() => void this.announce(retries - 1).catch(() => undefined), UPDATE_RETRY_MS);
+          this.updateRetry.unref();
+        }
+        this.emit();
+      }
+      throw e;
+    }
+    if (this.client !== c || turn !== this.updates) return;
+    this.folderProblem = undefined;
     const roots = r["roots"] as { ids?: unknown; names?: unknown } | null | undefined;
     const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
     this.announced = { folders: JSON.stringify(folders), ids: strings(roots?.ids), names: strings(roots?.names) };
@@ -232,7 +312,9 @@ export class Coordination {
   }
 
   /** Makes this window the active one (starts a handoff when another window holds the lease). */
-  activate(): Promise<Record<string, unknown>> {
+  async activate(): Promise<Record<string, unknown>> {
+    // Without its folders the gateway could only say that the window has no workspace; announcing again gives the real reason.
+    if (this.folderProblem !== undefined) await this.update();
     return this.req("coordinator.activate");
   }
 
@@ -261,14 +343,22 @@ export class Coordination {
     const desired = this.keptLease();
     const same = desired === this.hostLease || (desired && this.hostLease && desired.generation === this.hostLease.generation && desired.workspaceIdentity === this.hostLease.workspaceIdentity);
     if (same) return;
+    const key = desired ? `${desired.generation}:${desired.workspaceIdentity}` : "";
+    if (key !== this.syncFor) {
+      this.syncFor = key;
+      this.syncAttempts = 0;
+    }
     try {
       if (desired) await this.d.bridgeCall("lease.set", { ...desired }, 5000);
       else await this.d.bridgeCall("lease.clear", {}, 5000);
       this.hostLease = desired;
       this.syncAttempts = 0;
+      this.setHostProblem(undefined);
     } catch (e) {
       this.hostLease = undefined; // unknown: retried on the next snapshot, execution fails closed meanwhile
-      this.d.log(`host lease sync failed: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
+      const reason = reasonOf(e);
+      this.d.log(`host lease sync failed: ${reason}`);
+      this.setHostProblem(desired ? reason : undefined);
       // The host refuses a new lease while what the previous activation started is still being stopped. It stays without
       // a lease (nothing runs) and asks again a few times; each ask re-checks what is left.
       if (e instanceof ProtocolError && e.code === "Conflict" && !this.disposed && this.syncAttempts < SYNC_RETRIES && this.syncRetry === undefined) {
@@ -280,6 +370,12 @@ export class Coordination {
         this.syncRetry.unref();
       }
     }
+  }
+
+  private setHostProblem(reason: string | undefined): void {
+    if (reason === this.hostProblem) return;
+    this.hostProblem = reason;
+    this.emit();
   }
 
   /** Executes a gateway-dispatched call: re-validated here, then fenced again on the workspace host. */
@@ -298,6 +394,7 @@ export class Coordination {
   dispose(): void {
     this.disposed = true;
     clearTimeout(this.syncRetry);
+    clearTimeout(this.updateRetry);
     clearTimeout(this.detachedHold);
     this.listeners.clear();
     this.eventListeners.clear();

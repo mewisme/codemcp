@@ -1,5 +1,5 @@
 import type { HelloResult } from "@codemcp/protocol";
-import type { CoordinationView } from "./coordination.js";
+import type { CoordinationProblem, CoordinationView } from "./coordination.js";
 import type { Link } from "./supervisor.js";
 import type { CloudflareView } from "./cloudflare.js";
 import type { TunnelView } from "./tunnel.js";
@@ -43,6 +43,11 @@ export interface Overall {
   detail: string;
 }
 
+/** One sentence that says what tool calls run into, with the reason the gateway or the workspace host gave. */
+export function problemDetail(p: CoordinationProblem): string {
+  return p.what === "folders" ? t("ui.status.folders_not_registered_detail", { reason: p.reason }) : t("ui.status.active_here_but_not_ready_detail", { reason: p.reason });
+}
+
 /** Derives the headline state. No component may be reported healthier than it is. */
 export function computeOverall(s: Snapshot): Overall {
   switch (s.companion.state) {
@@ -64,15 +69,20 @@ export function computeOverall(s: Snapshot): Overall {
     case "stopped": return { severity: "warn", label: t("ui.status.gateway_stopped"), detail: t("presentation.selectors.the_gateway_link_is_stopped") };
     case "attached": break;
   }
+  const c = s.coordination;
+  if (c.state === "blocked") {
+    return { severity: "error", label: t("ui.status.blocked_reconciliation_needed"), detail: t("ui.status.the_active_workspace_is_blocked_effects", { value: c.blockedReason ?? t("common.unknown") }) };
+  }
+  if (c.state === "transferring") {
+    return { severity: "pending", label: t("ui.status.handing_off"), detail: t("ui.status.the_active_workspace_is_being_handed") };
+  }
+  if (c.problem) {
+    return { severity: "warn", label: c.problem.what === "folders" ? t("ui.status.folders_not_registered") : t("ui.status.active_here_but_not_ready"), detail: problemDetail(c.problem) };
+  }
   if (s.companion.hello.native.state === "unavailable") {
     return { severity: "warn", label: t("ui.status.degraded_native_module_unavailable"), detail: s.companion.hello.native.reason ?? t("ui.status.native_module_unavailable") };
   }
-  const c = s.coordination;
   switch (c.state) {
-    case "blocked":
-      return { severity: "error", label: t("ui.status.blocked_reconciliation_needed"), detail: t("ui.status.the_active_workspace_is_blocked_effects", { value: c.blockedReason ?? t("common.unknown") }) };
-    case "transferring":
-      return { severity: "pending", label: t("ui.status.handing_off"), detail: t("ui.status.the_active_workspace_is_being_handed") };
     case "active":
       return c.role === "holder"
         ? { severity: "ok", label: t("ui.status.active_here"), detail: t("ui.status.this_window_is_the_active_workspace") }
