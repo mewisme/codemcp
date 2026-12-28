@@ -1,8 +1,10 @@
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { MAX_POLICY_LAYERS, ProtocolError, type ExecutionEnvelope, type PolicySpec, type RootBinding, type WorkspaceRoot } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import type { EditorApi, FileEdit, Loc } from "./editor-api.js";
 import type { FileAccess } from "./files.js";
-import { canonicalSegments } from "./fsguard.js";
+import { canonicalSegments, folderBase, joinUri } from "./fsguard.js";
 
 /**
  * Per-agent path confinement, enforced at the workspace host's file boundary.
@@ -18,7 +20,8 @@ import { canonicalSegments } from "./fsguard.js";
  * the pattern that matched or an absolute path.
  *
  * Folders: every folder has its own matcher (the policy's lists plus its `roots` entry), and a path must pass the matcher of
- * EVERY folder that contains it, relative to that folder, so a nested or overlapping folder cannot widen access.
+ * EVERY folder that contains it, relative to that folder, so a nested or overlapping folder cannot widen access. A folder
+ * contains another by its name or by where both really are, so one opened through a link into another counts as nested.
  *
  * Not confined: a tool that runs code (commands, eval, tests, debug, processes) reaches files
  * by means no matcher can follow, so it is `unconfinable`; open-editor-buffer reads are judged lexically (the callers reach
@@ -66,26 +69,41 @@ interface Located {
 export type RootMatcher = readonly PathMatcher[];
 
 /** The decoded segments of a folder URI, scheme and authority included, for containment between folders. */
-function uriParts(uri: string, fold: (s: string) => string): string[] {
-  return uri.replace(/\/+$/, "").split("/").map((p) => {
+function uriParts(uri: string): string[] {
+  return folderBase(uri).split("/").map((p) => {
     try {
-      return fold(decodeURIComponent(p));
+      return decodeURIComponent(p);
     } catch {
-      return fold(p);
+      return p;
     }
   });
+}
+
+/**
+ * The segments of where a folder really is; undefined when it has no canonical path. Synchronous, once per folder and call:
+ * the filters of listings, diagnostics and Git output cannot wait.
+ */
+function realParts(uri: string, sep: string): string[] | undefined {
+  if (!uri.startsWith("file:")) return undefined;
+  try {
+    const parts = realpathSync.native(fileURLToPath(uri)).split(sep);
+    return parts.at(-1) === "" ? parts.slice(0, -1) : parts;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The checks of one call. Everything is derived from the compiled matcher; nothing is cached across calls. */
 export class PathGuard implements PathFilter {
   private rootReal = new Map<number, Promise<string | undefined>>();
   private readonly fold: (s: string) => string;
-  private readonly parts: string[][];
+  /** The folders' segments, as they are named and where they really are. */
+  private readonly views: (string[] | undefined)[][];
 
   /** `matchers[i]` is the policy of `roots[i]`. */
   constructor(private readonly matchers: readonly RootMatcher[], readonly roots: readonly WorkspaceRoot[], private readonly raw: FileAccess) {
     this.fold = raw.caseInsensitive ? (s) => s.toLowerCase() : (s) => s;
-    this.parts = roots.map((r) => uriParts(r.uri, this.fold));
+    this.views = roots.length === 1 ? [] : [roots.map((r) => uriParts(r.uri)), roots.map((r) => realParts(r.uri, raw.pathSep))];
   }
 
   /** Whether every folder containing `segs` of the folder at `root` passes `test` with the path relative to it. */
@@ -93,15 +111,12 @@ export class PathGuard implements PathFilter {
     const at = this.roots.findIndex((r) => r.index === root);
     if (at < 0) return false;
     const passes = (i: number, rel: readonly string[]): boolean => this.matchers[i]!.every((m) => test(m, relOf(rel)));
-    if (this.roots.length === 1) return passes(at, segs);
-    const own = this.parts[at]!;
-    const full = segs.length === 0 ? own : [...own, ...segs.map(this.fold)];
-    return this.parts.every((base, i) => {
-      if (i === at) return passes(i, segs);
-      if (base.length > full.length || base.some((p, n) => p !== full[n])) return true;
-      // the path as spelled by the caller, not folded: the matcher folds case itself
-      const depth = base.length - own.length;
-      return passes(i, depth >= 0 ? segs.slice(depth) : [...uriParts(this.roots[at]!.uri, (s) => s).slice(base.length), ...segs]);
+    return passes(at, segs) && this.views.every((folders) => {
+      const own = folders[at];
+      if (own === undefined) return true;
+      // Relative paths stay as the caller spelled them, not folded: the matcher folds case itself.
+      const full = [...own, ...segs];
+      return folders.every((base, i) => i === at || base === undefined || base.length > full.length || base.some((p, n) => this.fold(p) !== this.fold(full[n]!)) || passes(i, full.slice(base.length)));
     });
   }
 
@@ -117,7 +132,7 @@ export class PathGuard implements PathFilter {
   locate(uri: string): Located | undefined {
     let best: { root: WorkspaceRoot; base: string } | undefined;
     for (const root of this.roots) {
-      const base = root.uri.replace(/\/+$/, "");
+      const base = folderBase(root.uri);
       if ((uri === base || uri.startsWith(base + "/")) && (best === undefined || base.length > best.base.length)) best = { root, base };
     }
     if (best === undefined) return undefined;
@@ -146,7 +161,7 @@ export class PathGuard implements PathFilter {
     const rr = await rootReal;
     if (rr === undefined) return null;
     for (let n = l.segs.length; n >= 0; n--) {
-      const probe = n === l.segs.length ? uri : `${l.root.uri.replace(/\/+$/, "")}/${l.segs.slice(0, n).map(encodeURIComponent).join("/")}`;
+      const probe = n === l.segs.length ? uri : joinUri(l.root.uri, l.segs.slice(0, n));
       let real: string | undefined;
       try {
         real = await this.raw.realpath(probe);
@@ -190,7 +205,7 @@ export class PathGuard implements PathFilter {
     const walk = async (dirUri: string, rel: string[]): Promise<void> => {
       for (const e of await this.raw.list(dirUri)) {
         const next = [...rel, e.name];
-        const childUri = `${dirUri.replace(/\/+$/, "")}/${encodeURIComponent(e.name)}`;
+        const childUri = joinUri(dirUri, [e.name]);
         if (e.kind === "directory") {
           if (!this.mayDescend("write", l.root.index, [...l.segs, ...next])) throw denied();
           await walk(childUri, next);
@@ -318,7 +333,7 @@ export function guardEditor(inner: EditorApi, g: PathGuard): EditorApi {
       if (below.length === 0) await g.require("write", to);
       else {
         if (!g.allows("write", target.root.index, target.segs) && !g.mayDescend("write", target.root.index, target.segs)) throw denied();
-        for (const rel of below) await g.require("write", `${to.replace(/\/+$/, "")}/${rel.map(encodeURIComponent).join("/")}`);
+        for (const rel of below) await g.require("write", joinUri(to, rel));
       }
       return inner.renamePath(from, to);
     },

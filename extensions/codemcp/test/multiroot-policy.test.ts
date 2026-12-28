@@ -1,6 +1,6 @@
 // Path policy and diagnostics across several workspace folders, on a real WorkspaceHost, real files and the REAL native
 // matcher (build it first: node scripts/build-native.mjs --debug). The editor is the fake one.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -97,6 +97,23 @@ describe("per-folder path policy", () => {
     denied(await exec("read_file", { root: 1, path: "src/f.ts" }, [{ roots: { outer: { deny: ["in/src"] }, inner: {} } }]));
     const listed = await exec("list_files", { root: 0 }, layers);
     expect(listed.structured["files"]).toEqual(["src/f.ts"]);
+  });
+
+  it("applies the outer folder's rules to a folder that is a link into it", async () => {
+    mkdirSync(join(base, "o", "in"), { recursive: true });
+    symlinkSync(join(base, "o", "in"), join(base, "alias"), "junction");
+    await open([["outer", "o"], ["inner", "alias"]]);
+    writeFileSync(join(base, "o", "in", "src", "f.ts"), "SECRET\n");
+    writeFileSync(join(base, "o", "in", "src", "ok.ts"), "fine\n");
+    const layers = [{ roots: { outer: { deny: ["in/src/f.ts"] }, inner: {} } }];
+    denied(await exec("read_file", { root: 1, path: "src/f.ts" }, layers));
+    denied(await exec("write_file", { root: 1, path: "src/f.ts", content: "x", overwrite: true }, layers));
+    expect((await exec("read_file", { root: 1, path: "src/ok.ts" }, layers)).error).toBeUndefined();
+    expect((await exec("list_files", { root: 1 }, layers)).structured["files"]).toEqual(["src/ok.ts"]);
+    editor.diagnosticsList = ["f", "ok"].map((n) => ({ uri: uriOf(join(base, "alias", "src", `${n}.ts`)), line: 1, column: 1, endLine: 1, endColumn: 2, severity: "error" as const, message: n }));
+    expect((await exec("get_diagnostics", {}, layers)).structured["diagnostics"]).toMatchObject([{ path: "src/ok.ts" }]);
+    // and the other way round: a rule of the linked folder holds when the file is named through the outer one
+    denied(await exec("read_file", { root: 0, path: "in/src/f.ts" }, [{ roots: { outer: {}, inner: { deny: ["src/f.ts"] } } }]));
   });
 
   it("denies folders that share a name unless their id is listed", async () => {
