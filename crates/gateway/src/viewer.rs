@@ -606,8 +606,8 @@ mod tests {
         Cmd::Input(ViewerInput::Move { x, y: 0.0 })
     }
 
-    #[tokio::test]
-    async fn a_full_input_queue_loses_neither_an_acknowledgement_nor_the_end() {
+    #[test]
+    fn a_full_input_queue_loses_neither_an_acknowledgement_nor_the_end() {
         let viewers = Viewers::default();
         let (out, mut inbox) = lines();
         viewers.map().insert(
@@ -628,7 +628,7 @@ mod tests {
         viewers.end_where("workspace_changed", |e| e.window == "w");
         viewers.with("w", "vw-1", |o| o.close("closed")).unwrap();
         assert_eq!(*inbox.ack.borrow_and_update(), 7);
-        assert_eq!(ended(&mut inbox.end).await, "workspace_changed");
+        assert_eq!(*inbox.end.borrow_and_update(), Some("workspace_changed"));
         assert!(viewers.with("other", "vw-1", |_| ()).is_err());
     }
 
