@@ -290,12 +290,12 @@ fn a_persistent_session_keeps_the_output_of_substitutions() {
     }
     // A descriptor kept open keeps its reader, and no command waits for it.
     s.sh(dir.path(), "exec 5> >(cat >kept)", 20_000);
-    let start = Instant::now();
     for _ in 0..5 {
+        let start = Instant::now();
         s.sh(dir.path(), "echo k >&5", 20_000);
+        // A command that waited for the reader would take the engine's 5 s substitution wait.
+        assert!(start.elapsed() < Duration::from_secs(4));
     }
-    // A command that waited would run into its 20 s limit; a loaded runner needs seconds for the five.
-    assert!(start.elapsed() < Duration::from_secs(15));
     s.sh(dir.path(), "exec 5>&-", 20_000);
     assert_eq!(dir.read("kept"), b"k\nk\nk\nk\nk\n");
     // One that outlasts its command goes on, and is waited for once.
