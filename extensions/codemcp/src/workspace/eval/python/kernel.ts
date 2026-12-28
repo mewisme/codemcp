@@ -503,6 +503,8 @@ export class PythonKernel implements KernelHandle {
     this.disposing ??= (async () => {
       if (this.exitInfo !== undefined && process.platform === "win32") return undefined;
       const t = await this.kill();
+      // A tree kill that a loaded machine did not finish in time leaves the kernel running: its own process is ended directly.
+      if (this.exitInfo === undefined) this.child.kill("SIGKILL");
       await this.exited;
       return t;
     })();

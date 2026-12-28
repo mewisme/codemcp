@@ -233,6 +233,8 @@ export class BunKernel implements KernelHandle {
     if (this.worker === w) this.worker = undefined;
     if (w.root === undefined) return undefined;
     const t = await terminateTree(w.root);
+    // A tree kill that a loaded machine did not finish in time leaves the worker running: its own process is ended directly.
+    if (w.exitCode === undefined) w.child.kill("SIGKILL");
     await Promise.race([w.exited, new Promise<void>((r) => setTimeout(r, 2000).unref())]);
     return t;
   }
