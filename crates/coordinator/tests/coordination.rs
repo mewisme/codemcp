@@ -934,3 +934,28 @@ fn work_outlives_the_deadline_of_its_handoff_until_it_is_reconciled_or_its_windo
     c.set_host_connected("A", false).unwrap();
     assert_eq!(running(&mut c), None);
 }
+
+#[test]
+fn a_percent_sign_is_part_of_the_folder_name() {
+    let folder = |path: &str| FolderUri {
+        scheme: "file".into(),
+        authority: String::new(),
+        path: path.into(),
+    };
+    let id = |path: &str| workspace_identity("local", &[folder(path)]).unwrap();
+    let paths = [
+        "/w/100% done",
+        "/w/50%",
+        "/w/a%41",
+        "/w/aA",
+        "/w/a%zz",
+        "/w/50",
+    ];
+    let ids: std::collections::BTreeSet<String> = paths.iter().map(|p| id(p)).collect();
+    assert_eq!(ids.len(), paths.len());
+    for p in paths {
+        assert_eq!(canonical_folder(&folder(p)).unwrap(), format!("file://{p}"));
+    }
+    // Identities name stores on disk, so the one of an ordinary path must not move.
+    assert_eq!(id("/home/u/Proj"), "ws1:342f95cc16aa1fadb0a8d553e7f32c8d");
+}

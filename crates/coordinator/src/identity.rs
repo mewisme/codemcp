@@ -4,7 +4,7 @@
 //! * scheme and authority are lower-cased;
 //! * the path keeps its case, except for `file` URIs with a Windows drive letter (case-insensitive filesystem),
 //!   which are lower-cased entirely;
-//! * percent-escapes of unreserved characters are decoded, the rest are normalised to upper-case hex;
+//! * the path is the decoded one (`Uri.path` in the editor), so a `%` is part of a folder's name like any other character;
 //! * duplicate slashes, `.` and `..` segments and trailing slashes are removed lexically;
 //! * the identity of a multi-root workspace is independent of root order but changes when roots are added or removed;
 //! * the environment id (`local`, `wsl+<distro>`, `ssh-remote+<host>`, ...) is part of the identity, the editor product is not.
@@ -21,7 +21,7 @@ pub struct FolderUri {
     /// URI authority, e.g. `wsl+Debian`; empty for local files.
     #[serde(default)]
     pub authority: String,
-    /// URI path (already decoded or percent-encoded).
+    /// Decoded URI path: `/w/50%`, never `/w/50%25`.
     pub path: String,
 }
 
@@ -36,38 +36,8 @@ pub enum IdentityError {
     Invalid,
 }
 
-fn is_unreserved(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
-}
-
-fn normalize_escapes(path: &str) -> Result<String, IdentityError> {
-    let bytes = path.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = bytes.get(i + 1..i + 3).ok_or(IdentityError::Invalid)?;
-            let v = u8::from_str_radix(
-                std::str::from_utf8(hex).map_err(|_| IdentityError::Invalid)?,
-                16,
-            )
-            .map_err(|_| IdentityError::Invalid)?;
-            if is_unreserved(v) {
-                out.push(v);
-            } else {
-                out.extend_from_slice(format!("%{v:02X}").as_bytes());
-            }
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).map_err(|_| IdentityError::Invalid)
-}
-
-fn normalize_path(path: &str) -> Result<String, IdentityError> {
-    let path = normalize_escapes(&path.replace('\\', "/"))?;
+fn normalize_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
     let mut segs: Vec<&str> = Vec::new();
     for seg in path.split('/') {
         match seg {
@@ -78,7 +48,7 @@ fn normalize_path(path: &str) -> Result<String, IdentityError> {
             s => segs.push(s),
         }
     }
-    Ok(format!("/{}", segs.join("/")))
+    format!("/{}", segs.join("/"))
 }
 
 fn has_drive_letter(path: &str) -> bool {
@@ -96,7 +66,7 @@ pub fn canonical_folder(f: &FolderUri) -> Result<String, IdentityError> {
     {
         return Err(IdentityError::Invalid);
     }
-    let mut path = normalize_path(&f.path)?;
+    let mut path = normalize_path(&f.path);
     let scheme = f.scheme.to_ascii_lowercase();
     if scheme == "file" && has_drive_letter(&path) {
         path = path.to_lowercase();
@@ -192,7 +162,6 @@ mod tests {
             "/c:/Work//Proj",
             "/c:/Work/./Proj",
             "/c:/Work/x/../Proj",
-            "/c:/Work/Pro%6A",
         ] {
             assert_eq!(
                 a,
@@ -282,26 +251,13 @@ mod tests {
             workspace_identity("local", &[f("fi le", "", "/a")]),
             Err(IdentityError::Invalid)
         );
-        assert_eq!(
-            workspace_identity("local", &[f("file", "", "/a%zz")]),
-            Err(IdentityError::Invalid)
-        );
-        assert_eq!(
-            workspace_identity("local", &[f("file", "", "/a%2")]),
-            Err(IdentityError::Invalid)
-        );
     }
 
     #[test]
-    fn dotdot_cannot_escape_root_and_encoded_separators_are_preserved() {
+    fn dotdot_cannot_escape_root() {
         assert_eq!(
             canonical_folder(&f("file", "", "/../../a")).unwrap(),
             "file:///a"
-        );
-        // an encoded slash is data, not a separator
-        assert_ne!(
-            canonical_folder(&f("file", "", "/a%2Fb")).unwrap(),
-            canonical_folder(&f("file", "", "/a/b")).unwrap()
         );
     }
 }
