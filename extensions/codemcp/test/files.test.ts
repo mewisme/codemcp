@@ -10,6 +10,7 @@ import { readFile, type AnchorView } from "../src/workspace/files.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
 import { joinUri, splitRelative } from "../src/workspace/fsguard.js";
 import { containingRoots } from "../src/workspace/roots.js";
+import { canLinkFiles } from "./support/links.js";
 
 let base: string;
 let rootA: string;
@@ -32,13 +33,9 @@ beforeAll(() => {
   writeFileSync(join(outside, "secret.txt"), "TOP SECRET");
   writeFileSync(join(rootA, "big.txt"), "x".repeat(5000));
   roots = [rootA, rootB].map((p, i) => ({ name: `r${i}`, uri: uriOf(p), scheme: "file", authority: "", index: i }));
-  try {
-    // 'junction' works for directories on Windows without elevation; on POSIX it is a normal symlink.
-    symlinkSync(outside, join(rootA, "escape-dir"), "junction");
-    symlinkSync(join(outside, "secret.txt"), join(rootA, "escape-file.txt"), "file");
-  } catch {
-    /* symlink creation not permitted here: the escape tests below are skipped via `linked` */
-  }
+  // 'junction' works for directories on Windows without elevation; on POSIX it is a normal symlink.
+  symlinkSync(outside, join(rootA, "escape-dir"), "junction");
+  if (canLinkFiles) symlinkSync(join(outside, "secret.txt"), join(rootA, "escape-file.txt"), "file");
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
@@ -98,13 +95,12 @@ describe("read_file", () => {
     expect(() => splitRelative("%252e%252e/x")).toThrow(); // double-encoded traversal
   });
 
-  it("denies symlinks and junctions that leave the workspace root", async () => {
-    let linked = true;
-    try { await readFile(files, roots, { path: "escape-file.txt" }); linked = false; } catch (e) {
-      expect(e).toMatchObject({ message: expect.stringMatching(/outside the workspace root/) });
-    }
-    expect(linked).toBe(true);
+  it("denies a linked folder that leaves the workspace root", async () => {
     await rejects(readFile(files, roots, { path: "escape-dir/secret.txt" }), /outside the workspace root/);
+  });
+
+  it.skipIf(!canLinkFiles)("denies a linked file that leaves the workspace root", async () => {
+    await rejects(readFile(files, roots, { path: "escape-file.txt" }), /outside the workspace root/);
   });
 
   it("is case-sensitive only where the filesystem is", async () => {

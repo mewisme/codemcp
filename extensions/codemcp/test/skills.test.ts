@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { discoverSkills, parseFrontmatter, readSkill } from "../src/workspace/skills.js";
+import { canLinkFiles } from "./support/links.js";
 
 let base: string;
 let proj: string;
@@ -71,12 +72,9 @@ beforeAll(() => {
   skill(join(proj, ".github", "skills"), "aliasing", "name: aliasing\ndescription: *a");
   skill(join(proj, ".github", "skills"), "nested", "name: nested\ndescription: x\nmeta:\n  key: value");
   mkdirSync(join(proj, ".github", "skills", "empty-dir"), { recursive: true });
-  try {
-    symlinkSync(outside, join(proj, ".github", "skills", "linked-out"), "junction");
-    writeFileSync(join(proj, ".github", "skills", "deploy", "ref", "x"), "");
-    symlinkSync(join(outside, "secret.txt"), join(proj, ".github", "skills", "deploy", "escape.txt"), "file");
-    symlinkSync(outside, join(proj, ".github", "skills", "deploy", "escape-dir"), "junction");
-  } catch { /* links not permitted: tests below assert on their effect only if created */ }
+  symlinkSync(outside, join(proj, ".github", "skills", "linked-out"), "junction");
+  symlinkSync(outside, join(proj, ".github", "skills", "deploy", "escape-dir"), "junction");
+  if (canLinkFiles) symlinkSync(join(outside, "secret.txt"), join(proj, ".github", "skills", "deploy", "escape.txt"), "file");
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
@@ -136,12 +134,21 @@ describe("readSkill", () => {
     const { skills } = await discover();
     expect((await readSkill(skills, "deploy", "ref/notes.md", undefined, 0)).text).toBe("notes");
     expect((await readSkill(skills, "personal-only", "res.txt")).text).toBe("personal resource");
-    for (const bad of ["../../outside/secret.txt", "/etc/passwd", "..\\x", "escape.txt", "escape-dir/secret.txt", "%2e%2e/x", "SKILL.md/../../x"]) {
+    for (const bad of ["../../outside/secret.txt", "/etc/passwd", "..\\x", "%2e%2e/x", "SKILL.md/../../x"]) {
       await expect(readSkill(skills, "deploy", bad, undefined, 0), bad).rejects.toMatchObject({ code: "InvalidRequest" });
     }
     await expect(readSkill(skills, "personal-only", "bin.dat")).rejects.toMatchObject({ message: expect.stringContaining("binary") });
     await expect(readSkill(skills, "deploy", "scripts", undefined, 0)).rejects.toMatchObject({ message: expect.stringContaining("not a regular file") });
   });
+});
+
+describe("links out of a skill", () => {
+  // "not found" is InvalidRequest too: the reason proves that the link was there and was refused.
+  const refuses = async (resource: string): Promise<void> => {
+    await expect(readSkill((await discover()).skills, "deploy", resource, undefined, 0)).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringMatching(/outside/) });
+  };
+  it("refuses a file behind a linked folder", () => refuses("escape-dir/secret.txt"));
+  it.skipIf(!canLinkFiles)("refuses a linked file", () => refuses("escape.txt"));
 });
 
 describe("skills of the same name in two folders", () => {
