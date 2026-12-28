@@ -91,6 +91,14 @@ describe("the limits", () => {
     await enableSubagent(on.d);
     expect([patches(on), on.asked]).toEqual([[{ enabled: true }], []]);
   });
+  it("asks before runs may write files", async () => {
+    const no = rig({ config: { scopeCeiling: ["read"] }, choose: "read, write", confirm: false });
+    await setScopeCeiling(no.d);
+    expect([no.calls, no.asked.length]).toEqual([[], 1]);
+    const yes = rig({ config: { scopeCeiling: ["read"] }, choose: "read, write" });
+    await setScopeCeiling(yes.d);
+    expect(patches(yes)).toEqual([{ scopeCeiling: ["read", "write"] }]);
+  });
   it("asks before runs may run commands, and before narrowing only while runs would be cancelled", async () => {
     const no = rig({ choose: "read, write, execute", confirm: false });
     await setScopeCeiling(no.d);

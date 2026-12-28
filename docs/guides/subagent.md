@@ -45,6 +45,7 @@ written until you press the tab's main button.
    never changes a profile or moves a key.
 3. **Keys** are typed in a hidden field, kept in the editor's secret storage and sent to the gateway's memory only; they are never
    shown again, written to settings, the project, logs or views. A gateway restart forgets them and the editor sends them again.
+   When it does, CodeMCP asks each provider for its model list again, without any click; no prompt or task is sent.
    Extra headers (name on the profile, value as a secret) work the same way. **Changing the address or protocol of a profile**
    asks first, removes its keys and header values, and asks you to enter them again for the new address.
 4. **Models are found automatically** after a key is added or replaced, for each account with its own key. The page shows whether
@@ -77,6 +78,9 @@ profile/model pairs, order them with the move buttons, choose each one's effort 
 edit. Refreshing models saves nothing. If the routing changed elsewhere in the meantime, nothing is written and the tab shows the
 difference.
 
+A subagent **cannot see images**, whatever model it uses: an image in a tool result reaches the model only as the words
+`[image content omitted]`. `multimodal` picks a list of models, nothing more.
+
 - A run's `workload` picks the list (default `coding`). Its `model` and `effort` choose directly instead.
 - An empty list means the gateway chooses: models you routed for other work, models you added by hand, then listed models known to
   accept tools.
@@ -101,7 +105,7 @@ second one in a row ends the run with `output_limit`: set a larger **Largest ans
 
 ## Limits
 
-These are the owner's limits, changed under **Limits of every run**. Raising the scope ceiling to `execute` or `network` asks first.
+These are the owner's limits, changed under **Limits of every run**. Raising the scope ceiling asks first.
 Turning subagents off starts no new run and cancels the ones that have not finished. Lowering the scope ceiling cancels runs that hold more, and adding a denied path cancels every unfinished run. Removing an endpoint, an account or a key, or changing an address, cancels the running ones that may use it.
 
 A run goes only to the models and hosts named in its approval prompt, even when another endpoint becomes available meanwhile. Token counts are the provider's own: with one that reports none, the token budget has no effect and the other three limits hold.
@@ -183,7 +187,7 @@ privileges and is not confined to those paths ([Security](../concepts/security.m
 | State | Meaning |
 | --- | --- |
 | `queued` | waiting for a free place |
-| `running` | the model is working, or a call of the run waits for your approval |
+| `running` | the model is working, or a call of the run waits for your approval. Such a call is refused when nobody answers within `codemcp.timeouts.waitSeconds` (2 minutes by default) |
 | `completed` | the model gave its report |
 | `failed` | the run ended without a report; `reason` says why and `detail` says more |
 | `cancelled` | the client or you cancelled it |

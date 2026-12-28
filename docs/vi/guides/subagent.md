@@ -27,7 +27,7 @@ Một **profile** là một địa chỉ API cùng các tài khoản và model c
 
 1. **Add profile**: chọn provider có sẵn (**OpenRouter**, **OpenAI**, **Anthropic**, **DeepSeek**, **Google Gemini**, **Mistral**, **xAI**, **Groq**), một provider bạn đã lưu, hoặc **Custom gateway**. Provider có sẵn cần API key trước khi tạo bất cứ thứ gì: key được hỏi trong hộp thoại che nội dung ở bước cuối, hủy thì không để lại gì. Custom gateway có tên, giao thức (**OpenAI-compatible Chat Completions**, **OpenAI-compatible Responses** hoặc **Anthropic-compatible Messages**) và địa chỉ gốc như `https://api.example.com/v1`. CodeMCP hỏi bạn muốn **Add a key, then create** hay **Create without a key for now**: chưa có key thì profile **cần key** và chưa tham gia định tuyến. Bắt buộc `https` (`http` thường chỉ cho địa chỉ của chính máy này); không user name, mật khẩu, query hay fragment; redirect không bao giờ được theo.
 2. **Provider đã lưu** (**Manage providers**): custom gateway vẫn còn trong danh sách chọn kể cả khi profile cuối cùng đã bị xóa, và sửa hoặc xóa được ở đó. Profile giữ bản sao riêng của provider đã tạo ra nó, nên đổi hay xóa provider không bao giờ đổi profile hay chuyển key.
-3. **Key** được gõ trong ô ẩn, lưu trong secret storage của editor và chỉ gửi vào bộ nhớ gateway; không bao giờ hiện lại, không ghi vào settings, project, log hay view. Gateway khởi động lại thì quên và editor gửi lại. Header phụ (tên ở profile, giá trị là bí mật) cũng vậy. **Đổi địa chỉ hoặc giao thức của profile** sẽ hỏi trước, xóa key và giá trị header của nó, rồi yêu cầu nhập lại cho địa chỉ mới.
+3. **Key** được gõ trong ô ẩn, lưu trong secret storage của editor và chỉ gửi vào bộ nhớ gateway; không bao giờ hiện lại, không ghi vào settings, project, log hay view. Gateway khởi động lại thì quên và editor gửi lại. Khi đó CodeMCP tự hỏi lại từng nhà cung cấp danh sách model mà không cần bạn bấm gì; không có prompt hay tác vụ nào được gửi. Header phụ (tên ở profile, giá trị là bí mật) cũng vậy. **Đổi địa chỉ hoặc giao thức của profile** sẽ hỏi trước, xóa key và giá trị header của nó, rồi yêu cầu nhập lại cho địa chỉ mới.
 4. **Model được tìm tự động** sau khi thêm hoặc thay key, mỗi tài khoản dùng key của chính nó. Trang cho biết key đã lưu nhưng chưa gửi, đã gửi, đang tìm model, sẵn sàng hay lỗi, và lần đồng bộ cuối. Danh sách được cache 24 giờ; **Refresh models** hỏi lại, và khi danh sách đã quá hạn thì việc bắt đầu một lượt chạy hoặc lưu endpoint cũng hỏi lại. Mở trang thì không hỏi ai. Sau lỗi mạng hoặc rate limit danh sách cũ vẫn giữ (đánh dấu đã cũ); sau lỗi key hoặc quyền thì bị bỏ. Model không được gửi qua tài khoản không dùng được nó. **Add a model** bằng tay với context window, câu trả lời lớn nhất, khả năng (tools, images, thinking) và các mức effort bạn đã kiểm chứng với provider (để trống: chưa rõ; `none`: model không nhận effort).
 5. **Test the endpoint** kiểm tra địa chỉ và key bằng một request không gửi prompt.
 6. Chọn model cho từng loại công việc trong **Định tuyến & giới hạn** (xem [Định tuyến](#định-tuyến)).
@@ -40,6 +40,8 @@ Với nhiều tài khoản trên một profile, request đi vào tài khoản kh
 ## Định tuyến
 
 Mỗi loại công việc (`light`, `coding`, `reasoning`, `multimodal`) có tab routing riêng. Tìm trong các model khả dụng, thêm tối đa 8 cặp profile/model, sắp thứ tự bằng nút di chuyển, chọn effort từng cái rồi **Save routing**; **Discard changes** hủy chỉnh sửa. Làm mới model không lưu gì. Nếu định tuyến đã bị đổi ở nơi khác trong lúc đó thì không ghi gì và tab hiện khác biệt.
+
+Subagent **không xem được ảnh**, dù dùng model nào: ảnh trong kết quả công cụ chỉ đến model dưới dạng dòng chữ `[image content omitted]`. `multimodal` chỉ chọn một danh sách model, không hơn.
 
 - `workload` của lượt chạy chọn danh sách (mặc định `coding`). `model` và `effort` của nó thì chọn trực tiếp.
 - Danh sách trống nghĩa là gateway chọn: model bạn đã định tuyến cho loại việc khác, model thêm bằng tay, rồi model trong danh sách được biết là nhận tools.
@@ -60,7 +62,7 @@ Câu trả lời chạm giới hạn đầu ra của model được viết tiế
 
 ## Giới hạn
 
-Đây là giới hạn của chủ sở hữu, đổi trong **Giới hạn của mọi lượt chạy**. Nâng trần scope lên `execute` hoặc `network` sẽ hỏi trước. Tắt subagent thì không lượt chạy mới nào bắt đầu và các lượt chưa xong bị hủy. Hạ trần scope hủy những lượt đang giữ nhiều quyền hơn; thêm đường dẫn cấm hủy mọi lượt chưa xong. Gỡ endpoint, tài khoản hay key, hoặc đổi địa chỉ, hủy những lượt đang chạy có thể dùng chúng.
+Đây là giới hạn của chủ sở hữu, đổi trong **Giới hạn của mọi lượt chạy**. Nâng trần scope sẽ hỏi trước. Tắt subagent thì không lượt chạy mới nào bắt đầu và các lượt chưa xong bị hủy. Hạ trần scope hủy những lượt đang giữ nhiều quyền hơn; thêm đường dẫn cấm hủy mọi lượt chưa xong. Gỡ endpoint, tài khoản hay key, hoặc đổi địa chỉ, hủy những lượt đang chạy có thể dùng chúng.
 
 Một lượt chạy chỉ gửi dữ liệu tới các model và host đã nêu trong hộp thoại phê duyệt, kể cả khi có endpoint khác sẵn sàng sau đó. Số token do nhà cung cấp báo: nếu nhà cung cấp không báo, giới hạn token không có tác dụng, còn ba giới hạn kia vẫn giữ.
 
@@ -132,7 +134,7 @@ Một lượt chạy không bao giờ có nhiều quyền hơn client đã khở
 | Trạng thái | Ý nghĩa |
 | --- | --- |
 | `queued` | đang chờ chỗ trống |
-| `running` | model đang làm việc, hoặc một lệnh gọi của lượt chạy đang chờ bạn phê duyệt |
+| `running` | model đang làm việc, hoặc một lệnh gọi của lượt chạy đang chờ bạn phê duyệt. Lệnh gọi đó bị từ chối nếu không ai trả lời trong thời gian `codemcp.timeouts.waitSeconds` (mặc định 2 phút) |
 | `completed` | model đã đưa ra báo cáo |
 | `failed` | lượt chạy kết thúc mà không có báo cáo; `reason` cho biết vì sao và `detail` nói rõ hơn |
 | `cancelled` | client hoặc bạn đã hủy |

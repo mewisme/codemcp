@@ -94,14 +94,14 @@ export async function disableSubagent(d: SubagentFlowDeps): Promise<void> {
 const CEILINGS: readonly string[][] = RUN_SCOPES.map((_, i) => RUN_SCOPES.slice(0, i + 1));
 const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x) => b.includes(x));
 
-/** Sets the most a run may be granted. Widening it to commands or the network asks first, and so does taking a scope away while runs work: the gateway cancels those that hold it. */
+/** Sets the most a run may be granted. Widening it asks first, and so does taking a scope away while runs work: the gateway cancels those that hold it. */
 export async function setScopeCeiling(d: SubagentFlowDeps): Promise<void> {
   const s = await current(d);
   if (!s) return;
   const now = s.config.scopeCeiling;
   const picked = await d.ui.choose<string[]>(t("ui.subagent_flow.scope_ceiling"), t("ui.subagent_flow.the_most_a_run_may_be_granted"), CEILINGS.map((c) => ({ label: c.join(", "), selected: same(c, now), description: same(c, now) ? t("ui.model_api_flow.current") : "", value: c })));
   if (picked === undefined || same(picked, now)) return;
-  const widening = picked.some((x) => (x === "execute" || x === "network") && !now.includes(x));
+  const widening = picked.some((x) => !now.includes(x));
   if (widening && !(await d.ui.confirm(t("ui.subagent_flow.let_runs_do_more_question"), t("ui.subagent_flow.runs_may_be_granted", { scopes: picked.join(", ") }), t("ui.model_api_flow.allow_this")))) return;
   const narrowing = now.some((x) => !picked.includes(x));
   if (narrowing && unfinished(s) > 0 && !(await d.ui.confirm(t("ui.subagent_flow.let_runs_do_less_question"), t("ui.subagent_flow.runs_that_hold_more_are_cancelled", { scopes: picked.join(", ") }), t("ui.subagent_flow.change_and_cancel_runs")))) return;
