@@ -42,6 +42,7 @@ class Host:
         self.frames = queue.Queue()
         self.raw = {"out": bytearray(), "err": bytearray()}
         self.last = 0
+        self.slow = False  # read like a host that is busy, so the kernel often waits in the middle of a frame
         threading.Thread(target=self._read, args=(from_k_r,), daemon=True).start()
         for name, pipe in (("out", self.p.stdout), ("err", self.p.stderr)):
             threading.Thread(target=self._drain, args=(name, pipe), daemon=True).start()
@@ -56,8 +57,10 @@ class Host:
     def _read(self, fd):
         buf = b""
         while True:
+            if self.slow:
+                time.sleep(0.001)
             try:
-                data = os.read(fd, 65536)
+                data = os.read(fd, 1500 if self.slow else 65536)
             except OSError:
                 data = b""
             if not data:
@@ -167,6 +170,17 @@ check("globals survive interrupts", h.cell("x")["displays"] == [{"type": "text",
 
 big = h.cell("line = 'q' * 1023\nfor _ in range(20000):\n    print(line)", timeout=60)
 check("20 MB of output flows in bounded frames", len(big["stdout"]) == 20000 * 1024 and big["done"]["state"] == "completed", len(big["stdout"]))
+
+h.slow = True
+states = []
+for i in range(40):
+    r = h.cell("while True:\n    print('w' * 997)", interrupt_after=0.03 + i * 0.002)
+    states.append(r["done"] and r["done"]["state"])
+    if states[-1] != "interrupted":
+        break
+h.slow = False
+check("an interrupt never cuts a frame the host is slow to read", states == ["interrupted"] * 40, states)
+check("globals survive those interrupts", h.cell("x")["displays"] == [{"type": "text", "data": "2"}])
 
 # A forked child inherits the runner's streams and its control channel, but must never write to that channel.
 r = h.cell("""import logging, multiprocessing, os, sys

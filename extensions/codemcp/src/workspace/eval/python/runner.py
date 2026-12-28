@@ -83,10 +83,18 @@ class _Control:
         self.nonce = ""
         self.seq = 0
         self.max_frame = 65536
+        self.sending = False  # the main thread is between taking a sequence number and the last byte of its frame
+        self.interrupted = False
+
+    def may_interrupt(self):
+        """Asked by the signal handler: an interrupt inside a frame would cut it and end the kernel, so `send` raises it afterwards."""
+        self.interrupted = self.sending
+        return not self.sending
 
     def forked(self):
         """In a forked child: the channel belongs to the parent, whose sequence numbers a second writer would break."""
         self.lock = threading.Lock()
+        self.sending = False
         fd, self.fd = self.fd, None
         if fd is not None:
             os.close(fd)
@@ -102,11 +110,20 @@ class _Control:
             data = (json.dumps(body, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8", "replace")
             if len(data) > self.max_frame:
                 raise _FrameTooLarge()
-            self.seq += 1
+            main = threading.current_thread() is threading.main_thread()  # the only thread the signal handler runs on
+            if main:
+                self.sending = True
             try:
+                self.seq += 1
                 _write_all(self.fd, data)
             except OSError:
                 _die(0)  # the host is gone
+            finally:
+                if main:
+                    self.sending = False
+            if main and self.interrupted:
+                self.interrupted = False
+                raise KeyboardInterrupt()
 
 
 class _Output:
@@ -2181,6 +2198,8 @@ def _install_subagents(kernel, bridge, tool):
             ready = [j for j in self.jobs if j.state == "queued" and all(d.state == "done" for d in j.after)]
             ready.sort(key=lambda j: -j.priority)  # stable: submission order within a priority
             for j in ready:
+                if j.state != "queued":
+                    continue  # a job that ran at once (an eager task) pumped the pool itself and started this one
                 if self._running() >= self.concurrency:
                     break
                 if j.kind == "subagent" and self._running("subagent") >= (self._run_limit if self._run_limit is not None else 1):
@@ -2453,7 +2472,7 @@ def main():
     sys.stderr = _Stream(out, "stderr", 2)
 
     def on_sigint(signum, frame):
-        if kernel.running:
+        if kernel.running and ctl.may_interrupt():
             raise KeyboardInterrupt()
 
     signal.signal(signal.SIGINT, on_sigint)
