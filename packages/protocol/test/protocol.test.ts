@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   MAX_FRAME_BYTES, PROTOCOL_VERSION, ProtocolError, checkCompatibility, encodeEnvelope, errorResponse,
-  makeRequest, okResponse, parseEnvelope, sanitizeDiagnostic, unwrapResponse,
+  makeRequest, okResponse, parseEnvelope, sanitizeDiagnostic, setDiagnosticFolders, unwrapResponse,
 } from "../src/index.js";
 
 interface Case { name: string; raw: string; expect: string }
@@ -31,6 +31,11 @@ describe("bounds", () => {
   it("does not crash on pathologically deep nesting", () => {
     const deep = `{"v":1,"kind":"request","id":"a","method":"m","payload":${"[".repeat(200_000)}1${"]".repeat(200_000)}}`;
     expect(classify(deep)).toBe("InvalidRequest");
+  });
+  it("refuses to encode a payload nested deeper than the other side parses", () => {
+    const nested = (levels: number): Record<string, unknown> => { let v: Record<string, unknown> = {}; for (let i = 1; i < levels; i++) v = { a: v }; return v; };
+    expect(classify(encodeEnvelope(makeRequest("a", "m", nested(126))))).toBe("ok");
+    expect(() => encodeEnvelope(makeRequest("a", "m", nested(127)))).toThrowError(expect.objectContaining({ code: "PayloadTooLarge" }));
   });
   it("refuses to encode an oversize envelope", () => {
     const big = makeRequest("a", "m", { blob: "x".repeat(MAX_FRAME_BYTES) });
@@ -81,6 +86,24 @@ describe("diagnostic sanitising", () => {
     const s = sanitizeDiagnostic("\\\\?\\C:\\Users\\someone\\AppData\\Local\\Temp\\x.node is not a valid Win32 application; /home/someone/.cache/x.so: file too short");
     expect(s).not.toMatch(/someone|AppData|home/);
     expect(s).toContain("<path>");
+  });
+  it("removes a file in the root of a drive, and leaves URLs and ratios alone", () => {
+    expect(sanitizeDiagnostic("C:\\secret.txt x")).toBe("<path> x");
+    expect(sanitizeDiagnostic("cannot open 'd:/secret.txt'")).toBe("cannot open '<path>'");
+    expect(sanitizeDiagnostic("GET http://localhost: 1:/2")).toBe("GET http://localhost: 1:/2");
+  });
+  it("removes paths below a known folder whose name holds spaces, in either slash style and letter case", () => {
+    setDiagnosticFolders(["C:\\Users\\John Smith", "/home/ann lee/", "/root", "C:\\", "/"]);
+    try {
+      expect(sanitizeDiagnostic("cannot open C:\\Users\\John Smith\\proj\\a.txt")).toBe("cannot open <path>");
+      expect(sanitizeDiagnostic("spawn c:/users/john smith/x.exe ENOENT")).toBe("spawn <path> ENOENT");
+      expect(sanitizeDiagnostic(JSON.stringify({ p: "C:\\Users\\John Smith\\a.txt" }))).toBe('{"p":"<path>"}');
+      expect(sanitizeDiagnostic("no such folder: /home/ann lee")).toBe("no such folder: <path>");
+      expect(sanitizeDiagnostic("cannot read /root: denied")).toBe("cannot read <path>: denied");
+      expect(sanitizeDiagnostic("no root of a / b in C: in src/root")).toBe("no root of a / b in C: in src/root");
+    } finally {
+      setDiagnosticFolders([]);
+    }
   });
 });
 

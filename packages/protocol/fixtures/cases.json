@@ -203,5 +203,45 @@
     "name": "string deadline",
     "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"deadlineUnixMs\":\"1\"}",
     "expect": "InvalidRequest"
+  },
+  {
+    "name": "null optional fields count as absent",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"windowInstanceId\":null,\"correlationId\":null,\"deadlineUnixMs\":null,\"cancellationId\":null,\"proof\":null,\"error\":null}",
+    "expect": "ok"
+  },
+  {
+    "name": "null method on a request",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":null,\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "null id",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":null,\"method\":\"ping\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "proof of 128 characters",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"proof\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "expect": "ok"
+  },
+  {
+    "name": "proof of 129 characters",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"proof\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "empty proof",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"proof\":\"\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "127 levels of nesting",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}",
+    "expect": "ok"
+  },
+  {
+    "name": "128 levels of nesting",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{\"a\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}",
+    "expect": "InvalidRequest"
   }
 ]

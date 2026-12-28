@@ -1,12 +1,15 @@
 /**
  * Versioned, bounded message envelope shared by every CodeMCP component.
- * Mirrors `crates/protocol`; both are tested against `fixtures/cases.json`.
+ * Mirrors `crates/protocol`; both are tested against `fixtures/cases.json`. An optional field that is null counts as absent in
+ * both. JSON numbers differ in one way no sender uses: `1.0` is the integer 1 here and not one there.
  */
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_FRAME_BYTES = 1024 * 1024;
 export const MAX_ID_LEN = 128;
 export const MAX_METHOD_LEN = 64;
+/** Most levels of objects and arrays in a frame, the frame itself included: the limit of the Rust JSON parser. */
+export const MAX_DEPTH = 127;
 
 export const ERROR_CODES = [
   "NotActive",
@@ -84,6 +87,12 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const validIdent = (v: unknown, max: number): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= max && IDENT.test(v);
 
+/** Whether `v` has more than `levels` levels of objects and arrays. */
+function deeperThan(v: unknown, levels: number): boolean {
+  if (typeof v !== "object" || v === null) return false;
+  return levels === 0 || (Array.isArray(v) ? v : Object.values(v)).some((x) => deeperThan(x, levels - 1));
+}
+
 /** Parses and validates one envelope. Size is checked before parsing. */
 export function parseEnvelope(raw: string | Uint8Array): Envelope {
   if (byteLength(raw) > MAX_FRAME_BYTES) {
@@ -99,6 +108,7 @@ export function parseEnvelope(raw: string | Uint8Array): Envelope {
   } catch (e) {
     throw invalid(e instanceof Error && e.message === "forbidden key" ? "forbidden object key" : "frame is not valid JSON");
   }
+  if (deeperThan(value, MAX_DEPTH)) throw invalid("frame is not valid JSON");
   if (isObject(value) && "v" in value) {
     if (value["v"] !== PROTOCOL_VERSION) {
       throw new ProtocolError("ProtocolMismatch", `unsupported protocol version (expected ${PROTOCOL_VERSION})`);
@@ -112,18 +122,17 @@ export function parseEnvelope(raw: string | Uint8Array): Envelope {
   if (typeof value["id"] !== "string") throw invalid("frame is not a valid envelope");
   const env: Envelope = { v: PROTOCOL_VERSION, kind, id: value["id"], payload: {} };
   for (const k of ["windowInstanceId", "correlationId", "cancellationId", "method", "proof"] as const) {
-    const x = value[k];
+    const x = value[k] ?? undefined;
     if (x === undefined) continue;
     if (typeof x !== "string") throw invalid("frame is not a valid envelope");
-    if (k === "proof" && (x.length > 256 || !IDENT.test(x))) throw invalid("frame is not a valid envelope");
     env[k] = x;
   }
-  const dl = value["deadlineUnixMs"];
+  const dl = value["deadlineUnixMs"] ?? undefined;
   if (dl !== undefined) {
     if (typeof dl !== "number" || !Number.isSafeInteger(dl) || dl < 0) throw invalid("frame is not a valid envelope");
     env.deadlineUnixMs = dl;
   }
-  const err = value["error"];
+  const err = value["error"] ?? undefined;
   if (err !== undefined) {
     if (!isObject(err)) throw invalid("frame is not a valid envelope");
     const keys = Object.keys(err);
@@ -139,7 +148,7 @@ export function parseEnvelope(raw: string | Uint8Array): Envelope {
   env.payload = payload;
 
   if (!validIdent(env.id, MAX_ID_LEN)) throw invalid("invalid id");
-  for (const k of ["windowInstanceId", "correlationId", "cancellationId"] as const) {
+  for (const k of ["windowInstanceId", "correlationId", "cancellationId", "proof"] as const) {
     const x = env[k];
     if (x !== undefined && !validIdent(x, MAX_ID_LEN)) throw invalid("invalid identifier field");
   }
@@ -171,8 +180,9 @@ function wellFormedJson(json: string): string {
   return json.includes("\\ud") ? json.replace(/\\(?:ud[89a-f][0-9a-f]{2}|[^])/g, (m) => (m.length === 6 ? "\ufffd" : m)) : json;
 }
 
-/** Serializes an envelope, enforcing the frame bound. */
+/** Serializes an envelope, enforcing the frame bounds: the other side could not read a frame beyond them, so nobody would answer it. */
 export function encodeEnvelope(env: Envelope): string {
+  if (deeperThan(env, MAX_DEPTH)) throw new ProtocolError("PayloadTooLarge", "the message is nested too deeply");
   const s = wellFormedJson(JSON.stringify(env));
   if (encoder.encode(s).byteLength > MAX_FRAME_BYTES) {
     throw new ProtocolError("PayloadTooLarge", "encoded frame too large");
@@ -257,10 +267,28 @@ export function checkCompatibility(local: BuildIdentity, remote: BuildIdentity):
   return undefined;
 }
 
+let knownFolders: RegExp | undefined;
+
+/**
+ * Names the folders of this machine that diagnostic text is likely to mention (home directory, workspace folders, extension).
+ * {@link sanitizeDiagnostic} finds a path below them also when a folder name holds spaces, where no pattern can tell the path's end.
+ */
+export function setDiagnosticFolders(folders: readonly string[]): void {
+  const patterns = folders
+    .map((f) => f.split(/[\\/]+/).filter((s) => s !== ""))
+    .filter((segs) => segs.some((s) => !/^[A-Za-z]:$/.test(s))) // a whole drive or `/` names nothing
+    .sort((a, b) => b.length - a.length)
+    // A drive may follow `\\?\`; any other path starts with its separator, so that the word `root` alone is not the folder `/root`.
+    .map((segs) => (/^[A-Za-z]:$/.test(segs[0]!) ? "[\\\\/?.]*" : "[\\\\/]+") + segs.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\\\/]+"));
+  knownFolders = patterns.length === 0 ? undefined : new RegExp(`(?<![\\w.-])(?:${patterns.join("|")})(?![^\\s'"\`<>|:*?\\\\/])(?:[\\\\/]+[^\\s'"\`<>|:*?\\\\/]*)*`, "gi");
+}
+
 /** Strips absolute filesystem paths and the user name from diagnostic text. */
 export function sanitizeDiagnostic(text: string): string {
-  return text
+  return (knownFolders ? text.replace(knownFolders, "<path>") : text)
     .replace(/(?:[A-Za-z]:)?[\\/](?:[^\s'"`<>|:*?\\/]+[\\/])+[^\s'"`<>|:*?\\/]*/g, "<path>")
+    // A file in the root of a drive; the letter before a colon in a URL is part of a longer word.
+    .replace(/(?<![A-Za-z0-9+.-])[A-Za-z]:(?:\\\\|[\\/])[^\s'"`<>|:*?\\/]+/g, "<path>")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 300);
@@ -447,20 +475,18 @@ export function parseExecution(value: unknown): ExecutionEnvelope {
     args,
     deadlineUnixMs: dl,
   };
-  if (value["taskId"] !== undefined) env.taskId = str("taskId", MAX_ID_LEN);
-  if (value["cancellationId"] !== undefined) env.cancellationId = str("cancellationId", MAX_ID_LEN);
-  for (const k of ["agentId", "executionWorkspaceId", "sourceRevision", "idempotencyKey", "parentOperationId"] as const) {
-    if (value[k] !== undefined) env[k] = str(k, MAX_ID_LEN);
+  for (const k of ["taskId", "cancellationId", "agentId", "executionWorkspaceId", "sourceRevision", "idempotencyKey", "parentOperationId"] as const) {
+    if ((value[k] ?? undefined) !== undefined) env[k] = str(k, MAX_ID_LEN);
   }
-  const attempt = value["attemptGeneration"];
+  const attempt = value["attemptGeneration"] ?? undefined;
   if (attempt !== undefined) {
     if (typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 0) throw bad();
     env.attemptGeneration = attempt;
   }
-  const intent = value["intent"];
+  const intent = value["intent"] ?? undefined;
   if (intent !== undefined) {
     // eslint-disable-next-line no-control-regex
-    if (typeof intent !== "string" || intent.length === 0 || [...intent].length > MAX_INTENT_CHARS || /[\u0000-\u001f\u007f]/.test(intent)) throw bad();
+    if (typeof intent !== "string" || intent.length === 0 || [...intent].length > MAX_INTENT_CHARS || /[\u0000-\u001f\u007f-\u009f]/.test(intent)) throw bad();
     env.intent = intent;
   }
   if (value["pathPolicy"] !== undefined && value["pathPolicy"] !== null) env.pathPolicy = parsePathPolicy(value["pathPolicy"], bad);

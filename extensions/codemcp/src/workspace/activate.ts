@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { existsSync, mkdirSync } from "node:fs";
 import * as vscode from "vscode";
+import { setDiagnosticFolders } from "@codemcp/protocol";
 import { IDENTITY } from "./build.js";
 import type { MemoryHandle } from "./catalog.js";
 import type { PlanHandle } from "./plans.js";
@@ -44,6 +45,12 @@ export function vscodeFileAccess(): FileAccess {
   };
 }
 
+/** Tells the sanitizer of messages and logs which folders to mask whole: the home directory, the extension's and the workspace's. */
+function nameDiagnosticFolders(context: vscode.ExtensionContext): void {
+  const folders = (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath);
+  setDiagnosticFolders([os.homedir(), context.extensionUri.fsPath, context.globalStorageUri.fsPath, ...folders]);
+}
+
 /** How long closing the window waits for what the workspace started to stop. VS Code ends the extension host about five seconds after asking. */
 const SHUTDOWN_MS = 4500;
 
@@ -57,6 +64,7 @@ export async function deactivateWorkspace(): Promise<void> {
 
 /** Workspace runtime. Runs in the host that owns the project (local, SSH, WSL or container). */
 export function createWorkspaceRuntime(context: vscode.ExtensionContext): WorkspaceHost {
+  nameDiagnosticFolders(context);
   // Bundled as CommonJS, so `require` is available at runtime.
   const nodeRequire = typeof require === "function" ? require : createRequire(__filename);
   const native = loadNative(context.extensionUri.fsPath, context.globalStorageUri.fsPath, IDENTITY, {
@@ -191,7 +199,10 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
   context.subscriptions.push(
     settingsWatch,
     trustWatch,
-    vscode.workspace.onDidChangeWorkspaceFolders(() => host.foldersChanged()),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      nameDiagnosticFolders(context);
+      host.foldersChanged();
+    }),
     { dispose: () => void stop() },
   );
   return host;

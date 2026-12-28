@@ -308,5 +308,20 @@
     "name": "path policy layers not an array",
     "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"write_file\",\"category\":\"write\",\"args\":{\"path\":\"src/a.ts\"},\"deadlineUnixMs\":1800000000000,\"pathPolicy\":{\"layers\":{}}}",
     "expect": "InvalidRequest"
+  },
+  {
+    "name": "null optional fields count as absent",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"taskId\":null,\"cancellationId\":null,\"agentId\":null,\"attemptGeneration\":null,\"executionWorkspaceId\":null,\"sourceRevision\":null,\"intent\":null,\"idempotencyKey\":null,\"parentOperationId\":null,\"pathPolicy\":null,\"contextFilter\":null,\"roots\":null}",
+    "expect": "ok"
+  },
+  {
+    "name": "null required field",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":null,\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "intent with a C1 control character",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"intent\":\"nextline\"}",
+    "expect": "InvalidRequest"
   }
 ]
