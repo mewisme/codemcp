@@ -160,7 +160,7 @@ export default function Green() {
               <Reveal key={w} text={w} frame={f} start={HEADLINE_AT + 6 + i * 19} size={146} />
             ))}
           </div>
-          <Reveal text="You approved every step." frame={f} start={372} size={76} stagger={4} accent={["approved"]} style={{ color: color.text2 }} />
+          <Reveal text="You approved every change." frame={f} start={372} size={76} stagger={4} accent={["approved"]} style={{ color: color.text2 }} />
         </div>
       )}
     </AbsoluteFill>

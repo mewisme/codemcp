@@ -87,7 +87,7 @@ world floods back to dark.
 The diff lands in the file (one line leaves the loop, one arrives above it). Test re-runs: `✔ charges once when the gateway
 times out`, `pass 1`. `git_commit_plan` shows the planned commit `fix(payments): reuse one idempotency key per order`;
 `git_commit_apply` — allowed — the commit seals into a history line. **"Fixed. Tested. Committed."** then
-**"You approved every step."**
+**"You approved every change."**
 
 ### 8 · Anywhere — bars 25–26 (60–65 s, 300 f) — *breadth, on the beat*
 Four hard beat-cuts (75 f each), each one bold line plus a small diagram on the thread:
