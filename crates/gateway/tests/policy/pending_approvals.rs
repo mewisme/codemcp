@@ -1020,10 +1020,10 @@ async fn a_command_of_a_cell_is_never_answered_before_it_ends() {
     h.end().await;
 }
 
-/// A client may give up on a request just as its early answer leaves: its cancellation still stops the call, as it
-/// does for a prompt that was answered with `pending_approval`.
+/// A client that gives up on a request it already has the early answer of takes nothing back: the command runs on, and
+/// `process_cancel` still stops it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_cancellation_that_arrives_after_the_early_answer_still_stops_the_command() {
+async fn a_cancellation_that_arrives_after_the_early_answer_is_ignored() {
     let h = Rig::new("long-late-cancel").await;
     h.mcp().request("tools/list", json!({})).await;
     let m = h.mcp().init().await;
@@ -1034,8 +1034,11 @@ async fn a_cancellation_that_arrives_after_the_early_answer_still_stops_the_comm
         m.notify("notifications/cancelled", json!({"requestId": 2}))
             .await
     );
+    let r = wait(&m, &id, 500).await;
+    assert_eq!(structured(&r)["status"], "running", "{r}");
+    assert!(h.person.cancelled.lock().unwrap().is_empty());
+    h.person.released.store(true, SeqCst);
     let r = follow(&m, &id, 5_000).await;
-    assert_eq!(structured(&r)["status"], "cancelled", "{r}");
-    assert_eq!(h.person.cancelled.lock().unwrap().len(), 1);
+    assert_eq!(structured(&r)["status"], "done", "{r}");
     h.end().await;
 }

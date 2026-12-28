@@ -86,6 +86,8 @@ struct St {
     run: Option<Run>,
     /// Its request was answered because it ran long, not because of a person: `wait` follows it with action `call`.
     long: bool,
+    /// That answer left: cancelling the request no longer touches the call.
+    answered_long: bool,
     expired: bool,
     collected: bool,
     outcome: Option<Result<Value, ProtocolError>>,
@@ -185,6 +187,11 @@ impl Ticket {
     /// The request is answered because the call ran long.
     pub fn mark_long(&self) {
         self.st().long = true;
+    }
+
+    /// The answer that says the call runs on is being returned.
+    pub fn answered_long(&self) {
+        self.st().answered_long = true;
     }
 
     /// Whether the call goes on without its request: it was put in front of a person, or it runs.
@@ -538,17 +545,26 @@ impl Tickets {
             .count()
     }
 
-    /// The client cancelled a request of its session: its prompt is withdrawn, or what it runs is stopped.
-    pub fn cancel_request(&self, principal: &str, session: &str, request_id: &str) {
+    /// The client cancelled a request of its session: its prompt is withdrawn, or what it runs is stopped. `false` when
+    /// the request was already answered because its call ran long: that call goes on, and nothing else of the request
+    /// may be stopped either.
+    #[must_use]
+    pub fn cancel_request(&self, principal: &str, session: &str, request_id: &str) -> bool {
+        let mut stands = true;
         for t in self.map().values() {
             if t.owner.principal == principal
                 && t.session.as_deref() == Some(session)
                 && t.request_id == request_id
                 && t.open()
             {
-                t.cancel.cancel();
+                if t.st().answered_long {
+                    stands = false;
+                } else {
+                    t.cancel.cancel();
+                }
             }
         }
+        stands
     }
 
     /// The access of these callers ended: nothing they asked for may still be approved, and nobody who connects later
@@ -800,14 +816,14 @@ mod tests {
         assert!(all.wait(&owner("b"), id, limit, mode).await.is_err());
         let v = all.wait(&owner("a"), id, limit, mode).await.unwrap();
         assert_eq!(v["structuredContent"]["status"], "running");
-        all.cancel_request("a", "other", "7");
+        assert!(all.cancel_request("a", "other", "7"));
         assert!(!t.cancel.is_cancelled());
         assert!(
             all.same_call(&owner("a"), "run_command", &key(), None)
                 .is_some(),
             "a repeated call finds the running one"
         );
-        all.cancel_request("a", "s", "7");
+        assert!(all.cancel_request("a", "s", "7"));
         assert!(t.cancel.is_cancelled());
         assert!(
             all.same_call(&owner("a"), "run_command", &key(), None)

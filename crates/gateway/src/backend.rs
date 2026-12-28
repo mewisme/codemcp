@@ -646,6 +646,7 @@ impl HubBackend {
                 ticket.mark_long();
                 let mut answer = ticket.running_answer(ctx.mode);
                 crate::wait::add_tail(&self.hub, ticket.running(), &mut answer).await;
+                ticket.answered_long();
                 return Ok(answer);
             }
             let _ = task.await;
@@ -1930,8 +1931,9 @@ impl Backend for HubBackend {
 
     fn request_cancelled(&self, caller: &str, session: &str, request_id: &str) {
         // The ticket first: it also makes a repeated call a new one.
-        self.hub.tickets.cancel_request(caller, session, request_id);
-        self.hub.calls.cancel_request(caller, session, request_id);
+        if self.hub.tickets.cancel_request(caller, session, request_id) {
+            self.hub.calls.cancel_request(caller, session, request_id);
+        }
     }
 
     fn tools_listed(&self, ctx: &CallCtx, fingerprint: &str) {
