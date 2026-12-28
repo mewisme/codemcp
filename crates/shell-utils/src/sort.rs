@@ -976,7 +976,7 @@ fn parse_lines<'a>(
 	fit(&mut line_data.selections, line_count.saturating_mul(precomputed.selections_per_line));
 	fit(&mut line_data.num_infos, line_count.saturating_mul(precomputed.num_infos_per_line));
 	fit(&mut line_data.parsed_floats, line_count.saturating_mul(precomputed.floats_per_line));
-	fit(&mut line_data.line_num_floats, if settings.mode == SortMode::Numeric { line_count } else { 0 });
+	fit(&mut line_data.line_num_floats, if precomputed.fast_numeric { line_count } else { 0 });
 	fit(&mut line_data.collation_key_ends, if precomputed.fast_locale_collation { line_count } else { 0 });
 	// The collation keys of the previous chunk, whose records could be far
 	// longer, would otherwise keep their arena until this chunk's keys pass
@@ -3892,6 +3892,8 @@ struct Precomputed {
 	fast_lexicographic:              bool,
 	fast_locale_collation:           bool,
 	fast_ascii_insensitive:          bool,
+	/// Whether lines can compare by the number each holds as a whole.
+	fast_numeric:                    bool,
 	tokenize_blank_thousands_sep:    bool,
 	tokenize_allow_unit_after_blank: bool,
 }
@@ -3974,6 +3976,23 @@ impl GlobalSettings {
 		self.precomputed.fast_locale_collation =
 			locale_collation && self.can_use_fast_lexicographic();
 		self.precomputed.fast_ascii_insensitive = self.can_use_fast_ascii_insensitive();
+		self.precomputed.fast_numeric = self.can_use_fast_numeric();
+	}
+
+	/// Returns true when the only key is the whole line read as a number, in
+	/// the notation that parsing an `f64` reads too.
+	fn can_use_fast_numeric(&self) -> bool {
+		self.mode == SortMode::Numeric
+			&& self.numeric_locale.decimal_pt == Some(DECIMAL_PT)
+			&& self.selectors.len() == 1
+			&& {
+				let selector = &self.selectors[0];
+				selector.settings.mode == SortMode::Numeric
+					&& selector.settings.reverse == self.reverse
+					&& selector.from.field == 1
+					&& selector.from.char == 1
+					&& selector.to.is_none()
+			}
 	}
 
 	/// Returns true when the fast lexicographic path can be used safely.
@@ -4225,8 +4244,7 @@ impl<'a> Line<'a> {
 		let needs_line_data = settings.precomputed.needs_tokens
 			|| settings.precomputed.selections_per_line > 0
 			|| settings.precomputed.num_infos_per_line > 0
-			|| settings.precomputed.floats_per_line > 0
-			|| settings.mode == SortMode::Numeric;
+			|| settings.precomputed.floats_per_line > 0;
 		if !needs_line_data {
 			return Self { line, index };
 		}
@@ -4235,9 +4253,10 @@ impl<'a> Line<'a> {
 			.precomputed
 			.needs_tokens
 			.then(|| tokenize(line, settings.separator, token_buffer, &settings.precomputed));
-		if settings.mode == SortMode::Numeric {
-			// exclude inf, nan, scientific notation
-			let line_num_float = (!line.iter().any(u8::is_ascii_alphabetic))
+		if settings.precomputed.fast_numeric {
+			// Exclude what is a number to `parse` alone: inf, nan, scientific
+			// notation, and a leading `+`, which `-n` reads as no number.
+			let line_num_float = (!line.iter().any(u8::is_ascii_alphabetic) && line.first() != Some(&b'+'))
 				.then(|| std::str::from_utf8(line).ok())
 				.flatten()
 				.and_then(|s| s.parse::<f64>().ok());
