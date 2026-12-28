@@ -8,7 +8,7 @@ Backend Bun của `execute` chạy `js`/`ts` trong **Bun process bền vững th
 
 ## Availability
 
-`probe` truy vấn managed runtime resolver, **không tự cài** và không fallback sang runtime khác.
+`probe` truy vấn managed runtime resolver, **không tự cài** và không fallback sang runtime khác. Việc khởi động kernel sẽ cài Bun còn thiếu khi được phép tải.
 
 | Trạng thái | Ý nghĩa | Retry |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Backend Bun của `execute` chạy `js`/`ts` trong **Bun process bền vững th
 | `unavailable` | Chưa cài, download fail (offline/rate limit), digest thiếu/sai, auto download off hoặc thiếu worker script | Có với lỗi tạm; không với lỗi verification/install nghiêm trọng |
 | `unsupported` | Không có Bun build cho platform này | Không |
 
-Start kernel khi chưa `ready` trả cùng lý do; Python và tool khác vẫn chạy. Worker cần `Bun.Transpiler` với `replMode` để giữ declaration qua cell; đã test trên Bun **1.4.4/1.4.5**. Bun thiếu tính năng này bị từ chối khi start.
+Start kernel chờ việc cài đặt tối đa 90 giây; việc cài vẫn tiếp tục khi lần chờ đó hoặc cell kết thúc. Không dùng được Bun thì start trả lý do; Python và tool khác vẫn chạy. Worker cần `Bun.Transpiler` với `replMode` để giữ declaration qua cell; đã test trên Bun **1.4.4/1.4.5**. Bun thiếu tính năng này bị từ chối khi start.
 
 ## Semantics của cell
 
@@ -30,6 +30,7 @@ Start kernel khi chưa `ready` trả cùng lý do; Python và tool khác vẫn c
 - Bun API `Bun.file`, `Bun.spawn`, `Bun.serve`… có sẵn vì không sandbox.
 - Exception trả name/message/traceback vào `cell-3.ts:4`. Code transpile được map dòng về source dựa trên token; thường chính xác, với transform phức tạp là best effort. Ẩn worker frame và managed directory. Syntax error trỏ source cell.
 - Unhandled rejection/uncaught exception khi cell chạy làm cell fail; sau cell hiển thị stderr ở cell kế tiếp.
+- Text dài bị cắt trước khi gửi: message của `log` 2000 ký tự, tiêu đề `phase` 500, message lỗi 8000, traceback 64 KiB. Data của log quá lớn cho một frame bị bỏ.
 - Cwd của cell là workspace root đã chọn, còn worker khởi động ở managed directory với `--no-env-file` và `--no-install`: `.env`, `bunfig.toml`, `package.json` của project **không được load ngầm** và thiếu package không tự tải lúc import.
 - stdout/stderr chung giới hạn **16 MiB mỗi cell**, vượt bị drop và `output-truncated`. `process.stdout.write` tôn trọng backpressure bằng `false`/`drain`. Display lớn hơn nửa frame limit bị bỏ kèm stderr.
 
@@ -49,7 +50,7 @@ Nonce không nằm trong argv/env; host gửi trong `hello` đầu, worker giữ
 
 - `execute` áp dụng `timeoutMs` và abort signal. Ban đầu interrupt hợp tác: cell async đợi promise/timer/fetch có thể dừng `cancelled`/`timedOut` mà **giữ globals**.
 - Nếu cell sync không trả lời sau grace (ví dụ `while(true){}`), kill worker và toàn bộ descendant qua process-tree killer. Result `stateLost:true` cùng termination `gone`/`survivors`/`unknown`; cell sau khởi động mới. Promise do cell cancelled để lại có thể tiếp tục trong worker nếu nó chưa bị kill.
-- Worker tự exit/bị kill ngoài → `died`, `stateLost:true`, resolve `exited`; không replay.
+- Worker tự exit/bị kill ngoài → `died`, `stateLost:true`, resolve `exited`; không replay. Trên Linux và macOS, các tiến trình nó để lại trong process group được dừng trước và result cho biết kết cục (`termination`). Trên Windows không tìm được chúng khi worker đã mất, nên chúng vẫn chạy.
 - `reset` khởi động worker mới, xóa mọi globals; `dispose` kill tree và trả Bun lease.
 
 ## Packages
@@ -63,7 +64,7 @@ const { z } = await import("zod");
 
 - `bun.install(specs,{scripts?})` chạy `bun add --ignore-scripts`. Từ chối spec bắt đầu `-` hoặc có control character; path/tarball/URL được chuyển nguyên sang installer.
 - `{scripts:true}` bật `--trust` và lifecycle script, **phải được install policy của manager cho phép** (`installPolicy` của `createBunBackend`); nếu không có policy, script install bị từ chối, plain install được phép.
-- Installer gửi progress qua `install` status, timeout mặc định **180 giây**, cancel cùng cell và kill cả process tree. Không kết nối registry → lỗi retryable, không treo. Registry config từ environment kernel và config Bun của user.
+- Installer gửi progress qua `install` status, hiện trong `notes` của result; timeout mặc định **180 giây**, cancel cùng cell và kill cả process tree. Không kết nối registry → lỗi retryable, không treo. Registry config từ environment kernel và config Bun của user.
 - Package mới được worker import ngay để chứng minh đã nhìn thấy. Nếu update package đã load hoặc package mới không hiện, worker bị thay **sau** cell; result `stateLost:true`, status `worker-restarted` và stderr `Worker restarted; globals cleared`. Không lặng lẽ giữ state cũ.
 
 ## Helpers

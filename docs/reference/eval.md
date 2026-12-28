@@ -69,8 +69,10 @@ is checked by both test suites).
 | `js`, `ts` | Bun | The Bun release the Asset Manager downloads, verifies and keeps in private storage |
 
 `execute_status` reports each runtime as `ready`, `provisioning`, `unavailable`, `unsupported` or `disabled` (turned off in `codemcp.eval.<runtime>.enabled`), with a version and a short reason
-that never contains a path. A runtime that is not ready makes `execute` fail with `UnsupportedCapability` and that reason; one runtime
-being unavailable never affects the other or any other tool. The person sees the same states, the downloaded Bun with its verification, the live kernels and the settings on the Control Center's [Runtimes & Assets](../guides/runtimes-and-assets.md) page.
+that never contains a path. A cell for a runtime that still has to be downloaded starts the download, or joins one that is under way,
+and waits up to 90 seconds for it. The download goes on when that wait or the cell ends, so a later call finds it further along.
+A status check never downloads anything. When the runtime cannot be used, `execute` fails with `UnsupportedCapability` and the reason; one runtime being
+unavailable never affects the other or any other tool. The person sees the same states, the downloaded Bun with its verification, the live kernels and the settings on the Control Center's [Runtimes & Assets](../guides/runtimes-and-assets.md) page.
 
 ## Sessions and state
 
@@ -85,6 +87,8 @@ activation or another root never sees, reaches or resets the kernel; a foreign s
 - **Success keeps state; failure may have changed it.** A cell that raises leaves the globals it had set before the error.
 - **Reset.** `reset: true` on a cell, or `execute_reset`, gives that one session (that runtime) fresh globals. `execute_reset` also
   stops a running cell and drops the cells still waiting. The other runtime and the other sessions are untouched.
+- **A cell that has not started.** An interrupt or a reset also reaches the cell whose kernel is still starting or that waits for one
+  of the 4 places to run: it fails with `Cancelled` and never runs. After an interrupt the cells behind it still run.
 - **Death.** If the kernel's process goes away during a cell the result says `died` and `stateLost: true`. The cell is **never
   run again**, and the cells that were waiting behind it fail with `Conflict`. The next cell starts a fresh kernel and says that
   the earlier one ended and its globals are gone. The same message is given after an idle stop, an eviction to make room, a kill
@@ -143,7 +147,12 @@ exactly like those tools. `tool.list()` and `tool.help()` are generated from the
 credential; the tools that cannot be called from a cell (below) are not in them. A result is a `ToolResult` with `text`,
 `structured`, `images` (`mime`, base64 `data`), `content` (the tool's own blocks), and `artifact_id` / `artifactId` and `truncated`
 when it was too large (see limits). A refused or failed call raises `ToolError` with a typed `code` (`ApprovalDenied`, `Cancelled`,
-`WorkspaceChanged`, `DeadlineExceeded`, `RateLimited`, `InvalidRequest`, ...); it never reports success.
+`WorkspaceChanged`, `DeadlineExceeded`, `RateLimited`, `InvalidRequest`, ...); it never reports success. A tool of an MCP server or a
+workflow that ran and reported an error itself raises `ToolFailed` with the beginning of its text; when there is more, the message names
+the artifact that holds the complete answer.
+
+Python integers beyond ±(2^53 - 1) would lose digits as JSON numbers: as a tool argument one is refused with `InvalidRequest` (pass a
+string if the tool takes one), and in a display it is shown as a string of its digits.
 
 ### How a nested call is decided
 
@@ -208,11 +217,12 @@ Both languages have `subagent`, `wait` and `workpool`, built on the bridge above
   pool job `{id, label, ok, state, value}`. A handle that did not succeed is a row with `ok: false` and an `error` `{code, message}`; the others are
   unaffected and nothing is raised for them. The codes of a run are `SubagentFailed`, `SubagentCancelled`, `SubagentInterrupted`,
   `SubagentUnknown` (a call with effects could not be verified and was not repeated: check before you start the task again),
-  `DeadlineExceeded` and `Cancelled`. At most 64 handles. For several runs, one `wait([...])` needs fewer tool calls than separate
+  `DeadlineExceeded` and `Cancelled`. At most 64 handles (`pool.join()` has no such limit). For several runs, one `wait([...])` needs fewer tool calls than separate
   `h.wait()` calls. A job cannot wait for itself (`Conflict`).
 - **`workpool`.** At most `concurrency` (1 to 8, default 2) jobs run at once and `max_queue` (1 to 256, default 64) wait; adding to a full
   queue is `RateLimited`. Subagent jobs also obey what `subagent_capacity` reports, and at most 4 run at once; when the capacity is
-  unknown they run one at a time. A subagent job returns the text the model reported, and any outcome but `completed` fails the job.
+  unknown they run one at a time. `pool.subagent` takes the options of `subagent()` except `signal` (cancel the job instead) and refuses
+  any other. A subagent job returns the text the model reported, and any outcome but `completed` fails the job.
   `after` makes dependency waves: a job whose dependency did not succeed is `skipped` (`DependencyFailed`). Higher `priority` starts
   first, then submission order. `cancel()` wins over everything: nothing new starts, queued jobs are cancelled, running jobs are
   cancelled at once and their runs cancelled; the pool then refuses new jobs. `join()` returns one row per job in submission order and
@@ -259,7 +269,7 @@ A kernel starts in the chosen workspace root with the same allow-list environmen
 directory, locale), minus anything that looks like a CodeMCP, gateway, bridge, OAuth or tunnel value or any token, key, secret,
 password, credential, cookie or session variable. Each kernel gets a private scratch directory (created `0700` where the platform
 supports it) under the extension's private storage; it is removed when the kernel ends, and leftovers of a crashed host are
-removed after a day. Nothing is written into the project. The control channel between the host and a kernel is private to the
+removed after a day (never those of a window that is still open). Nothing is written into the project. The control channel between the host and a kernel is private to the
 process, carries a per-kernel random nonce and sequence numbers, and is separate from the pipes user code writes to: whatever a
 cell prints can never be taken for a control message.
 
@@ -267,7 +277,8 @@ cell prints can never be taken for a control message.
 
 Results carry `structuredContent` with `runtime`, `language`, `sessionId`, `kernelId`, `state` (`completed`, `failed`,
 `cancelled`, `timedOut` or `died`), `exitCode`, `elapsedMs`, `stateLost`, `error`, `stdout`, `stderr`, `displays`, `chunks`,
-`artifactId`, `warnings` and `termination`.
+`artifactId`, `notes`, `warnings` and `termination`. `notes` holds up to 100 `phase` and `log` messages and the last 30 lines of package
+installs (`install`), each cut at 500 characters.
 
 - stdout and stderr are masked for secrets line by line (a secret split across chunks is still masked), so the interleaving of the
   two streams is exact at line boundaries. `chunks` records the order in which stdout runs (by character count), stderr runs and

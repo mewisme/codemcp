@@ -13,7 +13,7 @@ workspace's own project files, and the lifetime of the process tree.
 ## Availability
 
 `probe` asks the runtime resolver for the managed Bun and maps the answer to a status. It never installs anything by itself and never
-falls back to another runtime.
+falls back to another runtime. Starting a kernel installs a missing Bun when downloads are allowed.
 
 | State | Meaning | Retry |
 | --- | --- | --- |
@@ -22,7 +22,8 @@ falls back to another runtime.
 | `unavailable` | not installed and the download failed (offline, rate limit), could not be verified (digest missing or mismatching), automatic downloads are off, or the worker script is missing from this installation | yes for offline and transient failures, no for verification and installation problems |
 | `unsupported` | no Bun build exists for this platform | no |
 
-Starting a kernel in any state other than `ready` fails with the same reason. Python cells and every other tool keep working.
+Starting a kernel waits up to 90 seconds for the installation, which goes on when that wait or the cell ends. When Bun cannot be used the
+start fails with the reason. Python cells and every other tool keep working.
 
 The worker needs Bun's REPL transform (`Bun.Transpiler` option `replMode`), which keeps declarations alive between cells. It is
 present in Bun 1.4.4 and 1.4.5, the versions this backend was tested with; a Bun without it is refused when the kernel starts.
@@ -50,6 +51,8 @@ present in Bun 1.4.4 and 1.4.5, the versions this backend was tested with; a Bun
   and of the managed directory never appear.
 - An unhandled rejection or uncaught exception while a cell runs fails that cell. One after the cell ended is reported on stderr
   of the next cell.
+- Long texts are cut before they travel: a `log` message at 2000 characters, a `phase` title at 500, an error message at 8000 and a
+  traceback at 64 KiB. Log data too large for a frame is left out.
 - The working directory of a cell is the workspace root chosen by the manager. The worker itself starts in the managed
   directory with `--no-env-file` and `--no-install`, so a `.env`, a `bunfig.toml` or a `package.json` in the workspace never
   influences the runtime and Bun never downloads a missing package at import time.
@@ -89,7 +92,8 @@ What this does and does not stop:
   report (`gone`, `survivors` or `unknown`); the next cell starts a fresh worker. Promises that a cancelled cell left pending keep
   running in the surviving worker, as they would in any JavaScript process.
 - A worker that exits on its own, or is killed from outside, ends the running cell as `died` (`stateLost: true`) and the handle's
-  `exited` promise settles; the cell is never replayed.
+  `exited` promise settles; the cell is never replayed. On Linux and macOS the processes it left in its process group are stopped first
+  and the result says what became of them (`termination`). On Windows they cannot be found once the worker is gone and keep running.
 - `reset` replaces the worker with a new process; nothing leaks from the old globals. `dispose` kills the tree and releases the Bun
   lease.
 
@@ -109,7 +113,7 @@ const { z } = await import("zod");
   `{ scripts: true }` the install runs with `--trust` and lifecycle scripts run; this needs a yes from the
   manager's install policy (`installPolicy` of `createBunBackend`). Without a policy, script installs are refused and plain installs
   are allowed.
-- Progress lines from the installer arrive as `install` statuses. The install is bounded (180 s by default) and cancelled with the
+- Progress lines from the installer arrive as `install` statuses and are shown in the result's `notes`. The install is bounded (180 s by default) and cancelled with the
   cell; the installer and everything it started are killed. An unreachable registry fails with a retryable "the package registry could not
   be reached" error instead of hanging. Registry settings come from the kernel environment and the user's Bun configuration.
 - A package that is new to the managed directory is imported by the worker right away to prove it can see it. If a package was

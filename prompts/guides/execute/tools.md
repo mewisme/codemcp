@@ -36,7 +36,7 @@ Each call goes through the same pipeline as a direct MCP call: rate limit, subag
 
 ## Errors
 
-A refused or failed call raises `ToolError` with a typed `code` and message; it never reports success. Codes seen: `ApprovalDenied`, `Cancelled`, `WorkspaceChanged`, `DeadlineExceeded`, `RateLimited`, `InvalidRequest`, `PayloadTooLarge`, `UnsupportedCapability`, `Conflict`; for kernel-defined tools `InvalidArguments` and `Expired`. Catch it per call so one denied step does not end the cell:
+A refused or failed call raises `ToolError` with a typed `code` and message; it never reports success. Codes seen: `ApprovalDenied`, `Cancelled`, `WorkspaceChanged`, `DeadlineExceeded`, `RateLimited`, `InvalidRequest`, `PayloadTooLarge`, `UnsupportedCapability`, `Conflict`; `ToolFailed` when an `mcp__`, `custom__` or `workflow__` tool ran and reported an error itself (the message has its text, and names an artifact when there is more); for kernel-defined tools `InvalidArguments` and `Expired`. Catch it per call so one denied step does not end the cell:
 
 ```
 try:

@@ -15,7 +15,7 @@ guides:
 ## Cells
 
 - Globals persist for the session. Cells are compiled with top-level `await` allowed and run on one retained asyncio event loop; background tasks only progress while a cell is running.
-- The value of a trailing expression is echoed as a display unless the cell ends with `;`; `None` is not echoed. JSON-safe `dict`/`list` become `json`; pandas or polars frames become `table` (first 200 rows, 50 columns, with `shape` and `truncated`); numpy arrays become `json` (at most 1000 elements); PIL images and Matplotlib figures (rendered after every cell with `Agg`) become PNG images; everything else is its `repr` as `text`. These libraries are detected, never required.
+- The value of a trailing expression is echoed as a display unless the cell ends with `;`; `None` is not echoed. JSON-safe `dict`/`list` become `json`; pandas or polars frames become `table` (first 200 rows, 50 columns, with `shape` and `truncated`); numpy arrays become `json` (at most 1000 elements); PIL images and Matplotlib figures (rendered after every cell with `Agg`) become PNG images; everything else is its `repr` as `text`. An integer beyond ±(2^53 - 1) inside these is shown as a string of its digits; as a tool argument it is refused (`InvalidRequest`), so pass a string. These libraries are detected, never required.
 - Errors give a `failed` result with `name`, `message` and a traceback naming the cell (`<cell:N>`, or the `title`). Definitions made before the error stay. `sys.exit(n)` ends the cell (non-zero `n` is `failed` with `exitCode`) and keeps the kernel.
 - `input()` raises `EOFError` (stdin is closed). `print`, `sys.stdout` and `sys.stderr` are captured in order; output of child processes is attributed to the cell that started them.
 
@@ -33,7 +33,7 @@ A line starting with `%name` or `!` is a magic only when the cell is not valid P
 
 | Magic | Behavior |
 | --- | --- |
-| `%pip install ...` | the kernel interpreter's own `pip` with no shell; also `uninstall`, `list`, `show`, `freeze`, `check`. By default installs go to the kernel's private `site` folder on `sys.path`; the user's environment is untouched. `uninstall`, `show`, `check` need `--env project`, which targets only a virtual environment and only when project installs are allowed. `--user`, `--target`, `--prefix`, `--root`, `--home` are refused |
+| `%pip install ...` | the kernel interpreter's own `pip` with no shell; also `uninstall`, `list`, `show`, `freeze`, `check` (these four print to stdout; an install reports in the result's `notes`). By default installs go to the kernel's private `site` folder on `sys.path`; the user's environment is untouched. `uninstall`, `show`, `check` need `--env project`, which targets only a virtual environment and only when project installs are allowed. `--user`, `--target`, `--prefix`, `--root`, `--home` are refused |
 | `%load PATH` | executes a UTF-8 file (up to 4 MiB) in the session globals; it must resolve inside a workspace folder |
 | `%run PATH [args]` | runs a script as `__main__` in its own namespace with `sys.argv`, then copies public names into the session |
 | `%cd`, `%pwd`, `%ls` | change/print/list directory (a `%cd` sticks) |
