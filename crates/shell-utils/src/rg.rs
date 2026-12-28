@@ -19,9 +19,10 @@ use std::{
 		Arc, Mutex, PoisonError,
 		atomic::{AtomicBool, Ordering},
 	},
+	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use clap::{ArgAction, CommandFactory, Parser, ValueEnum};
+use clap::{ArgAction, ArgMatches, Args, CommandFactory, FromArgMatches, Parser, ValueEnum};
 use grep_cli::DecompressionMatcher;
 use grep_matcher::{Captures, LineTerminator, Matcher};
 use codemcp_shell_xfs::grep::pcre::{RegexMatcher as PcreMatcher, RegexMatcherBuilder as PcreMatcherBuilder};
@@ -38,7 +39,7 @@ use tokio::{
 
 use crate::grep::{
 	MAX_LINE_BYTES, RecordFormat, SEARCH_HEAP_LIMIT, bound_terminator, check_run,
-	describe_search_error, exit_status, for_each_nonempty_match,
+	describe_search_error, exit_status, for_each_nonempty_match, last_index,
 };
 use crate::host::{AsyncUtility, Host, StdoutFile, StreamWriter, forward_slash_display};
 use crate::root_guard;
@@ -53,7 +54,7 @@ use codemcp_shell_xfs::{
 	Detail, FileType,
 	exec,
 	grep::{Engine, pcre2_jit_enabled},
-	ignore::{Match as RuleMatch, Rules},
+	ignore::{Match as RuleMatch, RipgrepRules, Rules},
 	walk,
 };
 
@@ -217,65 +218,12 @@ pub(crate) struct Rg {
 	#[arg(long = "no-hidden")]
 	no_hidden: bool,
 
-	/// Ignore .gitignore, .ignore and .rgignore files.
-	#[arg(long = "no-ignore")]
-	no_ignore: bool,
-
-	/// Respect ignore files.
-	#[arg(long = "ignore")]
-	ignore: bool,
+	#[command(flatten)]
+	ignore: IgnoreSwitches,
 
 	/// Apply additional gitignore-formatted rules from PATH.
 	#[arg(long = "ignore-file", value_name = "PATH")]
 	ignore_files: Vec<OsString>,
-
-	/// Ignore .ignore and .rgignore files.
-	#[arg(long = "no-ignore-dot")]
-	no_ignore_dot: bool,
-
-	/// Respect .ignore and .rgignore files.
-	#[arg(long = "ignore-dot")]
-	ignore_dot: bool,
-
-	/// Ignore repository exclude files.
-	#[arg(long = "no-ignore-exclude")]
-	no_ignore_exclude: bool,
-
-	/// Respect repository exclude files.
-	#[arg(long = "ignore-exclude")]
-	ignore_exclude: bool,
-
-	/// Ignore global gitignore files.
-	#[arg(long = "no-ignore-global")]
-	no_ignore_global: bool,
-
-	/// Respect global gitignore files.
-	#[arg(long = "ignore-global")]
-	ignore_global: bool,
-
-	/// Ignore parent ignore files.
-	#[arg(long = "no-ignore-parent")]
-	no_ignore_parent: bool,
-
-	/// Respect parent ignore files.
-	#[arg(long = "ignore-parent")]
-	ignore_parent: bool,
-
-	/// Ignore VCS ignore files.
-	#[arg(long = "no-ignore-vcs")]
-	no_ignore_vcs: bool,
-
-	/// Respect VCS ignore files.
-	#[arg(long = "ignore-vcs")]
-	ignore_vcs: bool,
-
-	/// Respect VCS ignores even outside a repository.
-	#[arg(long = "no-require-git")]
-	no_require_git: bool,
-
-	/// Require a repository for VCS ignore files.
-	#[arg(long = "require-git")]
-	require_git: bool,
 
 	/// Do not cross filesystem boundaries while traversing a root.
 	#[arg(long = "one-file-system", overrides_with = "no_one_file_system")]
@@ -437,20 +385,28 @@ pub(crate) struct Rg {
 	#[arg(long = "messages")]
 	messages: bool,
 
-	/// Sort paths before searching.
-	#[arg(long = "sort", value_name = "SORTBY")]
-	sort: Option<String>,
+	/// Sort files before searching.
+	#[arg(
+		long = "sort",
+		value_name = "SORTBY",
+		overrides_with_all = ["sortr", "sort_files", "no_sort_files"]
+	)]
+	sort: Option<SortBy>,
 
-	/// Sort paths descending before searching.
-	#[arg(long = "sortr", value_name = "SORTBY")]
-	sortr: Option<String>,
+	/// Sort files descending before searching.
+	#[arg(
+		long = "sortr",
+		value_name = "SORTBY",
+		overrides_with_all = ["sort", "sort_files", "no_sort_files"]
+	)]
+	sortr: Option<SortBy>,
 
 	/// Deprecated alias for --sort=path.
-	#[arg(long = "sort-files")]
+	#[arg(long = "sort-files", overrides_with = "no_sort_files")]
 	sort_files: bool,
 
 	/// Disable --sort-files.
-	#[arg(long = "no-sort-files")]
+	#[arg(long = "no-sort-files", overrides_with = "sort_files")]
 	no_sort_files: bool,
 
 	/// Print both matching and non-matching lines.
@@ -520,6 +476,215 @@ pub(crate) struct Rg {
 	/// Arguments: PATTERN followed by PATHs unless -e/-f/--files is used.
 	#[arg(value_name = "ARGS")]
 	args: Vec<OsString>,
+}
+
+/// What `--sort` and `--sortr` order files by. Without either, and under
+/// `none`, files are in path order, so output does not depend on timing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+enum SortBy {
+	None,
+	Path,
+	Modified,
+	Accessed,
+	Created,
+}
+
+impl SortBy {
+	/// The file time this key orders by; `None` for path order.
+	fn time(self, metadata: &codemcp_shell_vfs::Metadata) -> Option<io::Result<SystemTime>> {
+		match self {
+			Self::None | Self::Path => None,
+			Self::Modified => Some(metadata.modified()),
+			Self::Accessed => Some(metadata.accessed()),
+			Self::Created => Some(metadata.created()),
+		}
+	}
+}
+
+impl Rg {
+	/// The time key files are sorted by, and whether the order is reversed;
+	/// `None` for path order.
+	fn time_sort(&self) -> Option<(SortBy, bool)> {
+		self.sort
+			.map(|key| (key, false))
+			.or(self.sortr.map(|key| (key, true)))
+			.filter(|(key, _)| !matches!(key, SortBy::None | SortBy::Path))
+	}
+}
+
+/// The options that choose ignore files. Each acts where it stands on the
+/// command line, so [`IgnoreSwitches`] reads them in order.
+#[derive(Args, Debug)]
+struct IgnoreFlags {
+	/// Ignore .gitignore, .ignore and .rgignore files.
+	#[arg(long = "no-ignore")]
+	no_ignore: bool,
+
+	/// Respect ignore files.
+	#[arg(long = "ignore")]
+	ignore: bool,
+
+	/// Ignore .ignore and .rgignore files.
+	#[arg(long = "no-ignore-dot")]
+	no_ignore_dot: bool,
+
+	/// Respect .ignore and .rgignore files.
+	#[arg(long = "ignore-dot")]
+	ignore_dot: bool,
+
+	/// Ignore repository exclude files.
+	#[arg(long = "no-ignore-exclude")]
+	no_ignore_exclude: bool,
+
+	/// Respect repository exclude files.
+	#[arg(long = "ignore-exclude")]
+	ignore_exclude: bool,
+
+	/// Ignore the files given with --ignore-file.
+	#[arg(long = "no-ignore-files")]
+	no_ignore_files: bool,
+
+	/// Respect the files given with --ignore-file.
+	#[arg(long = "ignore-files")]
+	respect_ignore_files: bool,
+
+	/// Ignore global gitignore files.
+	#[arg(long = "no-ignore-global")]
+	no_ignore_global: bool,
+
+	/// Respect global gitignore files.
+	#[arg(long = "ignore-global")]
+	ignore_global: bool,
+
+	/// Ignore parent ignore files.
+	#[arg(long = "no-ignore-parent")]
+	no_ignore_parent: bool,
+
+	/// Respect parent ignore files.
+	#[arg(long = "ignore-parent")]
+	ignore_parent: bool,
+
+	/// Ignore VCS ignore files.
+	#[arg(long = "no-ignore-vcs")]
+	no_ignore_vcs: bool,
+
+	/// Respect VCS ignore files.
+	#[arg(long = "ignore-vcs")]
+	ignore_vcs: bool,
+
+	/// Respect VCS ignores even outside a repository.
+	#[arg(long = "no-require-git")]
+	no_require_git: bool,
+
+	/// Require a repository for VCS ignore files.
+	#[arg(long = "require-git")]
+	require_git: bool,
+}
+
+/// Which ignore files are honoured, from [`IgnoreFlags`] and `-u`.
+#[derive(Clone, Copy, Debug)]
+struct IgnoreSwitches {
+	/// `.ignore` and `.rgignore`, and git's files.
+	dot:         bool,
+	exclude:     bool,
+	global:      bool,
+	vcs:         bool,
+	/// Files in the ancestors of a search root.
+	parents:     bool,
+	/// Files named by `--ignore-file`.
+	named:       bool,
+	require_git: bool,
+}
+
+impl IgnoreSwitches {
+	fn new(matches: &ArgMatches) -> Self {
+		let mut switches = Self {
+			dot:         true,
+			exclude:     true,
+			global:      true,
+			vcs:         true,
+			parents:     true,
+			named:       true,
+			require_git: true,
+		};
+		let mut given: Vec<(usize, &str)> = [
+			"no_ignore",
+			"unrestricted",
+			"ignore",
+			"no_ignore_dot",
+			"ignore_dot",
+			"no_ignore_exclude",
+			"ignore_exclude",
+			"no_ignore_files",
+			"respect_ignore_files",
+			"no_ignore_global",
+			"ignore_global",
+			"no_ignore_parent",
+			"ignore_parent",
+			"no_ignore_vcs",
+			"ignore_vcs",
+			"no_require_git",
+			"require_git",
+		]
+		.into_iter()
+		.filter_map(|id| last_index(matches, id).map(|index| (index, id)))
+		.collect();
+		given.sort_unstable();
+		for (_, id) in given {
+			match id {
+				"no_ignore" | "unrestricted" | "ignore" => {
+					let on = id == "ignore";
+					switches = Self {
+						dot: on,
+						exclude: on,
+						global: on,
+						vcs: on,
+						parents: on,
+						..switches
+					};
+				},
+				"no_ignore_dot" | "ignore_dot" => switches.dot = id == "ignore_dot",
+				"no_ignore_exclude" | "ignore_exclude" => switches.exclude = id == "ignore_exclude",
+				"no_ignore_files" | "respect_ignore_files" => switches.named = id == "respect_ignore_files",
+				"no_ignore_global" | "ignore_global" => switches.global = id == "ignore_global",
+				"no_ignore_parent" | "ignore_parent" => switches.parents = id == "ignore_parent",
+				"no_ignore_vcs" | "ignore_vcs" => switches.vcs = id == "ignore_vcs",
+				_ => switches.require_git = id == "require_git",
+			}
+		}
+		switches
+	}
+
+	const fn rules(self) -> RipgrepRules {
+		RipgrepRules {
+			dot:         self.dot,
+			gitignore:   self.vcs,
+			exclude:     self.vcs && self.exclude,
+			global:      self.vcs && self.global,
+			require_git: self.require_git,
+		}
+	}
+}
+
+impl Args for IgnoreSwitches {
+	fn augment_args(cmd: clap::Command) -> clap::Command {
+		IgnoreFlags::augment_args(cmd)
+	}
+
+	fn augment_args_for_update(cmd: clap::Command) -> clap::Command {
+		IgnoreFlags::augment_args_for_update(cmd)
+	}
+}
+
+impl FromArgMatches for IgnoreSwitches {
+	fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+		Ok(Self::new(matches))
+	}
+
+	fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+		*self = Self::new(matches);
+		Ok(())
+	}
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
@@ -1132,61 +1297,58 @@ struct PathFilters {
 	cwd:          PathBuf,
 	types:        Option<Types>,
 	max_filesize: Option<u64>,
+	/// Hidden entries are searched without being asked for.
+	hidden:       bool,
 }
 
 impl PathFilters {
-	fn includes(&self, path: &Path, file_type: FileType, size: Option<u64>) -> bool {
-		let is_dir = file_type == FileType::Dir;
-		let override_match = self
-			.overrides
-			.as_ref()
-			.map(|overrides| {
-				// Strip components so `cwd/./...` still matches cwd-anchored globs.
-				let relative = path.strip_prefix(&self.cwd).unwrap_or(path);
-				overrides.matched(relative, is_dir)
-			});
-		if override_match
-			.as_ref()
-			.is_some_and(|matched| matches!(matched, Match::Ignore(_)))
-		{
+	/// Whether ripgrep visits `entry`. What decides first, wins: `-g` globs,
+	/// then the ignore files (`verdict`), then `--ignore-file` rules, then
+	/// types. A hidden entry needs one of them to include it, unless
+	/// [`Self::hidden`].
+	fn admits(
+		&self,
+		worker: &mut walk::Worker<'_>,
+		entry: &walk::Entry<'_>,
+		verdict: &mut dyn FnMut() -> RuleMatch,
+	) -> bool {
+		let is_dir = entry.file_type == FileType::Dir;
+		if let Some(overrides) = &self.overrides {
+			let path = worker.abs(entry);
+			// Strip components so `cwd/./...` still matches cwd-anchored globs.
+			let relative = path.strip_prefix(&self.cwd).unwrap_or(path);
+			match overrides.matched(relative, is_dir) {
+				Match::Ignore(_) => return false,
+				Match::Whitelist(_) => return true,
+				Match::None => {},
+			}
+		}
+		let mut matched = verdict();
+		if matched == RuleMatch::None && !self.explicit.is_empty() {
+			matched = self.explicit_match(worker.abs(entry), is_dir);
+		}
+		if matched == RuleMatch::Ignore {
 			return false;
 		}
-		let explicitly_included = override_match
-			.as_ref()
-			.is_some_and(|matched| matches!(matched, Match::Whitelist(_)));
-		if !explicitly_included && self.explicitly_ignored(path, is_dir) {
-			return false;
+		let mut included = matched == RuleMatch::Whitelist;
+		if let Some(types) = &self.types {
+			match types.matched(entry.rel_path(), is_dir) {
+				Match::Ignore(_) => return false,
+				Match::Whitelist(_) => included = true,
+				Match::None => {},
+			}
 		}
-		if file_type != FileType::File {
-			return true;
-		}
-		if !explicitly_included
-			&& self
-				.types
-				.as_ref()
-				.is_some_and(|types| matches!(types.matched(path, false), Match::Ignore(_)))
-		{
-			return false;
-		}
-		if let Some(limit) = self.max_filesize
-			&& size.is_some_and(|size| size > limit)
-		{
-			return false;
-		}
-		true
+		included || self.hidden || !entry.name().starts_with(b".")
 	}
 
-	/// Whether the last `--ignore-file` rule matching `path` ignores it.
-	fn explicitly_ignored(&self, path: &Path, is_dir: bool) -> bool {
-		if self.explicit.is_empty() {
-			return false;
-		}
+	/// The decision of the last `--ignore-file` rule matching `path`.
+	fn explicit_match(&self, path: &Path, is_dir: bool) -> RuleMatch {
 		self.explicit
 			.iter()
 			.rev()
 			.map(|rules| rules.matched_below(&self.cwd, path, is_dir))
 			.find(|matched| *matched != RuleMatch::None)
-			== Some(RuleMatch::Ignore)
+			.unwrap_or(RuleMatch::None)
 	}
 }
 
@@ -1225,7 +1387,7 @@ async fn build_path_filters(host: &mut Host, cli: &Rg) -> Result<Arc<PathFilters
 	};
 	let fs = host.vfs();
 	let mut explicit = Vec::with_capacity(cli.ignore_files.len());
-	for path in &cli.ignore_files {
+	for path in cli.ignore_files.iter().filter(|_| cli.ignore.named) {
 		let rules = Rules::read(&fs, &host.resolve(path))
 			.await
 			.map_err(|error| format!("rg: {}: {error}", path.display()))?;
@@ -1240,20 +1402,26 @@ async fn build_path_filters(host: &mut Host, cli: &Rg) -> Result<Arc<PathFilters
 				.map_err(|error| format!("rg: {error}"))?,
 		)
 	};
-	Ok(Arc::new(PathFilters { overrides, explicit, cwd, types, max_filesize }))
+	let hidden = (cli.hidden || cli.unrestricted >= 2) && !cli.no_hidden;
+	Ok(Arc::new(PathFilters { overrides, explicit, cwd, types, max_filesize, hidden }))
 }
 
-fn walk_options(cli: &Rg, filters: &PathFilters) -> walk::Options {
-	let no_ignore = (cli.no_ignore || cli.unrestricted >= 1) && !cli.ignore;
+fn walk_options(cli: &Rg, filters: &Arc<PathFilters>) -> walk::Options {
+	let admitting = Arc::clone(filters);
 	walk::Options {
-		hidden: (cli.hidden || cli.unrestricted >= 2) && !cli.no_hidden,
-		gitignore: !no_ignore,
-		skip_git: !no_ignore,
+		admit: Some(walk::Admit::new(move |worker, entry, verdict| {
+			admitting.admits(worker, entry, verdict)
+		})),
+		ripgrep: Some(cli.ignore.rules()),
+		ignore_file: cli.ignore.dot.then_some(".rgignore"),
+		skip_parent_ignores: !cli.ignore.parents,
 		// The walk root is always resolved through symlinks, as ripgrep follows
 		// a path operand that is itself a symlink (even with `--no-follow`);
 		// `-L` extends that to links found during the walk.
 		follow_links: cli.follow && !cli.no_follow,
-		detail: if filters.max_filesize.is_some() {
+		detail: if filters.max_filesize.is_some()
+			|| matches!(cli.time_sort(), Some((SortBy::Modified, _)))
+		{
 			Detail::Full
 		} else {
 			Detail::Minimal
@@ -1272,6 +1440,114 @@ struct CollectedFiles {
 	parallelism: usize,
 }
 
+/// One thing a run visits, in report order.
+enum Step<'a> {
+	/// An operand, visited as given.
+	Operand(&'a OsStr),
+	/// Files already found below the directory `operand`, resolved to `root`.
+	Files { operand: &'a OsStr, root: PathBuf, files: CollectedFiles },
+}
+
+impl<'a> Step<'a> {
+	/// The operand, its resolved path, and its files if they are found already.
+	fn parts(self, host: &Host) -> (&'a OsStr, PathBuf, Option<CollectedFiles>) {
+		match self {
+			Self::Operand(operand) => (operand, host.resolve(operand), None),
+			Self::Files { operand, root, files } => (operand, root, Some(files)),
+		}
+	}
+}
+
+/// The steps of a run over `operands`: each operand in turn, or, sorted by a
+/// time, the files of all operands in one order. As in ripgrep, what has no
+/// such time (standard input, a missing file) is last, and first in reverse.
+///
+/// # Errors
+/// The message of the filters that could not be built, or of a time the
+/// platform does not record.
+async fn steps<'a>(
+	host: &mut Host,
+	cli: &Rg,
+	operands: &'a Operands,
+	no_messages: bool,
+	had_error: &mut bool,
+) -> Result<Vec<Step<'a>>, String> {
+	let Some((key, reverse)) = cli.time_sort() else {
+		return Ok(operands.paths.iter().map(|operand| Step::Operand(operand)).collect());
+	};
+	let fs = host.vfs();
+	let filters = build_path_filters(host, cli).await?;
+	let time_of = |metadata: &codemcp_shell_vfs::Metadata| match key.time(metadata) {
+		Some(Err(error)) if error.kind() == io::ErrorKind::Unsupported => {
+			Err(format!("rg: cannot sort by this time: {error}"))
+		},
+		time => Ok(time.and_then(Result::ok)),
+	};
+	// (operand index, walked file, its time).
+	let mut found: Vec<(usize, Option<PathBuf>, Option<SystemTime>)> = Vec::new();
+	let mut roots = Vec::with_capacity(operands.paths.len());
+	for (index, operand) in operands.paths.iter().enumerate() {
+		let root = host.resolve(operand);
+		let metadata = fs.metadata(&root).await.ok().filter(|_| operand != "-");
+		let mut parallelism = 1;
+		if metadata.as_ref().is_some_and(codemcp_shell_vfs::Metadata::is_dir) {
+			if let Some((files, mtimes)) =
+				walk_files(host, cli, &filters, &root, no_messages, had_error).await
+			{
+				parallelism = files.parallelism;
+				for (path, mtime) in files.paths.into_iter().zip(mtimes) {
+					let time = match mtime.filter(|_| key == SortBy::Modified) {
+						Some(mtime) => Some(from_unix_nanos(mtime)),
+						None => match fs.metadata(&path).await {
+							Ok(metadata) => time_of(&metadata)?,
+							Err(_) => None,
+						},
+					};
+					found.push((index, Some(path), time));
+				}
+			}
+		} else {
+			let time = metadata.as_ref().map(time_of).transpose()?.flatten();
+			found.push((index, None, time));
+		}
+		roots.push((root, parallelism));
+	}
+	found.sort_by(|(_, _, a), (_, _, b)| {
+		// `None` sorts after every time.
+		let order = a.is_none().cmp(&b.is_none()).then_with(|| a.cmp(b));
+		if reverse { order.reverse() } else { order }
+	});
+	let mut steps: Vec<Step<'a>> = Vec::new();
+	let mut last = None;
+	for (index, path, _) in found {
+		let operand = operands.paths[index].as_os_str();
+		let Some(path) = path else {
+			steps.push(Step::Operand(operand));
+			last = None;
+			continue;
+		};
+		if last == Some(index)
+			&& let Some(Step::Files { files, .. }) = steps.last_mut()
+		{
+			files.paths.push(path);
+			continue;
+		}
+		let (root, parallelism) = &roots[index];
+		steps.push(Step::Files {
+			operand,
+			root: root.clone(),
+			files: CollectedFiles { paths: vec![path], parallelism: *parallelism },
+		});
+		last = Some(index);
+	}
+	Ok(steps)
+}
+
+fn from_unix_nanos(nanos: i64) -> SystemTime {
+	let since = Duration::from_nanos(nanos.unsigned_abs());
+	if nanos < 0 { UNIX_EPOCH - since } else { UNIX_EPOCH + since }
+}
+
 /// The files below `root` that rg searches or lists, in report order (path
 /// order, or its reverse under `--sortr path`). Unreadable directories are
 /// reported and set `had_error`; `None` when the walk failed (reported).
@@ -1283,18 +1559,29 @@ async fn collect_files(
 	no_messages: bool,
 	had_error: &mut bool,
 ) -> Option<CollectedFiles> {
+	let (mut files, _) = walk_files(host, cli, filters, root, no_messages, had_error).await?;
+	if cli.sortr == Some(SortBy::Path) {
+		files.paths.reverse();
+	}
+	Some(files)
+}
+
+/// [`collect_files`] in path order, and the listed modification time of each
+/// file (Unix nanoseconds) where the walk knows it.
+async fn walk_files(
+	host: &mut Host,
+	cli: &Rg,
+	filters: &Arc<PathFilters>,
+	root: &Path,
+	no_messages: bool,
+	had_error: &mut bool,
+) -> Option<(CollectedFiles, Vec<Option<i64>>)> {
 	let layer = codemcp_shell_xfs::Fs::new(&host.vfs(), root);
 	let options = walk_options(cli, filters);
-	let filter = Arc::clone(filters);
-	let collected = walk::collect(&layer, root, &options, true, move |worker, entry| {
-		if !filter.includes(worker.abs(entry), entry.file_type, entry.size) {
-			return if entry.file_type == FileType::Dir {
-				walk::Action::SkipDir
-			} else {
-				walk::Action::Skip
-			};
-		}
-		if entry.file_type == FileType::File {
+	let max_filesize = filters.max_filesize;
+	let collected = walk::collect(&layer, root, &options, true, move |_, entry| {
+		let fits = max_filesize.is_none_or(|limit| entry.size.is_none_or(|size| size <= limit));
+		if entry.file_type == FileType::File && fits {
 			walk::Action::Continue
 		} else {
 			walk::Action::Skip
@@ -1309,12 +1596,14 @@ async fn collect_files(
 					let _ = writeln!(host.stderr, "rg: {}: {}", error.path.display(), error.error);
 				}
 			}
-			let mut paths: Vec<PathBuf> =
+			let paths: Vec<PathBuf> =
 				(0..files.len()).map(|index| layer.join(root, files.get(index).path)).collect();
-			if cli.sortr.as_deref() == Some("path") {
-				paths.reverse();
-			}
-			Some(CollectedFiles { paths, parallelism: options.parallelism(&layer) })
+			// Only a sort by modification time asks for the times.
+			let mtimes = match cli.time_sort() {
+				Some(_) => (0..files.len()).map(|index| files.get(index).mtime).collect(),
+				None => Vec::new(),
+			};
+			Some((CollectedFiles { paths, parallelism: options.parallelism(&layer) }, mtimes))
 		},
 		Err(error) => {
 			*had_error = true;
@@ -1821,8 +2110,8 @@ fn dir_search<M: Clone>(
 	})
 }
 
-/// Searches the files below `root` ([`exec::adaptive`]: inline, then on parallel workers), writing each file's
-/// output in path order.
+/// Searches `files`, found below `root` ([`exec::adaptive`]: inline, then on parallel workers), writing each file's
+/// output in their order.
 #[allow(
 	clippy::too_many_arguments,
 	reason = "required by standard walk/configure interfaces and search parameters"
@@ -1830,7 +2119,7 @@ fn dir_search<M: Clone>(
 async fn search_dir<M: Matcher<Captures: Send> + Clone + Send + Sync + 'static, W: Write + Send>(
 	host: &mut Host,
 	cli: &Rg,
-	filters: &Arc<PathFilters>,
+	files: CollectedFiles,
 	matcher: &M,
 	searcher: &SearcherBuilder,
 	operand: &OsStr,
@@ -1841,11 +2130,7 @@ async fn search_dir<M: Matcher<Captures: Send> + Clone + Send + Sync + 'static, 
 	out: &mut W,
 ) -> io::Result<SearchOutcome> {
 	let mut had_error = false;
-	let Some(CollectedFiles { paths, parallelism }) =
-		collect_files(host, cli, filters, root, opts.no_messages, &mut had_error).await
-	else {
-		return Ok(SearchOutcome { any_match: false, had_error });
-	};
+	let CollectedFiles { paths, parallelism } = files;
 	let line_buffered = cli.line_buffered && !cli.no_line_buffered;
 	let workers = if line_buffered { 1 } else { parallelism };
 	let halt = HaltOnDrop::new();
@@ -1963,13 +2248,20 @@ async fn list_files<W: Write>(
 	let mut any = false;
 	let mut had_error = false;
 	let mut processed_operand = false;
-	for operand in &operands.paths {
+	let steps = match steps(host, cli, operands, no_messages, &mut had_error).await {
+		Ok(steps) => steps,
+		Err(error) => {
+			let _ = writeln!(host.stderr, "{error}");
+			return SearchOutcome { any_match: false, had_error: true };
+		},
+	};
+	for step in steps {
 		if processed_operand && host.is_cancelled() {
 			had_error = true;
 			break;
 		}
 		processed_operand = true;
-		let resolved = host.resolve(operand);
+		let (operand, resolved, files) = step.parts(host);
 		match fs.metadata(&resolved).await {
 			Ok(meta) if meta.is_dir() => {
 				let filters = match &filters {
@@ -1980,9 +2272,13 @@ async fn list_files<W: Write>(
 						continue;
 					},
 				};
-				let Some(files) =
-					collect_files(host, cli, filters, &resolved, no_messages, &mut had_error).await
-				else {
+				let files = match files {
+					Some(files) => Some(files),
+					None => {
+						collect_files(host, cli, filters, &resolved, no_messages, &mut had_error).await
+					},
+				};
+				let Some(files) = files else {
 					if host.is_cancelled() {
 						break;
 					}
@@ -2119,7 +2415,14 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 	let mut any_match = false;
 	let mut had_error = false;
 	let mut processed_operand = false;
-	for operand in &operands.paths {
+	let steps = match steps(host, cli, operands, opts.no_messages, &mut had_error).await {
+		Ok(steps) => steps,
+		Err(error) => {
+			let _ = writeln!(host.stderr, "{error}");
+			return 2;
+		},
+	};
+	for step in steps {
 		if opts.quiet && any_match {
 			break;
 		}
@@ -2128,7 +2431,8 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 			break;
 		}
 		processed_operand = true;
-		if operand.as_os_str() == OsStr::new("-") {
+		let (operand, resolved, files) = step.parts(host);
+		if operand == OsStr::new("-") {
 			let display = show_names.then_some(b"<stdin>".as_slice());
 			let searched =
 				search_stdin(host, matcher, &explicit_builder, display, opts, &mut stats, out).await;
@@ -2154,19 +2458,38 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 			}
 			continue;
 		}
-		let resolved = host.resolve(operand);
 		match fs.metadata(&resolved).await {
 			Ok(meta) if meta.is_dir() => {
-				let built = match filters.take() {
-					Some(built) => built,
-					None => build_path_filters(host, cli).await,
+				let files = match files {
+					Some(files) => Some(files),
+					None => {
+						let built = match filters.take() {
+							Some(built) => built,
+							None => build_path_filters(host, cli).await,
+						};
+						let files = match &built {
+							Ok(filters) => {
+								collect_files(host, cli, filters, &resolved, opts.no_messages, &mut had_error)
+									.await
+							},
+							Err(error) => {
+								had_error = true;
+								if !opts.no_messages {
+									let _ = writeln!(host.stderr, "{error}");
+								}
+								None
+							},
+						};
+						filters = Some(built);
+						files
+					},
 				};
-				let searched = match &built {
-					Ok(filters) => {
+				let searched = match files {
+					Some(files) => {
 						search_dir(
 							host,
 							cli,
-							filters,
+							files,
 							matcher,
 							&auto_searcher,
 							operands.spelling(operand),
@@ -2178,14 +2501,8 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 						)
 						.await
 					},
-					Err(error) => {
-						if !opts.no_messages {
-							let _ = writeln!(host.stderr, "{error}");
-						}
-						Ok(SearchOutcome { any_match: false, had_error: true })
-					},
+					None => Ok(SearchOutcome { any_match: false, had_error: false }),
 				};
-				filters = Some(built);
 				match searched {
 					Ok(outcome) => {
 						any_match |= outcome.any_match;
@@ -2209,7 +2526,7 @@ async fn execute_search<M: Matcher<Captures: Send> + Clone + Send + Sync + 'stat
 					cli,
 					matcher,
 					&explicit_builder,
-					operand.as_os_str(),
+					operand,
 					&resolved,
 					show_names,
 					opts,

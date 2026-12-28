@@ -37,8 +37,9 @@ use crate::{
 };
 
 /// The ignore sources of cached listings: walks with their own ignore file
-/// ([`super::Options::ignore_file`]) never use the cache.
-const CACHED_SOURCES: Sources = Sources { vcs: true, custom: None, parents: true };
+/// ([`super::Options::ignore_file`]) or rules ([`super::Options::ripgrep`])
+/// never use the cache.
+const CACHED_SOURCES: Sources = Sources::VCS;
 
 /// Listing budget of the process-wide cache.
 const MAX_BYTES: i64 = 64 << 20;

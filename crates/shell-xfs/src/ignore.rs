@@ -16,6 +16,9 @@
 //!   `.gitignore` applies everywhere.
 //! - Ignore files in ancestors of the walk root, up to the nearest repository
 //!   root, apply too, minus any rule that would ignore the walk root itself.
+//! - Under [`RipgrepRules`] (`rg`), `.gitignore` too applies only inside a
+//!   repository and stops at its root, and `.ignore` is read from every
+//!   ancestor of the walk root.
 //! - Within one file the last matching rule wins; `dir/` rules match only
 //!   directories; `!` rules re-include.
 //!
@@ -267,12 +270,32 @@ fn trim_trailing_unescaped_spaces(line: &str) -> &str {
 	&line[..last_space.unwrap_or(line.len())]
 }
 
-/// Which ignore files a walk honours.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// ripgrep's rules for ignore files, with its switch for each source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RipgrepRules {
+	/// Honour `.ignore` (`--no-ignore-dot` turns it off).
+	pub dot:         bool,
+	/// Honour `.gitignore` (`--no-ignore-vcs`).
+	pub gitignore:   bool,
+	/// Honour `.git/info/exclude` (`--no-ignore-exclude`).
+	pub exclude:     bool,
+	/// Honour git's global excludes file (`--no-ignore-global`).
+	pub global:      bool,
+	/// Apply the version-control sources only inside a repository, up to its
+	/// root; without it they apply everywhere, across repositories
+	/// (`--no-require-git`).
+	pub require_git: bool,
+}
+
+/// Which ignore files a walk honours, and where they apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Sources {
-	/// `.ignore`, `.gitignore`, `.git/info/exclude`, and git's global
-	/// excludes file.
-	pub(crate) vcs:     bool,
+	/// `.ignore`, `.gitignore`, `.git/info/exclude`, git's global excludes
+	/// file, and whether the last three need a repository.
+	files:              RipgrepRules,
+	/// The files apply where ripgrep applies them, not where this engine does
+	/// (see the [module docs](self)).
+	ripgrep:            bool,
 	/// A per-directory file above all of those (`fd`'s `.fdignore`).
 	pub(crate) custom:  Option<&'static str>,
 	/// Read the ignore files of the root's ancestors.
@@ -280,16 +303,52 @@ pub(crate) struct Sources {
 }
 
 impl Sources {
+	/// Every version-control source under this engine's own rules.
+	pub(crate) const VCS: Self = Self::standard(true, None, true);
+
+	const fn standard(vcs: bool, custom: Option<&'static str>, parents: bool) -> Self {
+		let files =
+			RipgrepRules { dot: vcs, gitignore: vcs, exclude: vcs, global: vcs, require_git: true };
+		Self { files, ripgrep: false, custom, parents }
+	}
+
 	/// The sources a walk with `opts` honours; `None` when it honours none.
 	pub(crate) const fn of(opts: &crate::walk::Options) -> Option<Self> {
-		if !opts.gitignore && opts.ignore_file.is_none() {
+		let parents = !opts.skip_parent_ignores;
+		let sources = match opts.ripgrep {
+			Some(files) => Self { files, ripgrep: true, custom: opts.ignore_file, parents },
+			None => Self::standard(opts.gitignore, opts.ignore_file, parents),
+		};
+		if sources.custom.is_none() && !sources.files.dot && !sources.needs_repository() {
 			return None;
 		}
-		Some(Self {
-			vcs:     opts.gitignore,
-			custom:  opts.ignore_file,
-			parents: !opts.skip_parent_ignores,
-		})
+		Some(sources)
+	}
+
+	/// Some source is one of git's.
+	const fn needs_repository(&self) -> bool {
+		self.files.gitignore || self.files.exclude || self.files.global
+	}
+
+	/// Whether the `k`th of [`SOURCES`] is honoured.
+	const fn enabled(&self, k: usize) -> bool {
+		match k {
+			0 => self.custom.is_some(),
+			DOT_IGNORE => self.files.dot,
+			GITIGNORE => self.files.gitignore,
+			_ => self.files.exclude,
+		}
+	}
+
+	/// Whether the `k`th of [`SOURCES`] applies only inside a repository.
+	const fn repository_only(&self, k: usize) -> bool {
+		self.files.require_git && (k == EXCLUDE || (self.ripgrep && k == GITIGNORE))
+	}
+
+	/// Whether the `k`th of [`SOURCES`] is read from the walk root's ancestors
+	/// above the nearest repository root, or where there is none.
+	const fn reads_all_ancestors(&self, k: usize) -> bool {
+		k == 0 || (self.ripgrep && (k == DOT_IGNORE || !self.files.require_git))
 	}
 }
 
@@ -308,6 +367,9 @@ const HAS_GIT_FILE: u8 = 32;
 /// Per-directory ignore sources after the custom one (index 0), in
 /// precedence order.
 const SOURCES: [&str; 4] = ["", ".ignore", ".gitignore", ".git/info/exclude"];
+
+const DOT_IGNORE: usize = 1;
+const GITIGNORE: usize = 2;
 
 /// Index of `.git/info/exclude`, which applies only inside a repository.
 pub(crate) const EXCLUDE: usize = 3;
@@ -461,16 +523,9 @@ impl DirIgnores {
 		names: Names,
 		sources: Sources,
 	) -> impl Iterator<Item = (usize, &'static str)> {
-		(0..SOURCES.len()).filter_map(move |k| {
-			let name = if k == 0 {
-				sources.custom?
-			} else if sources.vcs {
-				SOURCES[k]
-			} else {
-				return None;
-			};
-			names.has(SOURCE_FLAGS[k]).then_some((k, name))
-		})
+		(0..SOURCES.len())
+			.filter(move |&k| sources.enabled(k) && names.has(SOURCE_FLAGS[k]))
+			.map(move |k| (k, sources.custom.filter(|_| k == 0).unwrap_or(SOURCES[k])))
 	}
 
 	/// The frame for a directory at walk-relative `base` whose listing
@@ -599,7 +654,7 @@ impl Ignorer {
 		let mut buf = Vec::new();
 		let cwd = std::env::current_dir().map_or_default(|cwd| match_spelling(&cwd).into_owned());
 		let root_spelling = match_spelling(root).into_owned();
-		let global = if sources.vcs {
+		let global = if sources.files.global {
 			global_excludes(session, &mut buf).await
 		} else {
 			None
@@ -622,17 +677,31 @@ impl Ignorer {
 		is_dir: bool,
 		scratch: &mut Vec<u8>,
 	) -> bool {
-		let Some(frame) = frame else { return false };
-		let global = self.global.as_ref().filter(|_| frame.any_git);
-		if !frame.chain_has_matchers && global.is_none() {
-			return false;
-		}
+		self.verdict(frame, rel, is_dir, scratch) == Match::Ignore
+	}
+
+	/// The decision of the chain ending at `frame` on the entry at
+	/// walk-relative `rel`; see [`Self::ignored`].
+	pub(crate) fn verdict(
+		&self,
+		frame: Option<&Frame>,
+		rel: &[u8],
+		is_dir: bool,
+		scratch: &mut Vec<u8>,
+	) -> Match {
+		let any_git = frame.is_some_and(|frame| frame.any_git);
+		let global = self
+			.global
+			.as_ref()
+			.filter(|_| any_git || !self.sources.files.require_git);
 		let mut found = [Match::None; 4];
 		let mut saw_git = false;
-		let mut f = Some(frame);
+		let mut f = frame;
 		while let Some(cur) = f.filter(|f| f.chain_has_matchers) {
 			for (k, slot) in found.iter_mut().enumerate() {
-				if *slot != Match::None || (k == EXCLUDE && (!frame.any_git || saw_git)) {
+				if *slot != Match::None
+					|| (self.sources.repository_only(k) && (!any_git || saw_git))
+				{
 					continue;
 				}
 				if let Some(rules) = &cur.files[k] {
@@ -643,10 +712,10 @@ impl Ignorer {
 			f = cur.parent.as_deref();
 		}
 		if let Some(m) = found.into_iter().find(|m| *m != Match::None) {
-			return m == Match::Ignore;
+			return m;
 		}
-		global.is_some_and(|rules| {
-			rules.matched(self.global_path(rules, rel, scratch), is_dir) == Match::Ignore
+		global.map_or(Match::None, |rules| {
+			rules.matched(self.global_path(rules, rel, scratch), is_dir)
 		})
 	}
 
@@ -726,9 +795,11 @@ fn match_spelling(path: &Path) -> Cow<'_, [u8]> {
 }
 
 /// Frames for `root`'s ancestors, outermost first, minus rules that would
-/// ignore `root`: the custom file of every ancestor, and the version-control
-/// sources of the ancestors up to the nearest repository root (none when no
-/// ancestor is one). `None` without `sources.parents` or any such file.
+/// ignore `root`: the sources read from every ancestor
+/// ([`Sources::reads_all_ancestors`]), and the others of the ancestors up to
+/// the nearest repository root (none when no ancestor is one). `None` without
+/// any such file. Without `sources.parents` no file is read, but ripgrep still
+/// asks whether `root` lies in a repository.
 async fn ancestor_frames(
 	session: &mut Session,
 	root: &Path,
@@ -741,15 +812,18 @@ async fn ancestor_frames(
 			.await
 			.ok()
 	}
-	if !sources.parents {
+	let stops_at_repo = sources.files.require_git;
+	if !sources.parents && !(sources.ripgrep && stops_at_repo && sources.needs_repository()) {
 		return None;
 	}
-	// (ancestor, root relative to it).
-	let mut ancestors: Vec<(&Path, Vec<u8>)> = Vec::new();
+	let finds_repo = sources.needs_repository() || (sources.files.dot && !sources.ripgrep);
+	let reads_all = sources.parents
+		&& (0..SOURCES.len()).any(|k| sources.enabled(k) && sources.reads_all_ancestors(k));
+	// (ancestor, root relative to it, whether its `.git` is a file (see
+	// `linked_exclude`) where it is a repository root).
+	let mut ancestors: Vec<(&Path, Vec<u8>, Option<bool>)> = Vec::new();
 	let mut up: Vec<u8> = Vec::new();
 	let mut repo = None;
-	// The repository root's `.git` is a file (see `linked_exclude`).
-	let mut linked = false;
 	let mut cur = root;
 	while let Some(parent) = codemcp_shell_vfs::parent_path(cur) {
 		let Some(name) = codemcp_shell_vfs::file_name(cur) else {
@@ -761,40 +835,41 @@ async fn ancestor_frames(
 			next.extend_from_slice(&up);
 		}
 		up = next;
-		ancestors.push((parent, up.clone()));
-		if sources.vcs && repo.is_none() {
+		let mut marker = None;
+		if finds_repo && (repo.is_none() || !stops_at_repo) {
 			let git = stat(session, parent, ".git").await;
 			if git.is_some() || stat(session, parent, ".jj").await.is_some() {
-				linked = git.is_some_and(|info| info.file_type == Some(FileType::File));
-				repo = Some(ancestors.len() - 1);
-				// Only the custom file applies above the repository.
-				if sources.custom.is_none() {
-					break;
-				}
+				marker = Some(git.is_some_and(|info| info.file_type == Some(FileType::File)));
+				repo.get_or_insert(ancestors.len());
 			}
+		}
+		ancestors.push((parent, up.clone(), marker));
+		if repo.is_some() && !reads_all {
+			break;
 		}
 		cur = parent;
 	}
 	let mut frame: Option<Arc<Frame>> = None;
-	for (i, (dir, up)) in ancestors.iter().enumerate().rev() {
+	for (i, (dir, up, marker)) in ancestors.iter().enumerate().rev() {
 		let has_git = repo == Some(i);
-		let vcs = repo.is_some_and(|repo| i <= repo);
+		let in_repo = repo.is_some_and(|repo| i <= repo);
 		let mut files: [Option<Arc<Rules>>; 4] = Default::default();
-		if let Some(custom) = sources.custom {
-			let path = codemcp_shell_vfs::join_path(dir, Path::new(custom));
-			files[0] = load_ancestor(session, &path, up, buf).await;
-		}
-		for k in 1..SOURCES.len() {
-			if !vcs || (k == EXCLUDE && !has_git) {
+		for k in 0..SOURCES.len() {
+			if !sources.parents
+				|| !sources.enabled(k)
+				|| !(in_repo || sources.reads_all_ancestors(k))
+				|| (k == EXCLUDE && marker.is_none())
+			{
 				continue;
 			}
-			let path = if k == EXCLUDE && linked {
+			let path = if k == EXCLUDE && *marker == Some(true) {
 				let Some(path) = linked_exclude(session, dir, buf).await else {
 					continue;
 				};
 				path
 			} else {
-				codemcp_shell_vfs::join_path(dir, Path::new(SOURCES[k]))
+				let name = sources.custom.filter(|_| k == 0).unwrap_or(SOURCES[k]);
+				codemcp_shell_vfs::join_path(dir, Path::new(name))
 			};
 			files[k] = load_ancestor(session, &path, up, buf).await;
 		}

@@ -5,16 +5,19 @@
 //!   parsing, no DOS-to-NT path conversion, no per-component re-traversal from
 //!   the drive root, and no `MAX_PATH` limit. Files read through a directory
 //!   handle open the same way.
-//! - Listings use `NtQueryDirectoryFile` with `FileDirectoryInformation`, the
-//!   smallest class that carries attributes, size, and mtime, so Full detail
-//!   costs nothing extra and each call returns as many entries as possible.
+//! - Listings use `NtQueryDirectoryFile` with `FileFullDirectoryInformation`,
+//!   the smallest class that carries attributes, the reparse tag, size, and
+//!   mtime, so Full detail costs nothing extra and each call returns as many
+//!   entries as possible.
 //! - Names convert from UTF-16 straight into the listing arena as WTF-8, which
 //!   round-trips unpaired surrogates back to the exact on-disk name.
 //! - Following path stats use `NtQueryFullAttributesFile`, which answers
 //!   without the caller opening a handle.
 //!
-//! Reparse points (symlinks, junctions, mount points, cloud placeholders) are
-//! reported as symlinks and never descended.
+//! Reparse points that stand for another path (symlinks, junctions, mount
+//! points) are reported as symlinks and never descended. The others hold their
+//! own content (cloud-synced and deduplicated files) and are reported as the
+//! files and directories they are ([`listed_type`]).
 
 use std::{
 	io,
@@ -32,8 +35,8 @@ use windows_sys::{
 		Storage::FileSystem::{
 			FILE_DIRECTORY_FILE, FILE_NETWORK_OPEN_INFORMATION, FILE_OPEN,
 			FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
-			FileDirectoryInformation, FileNetworkOpenInformation, NtCreateFile, NtQueryDirectoryFile,
-			NtQueryFullAttributesFile, NtQueryInformationFile,
+			FileAttributeTagInformation, FileFullDirectoryInformation, FileNetworkOpenInformation,
+			NtCreateFile, NtQueryDirectoryFile, NtQueryFullAttributesFile, NtQueryInformationFile,
 		},
 	},
 	Win32::{
@@ -44,6 +47,7 @@ use windows_sys::{
 		},
 		Storage::FileSystem::{
 			BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+			FILE_ATTRIBUTE_TAG_INFO,
 			FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
 			FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
 			GetVolumeInformationByHandleW, ReadFile, SYNCHRONIZE,
@@ -66,13 +70,45 @@ pub(crate) const WORKERS: usize = 4;
 
 const LIST_BUF: usize = 64 << 10;
 
-// FILE_DIRECTORY_INFORMATION field offsets.
+// FILE_FULL_DIR_INFORMATION field offsets.
 const FDI_NEXT_ENTRY_OFFSET: usize = 0;
 const FDI_LAST_WRITE_TIME: usize = 24;
 const FDI_END_OF_FILE: usize = 40;
 const FDI_FILE_ATTRIBUTES: usize = 56;
 const FDI_FILE_NAME_LENGTH: usize = 60;
-const FDI_FILE_NAME: usize = 64;
+/// The reparse tag of a reparse point, else the size of its extended attributes.
+const FDI_EA_SIZE: usize = 64;
+const FDI_FILE_NAME: usize = 68;
+
+/// Set in the tag of a reparse point that stands for another path
+/// (`IsReparseTagNameSurrogate`).
+const NAME_SURROGATE: u32 = 0x2000_0000;
+
+/// Tags of reparse points that hold no content to read: app execution aliases,
+/// Unix sockets, and the FIFOs and devices of WSL.
+const NO_CONTENT_TAGS: [u32; 5] =
+	[0x8000_001B, 0x8000_0023, 0x8000_0024, 0x8000_0025, 0x8000_0026];
+
+/// Whether the entry with these attributes and reparse `tag` is a reparse
+/// point whose own content reads like any file's or directory's. A file system
+/// that reports no tag (0) may hide a link, so its reparse points are none.
+fn holds_content(attrs: u32, tag: u32) -> bool {
+	attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0
+		&& tag != 0
+		&& tag & NAME_SURROGATE == 0
+		&& !NO_CONTENT_TAGS.contains(&tag)
+}
+
+/// The type of a listed entry from its attributes and reparse `tag`.
+fn listed_type(attrs: u32, tag: u32) -> FileType {
+	if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 && !holds_content(attrs, tag) {
+		FileType::Symlink
+	} else if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+		FileType::Dir
+	} else {
+		FileType::File
+	}
+}
 
 /// 100ns ticks between 1601-01-01 and 1970-01-01.
 const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
@@ -216,10 +252,28 @@ pub(crate) fn open_dir(_s: &mut Scratch, path: &Path) -> io::Result<Handle> {
 	Ok(h)
 }
 
-/// Opens the subdirectory `name` of `parent` without following a reparse
-/// point that replaced it since the listing.
+/// Opens the subdirectory `name` of `parent` without following a link that
+/// replaced it since the listing.
 pub(crate) fn open_child(s: &mut Scratch, parent: &Handle, name: &[u8]) -> io::Result<Handle> {
-	nt_open(s, parent, name, DIR_ACCESS, FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT)
+	let h = nt_open(s, parent, name, DIR_ACCESS, FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT)?;
+	let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+	let mut iosb = IO_STATUS_BLOCK::default();
+	// SAFETY: `info` is a writable buffer of the size passed.
+	let status = unsafe {
+		NtQueryInformationFile(
+			h.as_raw_handle(),
+			&raw mut iosb,
+			(&raw mut info).cast(),
+			size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+			FileAttributeTagInformation,
+		)
+	};
+	if status >= 0 && holds_content(info.FileAttributes, info.ReparseTag) {
+		// The provider of a cloud directory supplies its entries only to a
+		// handle opened through its reparse point.
+		return nt_open(s, parent, name, DIR_ACCESS, FILE_DIRECTORY_FILE);
+	}
+	Ok(h)
 }
 
 const fn is_dot_or_dot_dot_utf16(name: &[u8]) -> bool {
@@ -249,7 +303,7 @@ pub(crate) fn list(
 				&raw mut iosb,
 				buf.as_mut_ptr().cast(),
 				buf.len() as u32,
-				FileDirectoryInformation,
+				FileFullDirectoryInformation,
 				false,
 				null(),
 				restart,
@@ -268,53 +322,53 @@ pub(crate) fn list(
 		if n > buf.len() {
 			return Err(win_error(ERROR_INVALID_DATA));
 		}
-		let mut off = 0;
-		loop {
-			if off + FDI_FILE_NAME > n {
-				return Err(win_error(ERROR_INVALID_DATA));
-			}
-			let rec = &buf[off..n];
-			let next = le32(rec, FDI_NEXT_ENTRY_OFFSET) as usize;
-			let name_len = le32(rec, FDI_FILE_NAME_LENGTH) as usize;
-			if !name_len.is_multiple_of(2) || FDI_FILE_NAME + name_len > rec.len() {
-				return Err(win_error(ERROR_INVALID_DATA));
-			}
-			let wname = &rec[FDI_FILE_NAME..FDI_FILE_NAME + name_len];
-			if name_len > 0 && !is_dot_or_dot_dot_utf16(wname) {
-				let attrs = le32(rec, FDI_FILE_ATTRIBUTES);
-				let (file_type, size) = if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-					(FileType::Symlink, None)
-				} else if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
-					(FileType::Dir, None)
-				} else {
-					(FileType::File, Some(le64(rec, FDI_END_OF_FILE)))
-				};
-				let mtime = filetime_nanos(le64(rec, FDI_LAST_WRITE_TIME) as i64);
-				out.push_with(
-					|names| {
-						push_wtf8(
-							names,
-							wname
-								.as_chunks::<2>()
-								.0
-								.iter()
-								.map(|&unit| u16::from_le_bytes(unit)),
-						);
-					},
-					file_type,
-					size,
-					Some(mtime),
-					0,
-				);
-			}
-			if next == 0 {
-				break;
-			}
-			if next < FDI_FILE_NAME || off + next > n {
-				return Err(win_error(ERROR_INVALID_DATA));
-			}
-			off += next;
+		push_records(&buf[..n], out)?;
+	}
+}
+
+/// Appends the entries of `buf`, a chain of `FILE_FULL_DIR_INFORMATION` records.
+fn push_records(buf: &[u8], out: &mut Listing) -> io::Result<()> {
+	let n = buf.len();
+	let mut off = 0;
+	loop {
+		if off + FDI_FILE_NAME > n {
+			return Err(win_error(ERROR_INVALID_DATA));
 		}
+		let rec = &buf[off..n];
+		let next = le32(rec, FDI_NEXT_ENTRY_OFFSET) as usize;
+		let name_len = le32(rec, FDI_FILE_NAME_LENGTH) as usize;
+		if !name_len.is_multiple_of(2) || FDI_FILE_NAME + name_len > rec.len() {
+			return Err(win_error(ERROR_INVALID_DATA));
+		}
+		let wname = &rec[FDI_FILE_NAME..FDI_FILE_NAME + name_len];
+		if name_len > 0 && !is_dot_or_dot_dot_utf16(wname) {
+			let file_type = listed_type(le32(rec, FDI_FILE_ATTRIBUTES), le32(rec, FDI_EA_SIZE));
+			let size = (file_type == FileType::File).then(|| le64(rec, FDI_END_OF_FILE));
+			let mtime = filetime_nanos(le64(rec, FDI_LAST_WRITE_TIME) as i64);
+			out.push_with(
+				|names| {
+					push_wtf8(
+						names,
+						wname
+							.as_chunks::<2>()
+							.0
+							.iter()
+							.map(|&unit| u16::from_le_bytes(unit)),
+					);
+				},
+				file_type,
+				size,
+				Some(mtime),
+				0,
+			);
+		}
+		if next == 0 {
+			return Ok(());
+		}
+		if next < FDI_FILE_NAME || off + next > n {
+			return Err(win_error(ERROR_INVALID_DATA));
+		}
+		off += next;
 	}
 }
 
@@ -453,10 +507,11 @@ fn stat_win32(path: &Path, follow: bool) -> io::Result<FileInfo> {
 	} else {
 		std::fs::symlink_metadata(path)?
 	};
-	let attrs = meta.file_attributes();
-	let file_type = if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+	// `is_symlink` reads the tag: the attribute alone also marks cloud files,
+	// even when followed.
+	let file_type = if meta.is_symlink() {
 		FileType::Symlink
-	} else if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+	} else if meta.is_dir() {
 		FileType::Dir
 	} else {
 		FileType::File
@@ -533,4 +588,48 @@ pub(crate) fn stable_stamps(h: &Handle, _stamp: &Stamp) -> bool {
 	["NTFS", "ReFS"]
 		.iter()
 		.any(|fs| fs.encode_utf16().eq(name.iter().copied()))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// One listing record named `name`, the last of its chain.
+	fn record(name: &str, attrs: u32, tag: u32) -> Vec<u8> {
+		let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+		let mut rec = vec![0u8; FDI_FILE_NAME];
+		let mut put = |at: usize, value: u32| rec[at..at + 4].copy_from_slice(&value.to_le_bytes());
+		put(FDI_END_OF_FILE, 7);
+		put(FDI_FILE_ATTRIBUTES, attrs);
+		put(FDI_FILE_NAME_LENGTH, name.len() as u32);
+		put(FDI_EA_SIZE, tag);
+		rec.extend(name);
+		rec
+	}
+
+	#[test]
+	fn only_reparse_points_that_name_another_path_are_listed_as_links() {
+		const REPARSE: u32 = FILE_ATTRIBUTE_REPARSE_POINT;
+		const DIR: u32 = FILE_ATTRIBUTE_DIRECTORY;
+		for (what, attrs, tag, file_type, size) in [
+			("cloud file", REPARSE, 0x9000_001A, FileType::File, Some(7)),
+			("cloud file of a sync root", REPARSE, 0x9000_601A, FileType::File, Some(7)),
+			("cloud directory", REPARSE | DIR, 0x9000_301A, FileType::Dir, None),
+			("deduplicated file", REPARSE, 0x8000_0013, FileType::File, Some(7)),
+			("symlink", REPARSE, 0xA000_000C, FileType::Symlink, None),
+			("directory symlink", REPARSE | DIR, 0xA000_000C, FileType::Symlink, None),
+			("junction", REPARSE | DIR, 0xA000_0003, FileType::Symlink, None),
+			("WSL symlink", REPARSE, 0xA000_001D, FileType::Symlink, None),
+			("Unix socket", REPARSE, 0x8000_0023, FileType::Symlink, None),
+			("reparse point without a tag", REPARSE, 0, FileType::Symlink, None),
+			("file with extended attributes", 0, 0x9000_001A, FileType::File, Some(7)),
+			("directory", DIR, 0, FileType::Dir, None),
+		] {
+			let mut out = Listing::default();
+			push_records(&record("é.txt", attrs, tag), &mut out).unwrap();
+			let [entry] = out.records() else { panic!("{what}: one entry") };
+			assert_eq!((entry.file_type, entry.size), (file_type, size), "{what}");
+			assert_eq!(out.name(entry), "é.txt".as_bytes(), "{what}");
+		}
+	}
 }

@@ -1,14 +1,11 @@
 //! The host's mount table, as walks need it: which directories are network
 //! filesystems (NFS, SMB, ...) and which of those an ovnfs daemon serves.
 //!
-//! A walk rooted on a local filesystem reports the network mount points it
-//! meets but does not descend into them ([`Fences`]): a remote tree costs a
-//! round trip per directory, and one mounted under `$HOME` (`OrbStack`'s
-//! Docker store, a NAS share, an autofs trigger) can hold millions of
-//! entries. A walk rooted on a network filesystem walks it like any other.
-//! ovnfs mounts are never fenced: their daemon runs on this host, and
-//! searches below one of its checkouts are answered by the daemon itself
-//! ([`ovnfs_root`]).
+//! Walks descend into network mounts like into any directory, as `find`, `rg`,
+//! `fd` and `grep -r` do; upstream leaves them out, which a search cannot tell
+//! from an empty tree. A walk rooted on a network filesystem reads further
+//! ahead ([`remote_root`]). Searches below a checkout of an ovnfs daemon on
+//! this host are answered by the daemon itself ([`ovnfs_root`]).
 //!
 //! The table is read without touching any mounted filesystem (`getfsstat`
 //! with `MNT_NOWAIT` on macOS, `/proc/self/mountinfo` on Linux) and shared by
@@ -45,9 +42,17 @@ pub(crate) struct Mount {
 #[derive(Debug, Default)]
 pub(crate) struct Mounts(Vec<Mount>);
 
+/// Stands in for the host's mount table while set.
+#[cfg(test)]
+pub(crate) static TEST_TABLE: Mutex<Option<Vec<Mount>>> = Mutex::new(None);
+
 impl Mounts {
 	/// The current table, read at most once per [`TTL`].
 	pub(crate) fn current() -> Arc<Self> {
+		#[cfg(test)]
+		if let Some(table) = &*TEST_TABLE.lock() {
+			return Arc::new(Self(table.clone()));
+		}
 		static CACHE: Mutex<Option<(Instant, Arc<Mounts>)>> = Mutex::new(None);
 		let mut cache = CACHE.lock();
 		if let Some((read, mounts)) = &*cache
@@ -71,70 +76,17 @@ impl Mounts {
 	}
 }
 
-/// The network mounts one walk does not descend into, as walk-relative
-/// `/`-separated paths; see the [module docs](self).
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Fences {
-	points: Arc<[Box<[u8]>]>,
-	remote: bool,
-}
-
-impl Fences {
-	/// The fences of a walk of `root` (absolute in `fs`'s spelling): network
-	/// mounts strictly below it, other than ovnfs ones, unless `root` itself
-	/// lies on a network filesystem. None for providers.
-	pub(crate) fn of(fs: &Fs, root: &Path) -> Self {
-		if !fs.is_native() {
-			return Self::default();
-		}
-		let mounts = Mounts::current();
-		if !mounts.0.iter().any(|mount| mount.remote) {
-			return Self::default();
-		}
-		let Ok(root) = std::fs::canonicalize(root) else {
-			return Self::default();
-		};
-		Self::below(&mounts, &root)
+/// Whether `root` (absolute in `fs`'s spelling) lies on a network filesystem:
+/// every listing below it is a round trip, so walks keep more of them in
+/// flight. `false` for providers.
+pub(crate) fn remote_root(fs: &Fs, root: &Path) -> bool {
+	if !fs.is_native() {
+		return false;
 	}
-
-	fn below(mounts: &Mounts, root: &Path) -> Self {
-		if mounts.holding(root).is_some_and(|mount| mount.remote) {
-			return Self { points: Arc::default(), remote: true };
-		}
-		let points = mounts
-			.0
-			.iter()
-			.filter(|mount| mount.remote && mount.ovnfs.is_none())
-			.filter_map(|mount| {
-				let rel = mount.point.strip_prefix(root).ok()?;
-				let rel = rel.as_os_str().as_encoded_bytes();
-				(!rel.is_empty()).then(|| walk_spelling(rel))
-			})
-			.collect();
-		Self { points, remote: false }
-	}
-
-	/// Whether the directory at walk-relative `rel` is fenced off.
-	pub(crate) fn contains(&self, rel: &[u8]) -> bool {
-		self.points.iter().any(|fenced| **fenced == *rel)
-	}
-
-	/// The walk's root lies on a network filesystem: every listing is a round
-	/// trip, so walks keep more of them in flight.
-	pub(crate) const fn remote_root(&self) -> bool {
-		self.remote
-	}
-}
-
-/// A root-relative host path in walk spelling (`/` separators).
-fn walk_spelling(rel: &[u8]) -> Box<[u8]> {
-	if cfg!(windows) {
-		rel.iter()
-			.map(|&b| if b == b'\\' { b'/' } else { b })
-			.collect()
-	} else {
-		rel.into()
-	}
+	let mounts = Mounts::current();
+	mounts.0.iter().any(|mount| mount.remote)
+		&& std::fs::canonicalize(root)
+			.is_ok_and(|root| mounts.holding(&root).is_some_and(|mount| mount.remote))
 }
 
 /// The admin socket of the ovnfs daemon that answers for `root`, with
@@ -371,30 +323,6 @@ mod tests {
 
 	fn mount(point: &str, remote: bool, ovnfs: Option<&str>) -> Mount {
 		Mount { point: point.into(), remote, ovnfs: ovnfs.map(PathBuf::from) }
-	}
-
-	/// A local root fences the non-ovnfs network mounts below it; a root on a
-	/// network filesystem fences nothing.
-	#[test]
-	fn fences_remote_mounts_below_local_roots_only() {
-		let mounts = Mounts(vec![
-			mount("/", false, None),
-			mount("/Users/me/OrbStack", true, None),
-			mount("/Users/me/nas/share", true, None),
-			mount("/Users/me/checkouts", true, Some("/state/admin.sock")),
-			mount("/Users/other/OrbStack", true, None),
-		]);
-		let fences = Fences::below(&mounts, Path::new("/Users/me"));
-		assert!(fences.contains(b"OrbStack"));
-		assert!(fences.contains(b"nas/share"));
-		assert!(!fences.contains(b"checkouts"));
-		assert!(!fences.contains(b"nas"));
-		assert_eq!(fences.points.len(), 2);
-		assert!(!fences.remote_root());
-		for remote in ["/Users/me/OrbStack/docker", "/Users/me/OrbStack"] {
-			let fences = Fences::below(&mounts, Path::new(remote));
-			assert!(fences.points.is_empty() && fences.remote_root(), "{remote}");
-		}
 	}
 
 	/// The Unix-socket NFS source names the daemon's state directory; other

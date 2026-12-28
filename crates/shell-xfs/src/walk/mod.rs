@@ -62,7 +62,10 @@ pub use tree::{Event, Follow, Order, Tree, TreeEntry, TreeOptions};
 
 pub(crate) use self::parallel::Sink;
 use self::{arena::Arena, parallel::Stored};
-use crate::fs::{Detail, Dir, FileType, Fs, Session};
+use crate::{
+	fs::{Detail, Dir, FileType, Fs, Session},
+	ignore::{Match, RipgrepRules},
+};
 
 /// A caller's handle on one walk's stop flag ([`Options::stop`]).
 ///
@@ -143,6 +146,45 @@ impl Drop for StopOnDrop {
 	}
 }
 
+/// The test behind an [`Admit`].
+type AdmitFn =
+	dyn Fn(&mut Worker<'_>, &Entry<'_>, &mut dyn FnMut() -> Match) -> bool + Send + Sync;
+
+/// A caller's own say on which entries a walk admits ([`Options::admit`]).
+///
+/// The test gets the entry and a function that asks the walk's ignore files
+/// about it, so that the caller decides what outranks them and whether they
+/// can show a hidden entry.
+#[derive(Clone)]
+pub struct Admit(Arc<AdmitFn>);
+
+impl Admit {
+	/// Admits the entries `test` returns `true` for.
+	pub fn new(
+		test: impl Fn(&mut Worker<'_>, &Entry<'_>, &mut dyn FnMut() -> Match) -> bool
+		+ Send
+		+ Sync
+		+ 'static,
+	) -> Self {
+		Self(Arc::new(test))
+	}
+}
+
+impl fmt::Debug for Admit {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("Admit")
+	}
+}
+
+/// Two are equal when they are the same test.
+impl PartialEq for Admit {
+	fn eq(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.0, &other.0)
+	}
+}
+
+impl Eq for Admit {}
+
 /// Traversal options shared by [`walk`] and [`collect`]. The default walks
 /// everything except hidden entries, honouring no ignore files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -152,6 +194,13 @@ pub struct Options {
 	/// Honour `.ignore`, `.gitignore`, `.git/info/exclude`, and git's global
 	/// excludes ([`crate::ignore`]).
 	pub gitignore:           bool,
+	/// Honour these sources by ripgrep's rules instead of
+	/// [`Self::gitignore`]'s.
+	pub ripgrep:             Option<RipgrepRules>,
+	/// Decides which entries are admitted, in place of [`Self::hidden`] and of
+	/// the ignore files, which it may ask. A directory left out is not
+	/// descended.
+	pub admit:               Option<Admit>,
 	/// One more ignore file read in every directory and in the root's
 	/// ancestors up to the filesystem root (`fd`'s `.fdignore`): it beats
 	/// the files of [`Self::gitignore`] and applies with or without them.
@@ -180,7 +229,7 @@ pub struct Options {
 	pub workers:             Option<usize>,
 	/// Reuse unchanged directories' listings from earlier walks ([`cache`]).
 	/// Only [`Detail::Minimal`] native walks without an
-	/// [`Self::ignore_file`] consult it.
+	/// [`Self::ignore_file`] or [`Self::ripgrep`] rules consult it.
 	pub cache:               bool,
 	/// The flag this walk ends on, when the caller wants to hold a clone and
 	/// end the walk from its own frame ([`Stop`]). The walk makes its own
@@ -674,6 +723,10 @@ pub(crate) fn give_session(fs: &Fs, session: Session) {
 		}
 	}
 }
+
+/// CodeMCP's own tests of the walkers.
+#[cfg(test)]
+mod walk_tests;
 
 #[cfg(any())] // upstream test code: not built in CodeMCP
 mod tests;

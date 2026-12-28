@@ -54,7 +54,7 @@ use super::{
 	take_session,
 };
 use crate::{
-	fs::{Detail, Dir, FileId, FileType, Fs, Listing, Record, Session, mounts::Fences},
+	fs::{Detail, Dir, FileId, FileType, Fs, Listing, Record, Session, mounts::remote_root},
 	ignore::{DirIgnores, Frame as IgnoreFrame, Ignorer, Names, Sources},
 };
 
@@ -694,11 +694,10 @@ impl Tree {
 			Phase::Root
 		};
 		let file_type = file_type.unwrap_or(FileType::File);
-		let fences = Fences::of(fs, &abs_root);
 		let runtime = Handle::try_current().ok().filter(|_| fs.is_native());
 		let workers = Options { workers: opts.workers, ..Options::default() }.parallelism(fs);
 		let window = match runtime {
-			Some(_) if workers > 1 && fences.remote_root() => REMOTE_WINDOW,
+			Some(_) if workers > 1 && remote_root(fs, &abs_root) => REMOTE_WINDOW,
 			Some(_) if workers > 1 => workers,
 			_ => 0,
 		};
@@ -726,7 +725,6 @@ impl Tree {
 				open_dirs: 0,
 				error: None,
 				after: After::Nothing,
-				fences,
 				crew: runtime.filter(|_| window > 0).map(Crew::new),
 				window,
 				active: Arc::default(),
@@ -899,8 +897,6 @@ struct Cx {
 	/// The failure [`Emit::Error`] reports.
 	error:     Option<DirError>,
 	after:     After,
-	/// Network mounts not descended into.
-	fences:    Fences,
 	/// Runs read-ahead listings; `None` when none are read ahead (providers,
 	/// outside tokio, one worker).
 	crew:      Option<Crew>,
@@ -971,9 +967,8 @@ impl Cx {
 			self.root_dev = self.session.identify(&self.root).await.ok();
 		}
 		let inherited = if self.opts.gitignore {
-			let sources = Sources { vcs: true, custom: None, parents: true };
 			let (ignorer, frame) =
-				Ignorer::new(&mut self.session, &self.fs, &self.root, sources).await;
+				Ignorer::new(&mut self.session, &self.fs, &self.root, Sources::VCS).await;
 			self.ignorer = Some(ignorer);
 			frame
 		} else {
@@ -1069,7 +1064,7 @@ impl Cx {
 	}
 
 	/// Whether the traversal descends into `frame`'s listed subdirectory
-	/// `name`, as far as names, fences, and ignore files tell.
+	/// `name`, as far as names and ignore files tell.
 	fn descends(&mut self, frame: &Frame, name: &[u8]) -> bool {
 		if pruned(name, self.opts.hidden, self.opts.skip_git, self.opts.skip_node_modules) {
 			return false;
@@ -1080,10 +1075,9 @@ impl Cx {
 			self.scratch.push(b'/');
 		}
 		self.scratch.extend_from_slice(name);
-		!self.fences.contains(&self.scratch)
-			&& !self.ignorer.as_ref().is_some_and(|ignorer| {
-				ignorer.ignored(frame.ignore.as_deref(), &self.scratch, true, &mut self.ign)
-			})
+		!self.ignorer.as_ref().is_some_and(|ignorer| {
+			ignorer.ignored(frame.ignore.as_deref(), &self.scratch, true, &mut self.ign)
+		})
 	}
 
 	/// Lists the subdirectory `name` at `depth` of `parent` (open, else by
@@ -1229,9 +1223,7 @@ impl Cx {
 		}
 		let reported = depth >= self.opts.min_depth;
 		let report = Post { file_type, depth, size, mtime };
-		let descend = is_dir
-			&& self.opts.max_depth.is_none_or(|max| depth < max)
-			&& !self.fences.contains(&self.rel);
+		let descend = is_dir && self.opts.max_depth.is_none_or(|max| depth < max);
 		if reported && !self.opts.contents_first {
 			self.after = if descend {
 				After::Descend(Descent { index, followed, target, depth, saved })

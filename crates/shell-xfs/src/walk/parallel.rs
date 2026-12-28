@@ -48,8 +48,8 @@ use super::{
 	give_session, join_child_into, join_into, pruned, take_session,
 };
 use crate::{
-	fs::{Detail, Dir, FileId, FileInfo, FileType, Fs, Listing, Session, mounts::Fences},
-	ignore::{DirIgnores, Frame, Ignorer, Names, Sources},
+	fs::{Detail, Dir, FileId, FileInfo, FileType, Fs, Listing, Session},
+	ignore::{DirIgnores, Frame, Ignorer, Match, Names, Sources},
 };
 
 /// Directory handles kept open so pending children can open relative to
@@ -469,8 +469,6 @@ struct Ctx<K: Sink> {
 	cache:     Option<&'static Cache>,
 	/// Device of the root under `same_file_system`.
 	root_dev:  Option<FileId>,
-	/// Network mounts not descended into.
-	fences:    Fences,
 	retained:  Arc<AtomicUsize>,
 	/// Job queue, taken and dropped (closing it) once the walk is over.
 	jobs:      RwLock<Option<flume::Sender<Job>>>,
@@ -594,6 +592,7 @@ pub(super) async fn start<K: Sink>(
 				&& fs.is_native()
 				&& !opts.same_file_system
 				&& opts.ignore_file.is_none()
+				&& opts.ripgrep.is_none()
 		});
 		let (ignorer, root_frame) = match Sources::of(&opts) {
 			Some(sources) => {
@@ -608,7 +607,6 @@ pub(super) async fn start<K: Sink>(
 			None
 		};
 		let (jobs, queue) = flume::unbounded();
-		let fences = Fences::of(&fs, &abs_root);
 		let ctx = Arc::new(Ctx {
 			fs,
 			root: abs_root,
@@ -617,7 +615,6 @@ pub(super) async fn start<K: Sink>(
 			ignorer,
 			cache,
 			root_dev,
-			fences,
 			retained: Arc::new(AtomicUsize::new(0)),
 			jobs: RwLock::new(Some(jobs)),
 			pending: AtomicUsize::new(0),
@@ -1016,7 +1013,8 @@ impl<K: Sink> Ctx<K> {
 				break;
 			}
 			let name = listing.name(record);
-			if pruned(name, opts.hidden, opts.skip_git, opts.skip_node_modules) {
+			let hidden = opts.hidden || opts.admit.is_some();
+			if pruned(name, hidden, opts.skip_git, opts.skip_node_modules) {
 				continue;
 			}
 			let (mut file_type, mut size, mut mtime) = (record.file_type, record.size, record.mtime);
@@ -1033,14 +1031,20 @@ impl<K: Sink> Ctx<K> {
 			volatile.truncate(stem);
 			volatile.extend_from_slice(name);
 			let path = volatile.as_slice();
-			if let Some(ignorer) = &self.ignorer
-				&& ignorer.ignored(frame.map(|frame| &**frame), path, is_dir, ign)
-			{
-				continue;
-			}
 			let mut kept = None;
 			let mut entry = Entry { path, file_type, depth, size, mtime };
 			let mut worker = Worker { fs: &self.fs, root: &self.root, abs: &mut *abs };
+			let mut verdict = || match &self.ignorer {
+				Some(ignorer) => ignorer.verdict(frame.map(|frame| &**frame), path, is_dir, ign),
+				None => Match::None,
+			};
+			let admitted = match &opts.admit {
+				Some(admit) => (admit.0)(&mut worker, &entry, &mut verdict),
+				None => verdict() != Match::Ignore,
+			};
+			if !admitted {
+				continue;
+			}
 			let action = self.sink.visit(&mut worker, &mut entry, &mut batch);
 			match action {
 				Action::Stop => {
@@ -1070,7 +1074,7 @@ impl<K: Sink> Ctx<K> {
 					}
 				},
 			}
-			if action == Action::Prune || !is_dir || !descend || self.fences.contains(path) {
+			if action == Action::Prune || !is_dir || !descend {
 				continue;
 			}
 			let bytes = kept.unwrap_or_else(|| arena.push(&[path]));
