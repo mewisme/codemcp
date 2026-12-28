@@ -268,7 +268,7 @@ jobs:
           set -euo pipefail
           test -n "$OVSX_PAT" || { echo "::error::Set the protected environment secret OVSX_BOOTSTRAP_PAT for the first release"; exit 1; }
           for target in win32-x64 linux-x64 darwin-arm64; do
-            npx --yes ovsx@1.4.0 publish "dist-vsix/codemcp-${RELEASE_VERSION}-${target}.vsix"
+            pnpm exec ovsx publish "dist-vsix/codemcp-${RELEASE_VERSION}-${target}.vsix"
           done
       - name: Publish to Open VSX (OIDC for subsequent releases)
         if: needs.preflight.outputs.tag != 'v0.1.0-vsc'
@@ -278,7 +278,7 @@ jobs:
         run: |
           set -euo pipefail
           for target in win32-x64 linux-x64 darwin-arm64; do
-            env -u OVSX_PAT npx --yes ovsx@1.4.0 publish "dist-vsix/codemcp-${RELEASE_VERSION}-${target}.vsix" --trusted-publishing
+            env -u OVSX_PAT pnpm exec ovsx publish "dist-vsix/codemcp-${RELEASE_VERSION}-${target}.vsix" --trusted-publishing
           done
 
   github-release:
