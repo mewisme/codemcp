@@ -76,7 +76,6 @@ const enabled = (): boolean => vscode.workspace.getConfiguration("codemcp").get<
 export function registerCapabilities(context: vscode.ExtensionContext, coordination: Coordination, host: (method: string, payload: Record<string, unknown>) => Promise<unknown>, log: (line: string) => void, changed: () => void): { secretFacts(): CapabilitySecretFacts; registerForms(editors: EditorService, select: (alias: string) => void): void } {
   const globalDir = () => globalConfigDir(process.env, homedir());
   const request = (method: string, payload: Record<string, unknown>): Promise<unknown> => coordination.request(method, payload);
-  const attached = (): boolean => coordination.view().state !== "unknown";
   const effective = new EffectiveRelay({ request, host, log });
   let locks: CapLock[] = [];
   let bundles: CapBundle[] = [];
@@ -95,6 +94,8 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
         changed();
       }
       void effective.refresh();
+      // Also after this window became the active one, which syncs again.
+      sendCredentials();
     },
   });
   const snapshot = async (): Promise<CapSnapshot> => {
@@ -109,7 +110,7 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
       save: (names) => context.globalState.update("codemcp.capability.credentialNames", [...names]),
     },
     request,
-    attached,
+    attached: () => coordination.heldLease() !== undefined,
     servers: async () => (await snapshot()).servers,
     folderOf: (server) => (server.scope === "global" ? undefined : (roots().find((r) => r.path !== null && r.path === server.source.folder)?.path ?? undefined)),
     changed,
@@ -170,7 +171,7 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
     sync,
     { dispose: () => watching.dispose() },
     coordination.onLink((up) => {
-      if (up) void sync.flush().then(sendCredentials);
+      if (up) void sync.flush();
       else credentials.linkLost();
     }),
     coordination.onGatewayEvent((method, payload) => {

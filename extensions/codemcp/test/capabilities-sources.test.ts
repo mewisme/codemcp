@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resetL10n, setLanguage, t } from "../src/i18n.js";
 import { applyBundle, parseBundle, planBundle, planRemoval, removeBundle } from "../src/ui/capability-bundles.js";
 import { parseRegistryPage, searchRegistry } from "../src/ui/capability-registry.js";
 
@@ -24,6 +25,38 @@ describe("a bundle", () => {
     }
     expect(() => parseBundle(bundle({ hooks: [] }))).toThrow();
     expect(() => parseBundle(bundle({ servers: { a: { transport: "stdio", command: "x", env: { API_KEY: "v" } } } }))).toThrow();
+  });
+
+  it("is refused when it does not match its own digest, and may name its schema", () => {
+    const signed = {
+      $schema: "https://example.com/bundle.schema.json", schemaVersion: 1, description: "Trợ lý", version: "1.0.0", license: "MIT",
+      files: [{ path: "rules/style.md", content: "Be brief.\n" }],
+      // The gateway sorts keys by their UTF-8 bytes, which is not the order of JavaScript strings for these two.
+      servers: { docs: { transport: "stdio", command: "x", env: { "\u{1f600}": "2", "\uff5e": "1" } } },
+      // Made with another implementation of the documented form.
+      digest: "sha256:6b8ed8f09e87249164b588d06ff952a34b06473b1724008e729160721a144b99",
+    };
+    expect(parseBundle(JSON.stringify(signed)).description).toBe("Trợ lý");
+    expect(() => parseBundle(JSON.stringify({ ...signed, license: "Apache-2.0" }))).toThrow(t("capabilities.bundle.error.digest"));
+    expect(() => parseBundle(bundle({ digest: null }))).toThrow(t("capabilities.bundle.error.digest"));
+  });
+
+  it("says why it was refused in the language of the editor", async () => {
+    const english = t("capabilities.bundle.error.not_json");
+    const plan = await planBundle(parseBundle(bundle()), target());
+    await mkdir(join(dir, ".agents", "rules"), { recursive: true });
+    await writeFile(join(dir, ".agents", "rules", "style.md"), "theirs");
+    setLanguage("vi");
+    try {
+      expect(t("capabilities.bundle.error.not_json")).not.toBe(english);
+      expect(() => parseBundle("{")).toThrow(t("capabilities.bundle.error.not_json"));
+      expect(() => parseBundle(bundle({ servers: { a: { transport: "stdio", command: "x", env: { API_KEY: "v" } } } }))).toThrow(t("capabilities.bundle.error.secret", { server: "a" }));
+      await expect(applyBundle(plan)).rejects.toThrow(t("capabilities.bundle.error.changed", { path: "rules/style.md" }));
+      await writeFile(join(dir, ".agents", "mcp.json"), "{");
+      await expect(planBundle(parseBundle(bundle()), target())).rejects.toThrow(t("capabilities.bundle.error.mcp"));
+    } finally {
+      resetL10n();
+    }
   });
 
   it("writes every file and the server, with a lock entry for the resolved digest", async () => {

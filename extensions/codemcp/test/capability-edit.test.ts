@@ -1,8 +1,9 @@
 // CAS edits of mcp.json and the read-only import preview.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, promises as fsp, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { atomicWrite } from "../src/workspace/capabilities/atomic.js";
 import { applyServerEdit, editMcpText, readMcpFile, type EditTarget } from "../src/workspace/capabilities/edit.js";
 import { previewImport } from "../src/workspace/capabilities/import.js";
 
@@ -37,6 +38,25 @@ describe("applyServerEdit", () => {
     expect(next.text).toContain("\r\n\t\"servers\"");
     expect(next.text!.replace(/\r\n/g, "")).not.toContain("\n");
     expect(readdirSync(join(target.base, ".cm"))).toEqual(["mcp.json"]);
+  });
+
+  it("creates the file on a file system without hard links, never over one made meanwhile", async () => {
+    const link = vi.spyOn(fsp, "link");
+    try {
+      for (const code of ["EPERM", "ENOTSUP", "ENOSYS", "EISDIR"]) {
+        link.mockRejectedValue(Object.assign(new Error(code), { code }));
+        const target: EditTarget = { scope: "projectLocal", base: temp() };
+        const { path, text } = await applyServerEdit(target, { kind: "upsert", id: "one", server }, null);
+        expect(readFileSync(path, "utf8"), code).toBe(text);
+        await expect(atomicWrite(path, "other", { mode: 0o666, create: true }), code).rejects.toMatchObject({ code: "EEXIST" });
+        expect(readFileSync(path, "utf8"), code).toBe(text);
+        expect(readdirSync(join(target.base, ".cm")), code).toEqual(["mcp.json"]);
+      }
+      link.mockRejectedValue(Object.assign(new Error("full"), { code: "ENOSPC" }));
+      await expect(applyServerEdit({ scope: "projectLocal", base: temp() }, { kind: "upsert", id: "one", server }, null)).rejects.toMatchObject({ code: "ENOSPC" });
+    } finally {
+      link.mockRestore();
+    }
   });
 
   it("lets one of two concurrent edits of the same revision win", async () => {

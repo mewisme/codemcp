@@ -276,7 +276,8 @@ again or the definition is back as it was. A global profile stays chosen when yo
 A bundle needs `version`, `license` and `files` (`{path, content}`, paths as in the table above,
 except `bundles/`), and may hold `servers`, `requires` (names) and `digest`. Every file must be
 valid on its own. `digest` is `sha256:` of the bundle without that field, as compact JSON with
-sorted keys. A bundle carries no hooks or executables, and reading it activates nothing.
+sorted keys; a bundle that does not match its `digest` is refused. A bundle carries no hooks or
+executables, and reading it activates nothing.
 
 ### Plugins
 

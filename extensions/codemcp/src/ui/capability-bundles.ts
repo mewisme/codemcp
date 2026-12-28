@@ -4,6 +4,7 @@
 import { promises as fsp } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
+import { t } from "../i18n.js";
 import { isInside } from "../workspace/fsguard.js";
 import { atomicWrite } from "../workspace/capabilities/atomic.js";
 import { editMcpText, type EditTarget } from "../workspace/capabilities/edit.js";
@@ -32,33 +33,43 @@ export interface Bundle {
   digest: string;
 }
 
+/** The text the gateway digests (`capability-config` `canonical_json`): compact, keys in the order of their UTF-8 bytes. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (!isObject(value)) return JSON.stringify(value);
+  const keys = Object.keys(value).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
+}
+
 /** `fallbackName` names a bundle that does not name itself (its file). */
 export function parseBundle(text: string, fallbackName = "bundle"): Bundle {
-  if (Buffer.byteLength(text) > MAX_BUNDLE_BYTES) throw bad("the bundle is too large");
+  if (Buffer.byteLength(text) > MAX_BUNDLE_BYTES) throw bad(t("capabilities.bundle.too_large"));
   let doc: unknown;
   try {
     doc = JSON.parse(text);
   } catch {
-    throw bad("the bundle is not valid JSON");
+    throw bad(t("capabilities.bundle.error.not_json"));
   }
-  if (!isObject(doc) || doc["schemaVersion"] !== 1) throw bad("the bundle is not a schemaVersion 1 document");
-  const known = ["schemaVersion", "name", "enabled", "description", "version", "license", "files", "servers", "requires", "digest"];
+  if (!isObject(doc) || doc["schemaVersion"] !== 1) throw bad(t("capabilities.bundle.error.version"));
+  const known = ["$schema", "schemaVersion", "name", "enabled", "description", "version", "license", "files", "servers", "requires", "digest"];
   const extra = Object.keys(doc).find((k) => !known.includes(k));
-  if (extra !== undefined) throw bad(`the bundle has an unknown field ${plain(extra, 40)}`);
+  if (extra !== undefined) throw bad(t("capabilities.bundle.error.unknown_field", { field: plain(extra, 40) }));
+  const { digest: claimed, ...unsigned } = doc;
+  if (Object.hasOwn(doc, "digest") && claimed !== digestOf(canonical(unsigned))) throw bad(t("capabilities.bundle.error.digest"));
   const { name = fallbackName, description, version, license, files, servers = {}, requires = [] } = doc;
-  if (typeof name !== "string" || !DEFINITION_NAME.test(name)) throw bad("the bundle name is not usable");
-  if (typeof description !== "string" || typeof version !== "string" || typeof license !== "string") throw bad("the bundle needs a description, a version and a license");
-  if (!Array.isArray(files) || files.length > MAX_FILES || !isObject(servers) || !Array.isArray(requires)) throw bad("the bundle has a malformed files, servers or requires field");
+  if (typeof name !== "string" || !DEFINITION_NAME.test(name)) throw bad(t("capabilities.bundle.error.name"));
+  if (typeof description !== "string" || typeof version !== "string" || typeof license !== "string") throw bad(t("capabilities.bundle.error.facts"));
+  if (!Array.isArray(files) || files.length > MAX_FILES || !isObject(servers) || !Array.isArray(requires)) throw bad(t("capabilities.bundle.error.lists"));
   const seen = new Set<string>();
   const list = files.map((f) => {
-    if (!isObject(f) || typeof f["path"] !== "string" || typeof f["content"] !== "string" || !ALLOWED.test(f["path"])) throw bad("a bundle file is not a definition file CodeMCP may write");
-    if (seen.has(f["path"])) throw bad("the bundle names a file twice");
+    if (!isObject(f) || typeof f["path"] !== "string" || typeof f["content"] !== "string" || !ALLOWED.test(f["path"])) throw bad(t("capabilities.bundle.error.file"));
+    if (seen.has(f["path"])) throw bad(t("capabilities.bundle.error.file_twice", { path: f["path"] }));
     seen.add(f["path"]);
     return { path: f["path"], content: f["content"] };
   });
   for (const [id, spec] of Object.entries(servers)) {
-    if (!SERVER_ID.test(id) || !isObject(spec)) throw bad("a bundle server is not a server definition");
-    if (plaintextSecrets(spec).length > 0) throw bad(`the server ${id} of the bundle holds a plaintext secret`);
+    if (!SERVER_ID.test(id) || !isObject(spec)) throw bad(t("capabilities.bundle.error.server"));
+    if (plaintextSecrets(spec).length > 0) throw bad(t("capabilities.bundle.error.secret", { server: id }));
   }
   return {
     name,
@@ -90,29 +101,39 @@ async function current(target: EditTarget, relative: string): Promise<string | n
   for (let depth = segs.length - 1; depth > 0; depth--) {
     const real = await fsp.realpath(join(base, ...segs.slice(0, depth))).catch(() => undefined);
     if (real === undefined) continue;
-    if (!isInside(base, real, caseInsensitiveFs, sep)) throw bad("a target directory resolves outside its root");
+    if (!isInside(base, real, caseInsensitiveFs, sep)) throw bad(t("capabilities.bundle.error.outside", { path: relative }));
     break;
   }
   const read = await readContained(base, segs);
   if (read.kind === "missing") return null;
-  if (read.kind === "problem") throw bad(`${relative} ${read.message}`);
+  if (read.kind === "problem") throw bad(read.code === "escapesRoot" ? t("capabilities.bundle.error.outside", { path: relative }) : t("capabilities.bundle.error.unreadable", { path: relative }));
   const stat = await fsp.lstat(join(base, ...segs));
-  if (!stat.isFile()) throw bad(`${relative} is not a regular file`);
+  if (!stat.isFile()) throw bad(t("capabilities.bundle.error.unreadable", { path: relative }));
   return read.text;
 }
 
 async function planned(target: EditTarget, relative: string, after: (before: string | null) => string): Promise<PlannedWrite> {
   const before = await current(target, relative);
   const next = after(before);
-  if (Buffer.byteLength(next) > MAX_FILE_BYTES) throw bad(`${relative} would become too large`);
+  if (Buffer.byteLength(next) > MAX_FILE_BYTES) throw bad(t("capabilities.bundle.error.target_too_large", { path: relative }));
   return { path: join(dirOf(target), ...relative.split("/")), relative, before, after: next, change: before === null ? "new" : before === next ? "same" : "replace" };
+}
+
+/** `mcp.json` with the servers of the bundle in it. */
+function withServers(before: string | null, servers: [string, Record<string, unknown>][]): string {
+  try {
+    return servers.reduce<string | null>((text, [id, server]) => editMcpText(text, { kind: "upsert", id, server }), before)!;
+  } catch (e) {
+    if (e instanceof ProtocolError) throw new ProtocolError(e.code, t("capabilities.bundle.error.mcp"));
+    throw e;
+  }
 }
 
 export async function planBundle(bundle: Bundle, target: EditTarget): Promise<BundlePlan> {
   const writes: PlannedWrite[] = [];
   for (const file of bundle.files) writes.push(await planned(target, file.path, () => file.content));
   const servers = Object.entries(bundle.servers);
-  if (servers.length > 0) writes.push(await planned(target, "mcp.json", (before) => servers.reduce<string | null>((text, [id, server]) => editMcpText(text, { kind: "upsert", id, server }), before)!));
+  if (servers.length > 0) writes.push(await planned(target, "mcp.json", (before) => withServers(before, servers)));
   return { bundle, target, writes };
 }
 
@@ -122,7 +143,7 @@ export interface ApplyOptions {
   lockDigests?: () => Promise<Map<string, string>>;
 }
 
-const conflict = (relative: string): ProtocolError => new ProtocolError("Conflict", `${relative} changed since the preview; nothing was applied`);
+const conflict = (relative: string): ProtocolError => new ProtocolError("Conflict", t("capabilities.bundle.error.changed", { path: relative }));
 
 async function put(write: PlannedWrite, mode: number): Promise<void> {
   await fsp.mkdir(dirname(write.path), { recursive: true });
@@ -153,10 +174,10 @@ function lockText(before: string | null, edit: (entries: Record<string, unknown>
     try {
       doc = JSON.parse(before.replace(/^\uFEFF/, ""));
     } catch {
-      throw bad("capabilities.lock.json is not valid JSON; fix it first");
+      throw bad(t("capabilities.bundle.error.lockfile", { path: LOCKFILE }));
     }
   }
-  if (!isObject(doc) || !isObject(doc["entries"])) throw bad("capabilities.lock.json is not a lockfile");
+  if (!isObject(doc) || !isObject(doc["entries"])) throw bad(t("capabilities.bundle.error.lockfile", { path: LOCKFILE }));
   const entries = { ...doc["entries"] };
   edit(entries);
   const sorted = Object.fromEntries(Object.entries(entries).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -170,7 +191,7 @@ const modeOf = (target: EditTarget): number => (target.scope === "global" ? 0o60
 /** Refuses a write whose file is not what was previewed, or is open with unsaved changes. */
 async function ready(target: EditTarget, write: Pick<PlannedWrite, "path" | "relative"> & { before: string | null }, isDirty: ApplyOptions["isDirty"]): Promise<void> {
   if ((await current(target, write.relative)) !== write.before) throw conflict(write.relative);
-  if (isDirty?.(write.path) === true) throw new ProtocolError("Conflict", `${write.relative} has unsaved changes in the editor; save or revert them first`);
+  if (isDirty?.(write.path) === true) throw new ProtocolError("Conflict", t("capabilities.bundle.error.unsaved", { path: write.relative }));
 }
 
 /** Writes one previewed lockfile change, unless the file changed since. */
@@ -217,7 +238,7 @@ export async function applyBundle(plan: BundlePlan, o: ApplyOptions = {}): Promi
   } catch (e) {
     const failed: string[] = [];
     for (const w of done.reverse()) await restore(w).catch(() => failed.push(w.relative));
-    if (failed.length > 0) throw new ProtocolError("Internal", `the bundle was not applied and these files could not be restored: ${failed.join(", ")}`);
+    if (failed.length > 0) throw new ProtocolError("Internal", t("capabilities.bundle.error.not_restored", { files: failed.join(", ") }));
     throw e;
   }
   return done.length;
@@ -237,7 +258,7 @@ export async function planRemoval(installed: CapBundle, target: EditTarget): Pro
     delete entries[key];
   });
   for (const [relative, digest] of Object.entries(installed.files)) {
-    if (!ALLOWED.test(relative)) throw bad("the lockfile names a file a bundle cannot have written");
+    if (!ALLOWED.test(relative)) throw bad(t("capabilities.bundle.error.lockfile", { path: LOCKFILE }));
     const before = await current(target, relative);
     if (before === null) continue;
     if (claimed.has(relative)) {

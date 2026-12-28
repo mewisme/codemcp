@@ -4,6 +4,7 @@
 // still is what it was typed for. The gateway keeps it in memory, so every new link sends it again. No secret is read into a
 // page, a log line or an error text. Free of `vscode`.
 import { createHash } from "node:crypto";
+import { ProtocolError } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import type { CapAuthType, CapServer } from "./capabilities-model.js";
 import { validateSecret } from "./model-api.js";
@@ -22,6 +23,7 @@ export interface CapabilityCredentialDeps {
   secrets: { get(key: string): PromiseLike<string | undefined>; store(key: string, value: string): PromiseLike<void>; delete(key: string): PromiseLike<void> };
   names: { load(): readonly CredentialName[]; save(names: readonly CredentialName[]): PromiseLike<void> };
   request(method: string, payload: Record<string, unknown>): Promise<unknown>;
+  /** This window is linked to the gateway and is the active one: from any other the gateway takes no credential. */
   attached(): boolean;
   /** The servers the gateway knows now. */
   servers(): Promise<readonly CapServer[]>;
@@ -89,6 +91,8 @@ export class CapabilityCredentials {
       this.d.changed();
       return "delivered";
     } catch (e) {
+      // The lease went to another window meanwhile. That says nothing about the credential; it is sent when the lease is back.
+      if (e instanceof ProtocolError && e.code === "NotActive") return "detached";
       const why = scrub(e instanceof Error ? e.message : t("common.request_failed"), secret);
       this.problems.set(key, { alias: record.alias, why });
       this.d.log(`capability credentials: the gateway did not accept the credential of ${record.alias} (${why})`);

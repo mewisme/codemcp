@@ -274,7 +274,8 @@ hoặc định nghĩa trở lại như cũ. Profile toàn cục vẫn được c
 
 Bundle cần `version`, `license` và `files` (`{path, content}`, đường dẫn như bảng trên, trừ
 `bundles/`), và có thể chứa `servers`, `requires` (tên) và `digest`. Mỗi tệp phải tự hợp lệ.
-`digest` là `sha256:` của bundle không gồm trường đó, ở dạng JSON thu gọn với khóa đã sắp xếp.
+`digest` là `sha256:` của bundle không gồm trường đó, ở dạng JSON thu gọn với khóa đã sắp xếp;
+bundle không khớp với `digest` của nó sẽ bị từ chối.
 Bundle không mang hook hay tệp thực thi, và việc đọc nó không kích hoạt gì.
 
 ### Plugin

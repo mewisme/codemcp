@@ -510,6 +510,8 @@ export class CapabilityFlows {
       const found = await this.credentialOf(alias);
       if (!found) return;
       const { server, ref } = found;
+      // The key of another kind of server is not a sign-in: it is only removed by its own command.
+      if (server.auth.type !== "oauth") return this.d.ui.info(t("capabilities.oauth.not_used", { name: server.alias }));
       if (!(await this.d.ui.confirm(t("capabilities.oauth.signout_title", { name: server.alias }), t("capabilities.oauth.signout_detail"), t("capabilities.oauth.signout_confirm")))) return;
       let revoked: unknown;
       try {
@@ -589,7 +591,9 @@ export class CapabilityFlows {
       if (read.kind !== "ok") return true;
       try {
         const doc: unknown = JSON.parse(read.text);
-        if (!isObject(doc) || Object.hasOwn(doc, "defaultProfile")) return true;
+        if (!isObject(doc)) return true;
+        const settings = doc["settings"] ?? {};
+        if (!isObject(settings) || Object.hasOwn(settings, "defaultProfile")) return true;
       } catch {
         return true;
       }

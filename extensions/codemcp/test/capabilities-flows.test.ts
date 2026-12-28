@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProtocolError } from "@codemcp/protocol";
 import { bundleKey, definitionKey, parseSnapshot } from "../src/ui/capabilities-model.js";
 import { CapabilityCredentials, type CredentialName } from "../src/ui/capability-credentials.js";
 import { CapabilityFlows, lineDiff, OAUTH_REDIRECT_URI, pointerOffset, redirectParams, sourceLocation, type CapabilityFlowDeps } from "../src/ui/capability-flows.js";
@@ -237,6 +238,21 @@ describe("OAuth", () => {
     expect(opened).toBe(0);
   });
 
+  it("signs out of an OAuth server only: the key of another server stays, and nothing is asked", async () => {
+    const signOut = async (type: string) => {
+      await writeMcp({ docs: { transport: "streamableHttp", url: "https://mcp.example.com/mcp", auth: { type, credentialRef: "work" } } });
+      const h = harness({ confirms: [true] }, () => rawSnapshot({ servers: [rawServer({ auth: { type, credential: "stored" } })] }));
+      const cleared: string[] = [];
+      const said: string[] = [];
+      h.deps.credentials = { clear: async (alias: string) => { cleared.push(alias); } } as never;
+      h.deps.ui.info = (m) => { said.push(m); };
+      await h.flows.signOut("docs");
+      return { asked: h.asked.length, requests: h.requests.map((r) => r.method), cleared, said: said.length };
+    };
+    for (const type of ["bearer", "header"]) expect(await signOut(type), type).toEqual({ asked: 0, requests: [], cleared: [], said: 1 });
+    expect(await signOut("oauth")).toEqual({ asked: 1, requests: ["capabilities.oauth.revoke"], cleared: ["docs"], said: 0 });
+  });
+
   it("opens no address that is not https or this machine", async () => {
     const h = harness({ confirms: [true] }, oauth);
     let opened = 0;
@@ -268,17 +284,18 @@ describe("credentials", () => {
     let names: readonly CredentialName[] = [];
     const sent: Record<string, unknown>[] = [];
     let servers = parseSnapshot(rawSnapshot())!.servers;
+    const state = { refuse: undefined as Error | undefined, logged: 0 };
     const credentials = new CapabilityCredentials({
       secrets: { get: async (k) => secrets.get(k), store: async (k, v) => { secrets.set(k, v); }, delete: async (k) => { secrets.delete(k); } },
       names: { load: () => names, save: async (n) => { names = n; } },
-      request: async (method, payload) => { sent.push({ method, ...payload }); return {}; },
+      request: async (method, payload) => { sent.push({ method, ...payload }); if (state.refuse) throw state.refuse; return {}; },
       attached: () => true,
       servers: async () => servers,
       folderOf: () => "/w",
       changed: () => undefined,
-      log: () => undefined,
+      log: () => { state.logged++; },
     });
-    return { credentials, sent, secrets, server: () => servers[0]!, move: (over: Record<string, unknown>) => { servers = parseSnapshot(rawSnapshot({ servers: [rawServer(over)] }))!.servers; } };
+    return { credentials, state, sent, secrets, server: () => servers[0]!, move: (over: Record<string, unknown>) => { servers = parseSnapshot(rawSnapshot({ servers: [rawServer(over)] }))!.servers; } };
   }
 
   it("sends the secret with the origin it was typed for, and again on a new link only", async () => {
@@ -290,6 +307,20 @@ describe("credentials", () => {
     s.credentials.linkLost();
     await s.credentials.sync();
     expect(s.sent).toHaveLength(2);
+  });
+
+  it("does not call a credential bad because another window is the active one, and sends it later", async () => {
+    const s = store();
+    s.state.refuse = new ProtocolError("NotActive", "this window does not hold the workspace");
+    expect(await s.credentials.set(s.server(), "work", "tok-123")).toBe("detached");
+    expect(await s.credentials.sync()).toBe(0);
+    expect([s.credentials.issues(), s.state.logged]).toEqual([[], 0]);
+    s.state.refuse = undefined;
+    expect(await s.credentials.sync()).toBe(1);
+    s.credentials.linkLost();
+    s.state.refuse = new ProtocolError("InvalidRequest", "unknown server");
+    await s.credentials.sync();
+    expect(s.credentials.issues()).toEqual([{ alias: "docs", why: "unknown server" }]);
   });
 
   it("never sends a secret to a server that moved to another origin", async () => {
@@ -453,7 +484,9 @@ describe("what choosing a profile shows and applies", () => {
     expect((await run(() => [profile()])).detail).not.toContain(unknown);
     expect((await run(() => [profile(), profile({ root: 1 })])).detail).toContain(unknown);
     await mkdir(join(dir, ".cm"), { recursive: true });
-    await writeFile(join(dir, ".cm", "capabilities.json"), JSON.stringify({ schemaVersion: 1, defaultProfile: "base" }));
+    await writeFile(join(dir, ".cm", "capabilities.json"), JSON.stringify({ schemaVersion: 1, settings: {} }));
+    expect((await run(() => [profile()])).detail).not.toContain(unknown);
+    await writeFile(join(dir, ".cm", "capabilities.json"), JSON.stringify({ schemaVersion: 1, settings: { defaultProfile: "base" } }));
     expect((await run(() => [profile()])).detail).toContain(unknown);
   });
 });
