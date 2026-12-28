@@ -177,6 +177,33 @@ pub struct ProfileManager {
     claims: Arc<Mutex<HashSet<String>>>,
 }
 
+/// How long [`lock_owner`] waits for askers to let go of a lock nobody owns.
+const ASKERS_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Takes the exclusive lock of an owner on `file`. An owner refuses at once; an [`ProfileManager::is_open`] asking
+/// at the same moment holds only a shared lock, so the claim is tried again.
+fn lock_owner(file: &File) -> Result<(), ProfileError> {
+    use std::fs::TryLockError;
+    let started = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::Error(e)) => return Err(store_err(e)),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        match file.try_lock_shared() {
+            // Only askers hold it.
+            Ok(()) => file.unlock().map_err(store_err)?,
+            Err(TryLockError::Error(e)) => return Err(store_err(e)),
+            Err(TryLockError::WouldBlock) => return Err(ProfileError::InUse),
+        }
+        if started.elapsed() >= ASKERS_WAIT {
+            return Err(ProfileError::InUse);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// Longest label or principal accepted.
 const MAX_NAME: usize = 120;
 
@@ -477,24 +504,9 @@ impl ProfileManager {
                 release(&self.claims);
                 store_err(e)
             })?;
-        // Another window asking [`Self::is_open`] holds the lock for an instant: look again before refusing.
-        let mut looks = 0;
-        loop {
-            match file.try_lock() {
-                Ok(()) => break,
-                Err(std::fs::TryLockError::WouldBlock) if looks < 3 => {
-                    looks += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    release(&self.claims);
-                    return Err(ProfileError::InUse);
-                }
-                Err(std::fs::TryLockError::Error(e)) => {
-                    release(&self.claims);
-                    return Err(store_err(e));
-                }
-            }
+        if let Err(e) = lock_owner(&file) {
+            release(&self.claims);
+            return Err(e);
         }
         // Diagnostic only: the lock itself, never this text, decides who owns the profile.
         let _ = file.set_len(0);
@@ -521,8 +533,8 @@ impl ProfileManager {
         {
             return true;
         }
-        // Another window: look at its file lock without claiming the profile here, so that an `acquire` running at
-        // the same time is not refused because of this question.
+        // Another window: ask with a shared lock, which its owner's exclusive one refuses and which [`lock_owner`]
+        // can tell from an owner, so that an `acquire` running at the same time is not refused by this question.
         let Ok(file) = OpenOptions::new()
             .read(true)
             .write(true)
@@ -530,7 +542,10 @@ impl ProfileManager {
         else {
             return false;
         };
-        matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+        matches!(
+            file.try_lock_shared(),
+            Err(std::fs::TryLockError::WouldBlock)
+        )
     }
 
     /// A fresh disposable profile for one session: the id, its directory and the lease that marks it live.
