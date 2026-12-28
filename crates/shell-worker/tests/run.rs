@@ -216,7 +216,11 @@ fn persistent() -> Run {
 
 /// Reads data frames up to the next done/error frame; worker sequence numbers are checked by the caller's `next`.
 fn cell(r: &mut Run, next: &mut u32, command: &str) -> (String, Value) {
-    r.send(Kind::Execute, exec(command, 20_000));
+    let mut run = exec(command, 20_000);
+    if *next > 1 {
+        run.as_object_mut().unwrap().remove("cwd"); // a later run stays where the session is
+    }
+    r.send(Kind::Execute, run);
     let mut text = Vec::new();
     loop {
         let f = r.read();
