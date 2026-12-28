@@ -14,7 +14,8 @@ CodeMCP hỗ trợ **Microsoft Visual Studio Code** Stable/Insiders; chưa kiể
 | Remote - WSL (Debian Linux x64) Stable/Insiders | `integration-tests/run-remote.mjs`; cài gói Linux phía remote, gateway và native module hoạt động. Chưa test browser qua remote host |
 | Linux x64 editor local | Rust/TS suites; Linux CI chạy host suite bằng virtual display |
 | Remote - SSH, Dev Containers, Codespaces | Chưa test; WSL chỉ xác minh tách UI/workspace, không chứng minh SSH network |
-| macOS, Windows arm64, Linux arm64 | Target package chỉ phát hành các kiến trúc được cấu hình; CI có runner Linux/Windows/macOS; không suy diễn hỗ trợ platform khác |
+| macOS arm64 | Có gói; CI chạy test Rust, TypeScript, host suite và smoke cài sạch trên runner macOS arm64. Chưa thử trên máy desktop thật |
+| macOS x64, Windows arm64, Linux arm64 | Không build gói |
 | VS Code < 1.82 | Không hỗ trợ; `engines.vscode` chặn cài |
 
 ## Gói phát hành
@@ -46,7 +47,7 @@ VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và Cyc
 | Workspace duy nhất, generation fencing, handoff, blocked | Coordinator, gateway IPC, E2E với race ngẫu nhiên, editor thật |
 | MCP `2026-07-28` và legacy, Tasks | Conformance riêng, official TypeScript SDK và `rmcp` |
 | Editor tools, approval, terminal `run_command` | Editor thật |
-| Permission mode, operations, Stop eligible & Deactivate | Host suite gateway thật + child process trên Windows 1.82/Stable/Insiders; chưa test SSH/Dev Container/macOS |
+| Permission mode, operations, Stop eligible & Deactivate | Host suite gateway thật + child process trên Windows và runner CI Linux/macOS, VS Code 1.82/Stable/Insiders; chưa test SSH/Dev Container |
 | Subagent trên model API | Gateway với HTTP test server cục bộ phát lại hình dạng đã được tài liệu hóa của OpenAI Chat Completions, OpenAI Responses và Anthropic Messages; endpoint thật không nằm trong test tự động |
 | OpenAI Secure MCP Tunnel | Wire protocol/client trên control-plane double; chưa test service OpenAI thật |
 | Cloudflare Quick Tunnel | Mock Edge và live run opt-in `CODEMCP_LIVE_QUICK_TUNNEL=1` trên Windows x64 |

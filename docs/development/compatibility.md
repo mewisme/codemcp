@@ -20,7 +20,8 @@ their own.
 | Remote - WSL (Debian, linux-x64 workspace host), Stable and Insiders | `integration-tests/run-remote.mjs`: the Linux package installed on the remote side; one extension, gateway and native module answer. Browser tools through a remote host are not tested |
 | Linux x64 as a local editor | Rust and TypeScript suites pass; the CI Linux job runs the host suites under a virtual display |
 | Remote - SSH, Dev Containers, Codespaces | not tested (the Remote - WSL runs show the UI and workspace split, not SSH network behavior) |
-| macOS, Windows arm64, Linux arm64 | no package is built; the CI workflow builds and tests Linux, Windows and macOS runners |
+| macOS arm64 | the package is built; CI runs the Rust, TypeScript and host suites and a clean-install smoke on a macOS arm64 runner. Not tried on a real desktop |
+| macOS x64, Windows arm64, Linux arm64 | no package is built |
 | VS Code older than 1.82 | not supported; `engines.vscode` prevents installation |
 
 ## Packages
@@ -52,7 +53,7 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 | Single active workspace, generation fencing, handoff and blocked states | coordinator, gateway IPC and end-to-end suites including randomized races; real editors |
 | MCP `2026-07-28` and legacy revisions, Tasks extension | own conformance tests plus the official TypeScript SDK and `rmcp` as independent clients |
 | Editor-native tools, approvals, `run_command` terminal | real editors |
-| Permission modes, operations list and stop, Stop eligible & Deactivate | host suite with a real gateway and child process (Windows local, 1.82.0, Stable, Insiders); not run on SSH, Dev Containers or macOS |
+| Permission modes, operations list and stop, Stop eligible & Deactivate | host suite with a real gateway and child process (Windows local and the Linux and macOS CI runners; 1.82.0, Stable, Insiders); not run on SSH or Dev Containers |
 | Subagents on model APIs | the gateway against a local HTTP test server that replays the documented shapes of OpenAI Chat Completions, OpenAI Responses and Anthropic Messages; real endpoints are not part of automated tests |
 | Browser tools | see the backend table above |
 | OpenAI Secure MCP Tunnel | wire protocol and client against a local control-plane double; the real OpenAI service is not part of automated tests |
