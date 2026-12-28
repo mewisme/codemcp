@@ -88,7 +88,7 @@ export function browserSummary(st: UiState): Summary {
   const base = { id: "browser", title: t("common.browser") };
   const to: Button = { label: t("presentation.connections_page.configure"), icon: "settings-gear", route: "browser" };
   if (!attached(s)) return { ...base, status: t("presentation.copy.not_tested_in_this_window"), detail: t("presentation.selectors.the_gateway_is_not_attached_so"), tone: "neutral", health: "degraded", icon: "browser", actions: [to] };
-  const fact = st.browserHub?.camoufox ?? st.runtimes?.assets.find((x) => x.id === "camoufox");
+  const fact = st.browserHub?.camoufox;
   const label = t("presentation.browser_page.camoufox");
   const reason = fact?.error ? safe(fact.error.message, 160) : fact?.unsupportedReason ? safe(fact.unsupportedReason, 160) : undefined;
   const detail = reason ? { detail: reason } : {};

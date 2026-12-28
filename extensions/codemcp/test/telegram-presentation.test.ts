@@ -46,7 +46,7 @@ describe("the Telegram route", () => {
     expect(nav.active).toBe(true);
     expect(TELEGRAM_TABS).toEqual(["overview", "pairing", "accounts", "features", "notifications", "activity"]);
     expect(topicsFor("telegram", { telegramTab: "pairing" })).toEqual(["telegram"]);
-    expect(topicsFor("telegram", { telegramTab: "activity" })).toEqual(["telegram", "telegramActivity"]);
+    expect(topicsFor("telegram", { telegramTab: "activity" })).toEqual(["telegram", "telegramActivity", "telegramAccounts"]);
     for (const tab of TELEGRAM_TABS) for (const t of telegramTopics(tab)) expect(TELEGRAM_TOPICS).toContain(t);
     // Nothing the pairing code travels in is a topic: it is never fetched into the shared state.
     // "tokens" is the bearer-token list: ids and lifecycle only, never a secret (tokens-flow tests).

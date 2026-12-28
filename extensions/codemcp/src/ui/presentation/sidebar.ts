@@ -5,10 +5,14 @@ import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import { approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, workspaceSummary } from "./selectors.js";
 import type { Route } from "./actions.js";
+import type { Topic } from "./store.js";
 import { plain } from "./copy.js";
 import { readinessBadge, subagentHead } from "./subagent-page.js";
 import { noAuthRisk } from "../oauth.js";
 import { decodeSidebarMessage, type SidebarAction, type SidebarRow, type SidebarView } from "./sidebar-protocol.js";
+
+/** The facts the rows are built from: polled while the sidebar is on screen. */
+export const SIDEBAR_TOPICS: readonly Topic[] = ["operations", "policy", "approvals", "info", "oauth", "authPolicy", "subagent", "browserHub"];
 
 export const OPEN_CC = "codemcp.controlCenter.open";
 

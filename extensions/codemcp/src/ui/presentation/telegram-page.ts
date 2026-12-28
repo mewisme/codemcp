@@ -37,7 +37,8 @@ export function telegramTopics(tab: TelegramTab): Topic[] {
     case "accounts": return ["telegram", "telegramAccounts", "telegramFeatures"];
     case "features": return ["telegram", "telegramFeatures"];
     case "notifications": return ["telegram", "telegramNotifications", "telegramAccounts"];
-    case "activity": return ["telegram", "telegramActivity"];
+    // The rows name the accounts.
+    case "activity": return ["telegram", "telegramActivity", "telegramAccounts"];
   }
 }
 

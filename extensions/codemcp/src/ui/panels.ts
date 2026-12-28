@@ -34,7 +34,7 @@ import { aboutText, diagnosticsText, type Features, type OperationView } from ".
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
 import { isModeId, ROUTES, type ModeId } from "./presentation/actions.js";
 import { approvalsWaiting, modeWords, operationRow, operationsView, policyView } from "./presentation/selectors.js";
-import { inspectSidebar, sidebarModel } from "./presentation/sidebar.js";
+import { inspectSidebar, SIDEBAR_TOPICS, sidebarModel } from "./presentation/sidebar.js";
 import { SidebarView, SIDEBAR_VIEW_ID } from "./sidebar-view.js";
 import { PresentationStore, TELEGRAM_TOPICS, TOPICS, type Topic } from "./presentation/store.js";
 import type { TelegramClient } from "./telegram.js";
@@ -115,13 +115,12 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     log: d.log,
   });
-  const sidebarTopics: readonly Topic[] = ["operations", "policy", "approvals", "info", "oauth", "authPolicy", "subagent", "browserHub"];
   const watch = store.watch([]);
   const sidebar = new SidebarView({
     extensionUri: d.extensionUri,
     model: () => sidebarModel(store.state()),
     run: (c) => vscode.commands.executeCommand(c.command, ...c.args),
-    visible: (visible) => { watch.set(visible ? sidebarTopics : []); },
+    visible: (visible) => { watch.set(visible ? SIDEBAR_TOPICS : []); },
     log: d.log,
   });
 
@@ -140,7 +139,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const centerDeps: ControlCenterDeps = { editors: editors.service, store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, tokens, authPolicy: { gateway: d.gateway, confirm: confirmPick, refresh: () => store.fetch(["authPolicy", "info", "oauth", "oauthGrants", "tokens"]) }, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
   const { center, detail } = controlCenters(centerDeps);
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
-    if (changed.has("snapshot") || sidebarTopics.some((item) => changed.has(item))) sidebar.refresh();
+    if (changed.has("snapshot") || SIDEBAR_TOPICS.some((item) => changed.has(item))) sidebar.refresh();
     if (changed.has("snapshot") || changed.has("policy") || changed.has("operations") || changed.has("approvals")) d.onFacts?.();
   };
   const ops: OpsFlowDeps = {
@@ -348,7 +347,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     },
     // Test hooks (non-production only): what a view or page would show, after asking for exactly the facts it needs.
     model: async (name: string): Promise<unknown> => {
-      if (name === "sidebar") { await store.fetch(sidebarTopics); return inspectSidebar(sidebarModel(store.state())); }
+      if (name === "sidebar") { await store.fetch(SIDEBAR_TOPICS); return inspectSidebar(sidebarModel(store.state())); }
       const route = (ROUTES as readonly string[]).includes(name) ? (name as (typeof ROUTES)[number]) : undefined;
       if (!route) return [];
       await store.fetch(topicsFor(route));

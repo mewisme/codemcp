@@ -10,7 +10,7 @@ import type { Topic } from "./store.js";
 import { approvalsWaiting, gatewaySummary, operationsView, policyView, workspaceSummary } from "./selectors.js";
 import { titleOf } from "./titles.js";
 
-/** The topics the chip and its panel are built from; watched on every page so the collapsed warning stays true. */
+/** The topics the chip, its panel and the menu badges are built from; watched on every page so the collapsed warning stays true. */
 export const ACTIVITY_TOPICS: readonly Topic[] = ["info", "operations", "policy", "approvals", "oauth", "authPolicy", "plans", "telegram"];
 
 type Value = Pick<ActivityRow, "value" | "tone" | "icon" | "action" | "target"> & { detail?: string | undefined; route?: Route };

@@ -128,7 +128,7 @@ export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab" | "sel
     case "tools.activity": return ["trace", "changes", "logs"];
     case "tools.reviews": return ["work"];
     case "tools.changes": return ["changes"];
-    case "tools.capabilities": return ["capabilities", "info", "oauth", "operations"];
+    case "tools.capabilities": return ["capabilities", "info", "oauth", "operations", "subagent"];
     case "tools.skills": return ["skills"];
     case "tools.memory": return ["memory"];
     case "plans": return v?.selectedPlan !== undefined ? ["plans", "planDetail", "planSessions"] : ["plans", "planSessions"];
