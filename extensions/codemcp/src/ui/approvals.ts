@@ -103,12 +103,18 @@ function parsePreview(v: unknown): PreviewSource | null {
   return out;
 }
 
+/**
+ * The largest summary a prompt takes: lines, and UTF-16 units of one line. The gateway refuses a longer one before it asks
+ * (`governance::shown`); crates/gateway/tests/fixtures/approval-limits.json pins both sides.
+ */
+export const SUMMARY_LIMITS = { lines: 24, lineUnits: 32 * 1024 } as const;
+
 /** Strict parse of the gateway's `ui.approve` payload (untrusted input as far as the UI is concerned). */
 export function parseRequest(p: unknown): ApprovalRequest {
   if (typeof p !== "object" || p === null) throw new ProtocolError("InvalidRequest", "malformed approval request");
   const o = p as Record<string, unknown>;
   const summary = o["summary"];
-  if (!Array.isArray(summary) || summary.length > 20 || summary.some((l) => typeof l !== "string" || l.length > 5000)) throw new ProtocolError("InvalidRequest", "malformed approval request");
+  if (!Array.isArray(summary) || summary.length > SUMMARY_LIMITS.lines || summary.some((l) => typeof l !== "string" || l.length > SUMMARY_LIMITS.lineUnits)) throw new ProtocolError("InvalidRequest", "malformed approval request");
   const gen = o["generation"];
   const exp = o["expiresAtUnixMs"];
   if (typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 0 || typeof exp !== "number" || !Number.isFinite(exp)) throw new ProtocolError("InvalidRequest", "malformed approval request");

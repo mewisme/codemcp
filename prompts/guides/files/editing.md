@@ -52,6 +52,10 @@ Every anchor is verified first. If any line changed, nothing is applied and the 
 
 Each edit has `oldText`, `newText` and optional `replaceAll`. All `oldText` values are matched against the original text. `oldText` must occur exactly once unless `replaceAll` is true: not found or ambiguous is `Conflict`; empty `oldText` and overlapping edits are `InvalidRequest`. Any failure applies nothing. Include enough surrounding context to be unique.
 
+## Size of one edit call
+
+The owner reads the whole change before it is applied, so one `edit_file` or `edit_lines` call takes at most 10 edits, and each `oldText`, `newText` and inserted line at most 400 characters. A larger call is `InvalidRequest` in every permission mode. Split a larger change into several calls, or replace the whole file with `write_file`.
+
 ## Saved or unsaved
 
 Without `save: true`, the change stays in the open editor buffer (`dirty: true`, "unsaved"). With `save: true` the result states whether the save worked; `saveFailed` means the text was applied in the editor but not written. `verified: false` means the editor's text differs from the intended result: read the file again. `revisionAfter` is the revision of the text as it is now; `changedOnSave: true` means saving changed more than your edit (format on save): read the file before the next edit. New text takes the line endings of the file. Do not assume a saved file when `saved` is not true.

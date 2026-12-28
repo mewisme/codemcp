@@ -4,6 +4,7 @@
 //! Page content is untrusted and says so. Credentials (cookies, storage) never travel in a tool result or a trace:
 //! files go in and out through the host-controlled artifact folders under `<state>/browser-artifacts/`.
 
+use crate::governance::shown;
 use crate::hub::Hub;
 use codemcp_browser::{
     BrowserError, Emulation, OpenExtras, OpenSpec, Pick, ProfileChoice, SessionInfo, Tgt, check_url,
@@ -279,7 +280,10 @@ pub fn defs() -> Vec<ToolDef> {
             with_elements(
                 false,
                 vec![
-                    ("text", json!({"type": "string", "maxLength": 4000})),
+                    (
+                        "text",
+                        json!({"type": "string", "maxLength": shown::TYPED, "description": "The owner is shown all of it."}),
+                    ),
                     ("submit", boolean("Press Enter after typing.")),
                 ],
                 &["text"],
@@ -1590,7 +1594,8 @@ pub fn summary(tool: &str, args: &Value) -> Option<Vec<String>> {
         if let Some(r) = args.get("ref").and_then(Value::as_str) {
             format!("element {r}")
         } else if let Some(x) = args.get("selector").and_then(Value::as_str) {
-            format!("the element matching `{}`", clip(x, 200))
+            // Whole: the schema bounds it, and what a clipped selector leaves out can name another element.
+            format!("the element matching `{x}`")
         } else if let Some((x, y)) = args.get("coordinates").and_then(xy) {
             format!("the point ({x}, {y})")
         } else {
@@ -1602,6 +1607,26 @@ pub fn summary(tool: &str, args: &Value) -> Option<Vec<String>> {
             "Open a tab in browser session {sess}: {}",
             args.get("url").and_then(Value::as_str).unwrap_or("(blank page)")
         )],
+        "browser_click" => {
+            let mut lines = vec![format!("Click {} in browser session {sess}{tab}", target())];
+            let expected: Vec<String> = [("role", "expectedRole"), ("name", "expectedName")]
+                .into_iter()
+                .filter_map(|(what, k)| Some(format!("the {what} “{}”", args.get(k)?.as_str()?)))
+                .collect();
+            if !expected.is_empty() {
+                lines.push(format!("Refused unless the element has {}.", expected.join(" and ")));
+            }
+            lines
+        }
+        "browser_type" => vec![
+            format!("Type into {} in browser session {sess}{tab}", target()),
+            format!("Text: {}", s("text")),
+            if args.get("submit").and_then(Value::as_bool) == Some(true) {
+                "Then press Enter.".to_owned()
+            } else {
+                "Without pressing Enter.".to_owned()
+            },
+        ],
         "browser_activate" => vec![format!("Bring tab {} of browser session {sess} to the front", s("tabId"))],
         "browser_close_tab" => vec![format!("Close tab {} of browser session {sess}", s("tabId"))],
         "browser_upload" => vec![
@@ -1621,8 +1646,25 @@ pub fn summary(tool: &str, args: &Value) -> Option<Vec<String>> {
             s("expression").to_owned(),
             "The script can read everything the page can, including cookies and storage of that site.".to_owned(),
         ],
-        "browser_mouse_wheel" => vec![format!("Turn the mouse wheel over {} in browser session {sess}{tab}", if args.get("x").is_some() { "a point".to_owned() } else { target() })],
-        "browser_drag" => vec![format!("Drag the mouse in browser session {sess}{tab} from {} to {}", args["start"], args["end"])],
+        "browser_mouse_wheel" => vec![format!(
+            "Turn the mouse wheel over {} by ({}, {}) px in browser session {sess}{tab}",
+            xy(args).map_or_else(target, |(x, y)| format!("the point ({x}, {y})")),
+            num_arg(args, "deltaX").unwrap_or(0.0),
+            num_arg(args, "deltaY").unwrap_or(0.0)
+        )],
+        "browser_drag" => {
+            let at = |k: &str| {
+                args.get(k)
+                    .and_then(xy)
+                    .map_or_else(|| "an unnamed point".to_owned(), |(x, y)| format!("the point ({x}, {y})"))
+            };
+            vec![format!(
+                "Drag the mouse ({} button) in browser session {sess}{tab} from {} to {}",
+                str_arg(args, "button").unwrap_or("left"),
+                at("start"),
+                at("end")
+            )]
+        }
         "browser_init_script" => vec![
             format!("Register a script that runs before every later page load of browser session {sess}{tab} ({} world):", if args.get("mainWorld").and_then(Value::as_bool) == Some(true) { "page's own" } else { "isolated" }),
             s("script").to_owned(),
@@ -1656,7 +1698,7 @@ pub fn summary(tool: &str, args: &Value) -> Option<Vec<String>> {
             vec![format!("{} in browser session {sess}{tab}", match tool { "browser_back" => "Go back", "browser_forward" => "Go forward", _ => "Reload the page" })]
         }
         "browser_press" => vec![format!("Press the key {} in browser session {sess}{tab}", s("key"))],
-        "browser_select" => vec![format!("Choose the option \"{}\" in {} of browser session {sess}{tab}", clip(s("option"), 200), target())],
+        "browser_select" => vec![format!("Choose the option \"{}\" in {} of browser session {sess}{tab}", s("option"), target())],
         "browser_viewport" => vec![format!("Resize the viewport of browser session {sess}{tab} to {}x{}", args["width"], args["height"])],
         "browser_wait" => vec![format!(
             "Wait for the page of browser session {sess}{tab} to settle{}",

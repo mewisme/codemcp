@@ -12,6 +12,36 @@ use std::time::{Duration, Instant};
 /// Longest an "allow for session" grant lives (it also ends when the workspace generation changes).
 pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 
+/// The most an approval prompt shows of one argument. The schemas in `tools.rs` and `browser_tools.rs` publish the same
+/// numbers, so a client never learns a limit only from a refusal.
+pub mod shown {
+    /// Characters of a command line.
+    pub const COMMAND: usize = 1500;
+    /// Lines of a command.
+    pub const COMMAND_LINES: usize = 30;
+    /// Characters of a working directory.
+    pub const CWD: usize = 512;
+    /// Edits of one `edit_file` or `edit_lines` call.
+    pub const EDITS: usize = 10;
+    /// Characters of an edit's old text, its new text or an inserted line.
+    pub const EDIT_TEXT: usize = 400;
+    /// Characters of an expression evaluated in a debuggee.
+    pub const EXPRESSION: usize = 1500;
+    /// Characters typed into a page.
+    pub const TYPED: usize = 300;
+    /// Characters of the task of a subagent.
+    pub const TASK: usize = 4000;
+    /// Characters of an experiment's candidate patch.
+    pub const PATCH: usize = 6000;
+    /// Lines of a whole prompt. The editor refuses a longer one (`ui/approvals.ts` holds the same two numbers;
+    /// `tests/fixtures/approval-limits.json` pins both sides).
+    pub const PROMPT_LINES: usize = 24;
+    /// UTF-16 units of one line of a prompt.
+    pub const PROMPT_LINE_UNITS: usize = 32 * 1024;
+    /// Lines the pipeline puts above a tool's own: the workspace folder and the cell or workflow that asked.
+    pub const CONTEXT_LINES: usize = 2;
+}
+
 /// Whether a tool needs the user's approval before it runs. Cancelling one's own agent, browser, process or test run is
 /// the only effectful kind that does not: it starts nothing and only stops work the user already approved.
 pub fn needs_approval(category: Category, tool: &str) -> bool {
@@ -182,6 +212,23 @@ impl SubagentReview for crate::subagent::SubagentService {
 /// Refuses calls whose approval prompt could not show everything that matters. The prompt is the user's only view of
 /// what "Allow" does, so a call that cannot be shown completely is not asked about at all.
 pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Result<(), String> {
+    review_args(tool, args, subagents)?;
+    // Whatever the arguments, what the prompt is made of must be something the editor takes.
+    let lines = summary(tool, args, subagents);
+    if lines.len() > shown::PROMPT_LINES - shown::CONTEXT_LINES
+        || lines
+            .iter()
+            .any(|l| l.encode_utf16().count() > shown::PROMPT_LINE_UNITS)
+    {
+        return Err(
+            "the call is too large to be shown completely in the approval prompt; split it into smaller steps"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+fn review_args(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Result<(), String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let fits = |what: &str, v: &str, max: usize| -> Result<(), String> {
         if v.chars().count() > max {
@@ -196,23 +243,36 @@ pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Resul
         }
         Ok(())
     };
+    let few_lines = |command: &str| {
+        if command.lines().count() > shown::COMMAND_LINES {
+            return Err(format!(
+                "the command has more than {} lines and cannot be shown completely in the approval prompt",
+                shown::COMMAND_LINES
+            ));
+        }
+        Ok(())
+    };
+    let few_edits = |n: usize| {
+        if n > shown::EDITS {
+            return Err(format!(
+                "more than {} edits cannot be shown completely in the approval prompt; split them",
+                shown::EDITS
+            ));
+        }
+        Ok(())
+    };
     match tool {
         "run_command" | "process_start" | "test_run" => {
-            fits("the command", s("command"), 1500)?;
-            fits("the working directory", s("cwd"), 512)?;
-            if s("command").lines().count() > 30 {
-                return Err("the command has more than 30 lines and cannot be shown completely in the approval prompt".to_owned());
-            }
-            Ok(())
+            fits("the command", s("command"), shown::COMMAND)?;
+            fits("the working directory", s("cwd"), shown::CWD)?;
+            few_lines(s("command"))
         }
         "edit_file" => {
             let edits = args
                 .get("edits")
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-            if edits > 10 {
-                return Err("more than 10 edits cannot be shown completely in the approval prompt; split them".to_owned());
-            }
+            few_edits(edits)?;
             for e in args
                 .get("edits")
                 .and_then(Value::as_array)
@@ -222,12 +282,12 @@ pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Resul
                 fits(
                     "an edit's old text",
                     e.get("oldText").and_then(Value::as_str).unwrap_or(""),
-                    400,
+                    shown::EDIT_TEXT,
                 )?;
                 fits(
                     "an edit's new text",
                     e.get("newText").and_then(Value::as_str).unwrap_or(""),
-                    400,
+                    shown::EDIT_TEXT,
                 )?;
             }
             fits("the path", s("path"), 4096)
@@ -238,9 +298,7 @@ pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Resul
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            if edits.len() > 10 {
-                return Err("more than 10 edits cannot be shown completely in the approval prompt; split them".to_owned());
-            }
+            few_edits(edits.len())?;
             for e in &edits {
                 for l in e
                     .get("lines")
@@ -248,7 +306,11 @@ pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Resul
                     .into_iter()
                     .flatten()
                 {
-                    fits("an inserted line", l.as_str().unwrap_or(""), 400)?;
+                    fits(
+                        "an inserted line",
+                        l.as_str().unwrap_or(""),
+                        shown::EDIT_TEXT,
+                    )?;
                 }
             }
             fits("the path", s("path"), 4096)
@@ -264,7 +326,7 @@ pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Resul
         }
         "ast_grammar_install" => fits("the language", s("language"), 32),
         "git_commit_apply" => fits("the plan id", s("planId"), 128),
-        "debug_evaluate" => fits("the expression", s("expression"), 1500),
+        "debug_evaluate" => fits("the expression", s("expression"), shown::EXPRESSION),
         "execute" => review_eval(args),
         "debug_breakpoint_add" => {
             fits("the path", s("path"), 4096)?;
@@ -276,17 +338,14 @@ pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Resul
             fits("the source path", s("from"), 4096)?;
             fits("the destination path", s("to"), 4096)
         }
-        "browser_type" => fits("the text", s("text"), 300),
+        "browser_type" => fits("the text", s("text"), shown::TYPED),
         "browser_open" => fits("the URL", s("url"), 2048),
         "experiment_prepare" => {
-            fits("the command", s("command"), 1500)?;
+            fits("the command", s("command"), shown::COMMAND)?;
             fits("the name", s("name"), 60)?;
-            if s("command").lines().count() > 30 {
-                return Err("the command has more than 30 lines and cannot be shown completely in the approval prompt".to_owned());
-            }
-            Ok(())
+            few_lines(s("command"))
         }
-        "experiment_run" => fits("the patch", s("patch"), 6000),
+        "experiment_run" => fits("the patch", s("patch"), shown::PATCH),
         "subagent_start" => {
             // It works without a person at the keyboard: its whole task and where it goes are shown to the owner, so a
             // task that cannot be routed or does not fit is refused.
@@ -305,7 +364,7 @@ pub fn review(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Resul
             if s("title").chars().any(char::is_control) {
                 return Err("the title must be one line of plain text".to_owned());
             }
-            fits("the task", s("task"), 4000)
+            fits("the task", s("task"), shown::TASK)
         }
         t if t.starts_with("browser_") => crate::browser_tools::review(t, args),
         _ => Ok(()),
@@ -949,24 +1008,6 @@ fn summary_raw(tool: &str, args: &Value, subagents: &dyn SubagentReview) -> Vec<
                 "The page's content is untrusted and is returned to the MCP client.".to_owned(),
             ]
         }
-        "browser_click" => vec![format!(
-            "Click element {} in browser session {}",
-            s("ref"),
-            s("sessionId")
-        )],
-        "browser_type" => vec![
-            format!(
-                "Type into element {} of browser session {}",
-                s("ref"),
-                s("sessionId")
-            ),
-            format!("Text: {}", clip(s("text"), 300)),
-            if args.get("submit").and_then(Value::as_bool) == Some(true) {
-                "Then press Enter.".to_owned()
-            } else {
-                "Without pressing Enter.".to_owned()
-            },
-        ],
         "experiment_prepare" => vec![
             format!("Prepare experiment {}: run `{}` repeatedly and read the metric {}", s("name"), s("command"), args.get("metric").map(|m| m["name"].to_string()).unwrap_or_default()),
             format!("It will run in an isolated copy of the workspace; permitted patch paths: {}", args.get("permittedPaths").map(Value::to_string).unwrap_or_else(|| "any non-credential path".to_owned())),

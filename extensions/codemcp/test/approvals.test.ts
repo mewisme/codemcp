@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Approvals, parseRequest, type ApprovalDeps, type ApprovalRequest, type Decision } from "../src/ui/approvals.js";
 
@@ -16,6 +17,18 @@ describe("approval subject", () => {
     expect(parseRequest(wire({ kind: "proposal", id: "prop-1" })).subject).toEqual({ kind: "proposal", id: "prop-1" });
     expect(parseRequest(wire({ kind: "plan", id: "plan-1" })).subject).toEqual({ kind: "plan", id: "plan-1" });
     for (const bad of [null, "x", { kind: "file", id: "a" }, { kind: "plan", id: "../x" }, { kind: "plan", id: "a".repeat(200) }, { kind: "plan" }]) expect(parseRequest(wire(bad)).subject, JSON.stringify(bad)).toBeNull();
+  });
+});
+
+describe("approval size", () => {
+  // The gateway's own test holds its limits to the same file, so neither side can refuse what the other one sends.
+  const limits = JSON.parse(readFileSync(new URL("../../../crates/gateway/tests/fixtures/approval-limits.json", import.meta.url), "utf8")) as { lines: number; lineUnits: number };
+  it("takes the largest prompt the gateway makes and nothing larger", () => {
+    const full = "x".repeat(limits.lineUnits);
+    const lines = Array.from({ length: limits.lines }, (_, i) => (i === 0 ? full : `line ${i}`));
+    expect(parseRequest(REQ({ summary: lines })).summary).toEqual(lines);
+    expect(() => parseRequest(REQ({ summary: [`${full}x`] }))).toThrow(/malformed/);
+    expect(() => parseRequest(REQ({ summary: [...lines, "one more"] }))).toThrow(/malformed/);
   });
 });
 

@@ -140,8 +140,9 @@ Khi mode yêu cầu `ask`:
 
 - Gateway tạo prompt với action/category, **principal và ingress** (`local-http`/`openai-tunnel`/`cloudflare-*`), workspace/remote host, path/command chính xác và **SHA-256 fingerprint** của principal, tool, canonical arguments, workspace identity, generation và operation ID.
 - Window phải gửi lại đúng `approvalId` và fingerprint; sai lệch (nội dung lệnh thay đổi, prompt khác) → Deny.
-- Lựa chọn: **Allow once**, **Allow for session** (cùng principal, tool, workspace/generation; handoff kết thúc grant, `run_command` chỉ cùng command chính xác), hoặc **Deny/dismiss**. Grant tự hết hạn sau 1 giờ.
-- **Fail closed**: thiếu UI/window mất kết nối, timeout mặc định 120 giây, câu trả lời sai, untrusted workspace, deadline hết, generation đổi trong khi hỏi → Deny; câu trả lời muộn không đến host.
+- Lựa chọn: **Allow once**, **Allow for session** (cùng principal, tool, workspace/generation; handoff kết thúc grant, `run_command` chỉ cùng command chính xác, `delete_path` được cho phép khi không có `recursive` không bao gồm xóa đệ quy), hoặc **Deny/dismiss**. Grant tự hết hạn sau 1 giờ.
+- Người duyệt phải đọc được toàn bộ yêu cầu, nên các giới hạn sau nằm trong schema của tool và áp dụng ở mọi permission mode: command 1500 ký tự và 30 dòng, `cwd` 512 ký tự, 10 chỗ sửa mỗi lần gọi `edit_file` hoặc `edit_lines` với tối đa 400 ký tự cho mỗi đoạn cũ, đoạn mới hoặc dòng chèn, 300 ký tự mỗi lần gọi `browser_type`, 1500 ký tự cho biểu thức `debug_evaluate`, 4000 ký tự cho tác vụ subagent và 6000 ký tự cho patch thử nghiệm.
+- **Fail closed**: token hoặc OAuth grant của client đã bị thu hồi trong lúc chờ, thiếu UI/window mất kết nối, timeout mặc định 120 giây, câu trả lời sai, untrusted workspace, deadline hết, generation đổi trong khi hỏi → Deny; câu trả lời muộn không đến host.
 - Prompt đơn giản có thể dùng Quick Pick; prompt có diff/plan/argument dài mở trang chi tiết CSP nghiêm ngặt do extension host kiểm soát và hiển thị toàn bộ text. Nếu nội dung bị thiếu/cắt hoặc lớn hơn **512 KiB**, phải từ chối. Các prompt xếp hàng từng cửa sổ; sidebar/Control Center hiển thị số yêu cầu chờ.
 - Host cuối cùng recheck window, workspace identity và generation trước khi chạy; đổi lease sẽ hủy call.
 

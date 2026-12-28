@@ -74,7 +74,7 @@ Everything from a page (visible text, element names, titles, links, console line
 ## Acting
 - Only `http` and `https` URLs without embedded credentials are accepted. `file:`, `chrome:`, `devtools:`, `javascript:`, `data:` and `view-source:` are refused.
 - Navigation and uploads are network operations; clicks, keys, scrolling, drags and the like are control; both follow the permission mode. Reading and closing never ask.
-- Input is real mouse and keyboard input. `browser_click` takes one of `ref`, `selector` or `coordinates`; `expectedRole` and `expectedName` make it refuse a target that changed. `browser_type` is limited to 4000 characters.
+- Input is real mouse and keyboard input. `browser_click` takes one of `ref`, `selector` or `coordinates`; `expectedRole` and `expectedName` make it refuse a target that changed. `browser_type` takes at most 300 characters per call, because the owner is shown all of it before it is typed.
 - Dialogs never block the page: by default alerts are accepted and confirms dismissed; `browser_console` lists them.
 
 ## Scripts and credentials (privileged)

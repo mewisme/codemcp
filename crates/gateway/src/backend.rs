@@ -289,13 +289,11 @@ impl HubBackend {
                 || crate::roots::is_store_tool(&env.tool))
             && let Some(root) = crate::roots::label(env)
         {
-            lines.truncate(19);
             lines.insert(0, root);
         }
         if let Some(id) = &env.parent_operation_id {
             // The page shows what the person is deciding: this is a separate decision from the one that let the code
             // run, and the code can never have it made for it.
-            lines.truncate(19);
             lines.insert(
                 0,
                 match parent.and_then(|p| p.composite.as_ref()) {

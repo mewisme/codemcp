@@ -157,8 +157,14 @@ When the answer is *ask*:
   (SHA-256 of principal, tool, canonical arguments, workspace identity, generation and operation id).
 * The window must echo `approvalId` and fingerprint; a mismatch (changed command, other prompt) is a denial.
 * Choices: **Allow once**, **Allow for session** (same principal, tool, workspace identity and generation, so a handoff ends
-  it; for `run_command` only the *identical* command), or **Deny/dismiss**. Grants also expire after one hour.
-* Fail closed: no UI, an unreachable window, a prompt unanswered for the timeout (default 120 s), a malformed answer, an
+  it; for `run_command` only the *identical* command, and for `delete_path` a grant without `recursive` never covers a
+  recursive delete), or **Deny/dismiss**. Grants also expire after one hour.
+* A person must be able to read the whole request, so these limits are part of the tool schemas and hold in every permission
+  mode: a command 1500 characters and 30 lines, its `cwd` 512 characters, 10 edits per `edit_file` or `edit_lines` call with at
+  most 400 characters per old text, new text or inserted line, 300 characters per `browser_type` call, 1500 characters per
+  `debug_evaluate` expression, 4000 characters per subagent task and 6000 per experiment patch.
+* Fail closed: a client whose token or OAuth grant was revoked meanwhile, no UI, an unreachable window, a prompt unanswered
+  for the timeout (default 120 s), a malformed answer, an
   untrusted workspace, a request that expired or whose generation changed while the dialog was open, all deny.
   A denied or late answer never reaches the host.
 * Simple prompts are a Quick Pick. A prompt with a diff, a plan or long arguments opens a detail panel (strict CSP, decided only

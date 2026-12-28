@@ -2,6 +2,7 @@
 //! before any backend sees them.
 
 use codemcp_protocol::Category;
+use jsonschema::error::{ValidationError, ValidationErrorKind};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::ops::Deref;
@@ -501,14 +502,15 @@ impl Registry {
         }
     }
 
-    /// Validates arguments; returns a short message listing the first problems.
+    /// Validates arguments; returns a short message listing the first problems. An argument over its size limit is named
+    /// by its place and never repeated.
     pub fn validate(&self, name: &str, args: &Value) -> Result<(), String> {
         let c = self.entry(name).ok_or_else(|| "unknown tool".to_owned())?;
         let errors: Vec<String> = c
             .validator
             .iter_errors(args)
             .take(3)
-            .map(|e| e.to_string())
+            .map(|e| explain(&e))
             .collect();
         if errors.is_empty() {
             Ok(())
@@ -530,5 +532,27 @@ impl Registry {
     /// Whether any tools are registered.
     pub fn has_tools(&self) -> bool {
         !self.tools.is_empty()
+    }
+}
+
+/// What is wrong with one argument.
+fn explain(e: &ValidationError<'_>) -> String {
+    let at = e.instance_path();
+    match e.kind() {
+        ValidationErrorKind::MaxLength { limit } => {
+            format!("{at} is longer than {limit} characters")
+        }
+        ValidationErrorKind::MaxItems { limit } => format!("{at} has more than {limit} items"),
+        // The alternative that fits but for its sizes is the one that was meant.
+        ValidationErrorKind::OneOfNotValid { context } => context
+            .iter()
+            .find(|branch| {
+                branch
+                    .iter()
+                    .all(|e| matches!(e.kind(), ValidationErrorKind::MaxLength { .. }))
+            })
+            .and_then(|branch| branch.first())
+            .map_or_else(|| e.to_string(), explain),
+        _ => e.to_string(),
     }
 }

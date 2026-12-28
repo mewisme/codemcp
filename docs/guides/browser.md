@@ -42,7 +42,8 @@ destinations are refused, enforced by a filtering proxy). Commands: *CodeMCP: Te
 - **Where it runs.** The gateway drives Camoufox itself over its automation pipe (journal, fencing, approvals); there is no network
   debugging port. Private and loopback destinations are refused unless the owner allows them.
 - **Approvals.** `browser_open`/`browser_navigate` (network) and `browser_click`/`browser_type` (control) follow the
-  [permission mode](permissions-and-operations.md#permission-modes): the default asks, and the prompt names the URL/element. Page scripts
+  [permission mode](permissions-and-operations.md#permission-modes): the default asks, and the prompt names the URL or the target: the
+  element ref, the whole selector or the coordinates, the tab, and the role and name a click expects. Page scripts
   (`browser_evaluate`) are `execute`, so Auto Execute and Trusted Workspace run them without asking. Reading a snapshot or screenshot and
   closing a session never ask.
 - **URL policy.** Only `http` and `https` URLs without embedded credentials. `file:`, `chrome:`, `devtools:`,
