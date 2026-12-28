@@ -120,7 +120,8 @@ for (const f of files) {
     const buf = await zip.files[n].async("nodebuffer");
     const text = buf.toString("latin1");
     for (const lit of literal) if (text.includes(lit)) fail(f, `${n} contains a developer path (${lit.slice(0, 3)}…)`);
-    if (user.length > 2 && new RegExp(`[\\\\/]${user.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\\\/]`, "i").test(text)) fail(f, `${n} contains the build user's name in a path`);
+    // Licence texts name directories of their own projects (AWS-LC has ssl/test/runner/, and `runner` is the CI user).
+    if (n !== "extension/THIRD_PARTY_LICENSES.txt" && user.length > 2 && new RegExp(`[\\\\/]${user.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\\\/]`, "i").test(text)) fail(f, `${n} contains the build user's name in a path`);
     for (const [re, what] of patterns) {
       re.lastIndex = 0;
       const m = re.exec(text);

@@ -1,7 +1,8 @@
 // Real Windows processes: termination of many trees at once, a bystander untouched, and reused pids never claimed.
 import { describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { descendantsOf, terminateTree, treeOf } from "../src/workspace/proctree.js";
@@ -80,7 +81,8 @@ describe.skipIf(process.platform !== "win32")("a shell that ended before its chi
       return { outcome: r.termination?.outcome, runs: alive(pid) };
     } finally {
       if (pid > 0 && alive(pid)) process.kill(pid);
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      // Not `rmSync`: it gives up at once while the killed program still holds the folder.
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   };
 

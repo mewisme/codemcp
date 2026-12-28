@@ -28,6 +28,8 @@ struct Plane {
     metadata_status: u16,
     poll_status: u16,
     poll_times: Vec<Instant>,
+    /// How long the metadata and poll requests are held: a new connection stays `connecting` for at least this long.
+    hold: Duration,
 }
 type Shared = Arc<Mutex<Plane>>;
 
@@ -38,19 +40,24 @@ async fn serve() -> (String, Shared) {
         ..Plane::default()
     }));
     async fn meta(State(p): State<Shared>) -> impl IntoResponse {
-        let s = p.lock().unwrap().metadata_status;
+        let (s, hold) = {
+            let g = p.lock().unwrap();
+            (g.metadata_status, g.hold)
+        };
+        tokio::time::sleep(hold).await;
         (
             StatusCode::from_u16(s).unwrap(),
             "{\"id\":\"tun_1\",\"name\":\"n\",\"description\":\"d\"}",
         )
     }
     async fn poll(State(p): State<Shared>) -> axum::response::Response {
-        let (cmd, status) = {
+        let (cmd, status, hold) = {
             let mut g = p.lock().unwrap();
             g.polls += 1;
             g.poll_times.push(Instant::now());
-            (g.commands.pop_front(), g.poll_status)
+            (g.commands.pop_front(), g.poll_status, g.hold)
         };
+        tokio::time::sleep(hold).await;
         if status != 200 {
             return StatusCode::from_u16(status).unwrap().into_response();
         }
@@ -561,7 +568,7 @@ async fn another_tunnel_or_none_ends_what_the_clients_of_the_last_one_hold_and_a
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unchanged_push_from_another_window_keeps_the_running_tunnel() {
-    let (url, _plane) = serve().await;
+    let (url, plane) = serve().await;
     let (g, dir) = running("oai-same", &url).await;
     let a = Client::connect(&dir, "wa", ok_responder()).await;
     let b = Client::connect(&dir, "wb", ok_responder()).await;
@@ -582,6 +589,8 @@ async fn an_unchanged_push_from_another_window_keeps_the_running_tunnel() {
         "kept, not started again: {same}"
     );
     assert!(!same.to_string().contains(KEY));
+    // Without this a new connection may be established before the reply reads its status.
+    plane.lock().unwrap().hold = Duration::from_secs(1);
     let other = push(&b, "sk-another-key", true).await;
     assert_eq!(
         other["state"], "connecting",

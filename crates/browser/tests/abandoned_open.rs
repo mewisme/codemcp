@@ -56,8 +56,9 @@ fn running(pid: u32) -> bool {
             .output()
     };
     let out = String::from_utf8_lossy(&out.unwrap().stdout).into_owned();
-    // An ended child that nobody waited for is still listed on Unix.
-    out.contains(&pid.to_string()) || (cfg!(unix) && !matches!(out.trim(), "" | "Z" | "Z+" | "Zs"))
+    // An ended child that nobody waited for is still listed on Unix: `Z`, or `E` (exiting) on BSD, plus flags.
+    out.contains(&pid.to_string())
+        || (cfg!(unix) && !out.trim().is_empty() && !out.contains(['Z', 'E']))
 }
 
 async fn abandoned_opens_and_probes_leave_nothing_behind() {

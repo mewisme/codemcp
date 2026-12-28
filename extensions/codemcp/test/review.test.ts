@@ -2,7 +2,8 @@
 import { ChangeJournal } from "../src/workspace/changes.js";
 import { GitDraftStore } from "../src/workspace/drafts.js";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
@@ -38,10 +39,12 @@ beforeAll(() => {
   repo = join(base, "repo");
   roots = [{ name: "r", uri: uriOf(repo), scheme: "file", authority: "", index: 0 }];
 });
-afterAll(() => rmSync(base, { recursive: true, force: true }));
+// Not `rmSync`: on Windows it gives up at once while an ending Git still holds the folder, `rm` retries.
+const remove = (path: string): Promise<void> => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+afterAll(() => remove(base));
 
-beforeEach(() => {
-  rmSync(repo, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+beforeEach(async () => {
+  await remove(repo);
   mkdirSync(repo);
   editor.diagnosticsList = [];
   open.clear();

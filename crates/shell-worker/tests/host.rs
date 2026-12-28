@@ -179,7 +179,11 @@ fn zsh_trap_functions_run_in_every_kind_of_shell() {
 fn zsh_trap_functions_catch_signals() {
     zsh(
         "TRAPUSR1() { print got $1 }; kill -USR1 $$; print after",
-        "got 10\nafter\n",
+        if cfg!(target_os = "macos") {
+            "got 30\nafter\n"
+        } else {
+            "got 10\nafter\n"
+        },
     );
     zsh(
         "TRAPTERM() { print term }; kill -TERM $$; print after",
@@ -263,7 +267,8 @@ fn a_script_runs_with_the_interpreter_its_first_line_names() {
     let path = bin.to_str().unwrap();
     let out = with_path(&dir, "./env a 'b c'", path, "args");
     assert!(
-        text(&out.stdout).contains("\nargs ./env|a|b c\n"),
+        // With one test thread libtest prints the test's name on the same line first.
+        text(&out.stdout).contains("args ./env|a|b c\n"),
         "{out:?}"
     );
     assert_eq!(out.code, Some(0), "{out:?}");
@@ -398,7 +403,7 @@ fn a_posix_path_list_is_searched_and_handed_on_as_a_windows_one() {
 #[cfg(windows)]
 #[test]
 fn cd_reaches_the_posix_directories_the_rest_of_the_shell_uses() {
-    let temp = std::env::temp_dir();
+    let temp = common::temp_dir();
     let temp = temp
         .to_str()
         .unwrap()

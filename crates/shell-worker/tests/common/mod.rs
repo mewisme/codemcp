@@ -11,15 +11,27 @@ use serde_json::{Value, json};
 
 const NONCE: [u8; 16] = [7; 16];
 
-/// A fresh directory below the system's temporary directory, removed on drop.
+/// The temporary directory, spelled as the shell reports it: a hosted Windows runner names it with 8.3 short names.
+pub fn temp_dir() -> PathBuf {
+    let temp = std::env::temp_dir();
+    if !cfg!(windows) {
+        return temp;
+    }
+    let long = std::fs::canonicalize(&temp).unwrap();
+    match long.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) => plain.into(),
+        None => long,
+    }
+}
+
+/// A fresh directory below [`temp_dir`], removed on drop.
 pub struct Dir(PathBuf);
 
 impl Dir {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("codemcp-shell-test-{}-{n}", std::process::id()));
+        let path = temp_dir().join(format!("codemcp-shell-test-{}-{n}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }

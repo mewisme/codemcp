@@ -102,7 +102,8 @@ fn a_program_shell_keeps_no_history_file_editor_or_socket() {
     );
     // A script has no history to write.
     assert_eq!(out.stdout, "0\n", "{out:?}");
-    let out = dir.sh("zsh -f -i ./s.zsh");
+    // An interactive shell is the program on `PATH` where there is one (macOS has /bin/zsh).
+    let out = dir.sh("PATH=/nonexistent zsh -f -i ./s.zsh");
     assert!(
         out.stderr
             .contains("history files are not available in this shell"),
@@ -400,10 +401,9 @@ fn listing_a_variable_never_changes_it() {
 #[test]
 fn variables_traps_and_options_behave_as_in_bash() {
     let dir = Dir::new();
-    dir.sh(
-        "declare -c x; x=$'\\xffABC'; printf %s \"$x\" >o; x=$'a\\xffBC'; printf %s \"$x\" >>o\n\
-         x=$'\\u00e9\\xffBC'; printf %s \"$x\" >>o",
-    );
+    dir.sh("LC_ALL=C.UTF-8\n\
+         declare -c x; x=$'\\xffABC'; printf %s \"$x\" >o; x=$'a\\xffBC'; printf %s \"$x\" >>o\n\
+         x=$'\\u00e9\\xffBC'; printf %s \"$x\" >>o");
     assert_eq!(dir.read("o"), b"\xffabcA\xffbc\xc3\x89\xffbc");
 
     let err = bash("readonly RANDOM\nRANDOM=5\necho $?", "1\n");
