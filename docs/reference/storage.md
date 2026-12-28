@@ -112,3 +112,16 @@ newer version.
 4. Revoking access: remove a credential with its `Remove…` command, disable the tunnel, or close all browser sessions;
    revoke a managed bearer token on the Bearer tokens tab. The system token is regenerated every time the gateway restarts
    (`Restart Gateway`); managed tokens survive restarts.
+
+## Uninstalling
+
+Uninstalling the extension removes the program only. Its data stays on disk: the state directory and the extension's global storage (both in the table above), with browser profiles and their sign-ins, the call history and downloaded programs (Camoufox alone is about 2.6 GB). Keys and tokens stay in the editor's secret storage.
+
+To delete the data, run **CodeMCP: Delete Local Data** before you uninstall. It names the two folders and asks first. It then stops CodeMCP in the window, deletes both folders and removes the saved keys and tokens. Your projects and editor settings are not touched.
+
+- It is refused while another editor window uses CodeMCP on that machine, and when `CODEMCP_STATE_DIR` is set: delete the folders by hand then.
+- A file that is still in use is left and named in the result, on Windows for example the copy of CodeMCP's native module. Delete it after closing the editor.
+- It works on the host where the window's extension runs. In a Remote window that is the remote machine, and each editor and profile has its own global storage.
+- Uninstall before you reload the window, or CodeMCP creates new data.
+
+If the extension is already gone, close every editor window and delete the two folders by hand. The global storage folder is `User/globalStorage/mewisme.codemcp` in the editor's data directory (Windows: `%APPDATA%\Code\User\globalStorage\mewisme.codemcp`).

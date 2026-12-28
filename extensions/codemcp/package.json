@@ -265,6 +265,11 @@
         "icon": "$(debug-restart)"
       },
       {
+        "command": "codemcp.deleteLocalData",
+        "title": "%command.deleteLocalData.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "codemcp.telemetry.sendReport",
         "title": "%command.telemetry.sendReport.title%",
         "category": "%command.category%"

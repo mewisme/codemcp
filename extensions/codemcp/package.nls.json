@@ -24,6 +24,7 @@
   "command.permissions.setMode.title": "Set Permission Mode",
   "command.permissions.reset.title": "Reset Permission Mode to Ask for Approval",
   "command.restartGateway.title": "Restart Gateway",
+  "command.deleteLocalData.title": "Delete Local Data",
   "command.openai.setCredential.title": "OpenAI Tunnel: Set ID and API Key",
   "command.openai.removeCredential.title": "OpenAI Tunnel: Remove API Key",
   "command.openai.enable.title": "OpenAI Tunnel: Enable",

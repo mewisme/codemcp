@@ -24,6 +24,7 @@
   "command.permissions.setMode.title": "Đặt chế độ quyền",
   "command.permissions.reset.title": "Đặt lại chế độ quyền về Yêu cầu phê duyệt",
   "command.restartGateway.title": "Khởi động lại Gateway",
+  "command.deleteLocalData.title": "Xóa dữ liệu cục bộ",
   "command.openai.setCredential.title": "OpenAI Tunnel: Đặt ID và API key",
   "command.openai.removeCredential.title": "OpenAI Tunnel: Xóa API key",
   "command.openai.enable.title": "OpenAI Tunnel: Bật",

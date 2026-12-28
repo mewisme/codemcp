@@ -2786,6 +2786,18 @@ export interface Messages {
   "ui.help_guides.codemcp_there_is_no_help_guide": undefined;
   "ui.help_guides.open_a_guide_read_only_text": undefined;
   "ui.help_guides.this_help_guide_does_not_exist": undefined;
+  "ui.local_data.another_window_took_over": undefined;
+  "ui.local_data.close_the_other_windows": undefined;
+  "ui.local_data.custom_state_dir": { dirs: Arg };
+  "ui.local_data.delete": undefined;
+  "ui.local_data.delete_all_local_data": undefined;
+  "ui.local_data.delete_local_data": undefined;
+  "ui.local_data.deleted": undefined;
+  "ui.local_data.deleted_except": { left: Arg };
+  "ui.local_data.model_endpoint_keys": undefined;
+  "ui.local_data.reload_window": undefined;
+  "ui.local_data.uninstall": undefined;
+  "ui.local_data.what_is_deleted": { dirs: Arg };
   "ui.local_http.the_gateway_has_not_published_its": undefined;
   "ui.local_http.the_system_token_is_disabled": { url: Arg };
   "ui.local_http.turn_on_local_mcp_http_first": undefined;

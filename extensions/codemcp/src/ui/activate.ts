@@ -18,6 +18,7 @@ import { OAuthConsent } from "./oauth-consent.js";
 import { OAuthRebind } from "./oauth-rebind.js";
 import { parseChanged, TelegramClient } from "./telegram.js";
 import { EndpointCredentials } from "./endpoint-credentials.js";
+import { registerLocalData } from "./local-data-vscode.js";
 import { TELEGRAM_TOKEN_SECRET, TelegramCredential } from "./telegram-credential.js";
 import { PairingFeed } from "./telegram-pairing.js";
 import { TelegramReview } from "./telegram-review.js";
@@ -628,6 +629,14 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
     ...telemetry.commands,
     vscode.env.onDidChangeTelemetryEnabled(() => telemetry.sync("change")),
+    registerLocalData(context, {
+      binary,
+      otherWindows: () => Math.max(0, coordination.view().windows.length - 1),
+      gateway: (method, payload) => coordination.request(method, payload),
+      stopGateway: () => rt.dispose(),
+      endpointCredentials,
+      secretKeys: [TELEGRAM_TOKEN_SECRET, OPENAI_KEY_SECRET, CF_TOKEN_SECRET],
+    }),
     vscode.commands.registerCommand("codemcp.restartGateway", async () => {
       // Restarting is an explicit verb with its own confirmation: it is never reachable by selecting a status row.
       const ok = await confirmPick(t("ui.activate.restart_the_codemcp_gateway"), t("ui.activate.requests_that_are_running_are_interrupted"), t("common.restart_gateway"));

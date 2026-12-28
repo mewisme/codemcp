@@ -85,3 +85,16 @@ Nếu cài đặt model endpoint hoặc subagent bị hỏng, hoặc do phiên b
 
    Bí mật trong secret storage của editor, memory và work plan không nằm trong thư mục đó. Xóa memory DB chỉ làm mất riêng dữ liệu đó.
 4. Thu hồi quyền truy cập: dùng lệnh **Remove…** của credential, tắt tunnel hoặc đóng browser session; thu hồi bearer token được quản lý ở tab Bearer tokens. System token được tạo mới sau mỗi gateway restart (lệnh **Restart Gateway**); token được quản lý vẫn còn sau restart.
+
+## Gỡ cài đặt
+
+Gỡ extension chỉ xóa chương trình. Dữ liệu của nó vẫn nằm trên đĩa: thư mục state và global storage của extension (cả hai có trong bảng ở trên), gồm browser profile kèm phiên đăng nhập, lịch sử gọi tool và các chương trình đã tải (riêng Camoufox khoảng 2,6 GB). Key và token vẫn nằm trong secret storage của editor.
+
+Để xóa dữ liệu, chạy **CodeMCP: Xóa dữ liệu cục bộ** trước khi gỡ. Lệnh nêu tên hai thư mục và hỏi trước. Sau đó nó dừng CodeMCP trong cửa sổ, xóa cả hai thư mục và xóa các key, token đã lưu. Dự án và cài đặt của editor không bị đụng tới.
+
+- Lệnh bị từ chối khi một cửa sổ editor khác đang dùng CodeMCP trên máy đó, và khi `CODEMCP_STATE_DIR` được đặt: khi ấy hãy tự xóa các thư mục.
+- File còn đang được dùng sẽ được giữ lại và nêu tên trong kết quả, ví dụ trên Windows là bản sao native module của CodeMCP. Xóa nó sau khi đóng editor.
+- Lệnh tác động lên host đang chạy extension của cửa sổ. Trong cửa sổ Remote đó là máy từ xa, và mỗi editor, mỗi profile có global storage riêng.
+- Gỡ extension trước khi reload cửa sổ, nếu không CodeMCP sẽ tạo dữ liệu mới.
+
+Nếu extension đã bị gỡ, hãy đóng mọi cửa sổ editor rồi tự xóa hai thư mục. Thư mục global storage là `User/globalStorage/mewisme.codemcp` trong thư mục dữ liệu của editor (Windows: `%APPDATA%\Code\User\globalStorage\mewisme.codemcp`).
