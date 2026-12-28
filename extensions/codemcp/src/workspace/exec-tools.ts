@@ -10,7 +10,7 @@ import { assertOneLineForCmd, nativeShell, writeLogInput } from "./runner.js";
 import { NO_LOG } from "./exec-log.js";
 import { describeProcess, type ProcessRecord } from "./processes.js";
 import { optimizeOutput, type OutputMode } from "./output-intel.js";
-import { MAX_REPORT_BYTES, parseReport, type ParsedReport, type TestCase } from "./testreport.js";
+import { MAX_CASES, MAX_REPORT_BYTES, parseReport, type ParsedReport, type TestCase } from "./testreport.js";
 
 type Args = Record<string, unknown>;
 const result = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
@@ -172,13 +172,19 @@ function runState(r: ProcessRecord, f: Finalized | undefined): { state: RunState
   return { state: r.exitCode === 0 ? "passed" : "failed" };
 }
 
+/** Says that a large report was cut, and that its counts were not. */
+function cutNote(p: ParsedReport | undefined): string | undefined {
+  return p?.truncated ? `the report has ${p.total} cases: all are counted, but at most ${MAX_CASES} failed and ${MAX_CASES} other cases are kept` : undefined;
+}
+
 function counts(p: ParsedReport | undefined): Record<string, unknown> | undefined {
-  return p ? { total: p.cases.length, passed: p.passed, failed: p.failed, errored: p.errored, skipped: p.skipped, truncated: p.truncated, format: p.format } : undefined;
+  return p ? { total: p.total, passed: p.passed, failed: p.failed, errored: p.errored, skipped: p.skipped, truncated: p.truncated, format: p.format } : undefined;
 }
 
 async function describeRun(c: ToolCtx, env: ExecutionEnvelope, r: ProcessRecord): Promise<ToolResult> {
   const f = r.state === "running" ? undefined : await finalize(c, r);
-  const { state, note } = runState(r, f);
+  const { state, note: verdict } = runState(r, f);
+  const note = [verdict, cutNote(f?.report)].filter((x) => x !== undefined).join("; ");
   const parent = typeof r.meta["rerunOf"] === "string" ? safeGet(c, env, r.meta["rerunOf"]) : undefined;
   const parentFinal = parent && parent.state !== "running" ? await finalize(c, parent) : undefined;
   const structured = {
@@ -257,7 +263,10 @@ export async function testFailures(a: Args, c: ToolCtx, env: ExecutionEnvelope):
   }
   const bad: TestCase[] = f.report.cases.filter((x) => x.status === "failed" || x.status === "error");
   const items = bad.slice(0, max);
-  return result({ runId: r.id, itemized: true, reportStatus: f.status, count: bad.length, truncated: bad.length > max, failures: items }, items.length === 0 ? "No failed cases in the report." : items.map((x) => `✗ ${x.classname ? x.classname + " › " : ""}${x.name}${x.message ? `: ${x.message}` : ""}`).join("\n"));
+  const count = f.report.failed + f.report.errored;
+  const note = cutNote(f.report);
+  const listed = items.length === 0 ? "No failed cases in the report." : items.map((x) => `✗ ${x.classname ? x.classname + " › " : ""}${x.name}${x.message ? `: ${x.message}` : ""}`).join("\n");
+  return result({ runId: r.id, itemized: true, reportStatus: f.status, count, truncated: count > items.length, ...(note === undefined ? {} : { note }), failures: items }, note === undefined ? listed : `${listed}\n${note}`);
 }
 
 export async function testCancel(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {

@@ -170,6 +170,17 @@ describe("test runs", () => {
     expect(sc(await run("test_status", { runId: first["runId"] }))["state"]).toBe("failed");
   }, 30_000);
 
+  it("finds a failure behind thousands of passing cases, and says that the report was cut", async () => {
+    const path = join(base, "w", "long.xml").replace(/\\/g, "/");
+    const script = join(base, "long.cjs");
+    writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(path)},'<testsuite>'+'<testcase name="ok"/>'.repeat(5001)+'<testcase name="late"><failure message="boom"/></testcase></testsuite>');process.exit(1)`);
+    const r = sc(await run("test_run", { shell: "native", command: `"${process.execPath}" "${script}"`, report: { format: "junit", path: "long.xml" } }));
+    expect(r).toMatchObject({ state: "failed", counts: { total: 5002, passed: 5001, failed: 1, truncated: true }, note: expect.stringContaining("5002 cases") });
+    expect(r["note"]).not.toContain("lists no failures");
+    const failures = sc(await run("test_failures", { runId: r["runId"] }));
+    expect(failures).toMatchObject({ count: 1, truncated: false, failures: [{ name: "late", message: "boom" }], note: expect.stringContaining("5002 cases") });
+  }, 30_000);
+
   it("does not trust an old report, a report that disagrees with the exit status, or an unparseable one", async () => {
     const path = join(base, "w", "old.xml");
     writeFileSync(path, junit('<testcase name="ghost"/>'));
@@ -218,6 +229,30 @@ describe("report parsers", () => {
     expect(parseJUnit("<html/>")).toBeUndefined();
     const many = `<testsuite>${'<testcase name="t"/>'.repeat(6000)}</testsuite>`;
     expect(parseJUnit(many)).toMatchObject({ truncated: true });
+  });
+
+  it("counts every case, keeps a failure behind the limit and bounds the failures it keeps", () => {
+    const late = parseJUnit(`<testsuite>${'<testcase name="t"/>'.repeat(5000)}<testcase name="last"><failure message="m"/></testcase></testsuite>`)!;
+    expect(late).toMatchObject({ total: 5001, passed: 5000, failed: 1 });
+    expect(late.cases.at(-1)).toMatchObject({ name: "last", status: "failed", message: "m" });
+    const tap = parseTap(`TAP version 13\n${"ok - t\n".repeat(6000)}not ok - last\n# why\n`)!;
+    expect(tap).toMatchObject({ total: 6001, passed: 6000, failed: 1, truncated: true });
+    expect(tap.cases.at(-1)).toMatchObject({ name: "last", message: "why" });
+    const all = parseTap("not ok - t\n".repeat(7000))!;
+    expect(all).toMatchObject({ failed: 7000, truncated: true });
+    expect(all.cases).toHaveLength(5000);
+  });
+
+  it("reads a `>` or another name inside an attribute as part of its value", () => {
+    const r = parseJUnit(`<testsuite><testcase classname="it's name='x'" name="a > b"/><testcase name='c "d"'><failure message="1 > 0">t</failure></testcase><testcase name="e"/></testsuite>`)!;
+    expect(r.cases.map((c) => [c.name, c.status, c.message])).toEqual([["a > b", "passed", undefined], ['c "d"', "failed", "1 > 0"], ["e", "passed", undefined]]);
+    expect(r.cases[0]!.classname).toBe("it's name='x'");
+  });
+
+  it("takes no tag from captured output or a comment, and the message from CDATA", () => {
+    const r = parseJUnit(`<testsuite><testcase name="a"><system-out><![CDATA[<failure message="no"> </testcase> <skipped/>]]></system-out><!-- <error/> --></testcase><testcase name="b"><failure><![CDATA[expected <1> & got 2\nat x]]></failure></testcase></testsuite>`)!;
+    expect(r).toMatchObject({ total: 2, passed: 1, failed: 1 });
+    expect(r.cases.map((c) => [c.name, c.status, c.message])).toEqual([["a", "passed", undefined], ["b", "failed", "expected <1> & got 2"]]);
   });
 
   it("parses TAP with skips and failure diagnostics", () => {
