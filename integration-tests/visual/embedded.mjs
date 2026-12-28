@@ -61,7 +61,7 @@ try {
   });
 
   await check("the native shell is unchanged and a different engine means a different approval", async () => {
-    const { result, page } = await approved("run_command", { command: "echo native-ok" });
+    const { result, page } = await approved("run_command", { command: "echo native-ok", shell: "native" });
     assert(!/Embedded bash engine/.test(page), "native approval does not claim the embedded engine");
     assert(/native-ok/.test(text(result)) && result.structuredContent?.shell === "native", JSON.stringify(result.structuredContent));
     return { native: true };

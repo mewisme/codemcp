@@ -57,9 +57,16 @@ class Cdp {
  * (installed into the profile) selects what is under test.
  */
 export async function launch(o) {
+  const ed = { work: mkdtempSync(join(tmpdir(), "codemcp-vis-")), closed: false };
+  // Whatever fails on the way, no window and no folder stays behind.
+  try { await start(ed, o); } catch (error) { await close(ed); throw error; }
+  return ed;
+}
+
+async function start(ed, o) {
+  const { work } = ed;
   // Several isolated windows may run at once: the debugging port is one the system says is free, never a guess.
   const port = o.port ?? (await (await import("./oauth-client.mjs")).freePort());
-  const work = mkdtempSync(join(tmpdir(), "codemcp-vis-"));
   const user = join(work, "user");
   const ext = join(work, "ext");
   mkdirSync(join(user, "User"), { recursive: true });
@@ -105,8 +112,8 @@ export async function launch(o) {
   // A window covered by another one must still paint, or its screenshots time out.
   const unoccluded = ["--disable-features=CalculateNativeWinOcclusion", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"];
   const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", ...unoccluded, `--folder-uri=${pathToFileURL(folder).href}`];
-  const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_CONFIG_DIR: config, CODEMCP_MCP_PORT: "0", CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), CODEMCP_ASSET_CACHE: process.env.CODEMCP_ASSET_CACHE ?? join(root, ".local/camoufox-cache"), ...(o.env ?? {}) } });
-  const ed = { port, work, proc, folder, closed: false, settingsPath: join(user, "User", "settings.json"), fixturePath: join(work, "fixture.json") };
+  ed.proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_CONFIG_DIR: config, CODEMCP_MCP_PORT: "0", CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), CODEMCP_ASSET_CACHE: process.env.CODEMCP_ASSET_CACHE ?? join(root, ".local/camoufox-cache"), ...(o.env ?? {}) } });
+  Object.assign(ed, { port, folder, settingsPath: join(user, "User", "settings.json"), fixturePath: join(work, "fixture.json") });
   // wait for the workbench page
   let page;
   for (let i = 0; i < 120 && !page; i++) {
@@ -116,17 +123,15 @@ export async function launch(o) {
       page = list.find((t) => t.type === "page" && /workbench/.test(t.url));
     } catch { /* not up yet */ }
   }
-  if (!page) { await close(ed); throw new Error("the workbench window did not appear"); }
+  if (!page) throw new Error("the workbench window did not appear");
   ed.page = page;
   ed.cdp = await Cdp.open(page.webSocketDebuggerUrl);
   await ed.cdp.send("Page.enable");
   await ed.cdp.send("Runtime.enable");
   await waitFor(ed, () => `!!document.querySelector('.monaco-workbench .part.activitybar')`, 60000);
   // Without its folder every view shows the no-workspace state, which would pass for the real one.
-  try { await waitFor(ed, `document.title.includes(${JSON.stringify(basename(folder))})`, 30000, "the fixture folder to open"); }
-  catch (error) { await close(ed); throw error; }
+  await waitFor(ed, `document.title.includes(${JSON.stringify(basename(folder))})`, 30000, "the fixture folder to open");
   if (o.width) await resize(ed, o.width, o.height ?? 900);
-  return ed;
 }
 
 export async function evaluate(ed, expression) {
@@ -224,7 +229,7 @@ export async function close(ed) {
     await new Promise((ok) => { const p = spawn("taskkill", ["/pid", String(ed.proc.pid), "/T", "/F"], { stdio: "ignore" }); p.on("exit", ok); p.on("error", ok); });
   }
   await sleep(800);
-  try { rmSync(ed.work, { recursive: true, force: true }); } catch { /* still locked: temp */ }
+  try { rmSync(ed.work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* still locked: temp */ }
 }
 
 export const vscodeExePath = (version = "1.149.1") => {

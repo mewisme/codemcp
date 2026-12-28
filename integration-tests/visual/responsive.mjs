@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { auditExpression, installViolationListener } from "./audit.mjs";
 import { fx, trace } from "./fixtures.mjs";
 import { freePort, oauthClient, oauthSeed } from "./oauth-client.mjs";
-import { click, clearWebviewSize, close, key, launch, mcp, navTo, openActivity, pageSession, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, sleep, vscodeExePath, waitFor, webviewRect, waitSidebar } from "./harness.mjs";
+import { click, clearWebviewSize, close, key, launch, mcp, navTo, openActivity, openTrigger, pageSession, root, runCommand, screenshot, setFixture, setTheme, setWebviewSize, sleep, typeText, vscodeExePath, waitFor, webviewRect, waitSidebar } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const has = (n) => process.argv.includes(n);
@@ -157,23 +157,23 @@ async function interactions(ed) {
   const P = () => frame.get();
   const active = async () => (await P()).eval(`(() => { const e = document.activeElement; return e ? { key: e.getAttribute("data-key") || "", id: e.id || "", tag: e.tagName, role: e.getAttribute("role") || "", text: (e.textContent || "").trim().slice(0, 40) } : null; })()`);
   try {
-    await check("compact navigation: the section picker opens inside the page, Escape closes it and returns the focus, a choice navigates and moves focus to the title", async () => {
+    await check("compact navigation: the page index opens inside the page, Escape closes it and returns the focus, a choice navigates and moves focus to the title", async () => {
       await setWebviewSize(ed, FULL.w, FULL.h);
       await navTo(ed, "overview", 1000);
       await setWebviewSize(ed, 375, 700);
       const p = await P();
       await clickIn(ed, p, `[data-key="nav-picker"]`);
       await waitFor(ed, `true`, 300);
-      const open = await p.eval(`(() => { const l = document.querySelector('[role=listbox]'); if (!l) return null; const b = l.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, vw: document.documentElement.clientWidth, vh: window.innerHeight, focusInside: l.contains(document.activeElement) }; })()`);
-      assert(open, "the listbox did not open");
-      assert(open.l >= -1 && open.r <= open.vw + 1 && open.t >= -1 && open.b <= open.vh + 1, `the listbox is inside the page: ${JSON.stringify(open)}`);
-      assert(open.focusInside, "the focus moved into the listbox");
+      const open = await p.eval(`(() => { const l = document.querySelector('.cc-find'); if (!l) return null; const b = l.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, vw: document.documentElement.clientWidth, focus: document.activeElement && document.activeElement.getAttribute("data-key") }; })()`);
+      assert(open, "the page index did not open");
+      assert(open.l >= -1 && open.r <= open.vw + 1 && open.t >= -1, `the page index is inside the page: ${JSON.stringify(open)}`);
+      assert(open.focus === "find:input", `the focus moved into the search field: ${JSON.stringify(open)}`);
       await press("Escape");
-      const closed = await p.eval(`({ listbox: !!document.querySelector('[role=listbox]'), focus: document.activeElement && document.activeElement.getAttribute("data-key") })`);
-      assert(!closed.listbox && closed.focus === "nav-picker", `Escape closed it and the focus returned to the trigger: ${JSON.stringify(closed)}`);
+      const closed = await p.eval(`({ open: !!document.querySelector('.cc-find'), focus: document.activeElement && document.activeElement.getAttribute("data-key") })`);
+      assert(!closed.open && closed.focus === "nav-picker", `Escape closed it and the focus returned to the trigger: ${JSON.stringify(closed)}`);
       await press("Enter");
-      await press("ArrowDown");
-      await press("ArrowDown");
+      await typeText(ed, "diagnostics");
+      await sleep(400);
       await press("Enter");
       await sleep(1500);
       const now = await p.eval(`({ title: document.querySelector("#page-title")?.textContent, focus: document.activeElement && document.activeElement.id })`);
@@ -197,7 +197,10 @@ async function interactions(ed) {
       }
       assert(order.some((k) => k?.startsWith("nav:")), `Tab reached the navigation: ${JSON.stringify(order)}`);
       assert(ring, "the focused navigation button shows a focus ring");
-      await p.eval(`document.querySelector('[data-key="nav:about"]').focus()`);
+      // About sits in the System menu.
+      assert(await openTrigger(p, '[data-key="group:system"]'), "no System menu");
+      await sleep(400);
+      assert(await p.eval(`(() => { const e = document.querySelector('[data-key="nav:about"]'); e?.focus(); return !!e; })()`), "the System menu has no About");
       await press("Enter");
       await sleep(1500);
       const now = await p.eval(`({ title: document.querySelector("#page-title").textContent, focus: document.activeElement && document.activeElement.id })`);

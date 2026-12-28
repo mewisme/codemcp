@@ -25,15 +25,17 @@ if (!OUT) throw new Error("--out is required");
 const passed = ["--locales", "--themes", "--passes", "--widths", "--at", "--version"].flatMap((f) => (arg(f) ? [f, arg(f)] : []));
 
 async function verifyIsolation() {
+  const windows = [];
   const open = async () => {
     const ed = await launch({ vscodeExe: vscodeExePath(arg("--version", "1.151.1")), extensionDevelopmentPath: join(root, "extensions/codemcp"), width: 1400, height: 900 });
+    windows.push(ed);
     await sleep(5000);
     await openActivity(ed, "CodeMCP");
     await runCommand(ed, "CodeMCP: Activate Here");
-    return ed;
   };
-  const windows = await Promise.all([open(), open()]);
   try {
+    // Both are waited for, also when one fails: a window that opens late is closed too.
+    for (const r of await Promise.allSettled([open(), open()])) if (r.status === "rejected") throw r.reason;
     const facts = [];
     for (const ed of windows) {
       const endpoint = await (async () => {
@@ -57,7 +59,9 @@ async function verifyIsolation() {
 if (process.argv.includes("--verify") || process.argv.includes("--verify-only")) await verifyIsolation();
 if (!process.argv.includes("--verify-only")) {
   const only = arg("--only") ? new RegExp(arg("--only")) : undefined;
-  const results = await Promise.all(Object.entries(WORKERS).filter(([name]) => !only || only.test(name)).map(([name, args]) => new Promise((done) => {
+  const chosen = Object.entries(WORKERS).filter(([name]) => !only || only.test(name));
+  if (chosen.length === 0) throw new Error(`no worker matches --only ${arg("--only")}`);
+  const results = await Promise.all(chosen.map(([name, args]) => new Promise((done) => {
     const dir = join(OUT, name);
     mkdirSync(dir, { recursive: true });
     const log = createWriteStream(join(dir, "run.log"));

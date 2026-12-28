@@ -1,6 +1,6 @@
 // Two real editor windows sharing one gateway: only one workspace is active, each window says so truthfully, and nothing
 // activates by itself. usage: node integration-tests/visual/multiwindow.mjs --out <dir> [--version 1.149.1]
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { close, launch, openActivity, root, runCommand, screenshot, sleep, vscodeExePath, waitSidebar, sidebarText } from "./harness.mjs";
@@ -10,15 +10,17 @@ const out = arg("--out");
 const version = arg("--version", "1.149.1");
 if (!out) throw new Error("--out <dir> is required");
 mkdirSync(out, { recursive: true });
-const state = mkdtempSync(join(tmpdir(), "codemcp-mw-state-"));
-const folders = ["project-alpha", "project-beta"].map((n) => { const f = join(mkdtempSync(join(tmpdir(), "codemcp-mw-")), n); cpSync(join(root, "integration-tests/fixtures/workspace"), f, { recursive: true }); return f; });
+const temp = mkdtempSync(join(tmpdir(), "codemcp-mw-"));
+const state = join(temp, "state");
+const folders = ["project-alpha", "project-beta"].map((n) => { const f = join(temp, n); cpSync(join(root, "integration-tests/fixtures/workspace"), f, { recursive: true }); return f; });
 const results = [];
 const check = (name, ok, evidence) => { results.push({ name, pass: !!ok, evidence }); process.stdout.write(`${ok ? "PASS" : "FAIL"} ${name}: ${JSON.stringify(evidence)}\n`); };
 const side = (ed) => sidebarText(ed);
 
-const a = await launch({ vscodeExe: vscodeExePath(version), extensionDevelopmentPath: join(root, "extensions/codemcp"), folder: folders[0], port: 9611, env: { CODEMCP_STATE_DIR: state }, width: 1100, height: 700, theme: "dark" });
+let a;
 let b;
 try {
+  a = await launch({ vscodeExe: vscodeExePath(version), extensionDevelopmentPath: join(root, "extensions/codemcp"), folder: folders[0], port: 9611, env: { CODEMCP_STATE_DIR: state }, width: 1100, height: 700, theme: "dark" });
   await sleep(5000);
   b = await launch({ vscodeExe: vscodeExePath(version), extensionDevelopmentPath: join(root, "extensions/codemcp"), folder: folders[1], port: 9612, env: { CODEMCP_STATE_DIR: state }, width: 1100, height: 700, theme: "dark" });
   await sleep(6000);
@@ -43,6 +45,7 @@ try {
 } finally {
   writeFileSync(join(out, "multiwindow-report.json"), JSON.stringify(results, null, 2));
   if (b) await close(b);
-  await close(a);
+  if (a) await close(a);
+  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 process.exit(results.every((r) => r.pass) ? 0 : 1);
