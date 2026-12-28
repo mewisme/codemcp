@@ -374,13 +374,15 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn ending_takes_no_longer_than_allowed_whatever_hangs() {
         let begun = tokio::time::Instant::now();
-        let asked = std::cell::Cell::new(false);
+        let finished = std::cell::Cell::new(false);
         within(PARENT_GONE, std::future::pending(), async {
-            asked.set(true);
+            // Needs time of its own: being polled once after the limit is not a share.
+            tokio::time::sleep(LAST / 2).await;
+            finished.set(true);
             std::future::pending::<()>().await;
         })
         .await;
-        assert!(asked.get(), "the last step had no time left");
+        assert!(finished.get(), "the last step had no time left");
         let took = begun.elapsed();
         assert!(
             (PARENT_GONE..Duration::from_secs(2)).contains(&took),
