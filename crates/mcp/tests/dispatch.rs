@@ -3,7 +3,7 @@
 #![allow(missing_docs)]
 
 use codemcp_mcp::*;
-use codemcp_protocol::Category;
+use codemcp_protocol::{Category, ErrorCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,10 +11,28 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 struct TestBackend {
     calls: AtomicUsize,
     reads: AtomicUsize,
+    refused: std::sync::Mutex<Vec<(String, ErrorCode)>>,
     tasks: bool,
 }
 
 impl Backend for TestBackend {
+    fn refused_call(
+        &self,
+        _ctx: &CallCtx,
+        tool: &ToolDef,
+        code: ErrorCode,
+    ) -> Result<(), ToolFailure> {
+        let mut refused = self.refused.lock().unwrap();
+        refused.push((tool.name.to_string(), code));
+        if refused.iter().filter(|(name, _)| name == "fail").count() > 1 {
+            return Err(ToolFailure {
+                code: "RateLimited".into(),
+                message: "too many".into(),
+            });
+        }
+        Ok(())
+    }
+
     fn call_tool<'a>(
         &'a self,
         ctx: &'a CallCtx,
@@ -105,6 +123,7 @@ fn server_with(tasks: bool) -> (McpServer, Arc<TestBackend>) {
     let backend = Arc::new(TestBackend {
         calls: AtomicUsize::new(0),
         reads: AtomicUsize::new(0),
+        refused: std::sync::Mutex::default(),
         tasks,
     });
     let reg = Registry::new(
@@ -619,6 +638,22 @@ async fn scopes_hide_and_refuse_tools_and_resources_outside_the_credential() {
         before,
         "an out-of-scope call never reaches the backend"
     );
+    assert_eq!(
+        *backend.refused.lock().unwrap(),
+        [("fail".to_owned(), ErrorCode::ApprovalDenied)],
+        "the owner can see that it was tried"
+    );
+    // A backend that limits the rate of refusals answers instead.
+    let again = s
+        .handle(
+            &scoped,
+            &modern("tools/call", json!({"name": "fail", "arguments": {}})),
+        )
+        .await;
+    assert_eq!(
+        again.body.unwrap()["result"]["structuredContent"]["error"]["code"],
+        "RateLimited"
+    );
 
     let none: [Category; 0] = [];
     let nothing = Ingress {
@@ -890,6 +925,7 @@ fn templated(complete: bool) -> (McpServer, Arc<TestBackend>) {
     let backend = Arc::new(TestBackend {
         calls: AtomicUsize::new(0),
         reads: AtomicUsize::new(0),
+        refused: std::sync::Mutex::default(),
         tasks: false,
     });
     let reg = Registry::new(

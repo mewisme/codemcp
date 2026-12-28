@@ -4,7 +4,7 @@ use crate::mode::{McpMode, ModeCell};
 use crate::registry::{PromptDef, Registry, ToolDef};
 use crate::session::{SessionError, SessionStore};
 use crate::{LEGACY_VERSIONS, MAX_REQUEST_BYTES, META_SERVER_INFO, META_VERSION, MODERN_VERSION};
-use codemcp_protocol::Category;
+use codemcp_protocol::{Category, ErrorCode};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
@@ -125,6 +125,17 @@ pub trait Backend: Send + Sync {
     }
     /// Admits one discovery request that costs work (rate limit).
     fn admit_discovery(&self, _ctx: &CallCtx) -> Result<(), ToolFailure> {
+        Ok(())
+    }
+    /// A call of `tool` is about to be refused without reaching [`Self::call_tool`]: `code` is `ApprovalDenied` for a
+    /// scope the credential lacks and `InvalidRequest` for arguments that do not match. An error (the rate limit) is
+    /// answered in place of the refusal.
+    fn refused_call(
+        &self,
+        _ctx: &CallCtx,
+        _tool: &ToolDef,
+        _code: ErrorCode,
+    ) -> Result<(), ToolFailure> {
         Ok(())
     }
     /// The caller was just sent the tool list of `mode`, identified by `fingerprint`
@@ -1104,22 +1115,27 @@ impl McpServer {
             return err(200, id, -32602, "unknown tool", None);
         };
         if !ctx.allows(tool.category) {
-            return ok(
-                id,
-                with_type(
-                    failure_result(&ToolFailure {
-                        code: "Forbidden".into(),
-                        message: format!(
-                            "this credential may not use {} tools",
-                            tool.category.as_str()
-                        ),
-                    }),
-                    era,
-                ),
-            );
+            let refused = self
+                .backend
+                .refused_call(ctx, tool, ErrorCode::ApprovalDenied)
+                .err()
+                .unwrap_or_else(|| ToolFailure {
+                    code: "Forbidden".into(),
+                    message: format!(
+                        "this credential may not use {} tools",
+                        tool.category.as_str()
+                    ),
+                });
+            return ok(id, with_type(failure_result(&refused), era));
         }
         self.backend.normalize_args(name, &mut args);
         if let Err(m) = registry.validate(name, &args) {
+            if let Err(f) = self
+                .backend
+                .refused_call(ctx, tool, ErrorCode::InvalidRequest)
+            {
+                return ok(id, with_type(failure_result(&f), era));
+            }
             return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
         }
         let mut task_handle = None;
