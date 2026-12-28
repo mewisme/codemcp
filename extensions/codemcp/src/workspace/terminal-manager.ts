@@ -51,14 +51,14 @@ export interface TerminalSettingsReading {
 
 const int = (v: unknown, min: number, max: number): number | undefined => (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : undefined);
 
-/** Reads the terminal settings through `get(key, default)` (key without the `codemcp.` prefix). An invalid value keeps its default and is reported. */
+/** Reads the terminal settings through `get(key, default)` (key without the `codemcp.` prefix). An invalid value keeps its default, an invalid switch counts as off, and both are reported. */
 export function readTerminalSettings(get: <T>(key: string, fallback: T) => T): TerminalSettingsReading {
   const problems: string[] = [];
   const bool = (key: string, fallback: boolean): boolean => {
     const v: unknown = get<unknown>(key, fallback);
     if (typeof v === "boolean") return v;
-    problems.push(t("ui.terminals.setting_boolean", { key: `codemcp.${key}`, used: String(fallback) }));
-    return fallback;
+    problems.push(t("ui.terminals.setting_boolean", { key: `codemcp.${key}`, used: "false" }));
+    return false;
   };
   const num = (key: string, lim: { min: number; max: number; default: number }): number => {
     const v = int(get<unknown>(key, lim.default), lim.min, lim.max);

@@ -41,8 +41,8 @@ export function readRuntimeSettings(get: <T>(key: string, fallback: T) => T): Ru
   const bool = (key: string, fallback: boolean): boolean => {
     const v: unknown = get<unknown>(key, fallback);
     if (typeof v === "boolean") return v;
-    problems.push(`codemcp.${key} must be true or false; the default (${String(fallback)}) is used`);
-    return fallback;
+    problems.push(`codemcp.${key} must be true or false; it counts as off`);
+    return false;
   };
   const num = (key: string, lim: { min: number; max: number; default: number }): number => {
     const v = int(get<unknown>(key, lim.default), lim.min, lim.max);

@@ -6,6 +6,7 @@ import type { AssetStatus } from "../src/workspace/assets/index.js";
 import type { BackendStatus } from "../src/workspace/eval/types.js";
 import { applyRuntimeSettings, normalizeBunTag, readRuntimeSettings, type RuntimeSettings } from "../src/workspace/runtime-settings.js";
 import { Runtimes, type RuntimesDeps } from "../src/workspace/runtimes.js";
+import { readTerminalSettings } from "../src/workspace/terminal-manager.js";
 
 const reader = (values: Record<string, unknown>) => <T,>(key: string, fallback: T): T => (key in values ? (values[key] as T) : fallback);
 const defaults = (): RuntimeSettings => readRuntimeSettings(reader({})).settings;
@@ -26,7 +27,7 @@ describe("reading the runtime settings", () => {
 
   it("never half-applies an invalid choice: it falls back, and says what was ignored", () => {
     const r = readRuntimeSettings(reader({ "eval.bun.releaseChannel": "pinned", "eval.bun.version": "", "assets.updateCheckIntervalHours": 1.5, "eval.python.interpreter": "py\u0000thon", "eval.bun.enabled": "yes" }));
-    expect(r.settings.bun).toEqual({ enabled: true, channel: "latest", tag: "" });
+    expect(r.settings.bun).toEqual({ enabled: false, channel: "latest", tag: "" });
     expect(r.settings.updateCheckIntervalHours).toBe(24);
     expect(r.settings.python.interpreter).toBe("");
     expect(r.problems.join("\n")).toMatch(/pinned channel needs/);
@@ -35,6 +36,15 @@ describe("reading the runtime settings", () => {
     expect(r.problems.join("\n")).toMatch(/eval\.bun\.enabled/);
     expect(readRuntimeSettings(reader({ "eval.bun.releaseChannel": "nightly" })).settings.bun.channel).toBe("latest");
   });
+});
+
+it.each(["false", null, 1])("a switch stored as %j is off, as the settings page shows it, and is reported", (value) => {
+  const r = readRuntimeSettings(reader({ "assets.autoDownload": value, "eval.python.enabled": value }));
+  expect([r.settings.autoDownload, r.settings.python.enabled, r.settings.bun.enabled]).toEqual([false, false, true]);
+  expect(r.problems).toHaveLength(2);
+  const terminal = readTerminalSettings(reader({ "terminal.cleanup.enabled": value, "terminal.cleanup.onDeactivate": value }));
+  expect([terminal.settings.cleanupEnabled, terminal.settings.cleanupOnDeactivate]).toEqual([false, false]);
+  expect(terminal.problems).toHaveLength(2);
 });
 
 describe("applying the runtime settings live", () => {

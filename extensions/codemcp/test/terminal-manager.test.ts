@@ -316,9 +316,9 @@ describe("terminal settings", () => {
     expect(settings).toEqual({ cleanupEnabled: true, maxCompleted: 5, successTtlMs: 10 * MIN, failureTtlMs: 30 * MIN, revealPolicy: "onError", cleanupOnDeactivate: true });
   });
 
-  it("keeps the default and says why for every invalid value, never half-applying", () => {
+  it("keeps the default (off for a switch) and says why for every invalid value, never half-applying", () => {
     const { settings, problems } = read({ "terminal.cleanup.enabled": "yes", "terminal.cleanup.maxCompleted": 0, "terminal.cleanup.successTtlMinutes": 1.5, "terminal.cleanup.failureTtlMinutes": 99_999, "terminal.reveal": "sometimes", "terminal.cleanup.onDeactivate": 1 });
-    expect(settings).toEqual(DEFAULT_TERMINAL_SETTINGS);
+    expect(settings).toEqual({ ...DEFAULT_TERMINAL_SETTINGS, cleanupEnabled: false, cleanupOnDeactivate: false });
     expect(problems).toHaveLength(6);
   });
 
