@@ -3972,6 +3972,7 @@ export interface Messages {
   "ui.trace_vscode.codemcp_copied_incomplete": undefined;
   "ui.trace_vscode.codemcp_copied_secrets_masked": undefined;
   "ui.trace_vscode.codemcp_copied_the_stored_content": undefined;
+  "ui.trace_vscode.codemcp_could_not_delete_set_aside": { count: Arg };
   "ui.trace_vscode.codemcp_export_call_history": { scopeWord: Arg };
   "ui.trace_vscode.codemcp_exported_calls_nothing_was_uploaded": { exported: Arg };
   "ui.trace_vscode.codemcp_keep_history_for": undefined;

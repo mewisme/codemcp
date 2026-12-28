@@ -1,11 +1,53 @@
 import { describe, expect, it } from "vitest";
 import {
-  assetEvent, backgroundEvent, bootstrapEvent, channelOf, configurePayload, installEvent, modeOf, parseBuiltReport, platformFeature, reportFileName, reviewText, telemetryRequest,
+  assetEvent, backgroundEvent, bootstrapEvent, channelOf, clipUtf8, configurePayload, consentGate, installEvent, modeOf, parseBuiltReport, platformFeature, reportFileName, reviewText, telemetryRequest,
 } from "../src/ui/telemetry.js";
 import type { CompanionState } from "../src/ui/status.js";
 
 const connected = (native: "loaded" | "unavailable"): CompanionState =>
   ({ state: "connected", hello: { native: native === "loaded" ? { state: "loaded", version: "1" } : { state: "unavailable", reason: "x" } } } as unknown as CompanionState);
+
+describe("what waits for the telemetry question", () => {
+  const gate = (answer: boolean, pending = true) => {
+    const done: string[] = [];
+    let asked = !pending;
+    const run = consentGate({
+      pending: () => !asked,
+      ask: async () => { done.push("asked"); await Promise.resolve(); asked = true; return answer; },
+      enable: async () => { done.push("enabled"); },
+      release: () => { done.push("sent"); },
+    });
+    return { done, run };
+  };
+
+  it("is sent only after the agreement has reached the gateway", async () => {
+    const g = gate(true);
+    const first = g.run();
+    await g.run(); // another answer of the gateway while the question is open
+    await first;
+    expect(g.done).toEqual(["asked", "enabled"]);
+    await g.run(); // the gateway's answer to the changed setting
+    expect(g.done).toEqual(["asked", "enabled", "sent"]);
+  });
+
+  it("goes on as before when the owner refuses or had already answered", async () => {
+    const refused = gate(false);
+    await refused.run();
+    expect(refused.done).toEqual(["asked", "sent"]);
+    const answered = gate(true, false);
+    await answered.run();
+    expect(answered.done).toEqual(["sent"]);
+  });
+});
+
+describe("a long report description", () => {
+  it("is cut to the byte limit between characters", () => {
+    const text = "ế".repeat(1500);
+    expect(clipUtf8(text, 2000)).toBe("ế".repeat(666));
+    expect(clipUtf8("a😀b", 4)).toBe("a");
+    expect(clipUtf8("short", 2000)).toBe("short");
+  });
+});
 
 describe("telemetry window logic", () => {
   it("maps the remote name to the service's modes", () => {

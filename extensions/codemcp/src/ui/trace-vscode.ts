@@ -118,7 +118,7 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
     const ch = channel ??= vscode.window.createOutputChannel("CodeMCP Activity");
     if (!tail) {
       // Live from now on: this subscribes the window to the stream and appends each event as it is committed.
-      hold = d.feed.acquire();
+      hold = d.feed.acquire(false);
       tail = d.feed.onEvent((c, type, at) => ch.appendLine(line(c, type, at)));
       const r = await d.request("trace.list", { scope: "workspace", limit: 50 });
       const calls = (Array.isArray(r["calls"]) ? (r["calls"] as { tool?: string }[]) : []).length;
@@ -191,6 +191,7 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
     if (!ok) return;
     const r = await d.request("trace.clear", { target: scope.key });
     const kept = typeof r["keptRunning"] === "number" ? r["keptRunning"] : 0;
+    if (typeof r["keptCopies"] === "number" && r["keptCopies"] > 0) void vscode.window.showWarningMessage(t("ui.trace_vscode.codemcp_could_not_delete_set_aside", { count: r["keptCopies"] }));
     void vscode.window.showInformationMessage(t("ui.trace_vscode.codemcp_removed_calls_from_the_history", { removed: typeof r["deletedCalls"] === "number" ? r["deletedCalls"] : 0, kept }));
   });
 

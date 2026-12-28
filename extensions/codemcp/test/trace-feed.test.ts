@@ -297,6 +297,103 @@ describe("the call history feed", () => {
     await r.flush();
     r.feed.handle(batch(5, 6, [ev(6, "call.received", traceCall({ spanId: "sp-new", firstSeq: 6, lastSeq: 6, principal: "oauth:aaaa" }))]));
     expect(r.feed.view().rows.map((x) => [x.spanId, x.clientName])).toEqual([["sp-new", "ChatGPT"], ["sp-old", "ChatGPT"]]);
+    // The pushed end of a known call has no name either: it must not take the name off the row.
+    r.feed.handle(batch(6, 7, [ev(7, "call.finished", traceCall({ spanId: "sp-old", firstSeq: 1, lastSeq: 7, principal: "oauth:aaaa" }))]));
+    expect(r.feed.view().rows.map((x) => x.clientName)).toEqual(["ChatGPT", "ChatGPT"]);
+    r.feed.setFilter({ text: "chatgpt" });
+    await r.flush();
+    r.feed.handle(batch(7, 8, [ev(8, "call.received", traceCall({ spanId: "sp-found", firstSeq: 8, lastSeq: 8, principal: "oauth:aaaa" }))]));
+    expect(r.feed.view().rows.map((x) => x.spanId)).toContain("sp-found");
     expect(asCall({ ...wire(), clientName: 3 })?.clientName).toBeNull();
+  });
+
+  it("an answer to the previous scope that arrives late is dropped", async () => {
+    let held: (v: Record<string, unknown>) => void = () => undefined;
+    let subscribes = 0;
+    const r = rig({
+      ...gateway(),
+      "trace.subscribe": () => (++subscribes === 1 ? { epoch: 1, head: 5, events: [], gap: null } : new Promise<Record<string, unknown>>(() => undefined)),
+      "trace.list": () => new Promise<Record<string, unknown>>((res) => { held = res; }),
+    });
+    r.feed.acquire();
+    await r.flush();
+    r.feed.setFilter({ scope: "all" });
+    held(list([wire(traceCall({ spanId: "sp-stale" }))]));
+    await r.flush();
+    expect(r.feed.view().rows).toEqual([]);
+  });
+
+  it("paging while paused adds the older calls without letting new ones into the frozen list", async () => {
+    const r = history(150);
+    r.feed.acquire();
+    await r.flush();
+    r.feed.pause();
+    r.feed.handle(batch(150, 151, [ev(151, "call.received", traceCall({ spanId: "sp-151", firstSeq: 151, lastSeq: 151 }))]));
+    await r.feed.loadMore();
+    const rows = r.feed.view().rows;
+    expect([rows[0]?.spanId, rows.at(-1)?.spanId, rows.length]).toEqual(["sp-150", "sp-1", 150]);
+    r.feed.resume();
+    expect(r.feed.view().rows[0]?.spanId).toBe("sp-151");
+  });
+
+  it("reads the health again when events were lost, the policy changed or debug capture ends", async () => {
+    const r = rig({ ...gateway(), "trace.health": () => ({ available: true, state: "ok", policy: { mode: "debug", debugExpiresMs: Date.now() + 60_000 } }) });
+    const reads = (): number => r.requests.filter((q) => q.method === "trace.health").length;
+    r.feed.acquire();
+    await r.flush();
+    expect(reads()).toBe(1);
+    await r.fire(); // the debug capture runs out
+    expect(reads()).toBe(2);
+    for (const [after, type] of [[5, "capture.gap"], [6, "admin.policy_changed"]] as const) {
+      const before = reads();
+      r.feed.handle(batch(after, after + 1, [{ seq: after + 1, type, atMs: 1, spanId: "", status: null, call: null }]));
+      await r.fire();
+      expect(reads()).toBeGreaterThan(before);
+    }
+  });
+
+  it("follows a running command only while the page is shown", async () => {
+    const call = traceCall({ spanId: "sp-run", operationId: "op-run", status: "running" });
+    let reads = 0;
+    const timers: (() => void)[] = [];
+    const answers: Record<string, Record<string, unknown>> = {
+      "trace.subscribe": { epoch: 1, head: 5, events: [], gap: null }, "trace.list": list([wire(call)]), "trace.health": { available: true }, "trace.unsubscribe": {},
+      "trace.get": { call: wire(call), events: [], payloads: [], children: [] },
+    };
+    const feed = new TraceFeed({
+      request: (method) => Promise.resolve(answers[method] ?? {}),
+      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+      clearTimeout: () => undefined,
+      log: () => undefined,
+      tail: { find: () => Promise.resolve("log-1"), read: () => { reads++; return Promise.resolve({ text: "x", next: reads, running: true }); } },
+    });
+    const flush = async (): Promise<void> => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+    const fire = async (): Promise<void> => { for (const f of timers.splice(0)) f(); await flush(); };
+    const log = feed.acquire(false); // the live log keeps the stream, not the tail
+    let page = feed.acquire();
+    await flush();
+    feed.select("sp-run");
+    await flush();
+    feed.setTab("output");
+    await flush();
+    await fire();
+    expect(reads).toBeGreaterThan(1);
+    page.dispose();
+    const hidden = reads;
+    await fire();
+    await fire();
+    expect(reads).toBe(hidden);
+    page = feed.acquire();
+    await flush();
+    expect(reads).toBeGreaterThan(hidden);
+    page.dispose();
+    log.dispose();
+    feed.acquire();
+    await flush();
+    feed.dispose();
+    const disposed = reads;
+    await fire();
+    await fire();
+    expect(reads).toBe(disposed);
   });
 });

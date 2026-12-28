@@ -4,7 +4,7 @@ CodeMCP có thể gửi số liệu sử dụng và lỗi ẩn danh cho nhà ph�
 
 ## Telemetry (mặc định tắt)
 
-- **Cài đặt:** `codemcp.telemetry.enabled` (mặc định `false`). Lần đầu một bản release có địa chỉ dịch vụ chạy, một hộp thoại hỏi có bật không. Từ chối hoặc đóng hộp thoại không đổi gì và không hỏi lại.
+- **Cài đặt:** `codemcp.telemetry.enabled` (mặc định `false`). Lần đầu một bản release có địa chỉ dịch vụ chạy, một hộp thoại hỏi có bật không. Từ chối hoặc đóng hộp thoại không đổi gì và không hỏi lại. Những gì xảy ra khi câu hỏi còn mở (gồm cả lần cài đầu tiên) chỉ được gửi nếu bạn đồng ý.
 - **Hai công tắc:** `telemetry.telemetryLevel` của chính VS Code cũng phải cho phép. Tắt một trong hai thì không gửi gì.
 - **Không có địa chỉ thì không gửi:** bản dev và CI không có địa chỉ dịch vụ nên không bao giờ gửi, dù cài đặt thế nào.
 - **Một sự kiện chứa:** tên, phiên bản, hệ điều hành và kiến trúc, interface (`vscode`), kênh (`stable`/`insiders`), phiên bản editor và OS, nơi dự án nằm (`local`, `ssh`, `wsl`, `container`), mã phiên ngẫu nhiên, mã cài đặt ngẫu nhiên và một mã trong tập đóng. Không bao giờ có nội dung file, đường dẫn, tham số tool, URL, tên file/agent/task/memory, principal hay nội dung thông báo.
@@ -30,7 +30,7 @@ Giới hạn: mỗi sự kiện khác nhau chỉ đếm một lần mỗi lần 
 
 Chạy **CodeMCP: Gửi báo cáo hỗ trợ...** từ Command Palette.
 
-1. Bạn có thể gõ điều gì đã xảy ra; nó nằm trong báo cáo.
+1. Bạn có thể gõ điều gì đã xảy ra; nó nằm trong báo cáo. 2000 byte đầu được giữ, tức ít hơn 2000 ký tự với chữ có dấu hoặc không phải Latinh.
 2. Gateway dựng báo cáo và mở đầy đủ trong editor: `manifest.json`, `calls.json` (số đếm theo kết quả và 200 lần gọi gần nhất: thời gian, tool, nhóm, phê duyệt, chế độ, kết quả, thời lượng) và `events.txt`.
 3. Hộp thoại hỏi **Gửi** hay **Lưu...** file zip. Hủy thì không làm gì. Gửi chỉ có ở bản có địa chỉ báo cáo; Lưu luôn dùng được và ghi đúng các byte sẽ được gửi.
 

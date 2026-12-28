@@ -32,6 +32,24 @@ pub const EVENTS_URL: Option<&str> = option_env!("CODEMCP_TELEMETRY_URL");
 /// Base address of the reports service, baked in at build time.
 pub const REPORTS_URL: Option<&str> = option_env!("CODEMCP_DIAGNOSTICS_URL");
 
+/// The base address a build or a test gave, or `None` when nothing can be sent to it. A build without the secret
+/// bakes in an empty string. Plain HTTP is accepted only on this machine.
+pub fn service_address(url: Option<&str>) -> Option<String> {
+    let url = url?.trim().trim_end_matches('/');
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    let accepted = match scheme {
+        "https" => !host.is_empty(),
+        "http" => matches!(host, "127.0.0.1" | "localhost" | "::1"),
+        _ => false,
+    };
+    (accepted && !authority.contains('@')).then(|| url.to_owned())
+}
+
 /// The names the program may send. The window can ask for a subset of them (`Event::from_window`).
 pub const WINDOW_EVENTS: [&str; 3] = [
     "install.completed",
@@ -294,10 +312,10 @@ fn clip(value: &str) -> Option<&str> {
 }
 
 impl Telemetry {
-    /// `url` is the base address of the events service; `None` never sends.
+    /// `url` is the base address of the events service; `None` or an unusable address never sends.
     pub fn new(version: &str, url: Option<&str>, post: Post) -> Self {
         Self {
-            url: url.map(|u| u.trim_end_matches('/').to_owned()),
+            url: service_address(url),
             version: version.to_owned(),
             session: random_id(),
             post,
@@ -307,6 +325,11 @@ impl Telemetry {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the build has somewhere to send events to.
+    pub fn has_address(&self) -> bool {
+        self.url.is_some()
     }
 
     /// Whether anything can leave: the owner agreed and the build has an address.

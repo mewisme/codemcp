@@ -129,6 +129,9 @@ export class TraceFeed {
   private stream: StreamState = "idle";
   private visible = false;
   private holds = 0;
+  /** Holders that show the page; the live log holds the stream without drawing anything. */
+  private pageHolds = 0;
+  private debugTimer: unknown;
   private paused = false;
   private frozen: { rows: TraceCall[]; total: number; counts: TraceCounts } | undefined;
   private newCount = 0;
@@ -198,13 +201,21 @@ export class TraceFeed {
 
   /**
    * Something needs the live feed (the Activity page while it is visible, the live log while it is open). The stream runs
-   * while at least one holder exists; when the last lets go it unsubscribes and keeps its cursor.
+   * while at least one holder exists; when the last lets go it unsubscribes and keeps its cursor. The output of a running
+   * command is followed only while a holder shows the page.
    */
-  acquire(): { dispose(): void } {
+  acquire(page = true): { dispose(): void } {
     let held = true;
     this.holds++;
     if (this.holds === 1) this.setVisible(true);
-    return { dispose: () => { if (!held) return; held = false; this.holds--; if (this.holds === 0) this.setVisible(false); } };
+    if (page && ++this.pageHolds === 1 && this.tab === "output" && this.live === undefined) void this.startTail();
+    return { dispose: () => {
+      if (!held) return;
+      held = false;
+      if (page && --this.pageHolds === 0) this.stopTail();
+      this.holds--;
+      if (this.holds === 0) this.setVisible(false);
+    } };
   }
 
   private setVisible(v: boolean): void {
@@ -215,6 +226,7 @@ export class TraceFeed {
       this.generation++;
       this.connecting = false;
       this.buffered = [];
+      this.clearDebugTimer();
       if (this.stream === "live" || this.stream === "connecting" || this.stream === "reconnecting") this.stream = "idle";
       void this.d.request("trace.unsubscribe", {}).catch(() => undefined);
       this.emit();
@@ -301,12 +313,17 @@ export class TraceFeed {
   private apply(raw: unknown, replay: boolean): void {
     if (typeof raw !== "object" || raw === null) return;
     const o = raw as Record<string, unknown>;
-    const call = asCall(o["call"]);
+    const read = asCall(o["call"]);
     const type = str(o["type"]) ?? "";
-    if (call === undefined) {
+    if (read === undefined) {
       if (type === "admin.cleared") this.schedule("reload", 0, () => void this.reload());
+      // Lost events and a changed policy are what the health banners show.
+      if (type === "capture.gap" || type === "admin.policy_changed") this.schedule("health", 120, () => void this.refreshHealth());
       return;
     }
+    // A pushed call carries no client name: the remembered one goes on before the search looks at it.
+    const name = read.clientName ?? this.clientNames.get(read.principal) ?? null;
+    const call = name === read.clientName ? read : { ...read, clientName: name };
     if (matches(call, this.status, this.text)) this.upsert(call);
     else this.rows = this.rows.filter((r) => r.spanId !== call.spanId);
     if (this.paused && (type === "call.received" || type === "call.finished")) { this.pausedSpans.add(call.spanId); this.newCount = this.pausedSpans.size; }
@@ -325,8 +342,7 @@ export class TraceFeed {
     // Outside the window: a page reads it when the person gets there. Put in now, it would hide the calls in between.
     const newest = this.rows[0];
     if ((this.hasNewer && newest !== undefined && call.firstSeq > newest.firstSeq) || (this.next !== undefined && call.firstSeq < this.next)) return;
-    const name = call.clientName ?? this.clientNames.get(call.principal) ?? null;
-    this.rows.push(name === call.clientName ? call : { ...call, clientName: name });
+    this.rows.push(call);
     this.rows.sort((a, b) => b.firstSeq - a.firstSeq);
     if (this.rows.length > MAX_ROWS) { this.rows.length = MAX_ROWS; this.next = this.rows.at(-1)?.firstSeq; }
   }
@@ -370,8 +386,10 @@ export class TraceFeed {
   }
 
   private async refreshCounts(): Promise<void> {
+    const generation = this.listGeneration;
     try {
       const r = await this.d.request("trace.list", this.query({ limit: 1 }));
+      if (generation !== this.listGeneration) return;
       this.total = num(r["total"]) ?? this.total;
       this.counts = readCounts(r["counts"]);
       this.emit();
@@ -384,7 +402,21 @@ export class TraceFeed {
       this.health = h as unknown as TraceHealth;
       if (h["available"] === false && this.stream !== "disconnected") this.stream = "unavailable";
     } catch { this.health = undefined; }
+    this.watchDebugExpiry();
     this.emit();
+  }
+
+  private clearDebugTimer(): void {
+    if (this.debugTimer !== undefined) this.d.clearTimeout(this.debugTimer);
+    this.debugTimer = undefined;
+  }
+
+  /** Debug capture ends by itself and no event says so: read the health again when it does. */
+  private watchDebugExpiry(): void {
+    this.clearDebugTimer();
+    const until = this.health?.policy?.debugExpiresMs;
+    if (!this.visible || this.health?.policy?.mode !== "debug" || typeof until !== "number") return;
+    this.debugTimer = this.d.setTimeout(() => { this.debugTimer = undefined; void this.refreshHealth(); }, Math.max(1000, until - Date.now() + 100));
   }
 
   /** The newest calls again, after paging so far back that they left the list. */
@@ -403,11 +435,14 @@ export class TraceFeed {
       if (generation !== this.listGeneration) { this.loadingMore = false; return; }
       const calls = (Array.isArray(r["calls"]) ? (r["calls"] as unknown[]) : []).flatMap((c) => { const x = asCall(c); return x ? [x] : []; });
       this.learnNames(calls);
-      for (const c of calls) if (!this.rows.some((x) => x.spanId === c.spanId)) this.rows.push(c);
-      this.rows.sort((a, b) => b.firstSeq - a.firstSeq);
       this.next = num(r["nextCursor"]) ?? undefined;
-      if (this.rows.length > MAX_ROWS) { this.rows.splice(0, this.rows.length - MAX_ROWS); this.hasNewer = true; }
-      if (this.paused) this.frozen = { rows: [...this.rows], total: this.total, counts: this.counts };
+      if (appendOlder(this.rows, calls)) this.hasNewer = true;
+      // The frozen list takes the older calls only: what arrived while paused stays out of it.
+      if (this.paused && this.frozen) {
+        const rows = [...this.frozen.rows];
+        appendOlder(rows, calls);
+        this.frozen = { ...this.frozen, rows };
+      }
     } catch (e) { this.error = e instanceof Error ? e.message : "request failed"; }
     this.loadingMore = false;
     this.emit();
@@ -420,6 +455,8 @@ export class TraceFeed {
     this.status = f.status ?? this.status;
     const scopeChanged = f.scope !== undefined && f.scope !== this.scope;
     this.scope = f.scope ?? this.scope;
+    // Answers to the previous filter that are still on their way belong to another list.
+    this.listGeneration++;
     this.loaded = false;
     this.emit();
     if (scopeChanged) { this.cursor = undefined; this.epoch = undefined; if (this.visible) void this.connect(); return; }
@@ -475,7 +512,7 @@ export class TraceFeed {
   private async startTail(): Promise<void> {
     const tail = this.d.tail;
     const call = this.detail?.call;
-    if (!tail || !call?.operationId || this.tab !== "output") return;
+    if (!tail || !call?.operationId || this.tab !== "output" || this.pageHolds === 0) return;
     const gen = ++this.tailGen;
     const span = call.spanId;
     let logId: string | undefined;
@@ -545,12 +582,23 @@ export class TraceFeed {
   }
 
   dispose(): void {
+    this.stopTail();
+    this.clearDebugTimer();
     for (const t of this.timers.values()) this.d.clearTimeout(t);
     this.timers.clear();
     this.listeners.clear();
     this.tailers.clear();
     this.generation++;
   }
+}
+
+/** Adds a page of older calls to `rows`, newest first. True when the newest rows had to leave the window. */
+function appendOlder(rows: TraceCall[], older: readonly TraceCall[]): boolean {
+  for (const c of older) if (!rows.some((x) => x.spanId === c.spanId)) rows.push(c);
+  rows.sort((a, b) => b.firstSeq - a.firstSeq);
+  if (rows.length <= MAX_ROWS) return false;
+  rows.splice(0, rows.length - MAX_ROWS);
+  return true;
 }
 
 function readCounts(v: unknown): TraceCounts {

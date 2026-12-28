@@ -45,6 +45,31 @@ async fn a_build_without_an_address_never_sends() {
 }
 
 #[tokio::test]
+async fn an_address_that_cannot_be_reached_is_no_address() {
+    for url in [
+        "",
+        "  ",
+        "http://example.test",
+        "https://",
+        "https:///v1",
+        "example.test",
+        "https://user@example.test",
+    ] {
+        let (post, log) = recorder();
+        let t = Telemetry::new("1.2.3", Some(url), post);
+        t.configure(on());
+        t.record(&Event::new("runtime.started"));
+        tokio::task::yield_now().await;
+        assert!(!t.active(), "{url:?}");
+        assert!(log.lock().unwrap().is_empty(), "{url:?}");
+    }
+    assert_eq!(
+        service_address(Some("http://127.0.0.1:81/")),
+        Some("http://127.0.0.1:81".into())
+    );
+}
+
+#[tokio::test]
 async fn consented_events_go_once_per_distinct_event() {
     let (post, log) = recorder();
     let t = Telemetry::new("1.2.3", Some("https://example.test/"), post);

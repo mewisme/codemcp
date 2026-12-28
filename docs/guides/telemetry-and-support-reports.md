@@ -7,7 +7,8 @@ leaves. Both are off or manual until you act.
 
 - **Setting:** `codemcp.telemetry.enabled` (default `false`; Settings > Security and tools). The first time a release build
   with a telemetry address runs, one modal question offers to turn it on. Declining or closing it changes nothing and the
-  question is not asked again.
+  question is not asked again. What happens while the question is open (the first install among it) is sent only if you
+  agree.
 - **Two switches:** VS Code's own `telemetry.telemetryLevel` must allow it too. Either one off means nothing is sent.
 - **No address, no sending:** development and CI builds have no service address compiled in and never send, whatever the
   setting says.
@@ -40,7 +41,8 @@ count. Counts are estimates and anonymous.
 
 Run **CodeMCP: Send Support Report...** from the Command Palette.
 
-1. You may type what went wrong. It is shown in the report.
+1. You may type what went wrong. It is shown in the report. The first 2000 bytes are kept, which is fewer than 2000
+   characters for accented or non-Latin text.
 2. The gateway builds the report and it opens in the editor in full: `manifest.json` (versions, platform, channel, mode, your
    text), `calls.json` (counts by outcome and the last 200 calls as time, tool, category, approval, mode, outcome,
    duration) and `events.txt` (the distinct events of this run).

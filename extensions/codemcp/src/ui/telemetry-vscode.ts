@@ -7,7 +7,7 @@ import { askInput, choosePick, confirmPick } from "./flow-vscode.js";
 import type { Push } from "./own-settings.js";
 import type { Snapshot } from "./status.js";
 import {
-  backgroundEvent, bootstrapEvent, configurePayload, installEvent, parseBuiltReport, reportFileName, reviewText, telemetryRequest,
+  REPORT_DESCRIPTION_BYTES, backgroundEvent, bootstrapEvent, clipUtf8, configurePayload, consentGate, installEvent, parseBuiltReport, reportFileName, reviewText, telemetryRequest,
   type BuiltReport, type WindowEvent,
 } from "./telemetry.js";
 
@@ -66,16 +66,16 @@ export function registerTelemetry(deps: TelemetryDeps): TelemetryHandle & { comm
   };
   let configured = false;
 
-  const ask = async (): Promise<void> => {
-    if (context.extensionMode !== vscode.ExtensionMode.Production) return;
-    if (context.globalState.get<boolean>(ASKED_KEY) === true || !eventsAvailable || !editorAllows()) return;
+  const questionPending = (): boolean => {
+    if (context.extensionMode !== vscode.ExtensionMode.Production) return false;
+    if (context.globalState.get<boolean>(ASKED_KEY) === true || !eventsAvailable || !editorAllows()) return false;
     const inspected = config().inspect<boolean>("telemetry.enabled");
-    if (inspected?.globalValue !== undefined || inspected?.workspaceValue !== undefined || inspected?.workspaceFolderValue !== undefined) return;
-    await context.globalState.update(ASKED_KEY, true);
-    if (await confirmPick(t("ui.telemetry.ask_title"), t("ui.telemetry.ask_detail"), t("ui.telemetry.ask_enable"))) await config().update("telemetry.enabled", true, vscode.ConfigurationTarget.Global);
+    return inspected?.globalValue === undefined && inspected?.workspaceValue === undefined && inspected?.workspaceFolderValue === undefined;
   };
 
-  const afterConfigure = (): void => {
+  const release = (): void => {
+    // The link may have dropped while the question was open: everything waits for the gateway's next answer.
+    if (deps.snapshot().link.state !== "attached") return;
     configured = true;
     const pending = queue;
     queue = [];
@@ -86,8 +86,17 @@ export function registerTelemetry(deps: TelemetryDeps): TelemetryHandle & { comm
       void context.globalState.update(VERSION_KEY, deps.snapshot().componentVersion);
       send(install);
     }
-    void ask().catch((err: unknown) => deps.log(`telemetry question failed: ${problem(err)}`));
   };
+
+  const afterConfigure = consentGate({
+    pending: questionPending,
+    ask: async () => {
+      await context.globalState.update(ASKED_KEY, true);
+      return confirmPick(t("ui.telemetry.ask_title"), t("ui.telemetry.ask_detail"), t("ui.telemetry.ask_enable"));
+    },
+    enable: () => config().update("telemetry.enabled", true, vscode.ConfigurationTarget.Global),
+    release,
+  });
 
   /** The owner chose in this editor, possibly earlier in this window and reset since. */
   let chosen = false;
@@ -107,7 +116,7 @@ export function registerTelemetry(deps: TelemetryDeps): TelemetryHandle & { comm
     syncedFor = key;
     void deps.request(method, payload).then((r) => {
       eventsAvailable = r["eventsAvailable"] === true;
-      afterConfigure();
+      void afterConfigure().catch((err: unknown) => deps.log(`telemetry question failed: ${problem(err)}`));
     }).catch((err: unknown) => {
       syncedFor = "";
       deps.log(`telemetry settings were not applied: ${problem(err)}`);
@@ -147,7 +156,7 @@ export function registerTelemetry(deps: TelemetryDeps): TelemetryHandle & { comm
     if (description === undefined) return;
     let report: BuiltReport | undefined;
     try {
-      report = parseBuiltReport(await deps.request("telemetry.report.build", { description: description.slice(0, 2000) }));
+      report = parseBuiltReport(await deps.request("telemetry.report.build", { description: clipUtf8(description, REPORT_DESCRIPTION_BYTES) }));
     } catch (err) {
       void vscode.window.showErrorMessage(t("ui.telemetry.report_failed", { reason: problem(err) }));
       return;

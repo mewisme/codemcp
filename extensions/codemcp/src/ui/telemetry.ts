@@ -151,6 +151,39 @@ export function parseBuiltReport(v: unknown): BuiltReport | undefined {
   return { bundleId: r["bundleId"], sizeBytes: r["sizeBytes"], files, zipBase64: r["zipBase64"], reportsAvailable: r["reportsAvailable"] === true };
 }
 
+/** What the gateway accepts as a report's description. */
+export const REPORT_DESCRIPTION_BYTES = 2000;
+
+/** The longest start of `text` that is at most `max` bytes of UTF-8, cut between characters. */
+export function clipUtf8(text: string, max: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const c of text) {
+    bytes += Buffer.byteLength(c, "utf8");
+    if (bytes > max) break;
+    end += c.length;
+  }
+  return text.slice(0, end);
+}
+
+/**
+ * Holds what this window has to say while the telemetry question is open, so that the first install is counted when the
+ * owner agrees. `release` sends it; after an agreement the gateway's answer to the changed setting calls the gate again.
+ */
+export function consentGate(o: { pending(): boolean; ask(): Promise<boolean>; enable(): PromiseLike<void>; release(): void }): () => Promise<void> {
+  let asking = false;
+  return async () => {
+    if (asking) return;
+    if (o.pending()) {
+      asking = true;
+      let agreed: boolean;
+      try { agreed = await o.ask(); } finally { asking = false; }
+      if (agreed) { await o.enable(); return; }
+    }
+    o.release();
+  };
+}
+
 /** The review document: every file, in full, with its name above it. */
 export function reviewText(report: BuiltReport): string {
   return report.files.map((f) => `=== ${f.name} ===\n${f.text}`).join("\n\n");
