@@ -89,6 +89,15 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
 - zsh dialect: `zparseopts`, `zstyle`, `zformat` and `zregexparse` load without the line editor. `mkdir`, `rm`, `stat` and the
   other names a module could define run the bundled utility, and `command -v`, `whence` and `which` report bundled utilities
   as builtins. `TRAPEXIT` and `TRAPxxx` functions run in nested shells and subshells and catch signals.
+- Patterns (`bash/pattern/program.rs`): most patterns run as a state machine in one pass, so an extglob repeat may be as long
+  as the value and `${x//[class]/r}` takes linear time. A pattern left to bash's matcher follows 256 nested or successive
+  groups, a zsh one about a thousand levels of its matcher; beyond that the command fails with `too many nested groups`.
+- A cancel or timeout ends a running bash pattern match and a pathname expansion, which used to be single steps
+  (`ControlHandle::watch`). `**` and `*/` take the type of a file from the directory listing.
+- `${#x}`, `${x:o:l}` and case changes count bytes when `LC_ALL`, `LC_CTYPE` or `LANG` names a locale that is not UTF-8.
+  Without these variables they count UTF-8 characters, where bash counts bytes. Bytes that are not UTF-8 stay as they are.
+- A function is compiled from its own text, also inside `{ }` or `if`. `${x@P}` and `$(< file)` accept command
+  substitutions, and `((a[2]=1))` on an unset array makes no element 0.
 - A cancelled one-shot run ends everything its programs started before the worker exits: what still runs one second after the
   cancel is killed, also a detached process of a program that has finished. Only `nohup` commands are left. A run that ends
   by itself ends its background jobs, but not what a finished program left running.
