@@ -169,6 +169,7 @@ function callList(trace: TraceView, now: number): Block[] {
     (isToday ? today : earlier).push(rowOf(c, isToday, c.spanId === trace.selected));
   }
   const blocks: Block[] = [];
+  if (trace.hasNewer) blocks.push({ t: "buttons", label: t("presentation.activity_page.activity_actions"), items: [{ label: t("presentation.activity_page.show_newest_calls"), icon: "arrow-up", action: "ui.trace.more", target: "newest" }] });
   if (today.length > 0) blocks.push({ t: "heading", text: t("presentation.activity_page.today"), level: 2 }, { t: "rows", label, items: today });
   if (earlier.length > 0) blocks.push({ t: "heading", text: t("presentation.activity_page.earlier"), level: 2 }, { t: "rows", label, items: earlier });
   if (trace.total > trace.rows.length) blocks.push({ t: "text", small: true, text: t("common.showing_of", { count: trace.rows.length, total: trace.total }) });

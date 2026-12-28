@@ -917,6 +917,7 @@ export interface Messages {
   "presentation.activity_page.search_placeholder": undefined;
   "presentation.activity_page.secrets_are_masked_in_this_source": undefined;
   "presentation.activity_page.session": undefined;
+  "presentation.activity_page.show_newest_calls": undefined;
   "presentation.activity_page.some_events_older_than_the_retention": undefined;
   "presentation.activity_page.some_live_events_did_not_arrive": undefined;
   "presentation.activity_page.source": undefined;

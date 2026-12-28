@@ -914,6 +914,7 @@
   "presentation.activity_page.search_placeholder": "Tìm lệnh gọi",
   "presentation.activity_page.secrets_are_masked_in_this_source": "Bí mật trong mã này đã được che",
   "presentation.activity_page.session": "Phiên",
+  "presentation.activity_page.show_newest_calls": "Hiện các lệnh gọi mới nhất",
   "presentation.activity_page.some_events_older_than_the_retention": "Một số sự kiện cũ hơn giới hạn lưu giữ đã bị xóa trước khi trang này bắt kịp. Danh sách đã được tải lại từ phần còn giữ.",
   "presentation.activity_page.some_live_events_did_not_arrive": "Một số sự kiện trực tiếp không tới được. Danh sách đã được tải lại từ kho lưu.",
   "presentation.activity_page.source": "Mã nguồn",

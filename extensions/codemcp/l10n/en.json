@@ -924,6 +924,7 @@
   "presentation.activity_page.search_placeholder": "Search calls",
   "presentation.activity_page.secrets_are_masked_in_this_source": "Secrets are masked in this source",
   "presentation.activity_page.session": "Session",
+  "presentation.activity_page.show_newest_calls": "Show the newest calls",
   "presentation.activity_page.some_events_older_than_the_retention": "Some events older than the retention limit were removed before this page caught up. The list was reloaded from what is kept.",
   "presentation.activity_page.some_live_events_did_not_arrive": "Some live events did not arrive. The list was reloaded from the store.",
   "presentation.activity_page.source": "Source",

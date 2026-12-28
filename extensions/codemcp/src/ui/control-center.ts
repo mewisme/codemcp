@@ -434,7 +434,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       case "trace-status": if (isStatusFilter(target)) tunnel.setFilter({ status: target }); return true;
       case "trace-scope": if (target === "workspace" || target === "all") tunnel.setFilter({ scope: target }); return true;
       case "trace-live": if (target === "pause") tunnel.pause(); else if (target === "resume") tunnel.resume(); return true;
-      case "trace-more": void tunnel.loadMore(); return true;
+      case "trace-more": void (target === "newest" ? tunnel.loadNewest() : tunnel.loadMore()); return true;
       default: return false;
     }
   }

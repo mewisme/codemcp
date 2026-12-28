@@ -232,6 +232,63 @@ describe("the call history feed", () => {
     expect(r.feed.view().rows[0]?.spanId).toBe("sp-300");
   });
 
+  /** A gateway that holds calls 1..count and answers a page the way the store does. */
+  const history = (count: number) => {
+    const page = (p: Record<string, unknown>) => {
+      const below = Math.min(count, typeof p["cursor"] === "number" ? p["cursor"] - 1 : count);
+      const n = Math.min(Number(p["limit"]), below);
+      const calls = Array.from({ length: n }, (_, i) => wire(traceCall({ spanId: `sp-${below - i}`, firstSeq: below - i, lastSeq: below - i })));
+      return list(calls, { total: count, nextCursor: below > n ? below - n + 1 : null });
+    };
+    return rig({ ...gateway(), "trace.subscribe": () => ({ epoch: 1, head: count, events: [], gap: null }), "trace.list": page });
+  };
+
+  it("pages back to the oldest call of a history longer than the window, and returns to the newest", async () => {
+    const r = history(5100);
+    r.feed.acquire();
+    await r.flush();
+    let pages = 1;
+    for (; r.feed.view().hasMore && pages < 100; pages++) { await r.feed.loadMore(); }
+    expect(pages).toBe(51);
+    let v = r.feed.view();
+    expect(v.rows.at(-1)?.spanId).toBe("sp-1");
+    expect(v.rows).toHaveLength(5000);
+    expect(v.rows.every((c, i) => c.firstSeq === 5000 - i)).toBe(true);
+    expect(v.hasNewer).toBe(true);
+    // A new call is not drawn as if it followed the older ones; a call in the window still changes.
+    r.feed.handle(batch(5100, 5102, [ev(5101, "call.received", traceCall({ spanId: "sp-5101", firstSeq: 5101, lastSeq: 5101 })), ev(5102, "call.finished", traceCall({ spanId: "sp-7", firstSeq: 7, lastSeq: 5102, status: "failed" }))]));
+    v = r.feed.view();
+    expect(v.rows[0]?.spanId).toBe("sp-5000");
+    expect(v.rows.find((c) => c.spanId === "sp-7")?.status).toBe("failed");
+    await r.feed.loadNewest();
+    v = r.feed.view();
+    expect([v.rows[0]?.spanId, v.rows.length, v.hasNewer, v.hasMore]).toEqual(["sp-5100", 100, false, true]);
+  });
+
+  it("an older page that arrives after the list started over is dropped", async () => {
+    const calls = (from: number) => [wire(traceCall({ spanId: `sp-${from}`, firstSeq: from, lastSeq: from }))];
+    let held: (v: Record<string, unknown>) => void = () => undefined;
+    const r = rig({ ...gateway(), "trace.list": (p) => (p["cursor"] === undefined ? list(calls(300), { nextCursor: 300 }) : new Promise<Record<string, unknown>>((res) => { held = res; })) });
+    r.feed.acquire();
+    await r.flush();
+    const more = r.feed.loadMore();
+    await r.flush();
+    r.feed.setFilter({ status: "completed" });
+    await r.flush();
+    held(list(calls(100)));
+    await more;
+    expect(r.feed.view().rows.map((c) => c.spanId)).toEqual(["sp-300"]);
+    expect(r.feed.view().hasMore).toBe(true);
+  });
+
+  it("a call older than what was read does not hide the calls in between", async () => {
+    const r = history(300);
+    r.feed.acquire();
+    await r.flush();
+    r.feed.handle(batch(300, 301, [ev(301, "call.finished", traceCall({ spanId: "sp-5", firstSeq: 5, lastSeq: 301 }))]));
+    expect(r.feed.view().rows.at(-1)?.spanId).toBe("sp-201");
+  });
+
   it("names the caller of a call that arrives live from a name the gateway gave the same caller earlier", async () => {
     const named = wire(traceCall({ spanId: "sp-old", firstSeq: 1, lastSeq: 1, principal: "oauth:aaaa" }));
     named["clientName"] = "ChatGPT";

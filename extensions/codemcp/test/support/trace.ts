@@ -13,6 +13,6 @@ export function traceCall(o: Partial<TraceCall> = {}): TraceCall {
 export function traceView(o: Partial<TraceView> = {}): TraceView {
   return {
     stream: "live", paused: false, newCount: 0, scope: "workspace", text: "", status: "all", rows: [], total: 0, counts: { all: 0, running: 0, failed: 0, denied: 0 },
-    hasMore: false, loaded: true, tab: "overview", excerpts: {}, ...o,
+    hasMore: false, hasNewer: false, loaded: true, tab: "overview", excerpts: {}, ...o,
   };
 }

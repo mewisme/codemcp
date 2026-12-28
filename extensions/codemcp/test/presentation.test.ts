@@ -182,6 +182,8 @@ describe("every Control Center page is built from state, never from demo content
     expect(page.flatMap((b) => (b.t === "rows" ? b.items : []))).toHaveLength(250);
     expect(JSON.stringify(page)).toContain("Showing 250 of 600.");
     expect(page.flatMap((b) => (b.t === "buttons" ? b.items : [])).map((b) => b.action)).toContain("ui.trace.more");
+    const targets = (hasNewer: boolean) => pageOf("tools.activity", state({ trace: traceView({ rows, total: 600, hasMore: true, hasNewer }) }), freshView()).blocks.flatMap((b) => (b.t === "buttons" ? b.items : [])).map((b) => b.target);
+    expect([targets(false), targets(true)]).toEqual([["older"], ["newest", "older"]]);
     expect(JSON.stringify(pageOf("tools.activity", state({ trace: undefined }), freshView()))).toContain("has not answered");
     expect(JSON.stringify(pageOf("tools.memory", state({ memory: undefined }), freshView()))).toContain("Memory unavailable");
     expect(JSON.stringify(pageOf("tools.skills", state({ skills: undefined, skillsError: "host gone" }), freshView()))).toContain("host gone");

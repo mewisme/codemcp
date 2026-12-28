@@ -50,6 +50,8 @@ export interface TraceView {
   total: number;
   counts: TraceCounts;
   hasMore: boolean;
+  /** The person paged so far back that the newest calls are no longer among the rows. */
+  hasNewer: boolean;
   loaded: boolean;
   selected?: string | undefined;
   tab: TraceTab;
@@ -74,7 +76,7 @@ export interface FeedDeps {
   log(line: string): void;
 }
 
-/** The most calls kept in memory; older ones are read again from the gateway when the person pages back to them. */
+/** The most calls kept in memory: a window of the history that moves to older calls as the person pages back. */
 const MAX_ROWS = 5000;
 /** Calls read per request: the newest 100 up front, and 100 more each time the person pages past what is loaded. */
 const PAGE = 100;
@@ -138,6 +140,9 @@ export class TraceFeed {
   private rows: TraceCall[] = [];
   private readonly clientNames = new Map<string, string>();
   private loadingMore = false;
+  private hasNewer = false;
+  /** Counts the times the list started over: a page asked for before that belongs to another list. */
+  private listGeneration = 0;
   private total = 0;
   private counts = emptyCounts();
   private next: number | undefined;
@@ -184,7 +189,7 @@ export class TraceFeed {
     const f = this.paused ? this.frozen : undefined;
     return {
       stream: this.stream, paused: this.paused, newCount: this.newCount, gap: this.gap, scope: this.scope, text: this.text, status: this.status,
-      rows: f ? f.rows : this.rows, total: f ? f.total : this.total, counts: f ? f.counts : this.counts, hasMore: this.next !== undefined, loaded: this.loaded,
+      rows: f ? f.rows : this.rows, total: f ? f.total : this.total, counts: f ? f.counts : this.counts, hasMore: this.next !== undefined, hasNewer: this.hasNewer, loaded: this.loaded,
       selected: this.selected, tab: this.tab ?? (this.detail?.call.tool === "execute" ? "source" : "overview"), detail: this.detail, detailError: this.detailError, excerpts: this.excerpts, live: this.live, health: this.health, error: this.error,
     };
   }
@@ -317,6 +322,9 @@ export class TraceFeed {
       this.rows[i] = call;
       return;
     }
+    // Outside the window: a page reads it when the person gets there. Put in now, it would hide the calls in between.
+    const newest = this.rows[0];
+    if ((this.hasNewer && newest !== undefined && call.firstSeq > newest.firstSeq) || (this.next !== undefined && call.firstSeq < this.next)) return;
     const name = call.clientName ?? this.clientNames.get(call.principal) ?? null;
     this.rows.push(name === call.clientName ? call : { ...call, clientName: name });
     this.rows.sort((a, b) => b.firstSeq - a.firstSeq);
@@ -335,11 +343,14 @@ export class TraceFeed {
   }
 
   private async reload(): Promise<void> {
+    const generation = ++this.listGeneration;
     try {
       const r = await this.d.request("trace.list", this.query());
+      if (generation !== this.listGeneration) return;
       const calls = (Array.isArray(r["calls"]) ? (r["calls"] as unknown[]) : []).flatMap((c) => { const x = asCall(c); return x ? [x] : []; });
       this.learnNames(calls);
       this.rows = calls;
+      this.hasNewer = false;
       this.total = num(r["total"]) ?? calls.length;
       this.counts = readCounts(r["counts"]);
       this.next = num(r["nextCursor"]) ?? undefined;
@@ -376,19 +387,26 @@ export class TraceFeed {
     this.emit();
   }
 
-  /** Older calls than those shown (the list is paged by cursor, never capped at a fixed last-N). */
+  /** The newest calls again, after paging so far back that they left the list. */
+  loadNewest(): Promise<void> {
+    return this.reload();
+  }
+
+  /** Older calls than those shown: the list is paged by cursor to the oldest call, and past the window the newest rows leave it. */
   async loadMore(): Promise<void> {
     // The page asks again for every batch it needs; a request already on its way answers for them all.
     if (this.next === undefined || this.loadingMore) return;
     this.loadingMore = true;
+    const generation = this.listGeneration;
     try {
       const r = await this.d.request("trace.list", this.query({ cursor: this.next }));
+      if (generation !== this.listGeneration) { this.loadingMore = false; return; }
       const calls = (Array.isArray(r["calls"]) ? (r["calls"] as unknown[]) : []).flatMap((c) => { const x = asCall(c); return x ? [x] : []; });
       this.learnNames(calls);
       for (const c of calls) if (!this.rows.some((x) => x.spanId === c.spanId)) this.rows.push(c);
       this.rows.sort((a, b) => b.firstSeq - a.firstSeq);
       this.next = num(r["nextCursor"]) ?? undefined;
-      if (this.rows.length > MAX_ROWS) { this.rows.length = MAX_ROWS; this.next = this.rows.at(-1)?.firstSeq; }
+      if (this.rows.length > MAX_ROWS) { this.rows.splice(0, this.rows.length - MAX_ROWS); this.hasNewer = true; }
       if (this.paused) this.frozen = { rows: [...this.rows], total: this.total, counts: this.counts };
     } catch (e) { this.error = e instanceof Error ? e.message : "request failed"; }
     this.loadingMore = false;
