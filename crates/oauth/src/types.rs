@@ -237,6 +237,9 @@ pub enum VerifyError {
     /// No bearer token presented.
     #[error("missing token")]
     Missing,
+    /// The token could not be looked up, so nothing is known about it.
+    #[error("token store unavailable")]
+    Unavailable,
     /// Unknown or malformed token.
     #[error("invalid token")]
     Invalid,

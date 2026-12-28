@@ -147,7 +147,7 @@ Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/pri
 | OAuth token theft/replay | Random hashed token gắn issuer/resource, verify trước đọc body, refresh rotate/reuse revoke, code reuse revoke, token của ingress khác bị từ chối | OAuth/gateway tests |
 | OAuth flood | Rate limit theo IP/client, IPv6 /64 cho DCR, dynamic client chưa dùng TTL 1h/eviction, một pending consent/client, tổng ≤6 authorization starts/minute | `crates/oauth/tests/hardening.rs`/`dcr.rs` |
 | Scope drift | Refresh/grant chỉ giữ scopes đang được owner offer, scope bị rút không hồi phục trong grant cũ | OAuth scope tests |
-| Consent giả/stale | Decision token chỉ gateway/window, ID và scope match request, workspace còn active, timeout/mismatch → deny | `oauth_http.rs` |
+| Consent giả/stale | Decision token chỉ gateway/window, ID match request, scope không vượt quá những gì đang cung cấp, workspace còn active, timeout/mismatch → deny | `oauth_http.rs` |
 | Host/forwarded spoof | Host phải bằng public hostname, không đọc `X-Forwarded-*`/`Forwarded` | OAuth host tests |
 | Open redirect/reflected XSS | Redirect URI phải match registration (ngoại lệ loopback port), HTML escape, CSP nghiêm ngặt, `frame-ancestors 'none'`, không scripts, cookie HttpOnly/SameSite=Lax | OAuth authorization tests |
 | OAuth scope escalation | Ngoài scope trả `403 insufficient_scope` trước dispatch, `tools/list` đã filter | OAuth E2E |

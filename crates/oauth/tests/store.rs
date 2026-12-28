@@ -21,6 +21,33 @@ fn corrupt_file_is_reported_not_overwritten() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+#[tokio::test]
+async fn a_database_that_cannot_record_use_keeps_the_token_and_a_failed_lookup_is_not_a_verdict() {
+    let path = temp_db("readonly-use");
+    let h = harness_with(
+        cfg(),
+        Store::open(&path).unwrap(),
+        Arc::new(ManualClock::new(1_000_000)),
+    );
+    let t = tokens(&h, &["read"]).await;
+    let at = t["access_token"].as_str().unwrap();
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch(
+        "CREATE TRIGGER no_touch BEFORE UPDATE OF last_used_ms ON grants \
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+    )
+    .unwrap();
+    h.clock.advance(120_000);
+    assert!(h.server.verify_access_token(at, None).is_ok());
+    c.execute_batch("ALTER TABLE tokens RENAME TO tokens_gone;")
+        .unwrap();
+    assert_eq!(
+        h.server.verify_access_token(at, None),
+        Err(VerifyError::Unavailable)
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
 #[test]
 fn newer_schema_fails_closed() {
     let path = temp_db("newer");

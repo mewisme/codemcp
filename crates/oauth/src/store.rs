@@ -770,7 +770,7 @@ impl Store {
     ) -> Result<Option<TokenRow>, StoreError> {
         let conn = self.lock();
         let sql = format!(
-            "SELECT t.kind, t.scopes, t.expires_ms, t.revoked, {GRANT_COLS_G} \
+            "SELECT t.kind, t.scopes, t.expires_ms, t.revoked OR t.rotated_to IS NOT NULL, {GRANT_COLS_G} \
              FROM tokens t JOIN grants g ON g.id = t.grant_id WHERE t.hash = ?1"
         );
         let mut row = conn
@@ -794,10 +794,11 @@ impl Store {
             && !t.revoked
             && now - t.grant.last_used_ms > 60_000
         {
-            conn.execute(
+            // Bookkeeping only: a full or locked database must not turn a good token into a refused one.
+            let _ = conn.execute(
                 "UPDATE grants SET last_used_ms = ?1 WHERE id = ?2",
                 params![now, t.grant.id],
-            )?;
+            );
         }
         Ok(row)
     }

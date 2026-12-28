@@ -135,6 +135,32 @@ async fn a_flood_of_distinct_keys_cannot_lock_new_clients_out_of_the_token_endpo
 }
 
 #[tokio::test]
+async fn a_used_up_limit_still_lets_a_live_refresh_token_through() {
+    let h = harness();
+    let t = tokens(&h, &["read"]).await;
+    let rt = t["refresh_token"].as_str().unwrap().to_owned();
+    let flood = refresh_form(CIMD, "cm_rt_x");
+    for _ in 0..60 {
+        assert_eq!(err(h.server.token_with_remote(&flood, "9.9.9.9")).0, 400);
+    }
+    assert_eq!(err(h.server.token_with_remote(&flood, "9.9.9.9")).0, 429);
+    let next = ok(h
+        .server
+        .token_with_remote(&refresh_form(CIMD, &rt), "9.9.9.9"));
+    // a rotated token is no longer a pass
+    assert_eq!(
+        err(h
+            .server
+            .token_with_remote(&refresh_form(CIMD, &rt), "9.9.9.9"))
+        .0,
+        429
+    );
+    let rt2 = next["refresh_token"].as_str().unwrap();
+    ok(h.server
+        .token_with_remote(&refresh_form(CIMD, rt2), "9.9.9.9"));
+}
+
+#[tokio::test]
 async fn dcr_is_limited_per_ipv6_slash_64() {
     let h = harness();
     let doc = || json!({"redirect_uris": ["https://claude.example/callback"], "client_name": "C"});

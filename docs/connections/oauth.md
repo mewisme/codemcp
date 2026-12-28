@@ -28,7 +28,9 @@ and none of those credentials is accepted on it (nor is an OAuth token accepted 
      from any Access-protected one (`docs/connections/cloudflare.md`); Access JWTs never authorize OAuth requests and an Access policy
      in front of this hostname would block the OAuth clients.
    * Reverse proxy: forward `Host: mcp.example.com` unchanged to `localOriginUrl`. The gateway compares the `Host` header
-     with the configured name and never reads `X-Forwarded-*`.
+     with the configured name and never reads `X-Forwarded-*`. Behind your own proxy every caller therefore looks like
+     the proxy and **shares one rate limit**: a flood from one caller also blocks new sign-ins of the others, so limit
+     requests per client in the proxy. A client that presents a valid refresh token can still renew its access.
 3. Run **Run discovery check** (`oauth.test`; it checks CodeMCP's own metadata and endpoints and does not prove that a client can sign in). From the gateway it fetches the public metadata documents, checks that the advertised
    resource and issuer equal your configuration, that `S256` is offered and that `/mcp` without a token answers `401` with
    the `resource_metadata` challenge.
@@ -42,9 +44,10 @@ and none of those credentials is accepted on it (nor is an OAuth token accepted 
 
 ## Scopes
 
-The scopes are the tool categories `read`, `write`, `execute`, `network`, `control`. You choose which ones may be offered
-(default: `read` only); the prompt lets you grant fewer than requested. **`control` includes all the others**: ticking Control on the
-approval page grants every permission you offer, also ones the client did not ask for. A token only lists and calls tools of its categories;
+The scopes are the tool categories `read`, `write`, `execute`, `network`, `control`. All five are offered by default
+(`oauth.configure` accepts a narrower `scopes` list); what a client asks for is only the preselection, and on the
+approval page you may grant fewer or more than it requested, up to what is offered. **`control` includes all the
+others**: ticking Control grants every permission offered. A token only lists and calls tools of its categories;
 a call outside them gets `403 insufficient_scope` before it reaches the workspace. Scopes never widen the permission mode:
 Workspace Trust, the permission mode, review and approval prompts and the audit trail apply to every call exactly as for the
 local endpoint, and a connection's principal (`oauth:<id>`) is distinct per grant.

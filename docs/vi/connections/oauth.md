@@ -15,7 +15,7 @@ CodeMCP có thể công khai MCP endpoint qua **OAuth 2.1** để ChatGPT, Claud
 1. Bật OAuth từ **Control Center → Authentication** và thiết lập public origin nếu tự dùng hostname. Gateway kiểm tra phải là hostname DNS HTTPS: không IP, user/password, query, fragment; không path ngoài tùy chọn `/mcp`. Gateway chọn một loopback port cố định và duy trì qua restart, hiển thị `localOriginUrl = http://127.0.0.1:<port>`.
 2. Kết nối hostname với gateway:
    - **Embedded Cloudflare Named Tunnel:** đặt `codemcp.cloudflare.named.authMode=oauth` và `hostname=mcp.example.com`, thêm public hostname route đúng hostname trên Dashboard. Service URL trong Dashboard **không được connector nhúng gọi tới**. Tunnel chuyển request trực tiếp tới OAuth handler trong RAM; `localOriginUrl` không được dùng. Không áp dụng Cloudflare Access cho hostname OAuth.
-   - **Reverse proxy/tunnel tự vận hành:** forward hostname đến `localOriginUrl` và **giữ nguyên header `Host: mcp.example.com`**. Gateway so sánh `Host` với tên đã cấu hình; không tin `X-Forwarded-*`.
+   - **Reverse proxy/tunnel tự vận hành:** forward hostname đến `localOriginUrl` và **giữ nguyên header `Host: mcp.example.com`**. Gateway so sánh `Host` với tên đã cấu hình; không tin `X-Forwarded-*`. Vì vậy sau proxy tự vận hành, mọi bên gọi đều trông giống proxy và **dùng chung một giới hạn tần suất**: một bên gọi gửi dồn dập cũng chặn đăng nhập mới của những bên khác, nên hãy giới hạn theo từng client tại proxy. Client đưa ra refresh token còn hợp lệ vẫn gia hạn được quyền truy cập.
 3. Chọn **Run discovery check** (IPC `oauth.test`). Nó kiểm tra metadata công khai, issuer/resource, hỗ trợ PKCE `S256`, và `/mcp` không token trả `401` với challenge `resource_metadata`. **Không chứng minh client ChatGPT thực sự đăng nhập được.**
 4. Chọn **Copy MCP URL** và đưa URL này vào MCP client. Client tự discovery authorization server.
 5. Lần kết nối đầu mở trang browser **Waiting for approval in VS Code** và consent trong cửa sổ active. Trang cho biết tên client, cách nhận diện, địa chỉ redirect và các scope được yêu cầu. Cả hai trang hiện cùng một mã ngắn: hãy so sánh, và từ chối yêu cầu có mã khác với mã trong trình duyệt của bạn hoặc yêu cầu bạn không bắt đầu. Khi Approve, grant xuất hiện tại **Authentication → Authorized clients**.
@@ -23,7 +23,7 @@ CodeMCP có thể công khai MCP endpoint qua **OAuth 2.1** để ChatGPT, Claud
 
 ## Scopes
 
-Các nhóm tool có thể cấp là `read`, `write`, `execute`, `network`, `control`. Mặc định chỉ cung cấp `read`; consent có thể cấp ít hơn số quyền client yêu cầu. **`control` bao gồm mọi quyền còn lại**: chọn Control trên trang phê duyệt là cấp mọi quyền bạn đang cung cấp, kể cả quyền client không yêu cầu. Access token chỉ liệt kê/gọi các tool thuộc nhóm được cấp. Vượt scope trả `403 insufficient_scope` trước khi tới workspace.
+Các nhóm tool có thể cấp là `read`, `write`, `execute`, `network`, `control`. Mặc định cung cấp cả năm (`oauth.configure` nhận danh sách `scopes` hẹp hơn); quyền client yêu cầu chỉ là lựa chọn sẵn, và trên trang phê duyệt bạn có thể cấp ít hơn hoặc nhiều hơn yêu cầu, tối đa bằng những gì đang cung cấp. **`control` bao gồm mọi quyền còn lại**: chọn Control là cấp mọi quyền đang cung cấp. Access token chỉ liệt kê/gọi các tool thuộc nhóm được cấp. Vượt scope trả `403 insufficient_scope` trước khi tới workspace.
 
 Scope OAuth **không nâng permission mode**. Workspace Trust, permission mode, review, approval từng tool và audit vẫn áp dụng. Mỗi grant tạo principal riêng `oauth:<id>`.
 

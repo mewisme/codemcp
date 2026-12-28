@@ -815,7 +815,9 @@ impl OAuthServer {
             rkey,
             client_id.chars().take(256).collect::<String>()
         );
-        if !self.token_remote_limit.allow(&rkey, now) || !self.token_limit.allow(&key, now) {
+        if (!self.token_remote_limit.allow(&rkey, now) || !self.token_limit.allow(&key, now))
+            && !self.holds_live_refresh(form, client_id, now)
+        {
             return token_err(429, "slow_down", "too many requests");
         }
         // An owner-created client must prove its secret on every grant; every other client is public.
@@ -840,6 +842,32 @@ impl OAuthServer {
             Some(_) => token_err(400, "unsupported_grant_type", "unsupported grant_type"),
             None => bad("grant_type is required"),
         }
+    }
+
+    /// Whether this is a refresh by a client that holds a live refresh token. Such a request passes a used-up
+    /// limit: behind one proxy every caller shares the address, and a flood must not lock a real client out.
+    fn holds_live_refresh(&self, form: &[(String, String)], client_id: &str, now: i64) -> bool {
+        let (Ok(Some("refresh_token")), Ok(Some(token))) = (
+            form_get(form, "grant_type"),
+            form_get(form, "refresh_token"),
+        ) else {
+            return false;
+        };
+        if !token_shape_ok(token, REFRESH_PREFIX) {
+            return false;
+        }
+        let Ok(Some(row)) = self.store.lookup_token(&sha256_hex(token), now) else {
+            return false;
+        };
+        let g = &row.grant;
+        row.kind == "refresh"
+            && !row.revoked
+            && row.expires_ms > now
+            && g.revoked_ms.is_none()
+            && g.expires_ms > now
+            && g.client_id == client_id
+            && g.issuer == self.cfg.issuer
+            && g.resource == self.cfg.resource
     }
 
     fn token_body(&self, access: &str, refresh: &str, scopes: &[String]) -> TokenResult {
@@ -1093,7 +1121,7 @@ impl OAuthServer {
         let row = self
             .store
             .lookup_token(&sha256_hex(bearer), now)
-            .map_err(|_| VerifyError::Invalid)?
+            .map_err(|_| VerifyError::Unavailable)?
             .ok_or(VerifyError::Invalid)?;
         if row.kind != "access" {
             return Err(VerifyError::Invalid);
