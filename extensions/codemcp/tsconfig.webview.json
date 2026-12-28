@@ -53,6 +53,7 @@
     "test/webview-mcp-server-form.test.ts",
     "test/named-editor.test.ts",
     "test/split-layout.test.ts",
+    "test/layout-contract.test.ts",
     "test/action-clusters.test.ts"
   ]
 }
