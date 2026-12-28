@@ -52,6 +52,7 @@ Other crates: `isolation` (git worktrees of experiments), `memory` (SQLite/FTS5)
 - `integration-tests/` — vitest e2e, real VS Code/WSL/smoke runners, `visual/`; `dev-control/` is a dev-only helper extension, never packaged.
 - `prompts/` — all model-facing text: `tools/<tool>.md`, `guides/`, `workflows/`, `instructions/`, `handoff/`; `manifest.json` generated.
 - `scripts/`, `docs/` (indexed by `docs/README.md`; `docs/vi/` mirrors user docs, update both), `assets/branding/`.
+- `marketing/` — the launch film (Remotion), package `codemcp-marketing`; not part of the product build. Its dependencies stay in `devDependencies`.
 
 ## Development Commands
 Building needs CMake on `PATH` (`crates/ast`); audit needs `cargo-deny`.
@@ -162,7 +163,7 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 - Scripts: `scripts/{build-native,bundle,package,verify-vsix,verify-release-set,vsix-policy,release,release-notes,prompts,sync-versions,check-l10n,verify-notices,components,native-binaries,check-node-floor,workflow-policy,dev-ctl}.mjs`; `live-oauth.mjs` needs a running editor, never in CI.
 
 ## Runtime/Tooling Preferences
-- Node ≥ 22, **pnpm 12.23** (workspaces `packages/*`, `extensions/*`, `integration-tests`), TypeScript ~6.0, Rust **1.101.0**, esbuild (cjs, node20, `vscode` external). Install scripts are allow-listed.
+- Node ≥ 22, **pnpm 12.23** (workspaces `packages/*`, `extensions/*`, `integration-tests`, `marketing`), TypeScript ~6.0, Rust **1.101.0**, esbuild (cjs, node20, `vscode` external). Install scripts are allow-listed.
 - `engines.vscode ^1.82.0` and `@types/vscode` 1.82.0: newer APIs don't compile; feature-detect in try/catch. Public stable APIs only; no editor-brand detection. Node 18.15 floor: `AbortSignal.any` via `workspace/abort-any.ts`, no `Promise.withResolvers`.
 - Targets `win32-x64`, `linux-x64`, `darwin-arm64`; one `.node` + gateway per target. Release builds remap paths (`trim-paths`, `CFLAGS`). Extension and gateway versions and protocol must match.
 - CI jobs: `checks`, `rust-tests`, `integration`, `build-test` (push only), `live-provisioning` (advisory), `audit`; Python 3.12, Bun 1.4.5, `CODEMCP_REQUIRE_RUNTIMES=1`; actions SHA-pinned.

@@ -1,5 +1,0 @@
-# Its own workspace root: the video project is not part of the product build.
-packages: []
-allowBuilds:
-  esbuild: true
-minimumReleaseAge: 0

@@ -1,8 +1,8 @@
 # CodeMCP launch film — "Keep the keys"
 
 A 75-second, 16:9, native 60 FPS product film built in [Remotion](https://remotion.dev). Every frame is a pure function of
-its frame number; the soundtrack is synthesised from code. This folder is its own pnpm workspace and is not part of the
-product build.
+its frame number; the soundtrack is synthesised from code. This folder is the `codemcp-marketing` package of the root pnpm
+workspace; the product build does not use it.
 
 ## Deliverables
 
@@ -24,11 +24,13 @@ Node 22.18+ (the scripts run TypeScript directly), pnpm, and `ffmpeg`/`ffprobe` 
 headless Chrome on first render.
 
 ```sh
+pnpm install --frozen-lockfile   # at the repository root
 cd marketing
-pnpm install
 ```
 
 ## Commands
+
+Run these in `marketing/`, or from the root with `pnpm --filter codemcp-marketing run <script>`.
 
 ```sh
 pnpm dev                      # Remotion Studio: scrub the film and each scene
