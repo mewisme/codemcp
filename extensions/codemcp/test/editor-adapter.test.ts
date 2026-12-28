@@ -365,6 +365,27 @@ describe("an edit lands only in the text it was planned on", () => {
     await expect(run("ast_rewrite", { path: "bad.ts", pattern: "old", replacement: "fresh" })).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
+  it("ast_rewrite and ast_search over a glob leave out a file whose name is refused", async () => {
+    write("good.ts", "old(1);\n");
+    const search = (): string => JSON.stringify({ matches: [{}], truncated: false, hasParseErrors: false });
+    ctx = { ...ctx, ast: { ...ast, search }, editor: { ...ctx.editor, findFiles: async () => ["aux.ts", ".ssh/x.ts", "good.ts"] } } as unknown as ToolCtx;
+    expect(await run("ast_rewrite", { glob: "**/*.ts", pattern: "old", replacement: "fresh" })).toMatchObject({ skippedFiles: 2, files: [{ path: "good.ts" }] });
+    expect(await run("ast_search", { glob: "**/*.ts", pattern: "old" })).toMatchObject({ matches: [{ path: "good.ts" }] });
+  });
+
+  it("a proposal with many long diffs keeps its id and says where the rest is", async () => {
+    const names = Array.from({ length: 60 }, (_, i) => `f${i}.ts`);
+    for (const n of names) write(n, "old(1);\n");
+    ctx = { ...ctx, edit: { ...edit, diff: () => '"'.repeat(20_000) }, editor: { ...ctx.editor, findFiles: async () => names } } as unknown as ToolCtx;
+    const r = await CATALOG["ast_rewrite"]!.run({ glob: "*.ts", pattern: "old", replacement: "fresh" }, ctx, env);
+    expect(Buffer.byteLength(JSON.stringify(r))).toBeLessThan(700_000);
+    const id = String(r.structuredContent["proposalId"]);
+    expect(r.content[0]!["text"]).toContain(`codemcp://proposals/${id}`);
+    const files = r.structuredContent["files"] as { diff: string; diffTruncated: boolean }[];
+    expect([files[0], files[59]].map((f) => [f!.diff.length, f!.diffTruncated])).toEqual([[20_000, false], [0, true]]);
+    expect(await run("edit_apply", { proposalId: id })).toMatchObject({ applied: 60 });
+  });
+
   it("lsp_rename refuses when a file moves on between the server's answer and the preview", async () => {
     write("n.ts", "old(1);\n");
     const doc = typeInto("n.ts", "old(1);\n");
@@ -372,5 +393,27 @@ describe("an edit lands only in the text it was planned on", () => {
     ctx = { ...ctx, editor: rename };
     await expect(run("lsp_rename", { path: "n.ts", line: 1, column: 1, newName: "fresh" })).rejects.toMatchObject({ code: "Conflict" });
     expect(doc.text).toBe("typed\nold(1);\n");
+  });
+});
+
+describe("text that is not saved yet", () => {
+  it("is not replaced by write_file unless the caller names its version", async () => {
+    write("a.ts", "disk\n");
+    const doc = typeInto("a.ts", "typed\n");
+    await expect(run("write_file", { path: "a.ts", content: "new\n", overwrite: true })).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("expectedVersion") });
+    expect([doc.text, doc.isDirty, disk("a.ts"), journal.list("c", { limit: 9 })]).toEqual(["typed\n", true, "disk\n", []]);
+    expect(await run("write_file", { path: "a.ts", content: "new\n", overwrite: true, expectedVersion: doc.version })).toMatchObject({ saved: true });
+    expect(disk("a.ts")).toBe("new\n");
+  });
+
+  it("stays reported as unsaved when its file or folder is renamed", async () => {
+    write("src/a.ts", "disk\n");
+    typeInto("src/a.ts", "typed\n");
+    expect(await run("rename_path", { from: "src/a.ts", to: "src/b.ts" })).toMatchObject({ dirty: true });
+    expect(journal.list("c", { limit: 1 })[0]!.files).toMatchObject([{ kind: "rename", path: "src/b.ts", dirty: true, saved: false }]);
+    expect((await readFile(ctx.files, roots, { path: "src/b.ts" })).structuredContent).toMatchObject({ dirty: true });
+    await documentOf("src/b.ts").save();
+    expect(await run("rename_path", { from: "src/b.ts", to: "src/c.ts" })).toMatchObject({ dirty: false });
+    expect(journal.list("c", { limit: 1 })[0]!.files).toMatchObject([{ dirty: false, saved: true }]);
   });
 });

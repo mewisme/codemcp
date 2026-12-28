@@ -671,6 +671,39 @@ describe("write_file, delete_path, rename_path", () => {
   });
 });
 
+describe("directories that protect files by their name", () => {
+  it("are neither moved nor deleted, and nothing is taken out of a Git directory", async () => {
+    for (const d of [".aws", ".ssh", ".gnupg", ".git/modules/x"]) mkdirSync(join(a, "vault", d), { recursive: true });
+    writeFileSync(join(a, "vault", ".aws", "credentials"), "SECRET");
+    writeFileSync(join(a, "vault", ".git", "modules", "x", "config"), "url = https://token@host");
+    const refused = { code: "InvalidRequest", message: expect.stringContaining("does not move or delete") };
+    for (const d of [".aws", ".ssh", ".gnupg", ".git"]) {
+      await expect(run("rename_path", { from: `vault/${d}`, to: "vault/open" }), d).rejects.toMatchObject(refused);
+      await expect(run("rename_path", { from: "src", to: `vault/new/${d}` }), d).rejects.toMatchObject(refused);
+      await expect(run("delete_path", { path: `vault/${d}`, recursive: true }), d).rejects.toMatchObject(refused);
+    }
+    await expect(run("rename_path", { from: "vault/.git/modules", to: "vault/modules" })).rejects.toMatchObject(refused);
+    await expect(run("read_file", { path: "vault/.git/modules/x/config" })).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("credentials") });
+    expect(existsSync(join(a, "vault", ".aws", "credentials"))).toBe(true);
+    // what lies beside them, or stays inside the Git directory, still moves
+    await run("rename_path", { from: "vault/.git/modules", to: "vault/.git/other" });
+    await run("rename_path", { from: "vault", to: "vault2" });
+    expect(existsSync(join(a, "vault2", ".aws", "credentials"))).toBe(true);
+  });
+});
+
+describe.runIf(process.platform === "win32" || process.platform === "darwin")("a change of letter case only", () => {
+  it("renames the file, and still refuses another file or the same name", async () => {
+    mkdirSync(join(a, "case"), { recursive: true });
+    writeFileSync(join(a, "case", "foo.ts"), "x");
+    await run("rename_path", { from: "case/foo.ts", to: "case/Foo.ts" });
+    expect(readdirSync(join(a, "case"))).toEqual(["Foo.ts"]);
+    await expect(run("rename_path", { from: "case/Foo.ts", to: "CASE/Foo.ts" })).rejects.toMatchObject({ code: "Conflict" });
+    writeFileSync(join(a, "case", "bar.ts"), "y");
+    await expect(run("rename_path", { from: "case/Foo.ts", to: "case/BAR.ts" })).rejects.toMatchObject({ code: "Conflict" });
+  });
+});
+
 describe("run_command", () => {
   const node = `"${process.execPath}"`;
   it("runs in the root or a validated cwd, shows output in a visible terminal and returns the real exit code", async () => {

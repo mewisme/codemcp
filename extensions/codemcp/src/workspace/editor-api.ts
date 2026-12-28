@@ -7,6 +7,9 @@ import { ProtocolError } from "@codemcp/protocol";
 /** Refused before the editor was asked to change anything: what an edit that was sent and then refused cannot promise. */
 export class EditNotAttempted extends ProtocolError {}
 
+/** Why `write_file` does not replace a file that is being edited. */
+export const UNSAVED_MESSAGE = "the file has unsaved changes in the editor, which replacing it would discard; read it and pass its version as expectedVersion to replace them";
+
 export interface Loc {
   uri: string;
   /** 1-based. */
@@ -175,10 +178,11 @@ export interface EditorApi {
   applyWorkspaceEdit(files: FileEdit[], opts: { save: boolean }): Promise<{ docs: Record<string, DocOutcome> }>;
   /** Applies replacements (UTF-16 offsets into `baseText`) as one undoable edit, or refuses with {@link EditNotAttempted} when the document holds another text. */
   applyTextEdits(uri: string, edits: { start: number; end: number; newText: string }[], opts: { baseText: string; expectedVersion?: number | undefined; save: boolean }): Promise<DocOutcome>;
-  /** Creates (or, with `overwrite`, replaces) a file with `content`; the texts are reported for a replaced file. For an open document honours `expectedVersion`. */
+  /** Creates (or, with `overwrite`, replaces) a file with `content`; the texts are reported for a replaced file. For an open document honours `expectedVersion`; one with unsaved changes is replaced only when it is given. */
   writeFile(uri: string, content: string, opts: { overwrite: boolean; expectedVersion?: number | undefined }): Promise<{ version: number | null; saved: boolean } & Partial<Pick<DocOutcome, "editedText" | "savedText">>>;
   deletePath(uri: string, recursive: boolean): Promise<void>;
-  renamePath(from: string, to: string): Promise<void>;
+  /** Moves a file or directory. `dirty`: text of it is still unsaved in the editor under the new name (null: not known). */
+  renamePath(from: string, to: string): Promise<{ dirty: boolean | null }>;
   /** Debug sessions and breakpoints (public Debug API). */
   debug: DebugApi;
   /** Creates a terminal for a command run. It is shown only when the reveal setting says so. */

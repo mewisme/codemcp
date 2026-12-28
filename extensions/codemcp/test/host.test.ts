@@ -1,9 +1,12 @@
 const PAIR = "0123456789abcdef".repeat(4);
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, encodeEnvelope, makeRequest, parseEnvelope } from "@codemcp/protocol";
 import { WorkspaceHost } from "../src/workspace/host.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
-import { fakeEditor } from "./support/fake-editor.js";
+import { fakeEditor, uriOf } from "./support/fake-editor.js";
 import type { NativeApi } from "../src/workspace/native.js";
 
 const ID = { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION };
@@ -38,6 +41,25 @@ describe("WorkspaceHost", () => {
     await host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { proof: PAIR, windowInstanceId: "w" })));
     const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest("s", "status", {}, { proof: PAIR, windowInstanceId: "w" })))).frame);
     expect(r.payload).toMatchObject({ trusted: false, workspaceFolders: 0, native: { state: "unavailable" } });
+  });
+
+  it("answers a read of the largest size the tool offers with a page and the way on", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-host-read-"));
+    try {
+      writeFileSync(join(dir, "big.txt"), "line \"with\" quotes\n".repeat(120_000));
+      const root = { name: "r", uri: uriOf(dir), scheme: "file", authority: "", index: 0 };
+      const host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: { ...FACTS, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => [root] }, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => Date.now() });
+      const call = async (method: string, payload: Record<string, unknown>) => parseEnvelope((await host.handle(encodeEnvelope(makeRequest(method, method, payload, { proof: PAIR, windowInstanceId: "w" })))).frame);
+      await call("hello", {});
+      await call("lease.set", { generation: 1, workspaceIdentity: "ws" });
+      const r = await call("exec", { requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool: "read_file", category: "read", args: { path: "big.txt", maxBytes: 1_048_576 }, deadlineUnixMs: Date.now() + 60_000 });
+      expect(r.error).toBeUndefined();
+      const { nextOffset, returnedBytes, truncated } = r.payload["structuredContent"] as Record<string, unknown>;
+      expect({ truncated, nextOffset }).toEqual({ truncated: true, nextOffset: returnedBytes });
+      expect(returnedBytes).toBeGreaterThan(400_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("maps structured native validation errors back to typed protocol errors", async () => {

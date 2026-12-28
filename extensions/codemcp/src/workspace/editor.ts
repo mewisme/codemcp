@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { vscodeDebug } from "./debug-editor.js";
-import { EditNotAttempted, type CodeActionItem, type DiagnosticItem, type DocOutcome, type EditorApi, type FileEdit, type Loc, type OutlineItem, type SymbolItem } from "./editor-api.js";
+import { EditNotAttempted, UNSAVED_MESSAGE, type CodeActionItem, type DiagnosticItem, type DocOutcome, type EditorApi, type FileEdit, type Loc, type OutlineItem, type SymbolItem } from "./editor-api.js";
 import { TerminalLifecycleManager, readTerminalSettings, type TerminalHandle, type TerminalHost } from "./terminal-manager.js";
 
 const SEVERITY: DiagnosticItem["severity"][] = ["error", "warning", "information", "hint"];
@@ -97,6 +97,17 @@ export function openDocumentFinder(caseInsensitive: boolean): (uri: string) => v
     const wanted = documentKey(vscode.Uri.parse(uri), caseInsensitive);
     return vscode.workspace.textDocuments.find((d) => !d.isClosed && keyOf(d) === wanted);
   };
+}
+
+/** Whether an open document at `uri`, or below it, has unsaved changes. */
+function unsavedBelow(uri: vscode.Uri): boolean {
+  const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
+  const base = documentKey(uri, caseInsensitive);
+  return vscode.workspace.textDocuments.some((d) => {
+    if (d.isClosed || !d.isDirty) return false;
+    const key = documentKey(d.uri, caseInsensitive);
+    return key === base || key.startsWith(`${base}/`);
+  });
 }
 
 function replaceAll(doc: vscode.TextDocument, text: string): vscode.Range {
@@ -302,7 +313,9 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
       if (exists) {
         if (!o.overwrite) throw new ProtocolError("Conflict", "the file already exists");
         const doc = await openDoc(u);
-        if (o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new ProtocolError("Conflict", `the document is at version ${doc.version}, not ${o.expectedVersion}`);
+        if (o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new EditNotAttempted("Conflict", `the document is at version ${doc.version}, not ${o.expectedVersion}`);
+        // Unsaved text exists nowhere else: only a caller that has seen it may replace it.
+        if (o.expectedVersion === undefined && doc.isDirty) throw new EditNotAttempted("Conflict", UNSAVED_MESSAGE);
         const we = new vscode.WorkspaceEdit();
         we.replace(u, replaceAll(doc, content), content);
         await applyOrConflict(we);
@@ -342,9 +355,13 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
     },
 
     async renamePath(from, to) {
+      const [source, target] = [vscode.Uri.parse(from), vscode.Uri.parse(to)];
+      const wasDirty = unsavedBelow(source);
       const we = new vscode.WorkspaceEdit();
-      we.renameFile(vscode.Uri.parse(from), vscode.Uri.parse(to), { overwrite: false });
+      we.renameFile(source, target, { overwrite: false });
       await applyOrConflict(we);
+      // The editor carries unsaved text over to the new name; when it does not show it there, nothing is claimed about it.
+      return { dirty: unsavedBelow(target) || (wasDirty ? null : false) };
     },
 
     openTerminal: (title, info) => terminals.open(title, info),

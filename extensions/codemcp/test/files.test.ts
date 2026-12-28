@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WorkspaceRoot } from "@codemcp/protocol";
-import { readFile } from "../src/workspace/files.js";
+import { readFile, type AnchorView } from "../src/workspace/files.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
-import { splitRelative } from "../src/workspace/fsguard.js";
+import { joinUri, splitRelative } from "../src/workspace/fsguard.js";
+import { containingRoots } from "../src/workspace/roots.js";
 
 let base: string;
 let rootA: string;
@@ -169,4 +170,52 @@ describe("read_file revisions and line ranges", () => {
     await rejects(readFile(files, roots, { path: "lines.txt", startLine: 9, endLine: 3 }), /before startLine/);
     await rejects(readFile(files, roots, { path: "lines.txt", startLine: 1, offset: 4 }), /either offset or a line range/);
   });
+});
+
+describe("pages of a file", () => {
+  const text = "a\u00e9\u2713\u{1F600}\n\u{1F600}\u{1F600}z\u00e9\u00e9\u2713";
+
+  it("joined, are the file, however small a page is", async () => {
+    writeFileSync(join(rootA, "wide.txt"), text);
+    for (let maxBytes = 1; maxBytes <= 5; maxBytes++) {
+      let joined = "";
+      for (let offset: number | undefined = 0; offset !== undefined;) {
+        const r = await readFile(files, roots, { path: "wide.txt", offset, maxBytes });
+        const next = r.structuredContent["nextOffset"] as number | undefined;
+        expect(next ?? Infinity, `maxBytes ${maxBytes}`).toBeGreaterThan(offset);
+        joined += String(r.content[0]!["text"]);
+        offset = next;
+      }
+      expect(joined, `maxBytes ${maxBytes}`).toBe(text);
+    }
+  });
+
+  it("say where they start when the offset is inside a character", async () => {
+    writeFileSync(join(rootA, "wide.txt"), text);
+    const r = await readFile(files, roots, { path: "wide.txt", offset: 2, maxBytes: 4 });
+    expect(r.content[0]!["text"]).toBe("\u2713");
+    expect(r.structuredContent).toMatchObject({ offset: 3, returnedBytes: 3, nextOffset: 6 });
+  });
+
+  it("stay small enough to be sent when the text needs many escapes or anchors", async () => {
+    writeFileSync(join(rootA, "quotes.txt"), '"'.repeat(500_000));
+    writeFileSync(join(rootA, "short.txt"), "\n".repeat(300_000));
+    const sent = (r: unknown): number => Buffer.byteLength(JSON.stringify(r));
+    const first = await readFile(files, roots, { path: "quotes.txt", maxBytes: 1_048_576 });
+    expect(sent(first)).toBeLessThan(700_000);
+    const rest = await readFile(files, roots, { path: "quotes.txt", offset: first.structuredContent["nextOffset"] as number, maxBytes: 1_048_576 });
+    expect(String(first.content[0]!["text"]).length + String(rest.content[0]!["text"]).length).toBe(500_000);
+    const view: AnchorView = (_, a, b) => Array.from({ length: b - a + 1 }, (_x, i) => `${a + i}#0000|\n`).join("");
+    const anchored = await readFile(files, roots, { path: "short.txt", anchors: true, endLine: 300_000, maxBytes: 1_048_576 }, view);
+    expect(sent(anchored)).toBeLessThan(700_000);
+    expect(anchored.structuredContent).toMatchObject({ truncated: true, nextStartLine: (anchored.structuredContent["endLine"] as number) + 1 });
+  });
+});
+
+it("a workspace folder at the root of its file system gives ordinary paths", () => {
+  const top: WorkspaceRoot = { name: "top", uri: "file:///", scheme: "file", authority: "", index: 0 };
+  expect(containingRoots([top], "file:///etc/x")).toEqual([{ root: top, rel: "etc/x", depth: 8 }]);
+  expect(joinUri(top.uri, ["etc", "x"])).toBe("file:///etc/x");
+  expect(joinUri("vscode-vfs://github/", ["a"])).toBe("vscode-vfs://github/a");
+  expect(joinUri("file:///w/", ["a"])).toBe("file:///w/a");
 });

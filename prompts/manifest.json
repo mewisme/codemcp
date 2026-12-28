@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "f041d48cb58e5a21658165e6548f5345a58b8db9fce6a5590c726c97ffda598c",
+  "digest": "766b4a56fd6f441a63192fba43edb6ae86a184c224d1362c787e9921f69b30a9",
   "tools": [
     {
       "name": "artifact_read",
@@ -104,8 +104,8 @@
     },
     {
       "name": "browser_extract",
-      "revision": "ab32a5512cfa0cc7a7d551620e9dfae5099038b704a1718f964221f6bbc0c47d",
-      "bytes": 273
+      "revision": "5e6b2f19ec48254b33a3377ae94eea4eba95c331cb10033d1a0ca64dde32c433",
+      "bytes": 310
     },
     {
       "name": "browser_forward",
@@ -184,8 +184,8 @@
     },
     {
       "name": "browser_screenshot",
-      "revision": "b6f32d502ddd8890cc9fe72ada7560c8295562480494b6b7bb5bde7b9085bd1c",
-      "bytes": 96
+      "revision": "879c31bec5aadacd8a429d07f3a00a3283899468ec76b7b6ba6a8650de5e315e",
+      "bytes": 114
     },
     {
       "name": "browser_scroll",
@@ -394,8 +394,8 @@
     },
     {
       "name": "git_diff",
-      "revision": "b73f8c05ddff502c3a4c16e6d0c7d62a947e1cf5317f9f05c63dd35de45e6538",
-      "bytes": 245
+      "revision": "2b4e93bb9a95dcf4f0d9421071041fdb53590fcd6e2a077b09c913aa81ecca40",
+      "bytes": 284
     },
     {
       "name": "git_draft",
@@ -404,8 +404,8 @@
     },
     {
       "name": "git_hunks",
-      "revision": "1c868ff040d5bd9f573e6657980a60ada9314715c53a0134294211b89796b729",
-      "bytes": 319
+      "revision": "a893e49e2e04c515c708741de02d1b600a1e2055c36db0ab58bb4142b414842b",
+      "bytes": 371
     },
     {
       "name": "git_log",
@@ -419,8 +419,8 @@
     },
     {
       "name": "git_show",
-      "revision": "335625597fe850619d106351e855da386b90c02d0ad5282866842a7a1b218750",
-      "bytes": 158
+      "revision": "6bf26735d94d4efc0a8832e6083cce209055250cdb4b2dbf419d3a6922648685",
+      "bytes": 197
     },
     {
       "name": "git_status",
@@ -624,8 +624,8 @@
     },
     {
       "name": "resource_read",
-      "revision": "9844eed747177e05d2de80ae48237472a29b41fdf5bb6a68e86eea791955002f",
-      "bytes": 606
+      "revision": "a961e5933ec3007bbecbb4dec8cfbe499e5a6e536e3b48053206a0e49ae84b5b",
+      "bytes": 564
     },
     {
       "name": "review_branch",
@@ -639,8 +639,8 @@
     },
     {
       "name": "review_diff",
-      "revision": "434c51f9e78bbbd176ae4f51299d0532dbf9dafc6df1560d6830e65641eccba1",
-      "bytes": 312
+      "revision": "c77758b1937166c7d3bb214e1734a595ded067f95c4843b16244c14731899fb1",
+      "bytes": 358
     },
     {
       "name": "review_import",
@@ -649,8 +649,8 @@
     },
     {
       "name": "review_status",
-      "revision": "b3d2020dedba1cbf499acacce7f3aa419000945c9bbe09aebe6abb5c2404078d",
-      "bytes": 267
+      "revision": "a4b1492c15f430ed223779cd57b14c6fa1d9177bdc4f9e343433879cdbb86cd6",
+      "bytes": 262
     },
     {
       "name": "run_command",
@@ -767,8 +767,8 @@
         "files/editing"
       ],
       "template": false,
-      "revision": "830bb6417709fe70b1cdc558c4bcf9147a1955ffd38bc063698c08f13d53b170",
-      "bytes": 5326
+      "revision": "8a649c6b3276099496460f0671a77f0212e30771e96942a6f7a6592e663f1b29",
+      "bytes": 5908
     },
     {
       "id": "browser/safety",
@@ -821,8 +821,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "6a836f09e3a9b3c16213a205a8036e00ff515f166f086245d65777fa5494e8c3",
-      "bytes": 5751
+      "revision": "4177ef0d8ba1c62bf7765780608cdf40121a40af46cf744188b82dbb90ecc455",
+      "bytes": 6845
     },
     {
       "id": "code/navigation",
@@ -850,8 +850,8 @@
         "files/editing"
       ],
       "template": false,
-      "revision": "81f01591f3297d91524bb86d9a136d3c7ec45b5055f3c26362125ad5f0921521",
-      "bytes": 4207
+      "revision": "2cde57a9bac03926688b6a4745f7c6f4cc450b683512f39981ddf4f3ca4fdebd",
+      "bytes": 4380
     },
     {
       "id": "context/overview",
@@ -868,8 +868,8 @@
         "context/resources"
       ],
       "template": false,
-      "revision": "18394735dfe3a15f45d0917bcec6bb1a1ff28983dbd647a5c2adbc320a38535c",
-      "bytes": 3232
+      "revision": "166e2a82d32972c394e3ce7ae56918b58b0865caee9002a3bd6085b3b9ffb099",
+      "bytes": 3322
     },
     {
       "id": "context/resources",
@@ -1036,8 +1036,8 @@
       ],
       "guides": [],
       "template": false,
-      "revision": "9054870357f29899631e78b41aa8970ad8650af9c576587903855a608255c244",
-      "bytes": 3742
+      "revision": "8833f4949f8db8c3faf85e5fb66899ca6d0ef751f36c8eda5342bafb12ece7aa",
+      "bytes": 3838
     },
     {
       "id": "files/editing",
@@ -1060,8 +1060,8 @@
         "ast/search"
       ],
       "template": false,
-      "revision": "e0ed0364576a5a54af92f44a5ed86cf52928c9fe136d306fea653a0f48a9a3f3",
-      "bytes": 6301
+      "revision": "fa37e152b8c777ffad1f2e7e46d238d5ddc3e83e80d84d936947d8b960e3e183",
+      "bytes": 8361
     },
     {
       "id": "git/conflicts",
@@ -1096,8 +1096,8 @@
         "git/selective-commit"
       ],
       "template": false,
-      "revision": "bf81ccac6e609973ac04c508cd634fb736eccea8184dcdae8f08f38f6d91c732",
-      "bytes": 4983
+      "revision": "63d671cecd21baf3c638995d6ae8bed3736d5af3061ed09886d8cb61f675cd92",
+      "bytes": 5025
     },
     {
       "id": "git/selective-commit",
@@ -1117,8 +1117,8 @@
         "git/conflicts"
       ],
       "template": false,
-      "revision": "ecfb22c0af608b2c9d03097eade8f0aaf3547c7f42df803e2d2f3eed2ea10952",
-      "bytes": 5713
+      "revision": "fb2e692be924665e37ec101759151dd3c1ccb9b6e3bb587ed2b07e02deb3d5cb",
+      "bytes": 7170
     },
     {
       "id": "index",
@@ -1180,8 +1180,8 @@
         "debug/overview"
       ],
       "template": false,
-      "revision": "9959633ff27a0c4ded1e3aaaef865b10c1ebb880888dea0c83bd17859d598eb5",
-      "bytes": 9052
+      "revision": "ba467d58c425a799fd55fa1aa64c8903fca9076f0651fa80de3401b1f6be4132",
+      "bytes": 9447
     },
     {
       "id": "plans/workflow",
@@ -1238,8 +1238,8 @@
         "operations/lifecycle"
       ],
       "template": false,
-      "revision": "76dcb01699f924decafa568e115366e57546360d6cacda8eaba7dcf7af977f63",
-      "bytes": 9518
+      "revision": "7a553a3f3119ebbe087d1ebb1545e6952920624f436a12002c23029876cb9ff1",
+      "bytes": 10168
     },
     {
       "id": "processes/tests",
@@ -1277,8 +1277,8 @@
         "git/draft"
       ],
       "template": false,
-      "revision": "dc62edca26da8a548cf13ca7dbc019dfc042f9b1655e758e32cc5c8700f2a68d",
-      "bytes": 2269
+      "revision": "3f4d3f6b1efd5bd9e2935f2b18479c4db22742bad857c822af882ab62ea203ca",
+      "bytes": 2862
     },
     {
       "id": "status",
@@ -1331,8 +1331,8 @@
         "execute/tools"
       ],
       "template": false,
-      "revision": "dc3b878ab1697a3d25b1640743a11c853ac9271353c2b20f7e7d4dde1998560c",
-      "bytes": 3693
+      "revision": "4bc72f764ca0f48acbfe6641983cf95de3b34b6afb21b5d0f0492369606afb2d",
+      "bytes": 3970
     }
   ],
   "workflows": [

@@ -100,7 +100,7 @@ capability: a modern-era client that declares it gets a task handle from `subage
 | `codemcp://...` fixed resources and templates | resource | read-only workspace, Git, agent, process, change, artifact and help data, see [Resources](../reference/resources.md) |
 
 `read_file` arguments: `path` (relative, forward slashes), `root` (multi-root index, default 0), `offset` or
-`startLine`/`endLine` (not both), `maxBytes` (default 256 KiB, max 1 MiB) and `outline`. Every result carries `revision`
+`startLine`/`endLine` (not both), `maxBytes` (default 256 KiB, at most 512 KiB are returned) and `outline`. Every result carries `revision`
 (`sha256:` of the text, editor buffer or disk, without a byte order mark) and `lineCount`; a truncated read returns `nextOffset` or
 `nextStartLine`. Line reads return whole lines within the budget. `outline` adds the language server's symbol tree, or
 `outlineSource: unavailable` when no provider answers. Absolute paths, URIs, `..`, backslashes, encoded separators, control characters and

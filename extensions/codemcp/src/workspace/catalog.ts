@@ -15,8 +15,8 @@ import { CHANGED_ON_SAVE, astRewrite, editApply, editLines, lspRename, resultRev
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
 import { relativeToRoot } from "./roots.js";
 import type { EditorApi, Loc } from "./editor-api.js";
-import { currentText, isReadable, readBoundary, readFile, recheckTarget, resolveTarget, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
-import { joinUri, reportedSegments, splitRelative } from "./fsguard.js";
+import { currentText, isReadable, readBoundary, readFile, recheckTarget, resolveTarget, type FileAccess, type ReadFileArgs, type Target, type ToolResult } from "./files.js";
+import { PROTECTED_DIRECTORY_MESSAGE, isProtectedDirectory, joinUri, leavesGitDirectory, reportedSegments, splitRelative } from "./fsguard.js";
 import { gitArgs, gitStatus, runGit } from "./git.js";
 import { MIN_OPTIMIZE_BYTES, optimizeOutput, type Minimizer, type OutputMode } from "./output-intel.js";
 import { runCommand, writeLogInput, type RunOptions } from "./runner.js";
@@ -364,8 +364,22 @@ async function writeFile(a: Args, c: ToolCtx): Promise<ToolResult> {
   return result({ path: t.rel, root: t.rootIndex, created: !t.exists, version: out.version, saved: out.saved, ...(out.saved ? {} : { saveFailed: true }) }, `${t.exists ? "Replaced" : "Created"} ${t.rel}.${out.saved ? "" : " The write could NOT be confirmed: the change may be unsaved in the editor."}`);
 }
 
+/** Refuses a directory that protects the files in it by its name, however the path spells it (a link, a short name). */
+function requireUnprotected(t: Target): void {
+  if (isProtectedDirectory(t.segs) || isProtectedDirectory(t.canonical ?? [])) throw new ProtocolError("InvalidRequest", PROTECTED_DIRECTORY_MESSAGE);
+}
+
+/** Whether two targets are one directory entry whose name differs only in letter case, on a file system that finds it under both. */
+async function sameEntry(files: FileAccess, a: Target, b: Target): Promise<boolean> {
+  if (!files.caseInsensitive || a.segs.at(-1) === b.segs.at(-1) || a.rel.toLowerCase() !== b.rel.toLowerCase()) return false;
+  // Case can still matter in a single directory; there the two names are two files.
+  const [x, y] = await Promise.all([files.realpath(a.uri), files.realpath(b.uri)]);
+  return x !== undefined && x === y;
+}
+
 async function deletePath(a: Args, c: ToolCtx): Promise<ToolResult> {
   const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
+  requireUnprotected(t);
   await recheckTarget(c.files, c.roots, t);
   await c.editor.deletePath(t.uri, bool(a, "recursive"));
   return result({ path: t.rel, root: t.rootIndex, deleted: true }, `Deleted ${t.rel}.`);
@@ -374,12 +388,16 @@ async function deletePath(a: Args, c: ToolCtx): Promise<ToolResult> {
 async function renamePath(a: Args, c: ToolCtx): Promise<ToolResult> {
   const from = await resolveTarget(c.files, c.roots, str(a, "from") ?? "", rootIndex(a), true);
   const to = await resolveTarget(c.files, c.roots, str(a, "to") ?? "", rootIndex(a), false);
-  if (to.exists) throw new ProtocolError("Conflict", "the destination already exists");
+  requireUnprotected(from);
+  requireUnprotected(to);
+  if (leavesGitDirectory(from.canonical ?? from.segs, to.canonical ?? to.segs)) throw new ProtocolError("InvalidRequest", PROTECTED_DIRECTORY_MESSAGE);
+  if (to.exists && !(await sameEntry(c.files, from, to))) throw new ProtocolError("Conflict", "the destination already exists");
   if (to.rel === from.rel || to.rel.startsWith(from.rel + "/")) throw new ProtocolError("InvalidRequest", "cannot move a path into itself");
   await recheckTarget(c.files, c.roots, from);
   await recheckTarget(c.files, c.roots, to);
-  await c.editor.renamePath(from.uri, to.uri);
-  return result({ from: from.rel, to: to.rel, root: from.rootIndex }, `Renamed ${from.rel} to ${to.rel}.`);
+  const { dirty } = await c.editor.renamePath(from.uri, to.uri);
+  const unsaved = dirty === false ? "" : dirty ? " It still has unsaved changes in the editor, which are not on disk." : " It had unsaved changes; whether the editor kept them could not be seen, so read it again.";
+  return result({ from: from.rel, to: to.rel, root: from.rootIndex, dirty }, `Renamed ${from.rel} to ${to.rel}.${unsaved}`);
 }
 
 function outputModeOf(a: Args): OutputMode {

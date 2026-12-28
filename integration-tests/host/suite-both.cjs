@@ -528,6 +528,21 @@ exports.run = async function run() {
     await sc("rename_path", { from: "suite/new.txt", to: "suite/renamed.txt" });
     assert.equal(await readText("suite/renamed.txt"), "created");
     await assert.rejects(() => vscode.workspace.fs.stat(vscode.Uri.joinPath(folder, "suite/new.txt")));
+
+    // unsaved text: not replaced without its version, and still unsaved under a new name (also one that differs only in letter case)
+    await sc("edit_file", { path: "suite/renamed.txt", edits: [{ oldText: "created", newText: "typed" }] });
+    await assert.rejects(() => tool("write_file", { path: "suite/renamed.txt", content: "lost", overwrite: true }), /Conflict|unsaved/);
+    let unsavedName = "suite/renamed.txt";
+    for (const to of ["suite/moved.txt", ...(process.platform === "linux" ? [] : ["suite/Moved.txt"])]) {
+      const mv = await sc("rename_path", { from: unsavedName, to });
+      assert.equal(mv.dirty, true, JSON.stringify(mv));
+      const rec = (await sc("changes_list", { limit: 1 })).changes[0].files[0];
+      assert.ok(rec.path === to && rec.dirty === true && rec.saved === false, JSON.stringify(rec));
+      const moved = await tool("read_file", { path: to });
+      assert.ok(moved.structuredContent.dirty === true && moved.content[0].text === "typed", JSON.stringify(moved));
+      assert.ok((await vscode.workspace.fs.readDirectory(vscode.Uri.joinPath(folder, "suite"))).some(([name]) => "suite/" + name === to), to);
+      unsavedName = to;
+    }
     await assert.rejects(() => tool("delete_path", { path: "suite" }), /Conflict|recursive|delete/);
     await sc("delete_path", { path: "suite", recursive: true });
     await assert.rejects(() => vscode.workspace.fs.stat(vscode.Uri.joinPath(folder, "suite")));

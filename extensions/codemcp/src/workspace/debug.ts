@@ -2,7 +2,7 @@ import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import type { BreakpointInfo, DebugApi, DebugConfig, DebugSessionInfo } from "./editor-api.js";
 import { resolveTarget, type ToolResult } from "./files.js";
-import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { folderBase, isSensitivePath, splitRelative } from "./fsguard.js";
 import { maskSecrets, secretValues } from "./redact.js";
 
 type Args = Record<string, unknown>;
@@ -353,9 +353,9 @@ export async function debugEvaluate(a: Args, c: ToolCtx, env: ExecutionEnvelope)
 /** `debug_breakpoints`: breakpoints in the editor, relative to the workspace roots. */
 export function debugBreakpoints(_a: Args, c: ToolCtx): Promise<ToolResult> {
   const items = c.debug.breakpoints().flatMap((b) => {
-    const r = c.roots.find((x) => b.uri.startsWith(x.uri.replace(/\/+$/, "") + "/"));
+    const r = c.roots.find((x) => b.uri.startsWith(folderBase(x.uri) + "/"));
     if (!r) return [];
-    return [{ id: b.id, root: r.index, path: decodeURIComponent(b.uri.slice(r.uri.replace(/\/+$/, "").length + 1)), line: b.line, enabled: b.enabled, condition: b.condition ?? null, logMessage: b.logMessage ?? null, addedByCodeMcp: c.debug.ownsBreakpoint(b.id) }];
+    return [{ id: b.id, root: r.index, path: decodeURIComponent(b.uri.slice(folderBase(r.uri).length + 1)), line: b.line, enabled: b.enabled, condition: b.condition ?? null, logMessage: b.logMessage ?? null, addedByCodeMcp: c.debug.ownsBreakpoint(b.id) }];
   });
   return Promise.resolve(result({ count: items.length, breakpoints: items }, items.map((b) => `${b.path}:${b.line}${b.condition ? ` if ${b.condition}` : ""}`).join("\n") || "No breakpoints."));
 }

@@ -224,6 +224,30 @@ describe("the journal", () => {
     expect(journal.attribute(roots[0]!.uri, "src/c.rs", "x\n").tracked).toBe(false);
   });
 
+  it("lists the removal of a binary file and the move of a directory, which no revision describes", async () => {
+    writeFileSync(join(repo, "logo.bin"), Buffer.from([1, 0, 2]));
+    await edit(alice, "src/b.rs", "line 2\n", "TWO\n");
+    await run("delete_path", alice, { path: "logo.bin" });
+    await run("rename_path", alice, { from: "src", to: "lib" });
+    const recs = (sc(await run("changes_list", alice)) as { changes: { files: unknown[] }[] }).changes;
+    const unknown = { beforeRevision: null, afterRevision: null, tracked: false, added: 0, removed: 0 };
+    expect(recs.slice(0, 2).map((r) => r.files)).toMatchObject([[{ kind: "rename", path: "lib", renamedFrom: "src", ...unknown }], [{ kind: "delete", path: "logo.bin", ...unknown }]]);
+    // a file that takes over an old name inherits no author
+    expect(journal.attribute(roots[0]!.uri, "src/b.rs", "TWO\n").tracked).toBe(false);
+  });
+
+  it("does not call a written file verified when it holds something else", async () => {
+    await run("write_file", alice, { path: "n.txt", content: "a\r\nb\n" });
+    const real = ed.writeFile;
+    ed.writeFile = async (uri, content, o) => ({ ...(await real(uri, content, o)), editedText: "other\n" });
+    try {
+      await run("write_file", alice, { path: "docs/guide.md", content: "mine\n", overwrite: true });
+    } finally {
+      ed.writeFile = real;
+    }
+    expect((sc(await run("changes_list", alice)) as { changes: { evidence: string }[] }).changes.map((r) => r.evidence)).toEqual(["observed", "verified"]);
+  });
+
   it("claims no file for a process", () => {
     const j = new ChangeJournal();
     j.observeProcess(envFor("run_command", alice, {}));

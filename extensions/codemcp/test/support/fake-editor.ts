@@ -5,7 +5,7 @@ import { promises as fsp } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ProtocolError } from "@codemcp/protocol";
-import { EditNotAttempted, type BreakpointInfo, type DebugSessionInfo, type ActiveContext, type CodeActionItem, type DiagnosticItem, type EditorApi, type DocOutcome, type FileEdit, type Loc, type OutlineItem, type SymbolItem } from "../../src/workspace/editor-api.js";
+import { EditNotAttempted, UNSAVED_MESSAGE, type BreakpointInfo, type DebugSessionInfo, type ActiveContext, type CodeActionItem, type DiagnosticItem, type EditorApi, type DocOutcome, type FileEdit, type Loc, type OutlineItem, type SymbolItem } from "../../src/workspace/editor-api.js";
 import { applyPlan } from "../../src/workspace/textedit.js";
 
 export type OpenDocs = Map<string, { text: string; dirty: boolean; version: number }>;
@@ -196,7 +196,8 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     },
     async writeFile(uri, content, o) {
       const doc = open.get(uri);
-      if (doc && o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new ProtocolError("Conflict", "document changed");
+      if (doc && o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new EditNotAttempted("Conflict", "document changed");
+      if (doc?.dirty && o.expectedVersion === undefined) throw new EditNotAttempted("Conflict", UNSAVED_MESSAGE);
       await fsp.mkdir(join(p(uri), ".."), { recursive: true });
       await fsp.writeFile(p(uri), content, { flag: o.overwrite ? "w" : "wx" });
       if (doc) { doc.text = content; doc.version += 1; doc.dirty = false; }
@@ -208,6 +209,15 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     renamePath: async (a, b) => {
       await fsp.mkdir(join(p(b), ".."), { recursive: true });
       await fsp.rename(p(a), p(b));
+      // Open documents move along, unsaved text included.
+      let dirty = false;
+      for (const [uri, doc] of [...open]) {
+        if (uri !== a && !uri.startsWith(`${a}/`)) continue;
+        open.delete(uri);
+        open.set(b + uri.slice(a.length), doc);
+        dirty ||= doc.dirty;
+      }
+      return { dirty };
     },
     openTerminal(title, info) {
       const t: (typeof ed.terminals)[number] = { title, output: "", info, disposed: 0 };

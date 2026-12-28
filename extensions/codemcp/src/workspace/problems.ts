@@ -10,7 +10,7 @@ import { relativeToRoot } from "./roots.js";
 import { rootFsPath } from "./cwd.js";
 import type { DiagnosticItem, Loc, OutlineItem } from "./editor-api.js";
 import { resolveTarget, type Target, type ToolResult } from "./files.js";
-import { isSensitivePath } from "./fsguard.js";
+import { isSensitivePath, joinUri } from "./fsguard.js";
 import { gitArgs, runGit } from "./git.js";
 import { HANDOFF_PROMPTS } from "./prompt-bundle.generated.js";
 import { renderTemplate } from "./prompt-render.js";
@@ -360,7 +360,7 @@ async function byName(c: ToolCtx, frame: StackFrame, seen: Map<string, { root: n
   }
   const fold = (s: string): string => (c.files.caseInsensitive ? s.toLowerCase() : s);
   // Nested folders list one file twice: it is one match, owned by the most specific folder (the shortest path).
-  const files = new Map((seen.get(name) ?? []).sort((a, b) => b.path.length - a.path.length).map((f) => [`${c.roots[f.root]!.uri.replace(/\/+$/, "")}/${f.path.split("/").map(encodeURIComponent).join("/")}`, f]));
+  const files = new Map((seen.get(name) ?? []).sort((a, b) => b.path.length - a.path.length).map((f) => [joinUri(c.roots[f.root]!.uri, f.path.split("/")), f]));
   const matches = [...files.values()].filter((f) => `/${fold(f.path)}`.endsWith(`/${fold(suffix)}`));
   if (matches.length !== 1) return undefined;
   const target = await reachable(c, matches[0]!.root, matches[0]!.path);

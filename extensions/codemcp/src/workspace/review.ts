@@ -5,7 +5,7 @@ import { rootFsPath } from "./cwd.js";
 import { readDiff, textLines } from "./diff-lines.js";
 import { snapshot } from "./edit.js";
 import { resolveTarget, type ToolResult } from "./files.js";
-import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { folderBase, isSensitivePath, splitRelative } from "./fsguard.js";
 import { runGitRaw } from "./git.js";
 import { requireRootIndex } from "./roots.js";
 import { MAX_DIFF, diffOf, unsavedPaths, untracked, type DiffSource } from "./gitops.js";
@@ -131,7 +131,7 @@ export function staticFindings(r: Pick<Review, "added" | "files">): Finding[] {
 async function diagnosticFindings(c: ToolCtx, r: Pick<Review, "added" | "rootUri">): Promise<Finding[]> {
   const out: Finding[] = [];
   const texts = new Map<string, string[]>();
-  const base = r.rootUri.replace(/\/+$/, "") + "/";
+  const base = folderBase(r.rootUri) + "/";
   for (const d of c.editor.diagnostics()) {
     if (!d.uri.startsWith(base)) continue;
     const rel = decodeURIComponent(d.uri.slice(base.length));

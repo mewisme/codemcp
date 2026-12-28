@@ -1,11 +1,11 @@
-import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import { ProtocolError, charBoundary, type ExecutionEnvelope } from "@codemcp/protocol";
 import { isMissingGrammar, missingGrammarError, type AstApi } from "./ast.js";
 import type { ToolCtx } from "./catalog.js";
 import type { DocOutcome, FileEdit } from "./editor-api.js";
-import { editableText, resolveTarget, revisionOf, type ToolResult } from "./files.js";
+import { editableText, isReadable, readBoundary, resolveTarget, revisionOf, type ToolResult } from "./files.js";
 import { containingRoots } from "./roots.js";
 import { PATH_DENIED } from "./pathpolicy.js";
-import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { folderBase, isSensitivePath, joinUri, reportedSegments, splitRelative } from "./fsguard.js";
 import type { NativeApi } from "./native.js";
 
 /** Anchored edits, revisions and diffs implemented by the native module (`crates/edit`). */
@@ -120,6 +120,8 @@ interface Proposal {
 const TTL_MS = 10 * 60_000;
 const MAX_PROPOSALS = 50;
 const MAX_DIFF_CHARS = 20_000;
+/** Most bytes all diffs of one reply take as JSON. A reply holds each of them twice and has to fit one frame, with a row per file. */
+const MAX_DIFFS_JSON = 262_144;
 
 /** In-memory edit proposals. They die with the workspace host, the activation or the clock. */
 export class ProposalStore {
@@ -189,9 +191,20 @@ export function applyOffsets(text: string, edits: FileEdit["edits"]): string {
 }
 
 function describe(p: Proposal): ToolResult {
-  const files = p.files.map((f) => ({ path: f.rel, root: f.root, edits: f.edits.length, baseRevision: f.revision, resultRevision: f.newRevision, diff: f.diff.length > MAX_DIFF_CHARS ? f.diff.slice(0, MAX_DIFF_CHARS) + "\n… (diff truncated)" : f.diff, diffTruncated: f.diff.length > MAX_DIFF_CHARS }));
+  let left = MAX_DIFFS_JSON;
+  const shown = (diff: string): { diff: string; diffTruncated: boolean } => {
+    const cut = diff.length > MAX_DIFF_CHARS;
+    const part = cut ? diff.slice(0, charBoundary(diff, MAX_DIFF_CHARS)) + "\n… (diff truncated)" : diff;
+    const size = Buffer.byteLength(JSON.stringify(part));
+    if (size > left) return { diff: "", diffTruncated: true };
+    left -= size;
+    return { diff: part, diffTruncated: cut };
+  };
+  const files = p.files.map((f) => ({ path: f.rel, root: f.root, edits: f.edits.length, baseRevision: f.revision, resultRevision: f.newRevision, ...shown(f.diff) }));
   const structured = { proposalId: p.id, kind: p.kind, expiresInMs: TTL_MS, fileCount: files.length, editCount: files.reduce((n, f) => n + f.edits, 0), files, apply: "edit_apply" };
-  return { content: [{ type: "text", text: `Edit proposal ${p.id}: ${structured.editCount} edit(s) in ${files.length} file(s). Nothing has been changed; apply with edit_apply.\n\n${files.map((f) => f.diff).join("\n")}` }], structuredContent: structured };
+  const incomplete = files.filter((f) => f.diffTruncated).length;
+  const rest = incomplete === 0 ? "" : ` The diffs of ${incomplete} file(s) are cut or left out here; codemcp://proposals/${p.id} has them complete.`;
+  return { content: [{ type: "text", text: `Edit proposal ${p.id}: ${structured.editCount} edit(s) in ${files.length} file(s). Nothing has been changed; apply with edit_apply.${rest}\n\n${files.map((f) => f.diff).filter((d) => d !== "").join("\n")}` }], structuredContent: structured };
 }
 
 /**
@@ -204,7 +217,7 @@ async function containedTarget(c: ToolCtx, uri: string, preferred?: number): Pro
   const owners = containingRoots(c.roots, uri);
   const owner = owners.find((o) => o.root.index === preferred) ?? owners[0];
   if (!owner) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots");
-  const tail = uri.slice(owner.root.uri.replace(/\/+$/, "").length + 1);
+  const tail = uri.slice(folderBase(owner.root.uri).length + 1);
   // a real "?" or "#" in a file name is always percent-encoded in a URI; a raw one is a query or fragment, never a path
   if (/[?#]/.test(tail)) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots (a URI with a query or fragment is not a path)");
   let t;
@@ -297,11 +310,18 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
   let truncated = false;
   const missing = new Set<string>();
   const notes = { skippedNested: 0, skippedFiles: 0, filesWithParseErrors: 0, introducesParseErrors: [] as string[] };
+  const boundary = await readBoundary(c.files, root);
   for (const rel of candidates) {
     if (c.signal.aborted) throw new ProtocolError("Cancelled", "cancelled");
     const lang = ast.languageFor(rel);
-    if (!lang || (only !== undefined && lang !== only) || isSensitivePath(splitRelative(rel))) continue;
-    const uri = `${root.uri.replace(/\/+$/, "")}/${rel.split("/").map(encodeURIComponent).join("/")}`;
+    if (!lang || (only !== undefined && lang !== only)) continue;
+    // One file of a glob that may not be used (a refused name, a credential file, a link out of the root) does not stop the others.
+    const segs = reportedSegments(rel);
+    if (segs === undefined || (typeof a["path"] !== "string" && !(await isReadable(boundary, segs)))) {
+      notes.skippedFiles++;
+      continue;
+    }
+    const uri = joinUri(root.uri, segs);
     let snap;
     try {
       snap = await snapshot(c, uri);
@@ -346,7 +366,7 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
     files.push({ uri, edits, baseText: snap.text, expectedVersion: snap.version ?? undefined });
     if (truncated) break;
   }
-  if (files.length === 0) throw new ProtocolError("InvalidRequest", notes.skippedFiles > 0 ? `the pattern matches nothing (${notes.skippedFiles} file(s) could not be read or parsed)` : filesTruncated ? `the pattern matches nothing in the first ${MAX_FILES} files, and more match the glob; narrow glob` : missing.size > 0 ? `the pattern matches nothing (not searched, no grammar installed: ${[...missing].join(", ")})` : "the pattern matches nothing");
+  if (files.length === 0) throw new ProtocolError("InvalidRequest", notes.skippedFiles > 0 ? `the pattern matches nothing (${notes.skippedFiles} file(s) could not be used)` : filesTruncated ? `the pattern matches nothing in the first ${MAX_FILES} files, and more match the glob; narrow glob` : missing.size > 0 ? `the pattern matches nothing (not searched, no grammar installed: ${[...missing].join(", ")})` : "the pattern matches nothing");
   if (notes.introducesParseErrors.length > 0) throw new ProtocolError("InvalidRequest", `the replacement would introduce syntax errors in ${notes.introducesParseErrors.slice(0, 5).join(", ")}; fix the template`);
   const proposal = c.proposals.create(env, "rewrite", await toProposalFiles(c, edit, files, rootIdx));
   const d = describe(proposal);

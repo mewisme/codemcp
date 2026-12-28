@@ -44,12 +44,13 @@ export interface ChangeFileEntry {
   path: string;
   kind: FileKind;
   renamedFrom?: string;
+  /** Null when the file did not exist, or is a binary file or a directory; the same for `afterRevision`. */
   beforeRevision: string | null;
   afterRevision: string | null;
   /** Editor buffer differs from disk after the operation (null: not known). */
   dirty: boolean | null;
   saved: boolean;
-  /** The editor's text matched the intended result. */
+  /** The outcome was read back and is the intended one. */
   verified: boolean;
   added: number;
   removed: number;
@@ -88,10 +89,10 @@ export interface FileTransition {
   path: string;
   kind: FileKind;
   renamedFrom?: string;
-  /** Text before; null when the file did not exist. */
-  before: string | null;
-  /** Text after; null when the file no longer exists. */
-  after: string | null;
+  /** Text before; null when the file did not exist, undefined when it was no text that can be tracked (a binary file, a directory). */
+  before: string | null | undefined;
+  /** Text after; null when the file no longer exists, undefined as in `before`. */
+  after: string | null | undefined;
   /** Text after the save, when saving changed it (a formatter): the difference to `after` is nobody's. */
   settled?: string | undefined;
   verified: boolean;
@@ -276,15 +277,15 @@ export class ChangeJournal {
       let removed = 0;
       let tracked = false;
       if (t.kind === "rename" && t.renamedFrom !== undefined) {
-        const old = fileKey(t.rootUri, t.renamedFrom);
-        const from = this.ledgers.get(old);
-        if (from) {
-          this.drop(old);
+        const from = this.ledgers.get(fileKey(t.rootUri, t.renamedFrom));
+        // Also what was known below a directory; the files in it start over under their new names.
+        this.forget(t.rootUri, t.renamedFrom);
+        if (from && t.after !== undefined) {
           this.store(key, from);
           tracked = true;
         }
-      } else if (t.after === null) {
-        this.drop(key);
+      } else if (t.after === null || t.after === undefined || t.before === undefined || now === undefined || now === null) {
+        this.forget(t.rootUri, t.path);
       } else if (ChangeJournal.trackable(t.path, t.after) && ChangeJournal.trackable(t.path, t.before) && ChangeJournal.trackable(t.path, now)) {
         let base = this.ledgers.get(key);
         if (t.before === null) base = undefined;
@@ -300,8 +301,8 @@ export class ChangeJournal {
       }
       files.push({
         rootUri: t.rootUri, path: t.path, kind: t.kind, ...(t.renamedFrom !== undefined ? { renamedFrom: t.renamedFrom } : {}),
-        beforeRevision: t.before === null ? null : revisionOf(new TextEncoder().encode(t.before)),
-        afterRevision: now === null ? null : revisionOf(now),
+        beforeRevision: typeof t.before === "string" ? revisionOf(t.before) : null,
+        afterRevision: typeof now === "string" ? revisionOf(now) : null,
         dirty: t.dirty, saved: t.saved, verified: t.verified, added, removed, tracked,
       });
     }
@@ -389,6 +390,9 @@ async function textNow(files: FileAccess, uri: string): Promise<string | null | 
   }
 }
 
+/** A text without what the editor or the file format decides: line endings and a byte order mark. */
+const comparable = (text: string): string => text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+
 /**
  * Wraps an `EditorApi` so that every mutation made through it is journalled for the envelope's caller. The text before is
  * read before the call and the text after is what the editor reports to hold right after the edit; what a save then changes
@@ -404,9 +408,8 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
   const snapshot = async (uris: string[]): Promise<Map<string, string | null | undefined>> => new Map(await Promise.all(uris.map(async (u) => [u, await textNow(files, u)] as const)));
   const transition = async (uri: string, before: string | null | undefined, outcome: Outcome | undefined, saved: boolean, kind?: FileKind): Promise<FileTransition | undefined> => {
     const rel = locate(uri);
-    if (!rel || before === undefined) return undefined;
+    if (!rel) return undefined;
     const after = outcome?.editedText ?? (await textNow(files, uri));
-    if (after === undefined) return undefined;
     const open = files.openDocument(uri);
     return { ...rel, kind: kind ?? (before === null ? "create" : after === null ? "delete" : "modify"), before, after, settled: outcome?.savedText, verified: outcome?.verified ?? true, dirty: open ? open.dirty : false, saved };
   };
@@ -446,34 +449,33 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
       const before = (await snapshot([uri])).get(uri);
       try {
         const out = await editor.writeFile(uri, content, opts);
-        commit([await transition(uri, before, { verified: true, editedText: out.editedText, savedText: out.savedText }, out.saved)]);
+        const now = out.editedText ?? (await textNow(files, uri));
+        commit([await transition(uri, before, { verified: typeof now === "string" && comparable(now) === comparable(content), editedText: now ?? undefined, savedText: out.savedText }, out.saved)]);
         return out;
       } catch (e) {
-        commit([await transition(uri, before, { verified: false }, false)], true);
+        if (!(e instanceof EditNotAttempted)) commit([await transition(uri, before, { verified: false }, false)], true);
         throw e;
       }
     },
     async deletePath(uri, recursive) {
       const rel = locate(uri);
-      const before = (await snapshot([uri])).get(uri);
+      // Null is a directory here: the path exists, or deleting it fails.
+      const before = (await snapshot([uri])).get(uri) ?? undefined;
       await editor.deletePath(uri, recursive);
-      if (rel && current()) {
-        journal.forget(rel.rootUri, rel.path);
-        if (before !== undefined && before !== null) journal.record(env, [{ ...rel, kind: "delete", before, after: null, verified: true, dirty: false, saved: true }]);
-        else if (before === null) journal.record(env, [{ ...rel, kind: "delete", before: "", after: null, verified: true, dirty: false, saved: true }]);
-      }
+      if (rel && current()) journal.record(env, [{ ...rel, kind: "delete", before, after: null, verified: true, dirty: false, saved: true }]);
     },
     async renamePath(from, to) {
       const a = locate(from);
       // Both names are recorded relative to one folder that contains them.
       const targets = containingRoots(roots, to);
       const shared = containingRoots(roots, from).flatMap((x) => targets.filter((y) => y.root.uri === x.root.uri).map((y) => ({ rootUri: x.root.uri, path: y.rel, renamedFrom: x.rel })))[0];
-      const text = await textNow(files, from);
-      await editor.renamePath(from, to);
+      const text = (await textNow(files, from)) ?? undefined;
+      const out = await editor.renamePath(from, to);
       if (a && current()) {
-        if (shared && typeof text === "string") journal.record(env, [{ ...shared, kind: "rename", before: text, after: text, verified: true, dirty: false, saved: true }]);
-        else journal.forget(a.rootUri, a.path); // a directory or unreadable file moved, or out of every shared folder: nothing about it is known any more
+        if (shared) journal.record(env, [{ ...shared, kind: "rename", before: text, after: text, verified: true, dirty: out.dirty, saved: out.dirty === false }]);
+        else journal.forget(a.rootUri, a.path); // out of every shared folder: nothing about it is known any more
       }
+      return out;
     },
   };
 }

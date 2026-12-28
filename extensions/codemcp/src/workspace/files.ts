@@ -53,9 +53,16 @@ export interface ToolResult {
 }
 
 const DEFAULT_MAX = 262_144;
-const HARD_MAX = 1_048_576;
+const HARD_MAX = 524_288;
+/**
+ * Most bytes a returned text may take as JSON: escapes and anchors can make a page several times larger than the file's
+ * bytes, and the whole result, an outline included, has to fit one frame (`MAX_FRAME_BYTES`).
+ */
+const MAX_JSON_BYTES = 655_360;
 /** Lines returned by a line-range read that names no end. */
 const DEFAULT_LINES = 2000;
+/** Characters an anchor (`LINE#HASH|`) adds to a line besides the digits of its number. */
+const ANCHOR_CHARS = 6;
 
 /**
  * Identifies a text: later edits can prove they act on what the caller saw. It is always taken of the text without a byte
@@ -164,22 +171,25 @@ export function isMissing(e: unknown): boolean {
   return typeof e === "object" && e !== null && ["ENOENT", "FileNotFound", "EntryNotFound (FileSystemError)"].some((c) => (e as { code?: string }).code === c || String((e as { name?: string }).name).includes("EntryNotFound") || String((e as Error).message).includes("ENOENT"));
 }
 
-/** Cuts `bytes` to a UTF-8 boundary at the start and at the end so a slice never yields broken characters. */
-function alignUtf8(bytes: Uint8Array, startsMidFile: boolean, endsMidFile: boolean): Uint8Array {
-  let s = 0;
-  let e = bytes.length;
-  if (startsMidFile) while (s < e && (bytes[s]! & 0xc0) === 0x80) s++;
-  if (endsMidFile) {
-    let i = e - 1;
-    let back = 0;
-    while (i >= s && back < 4 && (bytes[i]! & 0xc0) === 0x80) { i--; back++; }
-    if (i >= s) {
-      const lead = bytes[i]!;
-      const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
-      if (e - i < need) e = i;
-    }
+/** Bytes that UTF-8 text byte `b` takes in a JSON string. */
+const jsonByte = (b: number): number => (b === 0x22 || b === 0x5c ? 2 : b >= 0x20 ? 1 : b === 0x0a || b === 0x0d || b === 0x09 || b === 0x08 || b === 0x0c ? 2 : 6);
+
+const isContinuation = (b: number | undefined): boolean => b !== undefined && (b & 0xc0) === 0x80;
+
+/**
+ * Where a page of `bytes` (valid UTF-8) ends that starts at the character at `start`: at most `limit` bytes and
+ * {@link MAX_JSON_BYTES} of JSON further, never inside a character, and always at least one character on.
+ */
+function pageEnd(bytes: Uint8Array, start: number, limit: number): number {
+  const last = Math.min(start + limit, bytes.length);
+  let end = start;
+  for (let json = 0; end < last; end++) {
+    json += jsonByte(bytes[end]!);
+    if (json > MAX_JSON_BYTES) break;
   }
-  return bytes.subarray(s, e);
+  while (end > start && isContinuation(bytes[end])) end--;
+  if (end === start && start < bytes.length) do end++; while (isContinuation(bytes[end]));
+  return end;
 }
 
 export type PathVerdict = "ok" | "protected" | "outside";
@@ -292,14 +302,20 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
     const begin = starts[first - 1] ?? 0;
     const lineEnd = (n: number): number => starts[n] ?? total;
     // Whole lines only; the budget never splits a line unless a single line alone exceeds it.
+    const jsonOf = (n: number): number => {
+      let size = args.anchors === true ? String(n).length + ANCHOR_CHARS : 0;
+      for (let i = starts[n - 1]!; i < lineEnd(n); i++) size += jsonByte(all[i]!);
+      return size;
+    };
     let last = starts.length === 0 ? 0 : first;
-    while (last < requestedLast && lineEnd(last + 1) - begin <= limit) last++;
-    let slice = all.subarray(begin, lineEnd(last));
-    let lineCut = false;
-    if (slice.byteLength > limit) {
-      slice = alignUtf8(slice.subarray(0, limit), false, true);
-      lineCut = true;
+    let json = last === 0 ? 0 : jsonOf(last);
+    const lineCut = last > 0 && (lineEnd(last) - begin > limit || json > MAX_JSON_BYTES);
+    while (!lineCut && last < requestedLast && lineEnd(last + 1) - begin <= limit) {
+      json += jsonOf(last + 1);
+      if (json > MAX_JSON_BYTES) break;
+      last++;
     }
+    const slice = all.subarray(begin, lineCut ? pageEnd(all, begin, limit) : lineEnd(last));
     const budgetStopped = last < requestedLast || lineCut;
     return {
       content: [{ type: "text", text: args.anchors === true && !lineCut ? anchorView!(utf8Text(all), first, last) : utf8Text(slice) }],
@@ -316,16 +332,18 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
     };
   }
 
-  const slice = all.subarray(Math.min(offset, total), Math.min(offset + limit, total));
-  const aligned = alignUtf8(slice, offset > 0, offset + limit < total);
+  // A page starts and ends between characters, so pages read one after the other are the file: `offset` says where this one starts.
+  let start = Math.min(offset, total);
+  while (isContinuation(all[start])) start++;
+  const end = pageEnd(all, start, limit);
   return {
-    content: [{ type: "text", text: utf8Text(aligned) }],
+    content: [{ type: "text", text: utf8Text(all.subarray(start, end)) }],
     structuredContent: {
       ...common,
-      offset,
-      returnedBytes: aligned.byteLength,
-      truncated: offset + limit < total,
-      ...(offset + limit < total ? { nextOffset: offset + aligned.byteLength } : {}),
+      offset: Math.max(offset, start),
+      returnedBytes: end - start,
+      truncated: end < total,
+      ...(end < total ? { nextOffset: end } : {}),
     },
   };
 }
@@ -338,6 +356,8 @@ export interface Target {
   /** Path relative to the root, forward slashes. */
   rel: string;
   exists: boolean;
+  /** Segments of where the path really is (links and short names resolved) below the real root; undefined without canonical paths. */
+  canonical?: string[] | undefined;
 }
 
 /**
@@ -355,6 +375,7 @@ export async function resolveTarget(files: FileAccess, roots: WorkspaceRoot[], r
   if (isSensitivePath(segs)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
   await files.confine?.(uri, "any");
   const rootReal = await files.realpath(root.uri);
+  let canonical: string[] | undefined;
   let exists = true;
   try {
     await files.stat(uri);
@@ -381,12 +402,13 @@ export async function resolveTarget(files: FileAccess, roots: WorkspaceRoot[], r
         // The credential rule applies to where the path really lands: the canonical location of the nearest existing
         // ancestor plus the part that does not exist yet. A new `docs/id_rsa` under a link `docs -> .ssh` is `.ssh/id_rsa`.
         const inside = canonicalSegments(rootReal, real, files.caseInsensitive, files.pathSep);
-        if (inside !== undefined && isSensitivePath([...inside, ...segs.slice(n)])) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
+        if (inside !== undefined) canonical = [...inside, ...segs.slice(n)];
+        if (canonical !== undefined && isSensitivePath(canonical)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
       }
       break;
     }
   }
-  return { root, rootIndex, segs, uri, rel: segs.join("/"), exists };
+  return { root, rootIndex, segs, uri, rel: segs.join("/"), exists, canonical };
 }
 
 /**

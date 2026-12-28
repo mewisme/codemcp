@@ -20,9 +20,25 @@ export function isSensitivePath(segs: string[]): boolean {
   if (/\.(pem|key|p12|pfx|kdbx|ppk|jks|keystore)$/.test(name)) return true;
   if (dirs.includes(".ssh") || dirs.includes(".gnupg")) return true;
   if (dirs.includes(".aws") && (name === "credentials" || name === "config")) return true;
-  if (dirs.at(-1) === ".git" && name === "config") return true;
+  // Also the configuration of submodules (`.git/modules/<name>/config`) and of worktrees.
+  if (dirs.includes(".git") && (name === "config" || name === "config.worktree")) return true;
   return false;
 }
+
+const PROTECTED_DIRECTORIES = [".ssh", ".gnupg", ".aws", ".git"];
+
+/** A directory whose name is what makes files in it credential files: under another name they would be readable. */
+export function isProtectedDirectory(segs: readonly string[]): boolean {
+  return PROTECTED_DIRECTORIES.includes(segs.at(-1)?.toLowerCase() ?? "");
+}
+
+/** Whether moving `from` to `to` takes something out of a Git directory, where the names of its configuration files are protected. */
+export function leavesGitDirectory(from: readonly string[], to: readonly string[]): boolean {
+  const inGit = (segs: readonly string[]): boolean => segs.some((s) => s.toLowerCase() === ".git");
+  return inGit(from) && !inGit(to);
+}
+
+export const PROTECTED_DIRECTORY_MESSAGE = "this directory holds credentials or Git data; CodeMCP does not move or delete it. Do it yourself outside CodeMCP.";
 
 export const SENSITIVE_MESSAGE = "this file holds credentials; CodeMCP does not return it to MCP clients. Open it in the editor yourself.";
 
@@ -80,9 +96,15 @@ export function reportedSegments(name: string): string[] | undefined {
   }
 }
 
+/** A folder URI without the slashes its path ends with, so that `/` and a relative path can follow. `scheme://authority` stays whole: a folder can be the root of its file system. */
+export function folderBase(uri: string): string {
+  const head = /^[^:/?#]+:\/\/[^/?#]*/.exec(uri)?.[0] ?? "";
+  return head + uri.slice(head.length).replace(/\/+$/, "");
+}
+
 /** Joins a root URI (string form) and validated segments without any normalisation surprises. */
-export function joinUri(rootUri: string, segs: string[]): string {
-  return `${rootUri.replace(/\/+$/, "")}/${segs.map((s) => encodeURIComponent(s)).join("/")}`;
+export function joinUri(rootUri: string, segs: readonly string[]): string {
+  return `${folderBase(rootUri)}/${segs.map((s) => encodeURIComponent(s)).join("/")}`;
 }
 
 /**

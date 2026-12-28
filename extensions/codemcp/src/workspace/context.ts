@@ -3,6 +3,7 @@ import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import { selectSkills, type EffectiveContext } from "./capabilities/effective.js";
 import type { EditorApi } from "./editor-api.js";
 import { currentText, isReadable, readBoundary, type FileAccess } from "./files.js";
+import { folderBase, joinUri } from "./fsguard.js";
 import { fileURLToPath } from "node:url";
 import { gitStatus } from "./git.js";
 import { maskSecrets } from "./redact.js";
@@ -191,7 +192,7 @@ async function instructions(v: Selection): Promise<Gathered> {
     for (const f of INSTRUCTION_FILES) {
       // An instruction file that is a link to a credential file, or out of the root, is not read.
       if (boundary === undefined || !(await isReadable(boundary, f.split("/")))) continue;
-      const uri = `${r.uri.replace(/\/+$/, "")}/${f}`;
+      const uri = `${folderBase(r.uri)}/${f}`;
       try {
         if (!d.files.openDocument(uri)) {
           const st = await d.files.stat(uri);
@@ -299,7 +300,7 @@ async function tree(v: Selection): Promise<Gathered> {
     for (const e of top.slice(0, 80)) {
       lines.push(`  ${e.name}${e.kind === "directory" ? "/" : ""}`);
       if (e.kind === "directory") {
-        const sub = (await d.files.list(`${r.uri.replace(/\/+$/, "")}/${encodeURIComponent(e.name)}`).catch(() => [])).filter((x) => x.name !== ".git").sort((a, b) => a.name.localeCompare(b.name));
+        const sub = (await d.files.list(joinUri(r.uri, [e.name])).catch(() => [])).filter((x) => x.name !== ".git").sort((a, b) => a.name.localeCompare(b.name));
         for (const s of sub.slice(0, 12)) lines.push(`    ${s.name}${s.kind === "directory" ? "/" : ""}`);
         if (sub.length > 12) lines.push(`    … ${sub.length - 12} more`);
       }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { folderBase } from "./fsguard.js";
 
 const DRIVE = /^\/[A-Za-z]:/;
 
@@ -34,7 +35,7 @@ export function assertRootBinding(env: ExecutionEnvelope, roots: readonly Worksp
 export function containingRoots(roots: readonly WorkspaceRoot[], uri: string): { root: WorkspaceRoot; rel: string }[] {
   const found: { root: WorkspaceRoot; rel: string; depth: number }[] = [];
   for (const root of roots) {
-    const base = root.uri.replace(/\/+$/, "") + "/";
+    const base = folderBase(root.uri) + "/";
     if (!uri.startsWith(base)) continue;
     try {
       found.push({ root, rel: decodeURIComponent(uri.slice(base.length)), depth: base.length });

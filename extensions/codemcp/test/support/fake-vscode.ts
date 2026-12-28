@@ -2,7 +2,7 @@
 // It copies the rules the adapter depends on, as read in VS Code 1.151: how a URI is spelled, one document per file whatever
 // the letter case, mixed line endings evened out on open, and edits refused when a document moved on since they were sent.
 // Use: vi.mock("vscode", async () => (await import("./support/fake-vscode.js")).vscode);
-import { promises as fsp, readFileSync, statSync } from "node:fs";
+import { promises as fsp, readFileSync, renameSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { asOpened } from "./fake-editor.js";
 
@@ -73,6 +73,10 @@ export class Doc {
 
 class WorkspaceEdit {
   readonly items: { uri: Uri; range: Range; newText: string }[] = [];
+  readonly renames: { from: Uri; to: Uri }[] = [];
+  renameFile(from: Uri, to: Uri): void {
+    this.renames.push({ from, to });
+  }
   replace(uri: Uri, range: Range, newText: string): void {
     this.items.push({ uri, range, newText });
   }
@@ -161,6 +165,16 @@ export const vscode = {
       const versions = edit.items.map((i) => state.docs.find((d) => d.uri.toString() === i.uri.toString())?.version);
       await Promise.resolve();
       state.beforeApply?.();
+      for (const { from, to } of edit.renames) {
+        renameSync(from.fsPath, to.fsPath);
+        // The editor closes the document and opens one under the new name, with its unsaved text.
+        for (const old of state.docs.filter((d) => !d.isClosed && fold(d.uri) === fold(from))) {
+          old.isClosed = true;
+          const moved = new Doc(to, old.text);
+          moved.isDirty = old.isDirty;
+          state.docs.push(moved);
+        }
+      }
       const targets = edit.items.map((i) => state.docs.find((d) => fold(d.uri) === fold(i.uri))!);
       if (targets.some((d, n) => versions[n] !== undefined && d.version !== versions[n])) return false;
       for (const doc of new Set(targets)) {

@@ -87,7 +87,7 @@ Version không hỗ trợ trả `-32022`, header/body lệch trả `-32020`. Res
 | `codemcp://workspace/info` | resource | Cùng dữ liệu như `workspace_info` |
 | `codemcp://...` | resource | Tài nguyên read-only cho workspace, Git, process, changes, artifact, help ([Resources](../reference/resources.md)) |
 
-`read_file` nhận `path` (tương đối, dấu `/`), `root` (index multi-root, mặc định 0), `offset` **hoặc** `startLine`/`endLine`, `maxBytes` (mặc định 256 KiB, tối đa 1 MiB) và `outline`. Result chứa `revision` (`sha256:` của nội dung, không gồm BOM) và `lineCount`; nếu bị cắt có `nextOffset` hoặc `nextStartLine`. Đọc theo dòng trả toàn bộ dòng trong budget; `outline` trả symbol tree từ language server hoặc `outlineSource: unavailable`.
+`read_file` nhận `path` (tương đối, dấu `/`), `root` (index multi-root, mặc định 0), `offset` **hoặc** `startLine`/`endLine`, `maxBytes` (mặc định 256 KiB, trả về tối đa 512 KiB) và `outline`. Result chứa `revision` (`sha256:` của nội dung, không gồm BOM) và `lineCount`; nếu bị cắt có `nextOffset` hoặc `nextStartLine`. Đọc theo dòng trả toàn bộ dòng trong budget; `outline` trả symbol tree từ language server hoặc `outlineSource: unavailable`.
 
 Từ chối path tuyệt đối, URI, `..`, dấu `\`, separator đã percent-encode, control character và Windows device name. Với root `file:`, canonical target phải nằm trong canonical root; symlink/junction không thể vượt root (`containment: canonical`). Virtual FS chỉ kiểm tra lexical.
 

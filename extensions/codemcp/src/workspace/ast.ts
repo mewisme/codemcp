@@ -3,7 +3,7 @@ import type { ToolCtx } from "./catalog.js";
 import type { OutlineItem } from "./editor-api.js";
 import type { AstCacheHandle, NativeApi } from "./native.js";
 import { currentText, isReadable, readBoundary, resolveTarget, type ToolResult } from "./files.js";
-import { splitRelative } from "./fsguard.js";
+import { joinUri, reportedSegments } from "./fsguard.js";
 
 /** Syntax-aware queries implemented by the native module (`crates/ast`). */
 export interface AstApi {
@@ -97,7 +97,7 @@ export async function sourceOf(c: ToolCtx, uri: string): Promise<string | undefi
 /** What a search says when the glob matches more files than it looks at. */
 export const notAllSearched = (max: number): string => `only the first ${max} files of the glob were searched, so a missing match proves nothing; narrow glob`;
 
-const fileUri = (root: WorkspaceRoot, rel: string): string => `${root.uri.replace(/\/+$/, "")}/${rel.split("/").map(encodeURIComponent).join("/")}`;
+const fileUri = (root: WorkspaceRoot, rel: string): string => joinUri(root.uri, rel.split("/"));
 
 /** `ast_search`: structural matches of a code pattern in one file or in the files matching a glob. */
 export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise<ToolResult> {
@@ -137,7 +137,9 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
       skipped++;
       continue;
     }
-    if (!(await isReadable(boundary, splitRelative(rel)))) { skipped++; continue; }
+    // A name the path rules refuse (a reserved device name on another system) is one file less, not the end of the search.
+    const segs = reportedSegments(rel);
+    if (segs === undefined || !(await isReadable(boundary, segs))) { skipped++; continue; }
     const src = await sourceOf(c, fileUri(root, rel));
     if (src === undefined) { skipped++; continue; }
     let r: { matches: Record<string, unknown>[]; truncated: boolean; hasParseErrors: boolean };

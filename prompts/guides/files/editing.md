@@ -46,7 +46,7 @@ All edits go through the editor: they are undoable, visible to the user, and wor
 - `insertBefore` / `insertAfter` with `at` and `lines`.
 - `lines` carry no line terminators; line endings and a missing final newline are preserved.
 
-Every anchor is verified first. If any line changed, nothing is applied and the response contains fresh anchors around the stale lines; retry from those. Anchored edits and anchored reads need the native module (`UnsupportedCapability` otherwise; `workspace_info` shows its state).
+Every anchor is verified first. If the text of an anchored line changed, nothing is applied and the response contains fresh anchors around the stale lines; retry from those. An anchor proves the text of its line, not its place: where the same text stands on several lines (a brace, a blank line, a repeated statement), pass `expectedRevision` too, or the edit can land on another copy after lines moved. Anchored edits and anchored reads need the native module (`UnsupportedCapability` otherwise; `workspace_info` shows its state).
 
 ## edit_file
 
@@ -63,7 +63,7 @@ Without `save: true`, the change stays in the open editor buffer (`dirty: true`,
 ## Proposals (lsp_rename, ast_rewrite, edit_apply)
 
 1. Create the proposal: `lsp_rename` (path, line, column, `newName`) or `ast_rewrite` (pattern, replacement, optional path/glob/language; see `codemcp://help/ast/search`).
-2. Review the returned unified diffs. Each file's diff is capped at 20,000 characters in the reply (`diffTruncated`); the full diffs are readable at the resource `codemcp://proposals/<proposalId>`.
+2. Review the returned unified diffs. Each file's diff is capped at 20,000 characters in the reply, and a proposal with many long diffs leaves some out (`diffTruncated`, empty `diff`); the full diffs are readable at the resource `codemcp://proposals/<proposalId>`.
 3. `edit_apply` with the `proposalId` applies every file as one all-or-nothing change. Add `save: true` to save.
 
 Rules: a proposal expires after 10 minutes, at most 50 are kept, and it is only visible to the caller and workspace activation that created it (otherwise `InvalidRequest`: "no such edit proposal"). If any file changed since the preview, `edit_apply` fails with `Conflict` ("the proposal is stale") and discards it: create a new one. Results report `status` (`applied_unsaved`, `applied_saved`, `applied_partially_saved`, `applied_not_saved`, `applied_unverified`) and per-file `verified`/`saved`.
@@ -72,12 +72,13 @@ Rules: a proposal expires after 10 minutes, at most 50 are kept, and it is only 
 
 ## write_file
 
-Creates missing parent directories. An existing file is `Conflict` unless `overwrite: true`. Overwriting replaces the whole content; read the file and keep what must stay.
+Creates missing parent directories. An existing file is `Conflict` unless `overwrite: true`. Overwriting replaces the whole content; read the file and keep what must stay. A file with unsaved changes in the editor is `Conflict` unless you pass its `expectedVersion` (`version` from `read_file`): those changes exist nowhere else.
 
 ## delete_path and rename_path
 
 - `delete_path`: a single file goes to the trash when the host supports it; a directory is deleted permanently and requires `recursive: true`. Failure is `Conflict`.
-- `rename_path`: `from` and `to` are in the same root; an existing destination is `Conflict`; moving a path into itself is `InvalidRequest`. References and imports are not rewritten by the tool: search for them (`search_text`) and fix them.
+- `rename_path`: `from` and `to` are in the same root; an existing destination is `Conflict`, except when only the letter case of the name changes; moving a path into itself is `InvalidRequest`. References and imports are not rewritten by the tool: search for them (`search_text`) and fix them. `dirty: true` means the file, or one in the directory, still has unsaved changes in the editor.
+- Neither moves or deletes `.ssh`, `.gnupg`, `.aws` or `.git`, and `rename_path` takes nothing out of `.git` (`InvalidRequest`): their names protect the credentials in them.
 
 ## Paths, roots, protected files
 
@@ -93,6 +94,7 @@ Paths are relative to a workspace root, forward slashes, no `..`, no absolute pa
 
 - `Conflict` "changed since revision": read again, redo the edit.
 - `Conflict` "oldText matches N places": add context or set `replaceAll`.
+- `Conflict` "unsaved changes in the editor": read the file and repeat `write_file` with its `version` as `expectedVersion`.
 - `Conflict` "changed on disk and the editor still holds the old text": a command changed the file and the editor has not loaded it yet. Nothing was edited; try again. If it stays, the user must close or revert the file in the editor.
 - `InvalidRequest` "file looks binary": only text files are edited.
 - `InvalidRequest` "file is not UTF-8 text": convert it to UTF-8, or have the user open it in the editor in its real encoding.
