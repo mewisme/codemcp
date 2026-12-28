@@ -6,6 +6,7 @@ use super::ui::screens::Ctx;
 use super::ui::{L, Screen, View, esc};
 use super::{Act, Control, TelegramManager, now_ms};
 use codemcp_telegram::api::InlineButton;
+use std::sync::Arc;
 
 fn back(op: &Control) -> Screen {
     match op {
@@ -87,7 +88,7 @@ fn done_view(l: L, op: &Control, result: &Result<String, String>) -> View {
 impl TelegramManager {
     /// A control button: the first tap of a two-step control shows what will happen, the confirmation does it.
     pub(super) async fn on_control(
-        &self,
+        self: &Arc<Self>,
         ctx: &Ctx<'_>,
         op: Control,
         confirmed: bool,
@@ -113,48 +114,32 @@ impl TelegramManager {
         }
         if !confirmed {
             let view = confirm_view(ctx, &op);
-            let _ = self.edit_view(chat, message_id, &view).await;
+            let _ = self.show_view(chat, message_id, &view).await;
             self.answer_callback(callback_id, None, false).await;
             return;
         }
-        let result: Result<String, String> = match &op {
-            Control::Release { stop } => ctx
-                .hub
-                .telegram_release(*stop)
-                .await
-                .map(|()| l.m("control.the_workspace_was_released").to_owned()),
-            Control::Activate { window, .. } => ctx
-                .hub
-                .switch_workspace(window)
-                .await
-                .map(|name| format!("{}: {name}", l.m("control.the_active_workspace_is_now"))),
-            Control::BrowserClose => {
-                ctx.hub.telegram_browser_close().await;
-                Ok(l.m("control.every_browser_session_was_closed").to_owned())
-            }
-            Control::BrowserTest => ctx.hub.telegram_browser_test().await.map(|adapter| {
-                format!("{}: {adapter}", l.m("control.the_browser_backend_answered"))
-            }),
-        };
-        let ok = result.is_ok();
-        let _ = ctx.store.record_activity(
-            now_ms(),
-            "command",
-            if ok { "ok" } else { "failed" },
-            Some(account.user_id),
-            name_of(&op),
-        );
-        let view = done_view(l, &op, &result);
-        let _ = self.edit_view(chat, message_id, &view).await;
-        self.answer_callback(
-            callback_id,
-            Some(if ok {
-                l.m("control.done_2")
-            } else {
-                l.m("control.could_not_do_it_2")
-            }),
-            !ok,
-        )
-        .await;
+        let (me, hub, user) = (Arc::clone(self), Arc::clone(ctx.hub), account.user_id);
+        self.start_control(l, user, callback_id, async move {
+            let result: Result<String, String> = match &op {
+                Control::Release { stop } => hub
+                    .telegram_release(*stop)
+                    .await
+                    .map(|()| l.m("control.the_workspace_was_released").to_owned()),
+                Control::Activate { window, .. } => hub
+                    .switch_workspace(window)
+                    .await
+                    .map(|name| format!("{}: {name}", l.m("control.the_active_workspace_is_now"))),
+                Control::BrowserClose => {
+                    hub.telegram_browser_close().await;
+                    Ok(l.m("control.every_browser_session_was_closed").to_owned())
+                }
+                Control::BrowserTest => hub.telegram_browser_test().await.map(|adapter| {
+                    format!("{}: {adapter}", l.m("control.the_browser_backend_answered"))
+                }),
+            };
+            me.record_command(user, result.is_ok(), name_of(&op));
+            let view = done_view(l, &op, &result);
+            let _ = me.show_view(chat, message_id, &view).await;
+        });
     }
 }

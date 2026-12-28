@@ -15,6 +15,7 @@ mod control;
 mod data;
 mod events;
 mod i18n;
+mod lanes;
 mod profile;
 pub mod registry;
 mod ui;
@@ -31,7 +32,7 @@ use codemcp_telegram::poller::{
 };
 use codemcp_telegram::store::{AccountStatus, DecisionMessage, Identity, Store, SubmitOutcome};
 use serde_json::{Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -195,8 +196,8 @@ pub(crate) struct Inner {
     leftovers: Vec<DecisionMessage>,
     /// Approval requests that can be decided from a chat, by approval id.
     pub approvals: HashMap<String, approvals::PendingApproval>,
-    /// Messages that refresh themselves: (chat, message) -> generation of the refreshing task.
-    pub live_views: HashMap<(i64, i64), u64>,
+    /// Messages that refresh themselves: (bot, chat, message) -> generation of the refreshing task.
+    pub live_views: HashMap<(i64, i64, i64), u64>,
     pub live_gen: u64,
     /// Signature of the command list last pushed to each chat, so an unchanged list is not sent again.
     pub surface: HashMap<i64, u64>,
@@ -205,7 +206,11 @@ pub(crate) struct Inner {
     pub rate: HashMap<i64, Rate>,
     pub auth_failed: bool,
     pub watch: events::WatchState,
-    pub batches: HashMap<i64, Vec<String>>,
+    /// Commands and presses waiting behind the one in progress, by user; an entry exists while its task runs.
+    lanes: HashMap<i64, VecDeque<lanes::Job>>,
+    /// Users with a control in progress.
+    controls: HashSet<i64>,
+    pub batches: HashMap<i64, events::Batch>,
     pub recent: HashMap<(i64, String), i64>,
     pub sent_window: HashMap<i64, VecDeque<i64>>,
 }
@@ -254,7 +259,7 @@ struct Ingest(Arc<TelegramManager>);
 impl Handler for Ingest {
     fn handle(&self, inbound: Inbound) -> impl Future<Output = HandlerOutcome> + Send {
         let m = Arc::clone(&self.0);
-        async move { m.on_inbound(inbound).await }
+        async move { m.on_inbound(inbound) }
     }
 }
 
@@ -648,8 +653,22 @@ impl TelegramManager {
         }
     }
 
-    /// Replaces the message holding a button with a screen. An unchanged screen is a success; a message that
-    /// can no longer be edited is replaced by a new one.
+    /// Shows a screen in the message whose button was pressed, or in a new message when that one can no longer be
+    /// edited. Only for an answer to a press: anything that edits by itself uses [`Self::edit_view`].
+    pub(in crate::telegram) async fn show_view(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        view: &ui::View,
+    ) -> Result<(), ApiError> {
+        match self.edit_view(chat_id, message_id, view).await {
+            Err(ApiError::BadRequest(_)) => self.send_view(chat_id, view).await.map(drop),
+            other => other,
+        }
+    }
+
+    /// Replaces the content of a message with a screen. An unchanged screen is a success; a message that can no
+    /// longer be edited is an error.
     pub(in crate::telegram) async fn edit_view(
         &self,
         chat_id: i64,
@@ -679,7 +698,6 @@ impl TelegramManager {
                     other => other,
                 }
             }
-            Err(ApiError::BadRequest(_)) => self.send_view(chat_id, view).await.map(drop),
             Err(e) => Err(e),
         }
     }
@@ -771,7 +789,8 @@ impl TelegramManager {
         None
     }
 
-    async fn on_inbound(self: &Arc<Self>, inbound: Inbound) -> HandlerOutcome {
+    /// Handles one update. It never waits: the next update may be the approval someone is about to miss.
+    fn on_inbound(self: &Arc<Self>, inbound: Inbound) -> HandlerOutcome {
         let Some(store) = self.store.clone() else {
             return HandlerOutcome::Retry;
         };
@@ -846,7 +865,8 @@ impl TelegramManager {
             return HandlerOutcome::Done;
         }
         let _ = store.touch_last_seen(bot.id, id.user_id, now_ms());
-        self.handle_command(&store, &bot, &account, inbound).await
+        self.dispatch(&store, bot, account, inbound);
+        HandlerOutcome::Done
     }
 
     fn on_pairing_code(

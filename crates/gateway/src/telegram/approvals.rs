@@ -21,7 +21,7 @@ use super::ui::screens::Ctx;
 use super::ui::{L, View, esc, id_fits};
 use super::{TelegramManager, now_ms, registry};
 use crate::governance::Decision;
-use codemcp_telegram::api::{Client, InlineButton};
+use codemcp_telegram::api::{ApiError, Client, InlineButton};
 use codemcp_telegram::format;
 use codemcp_telegram::store::{Account, AccountStatus, DecisionMessage, NotifyMode};
 use serde_json::Value;
@@ -465,6 +465,37 @@ impl TelegramManager {
         })
     }
 
+    /// Whether an approval still waits for an answer here.
+    fn approval_open(&self, id: &str) -> bool {
+        self.lock().approvals.contains_key(id)
+    }
+
+    /// Sends one message of a request, waiting as long as Telegram asks when it limits the rate, but not past the
+    /// end of the request.
+    async fn send_part(
+        &self,
+        n: &ApprovalNotice,
+        chat_id: i64,
+        view: impl Fn() -> View,
+    ) -> Result<i64, ApiError> {
+        loop {
+            let sent = self.send_view(chat_id, &view()).await;
+            let Err(ApiError::RateLimited { retry_after_secs }) = sent else {
+                return sent;
+            };
+            let wait = std::time::Duration::from_secs(retry_after_secs);
+            let left = u128::try_from(n.expires_ms - now_ms()).unwrap_or(0);
+            if wait.as_millis() >= left {
+                return sent;
+            }
+            tokio::time::sleep(wait).await;
+            if !self.approval_open(&n.approval_id) {
+                return sent;
+            }
+        }
+    }
+
+    /// Sends a request to each chat on its own, so that a chat that is limited or slow delays no other one.
     async fn send_approval(self: Arc<Self>, n: ApprovalNotice, workspace: Option<String>) {
         let targets: Vec<(i64, i64, i64, bool)> = {
             let g = self.lock();
@@ -476,67 +507,81 @@ impl TelegramManager {
                 .map(|r| (r.bot_id, r.user_id, r.chat_id, r.vi))
                 .collect()
         };
+        let n = Arc::new(n);
         for (bot_id, user_id, chat_id, vi) in targets {
-            let l = L { vi };
-            let p = plan(l, &n, workspace.as_deref());
+            let (me, n, workspace) = (Arc::clone(&self), Arc::clone(&n), workspace.clone());
+            tokio::spawn(async move {
+                let p = plan(L { vi }, &n, workspace.as_deref());
+                let sent = me.send_request(&n, &p, bot_id, user_id, chat_id, vi).await;
+                // Nobody was asked in this chat: at least say that something waits, through the queue that retries.
+                if sent.is_err() && me.approval_open(&n.approval_id) {
+                    me.approval_notice(user_id, &n.tool, &n.transport);
+                }
+            });
+        }
+    }
+
+    /// Puts one request into one chat. An error means the message with the buttons does not exist.
+    async fn send_request(
+        &self,
+        n: &ApprovalNotice,
+        p: &Plan,
+        bot_id: i64,
+        user_id: i64,
+        chat_id: i64,
+        vi: bool,
+    ) -> Result<(), ApiError> {
+        let l = L { vi };
+        self.send_part(n, chat_id, || View::new(p.head.clone()))
+            .await?;
+        // Allow exists only for a chat that received the header and every preview message; one lost piece
+        // leaves this chat with Deny alone.
+        let mut shown = p.complete;
+        for chunk in &p.chunks {
             if self
-                .send_view(chat_id, &View::new(p.head.clone()))
+                .send_part(n, chat_id, || View::new(chunk.clone()))
                 .await
                 .is_err()
             {
-                continue;
-            }
-            // Allow exists only for a chat that received the header and every preview message; one lost piece
-            // leaves this chat with Deny alone.
-            let mut shown = p.complete;
-            for chunk in &p.chunks {
-                if self
-                    .send_view(chat_id, &View::new(chunk.clone()))
-                    .await
-                    .is_err()
-                {
-                    shown = false;
-                }
-            }
-            let Ok(message_id) = self
-                .send_view(chat_id, &decision_view(l, &n, &p, shown, now_ms()))
-                .await
-            else {
-                continue;
-            };
-            // Stored before the message id is published, so whoever settles the request forgets it afterwards.
-            if let Some(store) = &self.store {
-                let _ = store.remember_decision(bot_id, chat_id, message_id, KIND_APPROVAL);
-            }
-            let late = {
-                let mut g = self.lock();
-                match g.approvals.get_mut(&n.approval_id) {
-                    Some(e) => {
-                        if let Some(r) = e
-                            .recipients
-                            .iter_mut()
-                            .find(|r| r.user_id == user_id && r.chat_id == chat_id)
-                        {
-                            r.message_id = Some(message_id);
-                            r.allow_once = shown;
-                            r.allow_session = shown && n.session_label.is_some();
-                        }
-                        false
-                    }
-                    None => true,
-                }
-            };
-            if late {
-                // Decided before the buttons were on screen.
-                let v = settled_view(
-                    l,
-                    &n.tool,
-                    &format!("<i>{}</i>", l.m("prompt.no_longer_waiting_it_was_decided")),
-                );
-                let _ = self.edit_view(chat_id, message_id, &v).await;
-                self.forget_decision(bot_id, chat_id, message_id);
+                shown = false;
             }
         }
+        let message_id = self
+            .send_part(n, chat_id, || decision_view(l, n, p, shown, now_ms()))
+            .await?;
+        // Stored before the message id is published, so whoever settles the request forgets it afterwards.
+        if let Some(store) = &self.store {
+            let _ = store.remember_decision(bot_id, chat_id, message_id, KIND_APPROVAL);
+        }
+        let late = {
+            let mut g = self.lock();
+            match g.approvals.get_mut(&n.approval_id) {
+                Some(e) => {
+                    if let Some(r) = e
+                        .recipients
+                        .iter_mut()
+                        .find(|r| r.user_id == user_id && r.chat_id == chat_id)
+                    {
+                        r.message_id = Some(message_id);
+                        r.allow_once = shown;
+                        r.allow_session = shown && n.session_label.is_some();
+                    }
+                    false
+                }
+                None => true,
+            }
+        };
+        if late {
+            // Decided before the buttons were on screen.
+            let v = settled_view(
+                l,
+                &n.tool,
+                &format!("<i>{}</i>", l.m("prompt.no_longer_waiting_it_was_decided")),
+            );
+            let _ = self.edit_view(chat_id, message_id, &v).await;
+            self.forget_decision(bot_id, chat_id, message_id);
+        }
+        Ok(())
     }
 
     fn forget_decision(&self, bot_id: i64, chat_id: i64, message_id: i64) {
@@ -601,9 +646,10 @@ impl TelegramManager {
         }
     }
 
-    /// A press on one of the decision buttons (`d:<o|s|d>:<approval id>`).
-    pub(super) async fn on_approval(
-        &self,
+    /// A press on one of the decision buttons (`d:<o|s|d>:<approval id>`). Runs in the poll loop, so it decides at
+    /// once and leaves everything that talks to Telegram to a task.
+    pub(super) fn on_approval(
+        self: &Arc<Self>,
         ctx: &Ctx<'_>,
         rest: &str,
         callback_id: &str,
@@ -611,11 +657,9 @@ impl TelegramManager {
     ) {
         let l = ctx.l;
         let account = &ctx.account;
-        let answer = |text: &'static str, alert: bool| async move {
-            self.answer_callback(callback_id, Some(text), alert).await;
-        };
+        let answer = |text: &'static str, alert: bool| self.answer_later(callback_id, text, alert);
         let Some((code, id)) = rest.split_once(':').filter(|(_, id)| id_fits(id)) else {
-            answer(l.m("prompt.unknown_button"), false).await;
+            answer(l.m("prompt.unknown_button"), false);
             return;
         };
         let decision = match code {
@@ -623,7 +667,7 @@ impl TelegramManager {
             "s" => Decision::AllowSession,
             "d" => Decision::Deny,
             _ => {
-                answer(l.m("prompt.unknown_button"), false).await;
+                answer(l.m("prompt.unknown_button"), false);
                 return;
             }
         };
@@ -636,7 +680,7 @@ impl TelegramManager {
                 Some(account.user_id),
                 "approval",
             );
-            answer(l.m("prompt.not_allowed"), true).await;
+            answer(l.m("prompt.not_allowed"), true);
             return;
         }
         enum Taken {
@@ -684,17 +728,17 @@ impl TelegramManager {
         let (tx, recipients, tool) = match taken {
             Taken::Won(tx, r, t) => (tx, r, t),
             Taken::NotOffered => {
-                answer(l.m("prompt.that_choice_is_not_offered_for"), true).await;
+                answer(l.m("prompt.that_choice_is_not_offered_for"), true);
                 return;
             }
             Taken::Gone => {
-                answer(l.m("prompt.already_decided_or_it_expired"), true).await;
+                answer(l.m("prompt.already_decided_or_it_expired"), true);
                 let v = settled_view(
                     l,
                     "",
                     &format!("<i>{}</i>", l.m("prompt.no_longer_waiting_it_was_decided")),
                 );
-                let _ = self.edit_view(account.chat_id, message_id, &v).await;
+                self.edit_later(vec![(account.chat_id, message_id, v)]);
                 return;
             }
         };
@@ -706,7 +750,16 @@ impl TelegramManager {
             Some(account.user_id),
             "approval",
         );
+        answer(
+            if delivered {
+                l.m("prompt.sent")
+            } else {
+                l.m("prompt.already_decided_in_vs_code")
+            },
+            !delivered,
+        );
         let who = esc(&account.first_name, 30);
+        let mut edits = Vec::new();
         for r in recipients {
             let Some(mid) = r.message_id else { continue };
             self.forget_decision(r.bot_id, r.chat_id, mid);
@@ -726,17 +779,19 @@ impl TelegramManager {
                 }
             };
             let v = settled_view(rl, &tool, &format!("<i>{line}</i>"));
-            let _ = self.edit_view(r.chat_id, mid, &v).await;
+            edits.push((r.chat_id, mid, v));
         }
-        answer(
-            if delivered {
-                l.m("prompt.sent")
-            } else {
-                l.m("prompt.already_decided_in_vs_code")
-            },
-            !delivered,
-        )
-        .await;
+        self.edit_later(edits);
+    }
+
+    /// Edits messages (chat, message, new content) without waiting for Telegram.
+    fn edit_later(self: &Arc<Self>, edits: Vec<(i64, i64, View)>) {
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            for (chat_id, message_id, view) in edits {
+                let _ = me.edit_view(chat_id, message_id, &view).await;
+            }
+        });
     }
 }
 

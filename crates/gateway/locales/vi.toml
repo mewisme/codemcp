@@ -49,8 +49,8 @@ notifications_are_back_on = "Đã bật lại thông báo."
 could_not_save_that = "Không thể lưu."
 this_button_expired = "Nút này đã hết hạn. Hãy mở lại màn hình."
 button_expired_refreshed = "Nút đó đã hết hạn. Màn hình này vừa được cập nhật."
-stop_requested = "Đã yêu cầu dừng."
-could_not_stop_it = "Không thể dừng."
+working = "Đang thực hiện…"
+still_working = "Thao tác trước của bạn vẫn đang chạy. Hãy thử lại khi nó xong."
 
 [control]
 release_the_workspace = "Giải phóng workspace?"
@@ -72,11 +72,10 @@ the_active_workspace_is_now = "Workspace đang hoạt động là"
 every_browser_session_was_closed = "Đã đóng mọi phiên trình duyệt."
 the_browser_backend_answered = "Backend trình duyệt đã phản hồi"
 status = "Trạng thái"
-done_2 = "Đã xong."
-could_not_do_it_2 = "Không thực hiện được."
 
 [event]
 updates = "cập nhật"
+more = "…và {count} mục nữa"
 
 [manager]
 slow_down_a_little_too_many = "Chậm lại một chút: bạn gửi quá nhanh. Hãy đợi vài giây."

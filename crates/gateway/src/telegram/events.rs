@@ -14,10 +14,53 @@ use std::time::Duration;
 const DEDUP_MS: i64 = 10_000;
 const THROTTLE_MAX: usize = 20;
 const THROTTLE_WINDOW_MS: i64 = 60_000;
+/// Events one digest lists; the rest is a number.
 const BATCH_MAX: usize = 20;
+/// Characters of one event in a digest. All of them fit one message (4096).
+const BATCH_LINE: usize = 160;
 const BATCH_EVERY_MS: i64 = 60_000;
 const MAX_ATTEMPTS: i64 = 5;
 const CHAT_GAP: Duration = Duration::from_millis(1100);
+
+/// The events an account collects for its next digest.
+#[derive(Default)]
+pub(crate) struct Batch {
+    lines: Vec<String>,
+    /// Events past [`BATCH_MAX`].
+    more: usize,
+}
+
+impl Batch {
+    fn add(&mut self, body: &str) {
+        if self.lines.len() >= BATCH_MAX {
+            self.more += 1;
+            return;
+        }
+        let body = body.strip_prefix("CodeMCP: ").unwrap_or(body);
+        let line = body.lines().collect::<Vec<_>>().join(" · ");
+        self.lines.push(clip(&line, BATCH_LINE));
+    }
+
+    fn text(&self, vi: bool) -> String {
+        let mut out = format!(
+            "CodeMCP: {} {}",
+            self.lines.len() + self.more,
+            super::i18n::get(vi, "event.updates")
+        );
+        for line in &self.lines {
+            out.push_str("\n- ");
+            out.push_str(line);
+        }
+        if self.more > 0 {
+            out.push('\n');
+            out.push_str(&super::i18n::fill(
+                super::i18n::get(vi, "event.more"),
+                &[("count", &self.more.to_string())],
+            ));
+        }
+        out
+    }
+}
 
 /// What the watcher saw last, to report only differences. The first sample only primes it.
 #[derive(Default)]
@@ -122,6 +165,13 @@ impl Msg {
     }
 }
 
+fn approval_msg(tool: &str, via: &str) -> Msg {
+    Msg::keyed(
+        "notice.approval_pending",
+        &[("tool", &clip(tool, 40)), ("via", &clip(via, 24))],
+    )
+}
+
 /// The notification of a run that is in another state than before.
 fn run_msg(r: &RunSeen) -> Msg {
     let name = run_name(r.title.as_deref(), &r.id, 80);
@@ -167,11 +217,18 @@ impl TelegramManager {
     }
 
     fn emit(self: &Arc<Self>, event_id: &str, msg: &Msg) {
-        self.emit_skipping(event_id, msg, &HashSet::new());
+        self.emit_to(event_id, msg, &|_| true);
     }
 
-    /// Like [`Self::emit`], except for accounts in `skip` (they already got the richer approval prompt).
-    fn emit_skipping(self: &Arc<Self>, event_id: &str, msg: &Msg, skip: &HashSet<i64>) {
+    /// The plain notice of a waiting approval, for one account whose decision message could not be sent.
+    pub(super) fn approval_notice(self: &Arc<Self>, user_id: i64, tool: &str, via: &str) {
+        self.emit_to("approval.pending", &approval_msg(tool, via), &|u| {
+            u == user_id
+        });
+    }
+
+    /// Like [`Self::emit`], only for the accounts (by user id) that `to` accepts.
+    fn emit_to(self: &Arc<Self>, event_id: &str, msg: &Msg, to: &dyn Fn(i64) -> bool) {
         let vi = codemcp_telegram::format::is_vi(self.lang(None).as_deref());
         let text = if vi { &msg.vi } else { &msg.en };
         let Some(store) = self.store.clone() else {
@@ -195,7 +252,7 @@ impl TelegramManager {
         let now = now_ms();
         for a in accounts
             .iter()
-            .filter(|a| a.status == AccountStatus::Paired && !skip.contains(&a.user_id))
+            .filter(|a| a.status == AccountStatus::Paired && to(a.user_id))
         {
             let prefs = store
                 .prefs(bot_id, a.user_id)
@@ -235,6 +292,10 @@ impl TelegramManager {
                     continue;
                 }
                 g.recent.insert(key, now);
+                if prefs.mode == NotifyMode::Batched && !def.security {
+                    g.batches.entry(a.user_id).or_default().add(&body);
+                    continue;
+                }
                 // A flood is cut off per account.
                 let w = g.sent_window.entry(a.user_id).or_default();
                 while w.front().is_some_and(|t| now - *t > THROTTLE_WINDOW_MS) {
@@ -244,35 +305,16 @@ impl TelegramManager {
                     continue;
                 }
                 w.push_back(now);
-                if prefs.mode == NotifyMode::Batched && !def.security {
-                    let b = g.batches.entry(a.user_id).or_default();
-                    if b.len() < BATCH_MAX {
-                        b.push(body);
-                    }
-                    continue;
-                }
             }
             let _ = store.enqueue(bot_id, a.user_id, event_id, &body, settings.revision, now);
         }
     }
 
     fn flush_batches(&self, store: &Store, bot_id: i64, revision: i64) {
-        let drained: Vec<(i64, Vec<String>)> = self.lock().batches.drain().collect();
-        for (user, lines) in drained {
-            if lines.is_empty() {
-                continue;
-            }
-            let text = format!(
-                "CodeMCP: {} {}\n{}",
-                lines.len(),
-                self.m("event.updates"),
-                lines
-                    .iter()
-                    .map(|l| l.strip_prefix("CodeMCP: ").unwrap_or(l))
-                    .map(|l| format!("- {l}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            );
+        let vi = format::is_vi(self.lang(None).as_deref());
+        let drained: Vec<(i64, Batch)> = self.lock().batches.drain().collect();
+        for (user, batch) in drained {
+            let text = batch.text(vi);
             let _ = store.enqueue(bot_id, user, "digest", &text, revision, now_ms());
         }
     }
@@ -298,7 +340,8 @@ impl TelegramManager {
         let mut approval_out: Vec<(Msg, HashSet<i64>)> = Vec::new();
         {
             let mut g = self.lock();
-            // Accounts that were sent the decision prompt of an approval do not also get the plain notice.
+            // Accounts that get the decision prompt of an approval do not also get the plain notice; whoever
+            // sends the prompt sends the notice instead when that fails.
             let prompted: HashMap<String, HashSet<i64>> = g
                 .approvals
                 .iter()
@@ -339,10 +382,7 @@ impl TelegramManager {
                 for (id, tool, ingress) in &p.approvals {
                     if !w.approvals.contains(id) {
                         approval_out.push((
-                            Msg::keyed(
-                                "notice.approval_pending",
-                                &[("tool", &clip(tool, 40)), ("via", &clip(ingress, 24))],
-                            ),
+                            approval_msg(tool, ingress),
                             prompted.get(id).cloned().unwrap_or_default(),
                         ));
                     }
@@ -381,7 +421,7 @@ impl TelegramManager {
             self.emit(id, &t);
         }
         for (t, skip) in approval_out {
-            self.emit_skipping("approval.pending", &t, &skip);
+            self.emit_to("approval.pending", &t, &|u| !skip.contains(&u));
         }
     }
 
@@ -517,6 +557,83 @@ impl TelegramManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::telegram::{Bot, TelegramSeams, random_token};
+    use codemcp_telegram::store::{Identity, Role, SubmitOutcome};
+
+    /// What one account with batched delivery gets after `n` failed calls in a row.
+    fn digest_of(n: usize) -> String {
+        let dir = std::env::temp_dir().join(format!("codemcp-tg-digest-{}", random_token(8)));
+        let m = TelegramManager::open(std::sync::Weak::new(), &dir, TelegramSeams::default());
+        let store = m.store.clone().unwrap();
+        let now = now_ms();
+        let session = store.create_session(1, now, 60_000).unwrap();
+        let who = Identity {
+            user_id: 7,
+            chat_id: 7,
+            username: None,
+            first_name: "A".into(),
+            last_name: None,
+            language_code: None,
+        };
+        let SubmitOutcome::Pending { request, .. } =
+            store.submit_request(1, &session.code, &who, now).unwrap()
+        else {
+            panic!("no request");
+        };
+        store
+            .decide(request.request_id, true, now, Role::Viewer)
+            .unwrap();
+        store.set_enabled(true).unwrap();
+        let mut prefs = registry::default_prefs();
+        prefs.mode = NotifyMode::Batched;
+        store.set_prefs(1, 7, &prefs).unwrap();
+        m.lock().bot = Some(Bot {
+            id: 1,
+            username: "b".into(),
+            name: "b".into(),
+        });
+        for i in 0..n {
+            let msg = Msg::keyed(
+                "notice.operation_failed",
+                &[
+                    ("tool", &format!("tool_{i:02}")),
+                    ("code", "Internal"),
+                    ("category", "read"),
+                    ("ms", "5"),
+                    ("summary", &"s".repeat(120)),
+                    ("reason", &"r".repeat(200)),
+                ],
+            );
+            m.emit("operation.failed", &msg);
+        }
+        m.flush_batches(&store, 1, 0);
+        let row = store.claim_next_due(now_ms()).unwrap().unwrap();
+        assert!(store.claim_next_due(now_ms()).unwrap().is_none());
+        let html =
+            super::super::ui::notification_view(L { vi: false }, &row.kind, &row.text, &|_| true)
+                .html;
+        drop((m, store));
+        let _ = std::fs::remove_dir_all(dir);
+        html
+    }
+
+    #[test]
+    fn a_digest_shows_every_event_or_says_how_many_are_left_out() {
+        let html = digest_of(20);
+        assert!(
+            html.contains("20 updates") && !html.contains("more"),
+            "{html}"
+        );
+        for i in 0..20 {
+            assert!(html.contains(&format!("tool_{i:02} failed")), "{i}: {html}");
+        }
+        assert!(html.chars().count() <= 4096);
+        let html = digest_of(27);
+        assert!(
+            html.contains("27 updates") && html.contains("…and 7 more"),
+            "{html}"
+        );
+    }
 
     #[test]
     fn a_run_notice_names_the_run_and_its_state_in_both_languages() {

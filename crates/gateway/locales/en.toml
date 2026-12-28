@@ -49,8 +49,8 @@ notifications_are_back_on = "Notifications are back on."
 could_not_save_that = "Could not save that."
 this_button_expired = "This button expired. Open the screen again."
 button_expired_refreshed = "That button expired. This screen is up to date now."
-stop_requested = "Stop requested."
-could_not_stop_it = "Could not stop it."
+working = "Working on it…"
+still_working = "Your previous action is still running. Try again when it is done."
 
 [control]
 release_the_workspace = "Release the workspace?"
@@ -72,11 +72,10 @@ the_active_workspace_is_now = "The active workspace is now"
 every_browser_session_was_closed = "Every browser session was closed."
 the_browser_backend_answered = "The browser backend answered"
 status = "Status"
-done_2 = "Done."
-could_not_do_it_2 = "Could not do it."
 
 [event]
 updates = "updates"
+more = "…and {count} more"
 
 [manager]
 slow_down_a_little_too_many = "Slow down a little: too many requests. Wait a few seconds."

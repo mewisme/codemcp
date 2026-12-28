@@ -107,6 +107,16 @@ async fn rig(name: &str) -> Rig {
 
 /// Like [`rig`], with a window that behaves as `responder` says and optionally a longer approval timeout.
 async fn rig_with(name: &str, responder: Responder, approval_timeout: Option<Duration>) -> Rig {
+    rig_live(name, responder, approval_timeout, 200).await
+}
+
+/// Like [`rig_with`], with `live_ms` between two refreshes of a live message.
+async fn rig_live(
+    name: &str,
+    responder: Responder,
+    approval_timeout: Option<Duration>,
+    live_ms: u64,
+) -> Rig {
     let dir = temp_state_dir(name);
     let fake = FakeTelegram::start(TOKEN, BOT_ID, "codemcp_test_bot").await;
     let mut config = cfg(&dir);
@@ -116,7 +126,10 @@ async fn rig_with(name: &str, responder: Responder, approval_timeout: Option<Dur
     let gw = start_with(
         config,
         StartOptions {
-            telegram: seams(&fake.base_url()),
+            telegram: TelegramSeams {
+                live_ms: Some(live_ms),
+                ..seams(&fake.base_url())
+            },
             ..StartOptions::default()
         },
     )
@@ -1420,6 +1433,245 @@ async fn a_live_message_refreshes_itself_until_the_person_navigates() {
     r.stop();
 }
 
+/// Opens the status screen of user 111 and makes it live; returns the message.
+async fn live_status(r: &Rig) -> i64 {
+    r.fake.push_private_message(111, "/status");
+    let page = r
+        .screen(111, "the status screen", |m| {
+            m.text.contains("CodeMCP status") && button(m, "Live").is_some()
+        })
+        .await;
+    r.press(111, page.message_id, "l:st");
+    r.screen(111, "the live screen", |m| {
+        m.message_id == page.message_id && button(m, "Stop live").is_some()
+    })
+    .await;
+    page.message_id
+}
+
+fn edits_of(r: &Rig, id: i64) -> usize {
+    r.fake
+        .recorded_calls()
+        .iter()
+        .filter(|(method, args)| method == "editMessageText" && args["message_id"] == id)
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_live_message_ends_the_live_view_and_is_not_sent_again() {
+    let r = rig("tg-live-deleted").await;
+    r.pair(111).await;
+    let id = live_status(&r).await;
+    let sent = r.texts_to(111).await.len();
+    r.fake.client().delete_message(111, id).await.unwrap();
+    // Several refreshes later there is still no other message, and nobody tries to edit the old one.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    let edits = edits_of(&r, id);
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert_eq!(r.texts_to(111).await.len(), sent - 1);
+    assert_eq!(edits_of(&r, id), edits);
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_bot_does_not_go_on_with_a_live_view() {
+    // Slow refreshes: the bot changes between two of them.
+    let r = rig_live("tg-live-bot", ok_responder(), None, 3000).await;
+    r.pair(111).await;
+    let id = live_status(&r).await;
+    let edits = edits_of(&r, id);
+    let token = "654321:TEST_other_token_value";
+    r.fake.become_bot(token, 654_321, "codemcp_other_bot");
+    ok(&r.w1, "telegram.setCredential", json!({"token": token})).await;
+    until("the other bot", || async {
+        ok(&r.w1, "telegram.status", json!({})).await["bot"]["id"] == "654321"
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(3600)).await;
+    assert_eq!(edits_of(&r, id), edits);
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_token_from_another_window_changes_nothing() {
+    let r = rig("tg-same-token").await;
+    r.pair(111).await;
+    let code = r.new_code().await;
+    // A notice is waiting for its retry while the second window links.
+    r.fake.rate_limit_send_containing("asked to pair", 1);
+    r.fake.push_private_message(222, &format!("/start {code}"));
+    r.wait_pending(1).await;
+    let checks = r.fake.call_count("getMe");
+    let st = ok(&r.w2, "telegram.setCredential", json!({"token": TOKEN})).await;
+    assert_eq!(st["state"], "connected");
+    assert_eq!(st["bot"]["username"], "codemcp_test_bot");
+    assert_eq!(r.fake.call_count("getMe"), checks);
+    let view = ok(&r.w1, "telegram.pairing.current", json!({})).await["pairing"].clone();
+    assert_eq!(view["code"], code);
+    assert_eq!(r.pending().await.len(), 1);
+    r.says(111, "asked to pair").await;
+    let st = ok(&r.w1, "telegram.status", json!({})).await;
+    assert_eq!(st["queue"]["failed"], 0);
+    // Reconnect is a request for a new connection.
+    ok(
+        &r.w1,
+        "telegram.setCredential",
+        json!({"token": TOKEN, "restart": true}),
+    )
+    .await;
+    assert!(r.fake.call_count("getMe") > checks);
+    r.connected().await;
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_telegram_does_not_answer_for_holds_up_no_other_chat() {
+    let r = rig("tg-stalled").await;
+    r.pair(111).await;
+    r.pair(222).await;
+    r.fake.stall_chat(111);
+    r.fake.push_private_message(111, "/status");
+    r.fake.push_private_message(222, "/status");
+    // Well below the time a request may take before it is given up.
+    tokio::time::timeout(Duration::from_secs(10), r.says(222, "CodeMCP status"))
+        .await
+        .expect("the second chat waited for the first");
+    r.fake.release_chat(111);
+    r.says(111, "CodeMCP status").await;
+    r.stop();
+}
+
+/// Lets user 111 use `capabilities` as an owner.
+async fn allow(r: &Rig, capabilities: &[&str]) {
+    let mut overrides = json!({});
+    for id in capabilities {
+        overrides[*id] = json!(true);
+        ok(
+            &r.w1,
+            "telegram.features.set",
+            json!({"id": id, "enabled": true, "confirm": true}),
+        )
+        .await;
+    }
+    ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "owner", "overrides": overrides}),
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_is_decided_while_a_control_of_the_same_account_is_still_running() {
+    // The window answers neither the read, nor the request to stop it, nor the approval prompt.
+    let silent: Responder = std::sync::Arc::new(|e| match e.method.as_deref() {
+        Some("host.exec" | "host.cancel" | "ui.approve") => None,
+        _ => Some(Ok(json!({}))),
+    });
+    let r = rig_with("tg-slow-control", silent, Some(Duration::from_secs(60))).await;
+    r.w1.register("/proj/a").await;
+    r.w1.activate().await;
+    r.pair(111).await;
+    allow(&r, &["approvals.decide", "operations.stop"]).await;
+    let m = std::sync::Arc::new(mcp(&r.dir));
+    let read = {
+        let m = m.clone();
+        tokio::spawn(async move { mcp_call(&m, "read_file", json!({"path": "a.txt"})).await })
+    };
+    until("the read to run", || async {
+        r.w1.exec_seen.load(std::sync::atomic::Ordering::SeqCst) > 0
+    })
+    .await;
+    let edit = tokio::spawn(async move {
+        mcp_call(
+            &m,
+            "edit_file",
+            json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]}),
+        )
+        .await
+    });
+    let ask = decision_message(&r, 111).await;
+    r.fake.push_private_message(111, "/stop");
+    let list = r
+        .screen(111, "the stop list", |m| {
+            buttons(m).iter().any(|b| {
+                b["callback_data"]
+                    .as_str()
+                    .is_some_and(|d| d.starts_with("x:"))
+            })
+        })
+        .await;
+    let pick = buttons(&list)
+        .iter()
+        .find_map(|b| {
+            b["callback_data"]
+                .as_str()
+                .filter(|d| d.starts_with("x:"))
+                .map(str::to_owned)
+        })
+        .unwrap();
+    r.answered(&r.press(111, list.message_id, &pick)).await;
+    let yes = button(&r.message(111, list.message_id).unwrap(), "Yes, stop").unwrap();
+    let stop = r.press(111, list.message_id, &yes);
+    let deny = r.press(111, ask.message_id, &button(&ask, "Deny").unwrap());
+    assert!(!r.answered(&deny).await.alert);
+    let stopping = r.message(111, list.message_id).unwrap();
+    assert!(
+        !stopping.text.contains("Stop requested"),
+        "the control had already ended: {}",
+        stopping.text
+    );
+    let a = r.answered(&stop).await;
+    assert!(a.text.unwrap().contains("Working"));
+    let result = edit.await.unwrap();
+    assert_eq!(
+        result["structuredContent"]["error"]["code"], "ApprovalDenied",
+        "{result}"
+    );
+    r.screen(111, "the result of the stop", |m| {
+        m.message_id == list.message_id && m.text.contains("Stop requested")
+    })
+    .await;
+    read.abort();
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_that_telegram_limits_is_sent_after_the_wait_or_announced() {
+    // `retry_after` in seconds; the request waits ten.
+    for (retry_after, decidable) in [(1, true), (3600, false)] {
+        let (r, _) = approver_rig("tg-limited").await;
+        r.fake
+            .rate_limit_send_containing("Approval needed", retry_after);
+        let m = mcp(&r.dir);
+        let call = tokio::spawn(async move {
+            mcp_call(
+                &m,
+                "edit_file",
+                json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]}),
+            )
+            .await
+        });
+        if decidable {
+            let msg = decision_message(&r, 111).await;
+            assert!(button(&msg, "Allow once").is_some());
+            let cb = r.press(111, msg.message_id, &button(&msg, "Deny").unwrap());
+            r.answered(&cb).await;
+            call.await.unwrap();
+            assert!(
+                !r.texts_to(111)
+                    .await
+                    .iter()
+                    .any(|t| t.contains("Approval waiting"))
+            );
+        } else {
+            r.says(111, "Approval waiting: edit_file").await;
+            call.abort();
+        }
+        r.stop();
+    }
+}
+
 /// A rig whose window hangs on every approval prompt (a person who is not at the keyboard) and counts the prompts
 /// that are taken down again; one owner (user 111) may decide approvals from Telegram.
 async fn approver_rig(name: &str) -> (Rig, std::sync::Arc<std::sync::atomic::AtomicU64>) {
@@ -1506,8 +1758,11 @@ async fn an_approval_is_decided_from_telegram_and_the_prompt_in_the_window_is_ta
     assert!(!r.answered(&cb).await.alert);
     let result = call.await.unwrap();
     assert_eq!(result["isError"], false, "{result}");
-    let settled = r.message(111, msg.message_id).unwrap();
-    assert!(settled.text.contains("Allowed once"), "{}", settled.text);
+    let settled = r
+        .screen(111, "the settled request", |m| {
+            m.message_id == msg.message_id && m.text.contains("Allowed once")
+        })
+        .await;
     assert!(buttons(&settled).iter().all(|b| {
         b["callback_data"]
             .as_str()
@@ -1655,9 +1910,11 @@ async fn releasing_the_workspace_needs_its_capability_and_a_second_tap() {
     let yes = button(&asked, "Yes, do it").unwrap();
     let cb = r.press(111, asked.message_id, &yes);
     let answered = r.answered(&cb).await;
-    let done = r.message(111, asked.message_id).unwrap();
-    assert!(!answered.alert, "{answered:?} {}", done.text);
-    assert!(done.text.contains("released"), "{}", done.text);
+    assert!(!answered.alert, "{answered:?}");
+    r.screen(111, "the released workspace", |m| {
+        m.message_id == asked.message_id && m.text.contains("was released")
+    })
+    .await;
     // The token is single use.
     let cb = r.press(111, asked.message_id, &yes);
     r.answered(&cb).await;
@@ -1703,7 +1960,11 @@ async fn switching_the_workspace_waits_for_open_work_and_tells_a_local_client_on
         let yes = button(&m, "Yes, do it").unwrap();
         let cb = r.press(111, ws.message_id, &yes);
         r.answered(&cb).await;
-        r.message(111, ws.message_id).unwrap().text
+        r.screen(111, "the result of the switch", |m| {
+            m.message_id == ws.message_id && button(m, "Yes, do it").is_none()
+        })
+        .await
+        .text
     };
     let m = std::sync::Arc::new(mcp(&r.dir));
     let edit = json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]});
@@ -1807,7 +2068,10 @@ async fn a_lost_preview_message_leaves_the_chat_with_deny_only() {
             "{needle}: an Allow button was sent"
         );
         match msg {
-            None => assert_eq!(needle, "Approval needed", "{needle}: no decision message"),
+            None => {
+                assert_eq!(needle, "Approval needed", "{needle}: no decision message");
+                r.says(111, "Approval waiting: write_file").await;
+            }
             Some(msg) => {
                 assert_ne!(needle, "Approval needed");
                 let deny = button(&msg, "Deny").unwrap();

@@ -487,7 +487,9 @@ pub(super) fn notification_view(l: L, kind: &str, text: &str, can: &dyn Fn(&str)
     if let Some(first) = lines.next() {
         html.push_str(&esc(first, 300));
     }
-    for line in lines.take(12) {
+    // A digest is one line per event and already bounded; cutting it here would hide events without a word.
+    let rest = if kind == "digest" { usize::MAX } else { 12 };
+    for line in lines.take(rest) {
         html.push('\n');
         html.push_str(&esc(line, 300));
     }
