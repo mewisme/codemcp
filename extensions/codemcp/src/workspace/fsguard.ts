@@ -67,6 +67,19 @@ export function splitRelative(rel: string): string[] {
   return segs;
 }
 
+/**
+ * Segments of a name Git reported, or undefined when the tools cannot address that file: Git tracks names (control characters,
+ * reserved device names, percent escapes) that `splitRelative` refuses as input or reads as another name.
+ */
+export function reportedSegments(name: string): string[] | undefined {
+  try {
+    const segs = splitRelative(name);
+    return segs.join("/") === name ? segs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Joins a root URI (string form) and validated segments without any normalisation surprises. */
 export function joinUri(rootUri: string, segs: string[]): string {
   return `${rootUri.replace(/\/+$/, "")}/${segs.map((s) => encodeURIComponent(s)).join("/")}`;

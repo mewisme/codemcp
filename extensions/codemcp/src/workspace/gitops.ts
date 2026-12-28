@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import { rootFsPath } from "./cwd.js";
 import { proposalFromEdits } from "./edit.js";
 import { resolveTarget, type ToolResult } from "./files.js";
-import { HOOKED_BASE, runGitRaw, type GitRun } from "./git.js";
-import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { DIFF_NAMES, DIFF_TEXT, digestGit, excluding, gitArgs, NOT_FETCHED, runGitRaw, type GitRun } from "./git.js";
+import { isSensitivePath, reportedSegments, splitRelative } from "./fsguard.js";
+import { maskSecrets, secretValues, StreamMasker } from "./redact.js";
 import { requireRootIndex, rootIndexOf } from "./roots.js";
 import type { NativeApi } from "./native.js";
 import { draftGroups, draftRoot } from "./drafts.js";
@@ -19,8 +20,9 @@ const num = (a: Args, k: string, d: number): number => (typeof a[k] === "number"
 
 /** Diff, planning and commit logic that lives in the native module (`crates/vcs`). */
 export interface VcsApi {
-  parseDiff(text: string): DiffFile[];
-  selectPatch(diffText: string, path: string, ids: string[]): string;
+  parseDiff(diff: Buffer): DiffFile[];
+  /** The content of one file of `diff` with only the named hunks applied to `base`, the content the diff was made from. */
+  applyHunks(diff: Buffer, path: string, ids: string[], base: Buffer): Buffer;
   validateMessage(message: string, changed: string[]): Violation[];
   orderGroups(deps: number[][]): { order: number[] } | { violation: Violation };
   forbiddenPath(path: string): string | null;
@@ -45,6 +47,9 @@ export interface DiffFile {
   binary: boolean;
   modeChange: [string, string] | null;
   hunks: DiffHunk[];
+  /** Byte range of the file in the diff. */
+  start: number;
+  end: number;
 }
 
 function vcsError(e: unknown): ProtocolError {
@@ -66,9 +71,9 @@ export function vcsOf(api: NativeApi | undefined): VcsApi | undefined {
   };
   return {
     parseDiff: (t) => call<DiffFile[]>(() => api.vcsParseDiff(t)),
-    selectPatch(d, p, ids) {
+    applyHunks(d, p, ids, base) {
       try {
-        return api.vcsSelectPatch(d, p, JSON.stringify(ids));
+        return api.vcsApplyHunks(d, p, JSON.stringify(ids), base);
       } catch (e) {
         throw vcsError(e);
       }
@@ -90,7 +95,7 @@ export interface Snapshot {
   head: string | null;
   /** Current branch, or null when HEAD is detached. */
   branch: string | null;
-  /** SHA-256 over `git ls-files -s -z`: changes whenever anything in the index changes. */
+  /** SHA-256 over the listing of the whole index: changes whenever anything in the index changes. */
   indexDigest: string;
   /** merge, rebase, cherry-pick or revert in progress, if any. */
   inProgress: string | null;
@@ -100,21 +105,32 @@ const text = (r: GitRun): string => r.stdout.toString("utf8");
 
 /** Runs git and refuses on a non-zero exit. */
 async function git(c: ToolCtx, cwd: string, args: string[], o: Parameters<typeof runGitRaw>[3] = {}): Promise<GitRun> {
-  const r = await runGitRaw(["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "core.hooksPath=", "-c", "protocol.ext.allow=never", ...args], cwd, c.signal, o);
+  const r = await runGitRaw(args, cwd, c.signal, o);
+  if (r.code !== 0 && /lazy fetching disabled/i.test(r.stderr)) throw new ProtocolError("InvalidRequest", NOT_FETCHED);
   if (r.code !== 0) throw new ProtocolError("InvalidRequest", `git ${args[0]} failed: ${r.stderr.split("\n")[0] ?? ""}`.slice(0, 300));
   return r;
 }
 
-const gitDirs = new Map<string, string>();
+/** Where a folder sits in its repository. */
+interface Place {
+  gitDir: string;
+  /** The folder's path from the top of the repository, ending in `/`; empty at the top. The tools name files relative to the folder, trees and `--index-info` relative to the top. */
+  prefix: string;
+  /** The way from the folder up to the top; empty at the top. */
+  up: string;
+}
 
-/** The absolute git directory of `cwd` (cached: it does not move while a workspace is active). */
-async function gitDirOf(c: ToolCtx, cwd: string): Promise<string> {
-  let d = gitDirs.get(cwd);
-  if (d === undefined) {
-    d = text(await git(c, cwd, ["rev-parse", "--absolute-git-dir"])).trim();
-    gitDirs.set(cwd, d);
+const places = new Map<string, Place>();
+
+/** The place of `cwd` (cached: it does not move while a workspace is active). */
+async function placeOf(c: ToolCtx, cwd: string): Promise<Place> {
+  let p = places.get(cwd);
+  if (p === undefined) {
+    const [gitDir = "", prefix = "", up = ""] = text(await git(c, cwd, ["rev-parse", "--absolute-git-dir", "--show-prefix", "--show-cdup"])).split("\n");
+    p = { gitDir, prefix, up };
+    places.set(cwd, p);
   }
-  return d;
+  return p;
 }
 
 /**
@@ -122,8 +138,8 @@ async function gitDirOf(c: ToolCtx, cwd: string): Promise<string> {
  * that has taken the folder's place is never mistaken for the checkout the record was made from.
  */
 export async function checkoutOf(c: ToolCtx, cwd: string): Promise<string> {
-  gitDirs.delete(cwd);
-  return gitDirOf(c, cwd);
+  places.delete(cwd);
+  return (await placeOf(c, cwd)).gitDir;
 }
 
 /** The branch HEAD points at, read from the HEAD file (no process); null when detached or unreadable. */
@@ -139,28 +155,89 @@ function branchOf(gitDir: string): string | null {
 }
 
 /** Digest of the user's index alone (one process): what refreshing it has to compare. */
-async function indexDigestOf(c: ToolCtx, cwd: string): Promise<string> {
-  return createHash("sha256").update((await git(c, cwd, ["ls-files", "-s", "-z"])).stdout).digest("hex");
-}
+const indexDigestOf = (c: ToolCtx, cwd: string): Promise<string> => digestGit(["ls-files", "-s", "-z", "--full-name", "--", ":/"], cwd, c.signal);
 
 export async function snapshot(c: ToolCtx, cwd: string): Promise<Snapshot> {
-  const gitDir = await gitDirOf(c, cwd);
-  const [head, index] = await Promise.all([runGitRaw(["rev-parse", "--verify", "-q", "HEAD"], cwd, c.signal), git(c, cwd, ["ls-files", "-s", "-z"])]);
+  const { gitDir } = await placeOf(c, cwd);
+  const [head, indexDigest] = await Promise.all([runGitRaw(["rev-parse", "--verify", "-q", "HEAD"], cwd, c.signal), indexDigestOf(c, cwd)]);
   const marker = [["MERGE_HEAD", "merge"], ["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"], ["rebase-merge", "rebase"], ["rebase-apply", "rebase"]].find(([f]) => existsSync(join(gitDir, f!)));
-  return { head: head.code === 0 ? text(head).trim() : null, branch: branchOf(gitDir), indexDigest: createHash("sha256").update(index.stdout).digest("hex"), inProgress: marker?.[1] ?? null };
+  return { head: head.code === 0 ? text(head).trim() : null, branch: branchOf(gitDir), indexDigest, inProgress: marker?.[1] ?? null };
 }
 
-const DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short"];
+const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
+const DIFF = ["diff", ...DIFF_TEXT, "--no-renames"];
 const MAX_DIFF = 2_000_000;
 
-export async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | "staged", paths: string[], extraEnv?: Record<string, string>): Promise<string> {
+/** The diff of the folder as Git printed it: its bytes are the change, so it is only decoded to be shown. */
+export async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | "staged", paths: string[]): Promise<Buffer> {
   const base = against === "head" ? ["HEAD"] : against === "staged" ? ["--cached"] : [];
-  const r = await git(c, cwd, [...DIFF, ...base, "--", ...paths], { maxBytes: MAX_DIFF, env: extraEnv, partial: true });
+  const r = await git(c, cwd, [...DIFF, ...base, "--", ...paths], { maxBytes: MAX_DIFF, env: LITERAL, partial: true });
   if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB; name paths to narrow it");
-  return text(r);
+  return r.stdout;
+}
+
+/** Whether a path is one CodeMCP neither commits nor shows the content of, however unusual its name is. */
+const isSensitiveName = (name: string): boolean => isSensitivePath(name.split("/"));
+
+/**
+ * The files of a diff for a caller. A hunk header repeats a line of the file after its second `@@`: it is dropped for
+ * credential files and masked for the others.
+ */
+export function changedFiles(vcs: VcsApi, diff: Buffer): DiffFile[] {
+  const secrets = secretValues(process.env);
+  return vcs.parseDiff(diff).map((f) => {
+    const secret = isSensitiveName(f.path) || vcs.forbiddenPath(f.path) !== null;
+    return { ...f, hunks: f.hunks.map((h) => ({ ...h, header: secret ? h.header.replace(/^(@@ .*? @@).*$/s, "$1") : maskSecrets(h.header, secrets) })) };
+  });
+}
+
+/** Text of files with the values of secrets masked, also when the text was cut inside one. */
+function masked(t: string): string {
+  const m = new StreamMasker(secretValues(process.env));
+  return m.push(t) + m.flush();
+}
+
+export interface ShownPatch {
+  text: string;
+  truncated: boolean;
+  /** Credential files that changed too: their content is not shown. */
+  withheld: string[];
+}
+
+/**
+ * A patch for the client. `names` prints the files it touches (NUL-separated) and `patch` prints it without the given ones:
+ * credential files are left out and named, and secrets in the rest are masked, as `read_file` and reviews do.
+ */
+async function shownPatch(c: ToolCtx, cwd: string, names: string[], patch: (withheld: string[]) => string[], maxBytes: number): Promise<ShownPatch> {
+  const withheld = text(await git(c, cwd, names, { maxBytes: MAX_NAMES })).split("\0").map((n) => n.replace(/^\n/, "")).filter((n) => n !== "" && isSensitiveName(n));
+  const r = await git(c, cwd, patch(withheld), { maxBytes, partial: true });
+  return { text: masked(text(r)), truncated: r.truncated, withheld };
+}
+const MAX_NAMES = 16_777_216;
+
+const withheldNote = (names: string[]): string => (names.length === 0 ? "" : `\n(changed, but not shown because they hold credentials: ${names.slice(0, 50).join(", ")}${names.length > 50 ? ", …" : ""})`);
+
+/** `git_diff`: unstaged or staged changes. `readable` is the agent's path policy: other files are neither shown nor named. */
+export async function gitDiff(c: ToolCtx, cwd: string, o: { staged: boolean; paths: string[]; maxBytes: number }, readable?: (name: string) => boolean): Promise<ToolResult> {
+  let { paths } = o;
+  if (readable !== undefined) {
+    // Names first (no content), keep the readable ones, then diff exactly those.
+    paths = text(await git(c, cwd, gitArgs({ op: "diffNames", staged: o.staged, paths }), { maxBytes: MAX_NAMES })).split("\0").filter((n) => n !== "" && readable(n));
+    if (paths.length === 0) return { content: [{ type: "text", text: "(no changes)" }], structuredContent: { truncated: false, bytes: 0 } };
+  }
+  const r = await shownPatch(c, cwd, gitArgs({ op: "diffNames", staged: o.staged, paths }), (exclude) => gitArgs({ op: "diff", staged: o.staged, paths, exclude }), o.maxBytes);
+  return { content: [{ type: "text", text: (r.text || "(no changes)") + withheldNote(r.withheld) }], structuredContent: { truncated: r.truncated, bytes: Buffer.byteLength(r.text), ...(r.withheld.length > 0 ? { withheld: r.withheld } : {}) } };
 }
 
 const REV = /^[A-Za-z0-9._/~^@{}+-]{1,100}$/;
+
+/** The id of the one commit `rev` names: a range, or the id of a file's content, is refused. */
+async function commitOf(c: ToolCtx, cwd: string, rev: string): Promise<string> {
+  if (!REV.test(rev) || rev.startsWith("-")) throw new ProtocolError("InvalidRequest", "the revision is not a plain revision");
+  return text(await git(c, cwd, ["rev-parse", "--verify", `${rev}^{commit}`])).trim();
+}
+
+const SHOW = ["show", "--format=", "--no-show-signature"];
 
 /** What a review looks at. */
 export type DiffSource = { kind: "worktree"; against: "head" | "index" | "staged"; paths: string[] } | { kind: "commit"; rev: string } | { kind: "branch"; base: string };
@@ -168,17 +245,18 @@ export type DiffSource = { kind: "worktree"; against: "head" | "index" | "staged
 /** The unified diff of a review source plus the repository snapshot it was taken from. */
 export async function diffOf(c: ToolCtx, cwd: string, s: DiffSource): Promise<{ text: string; head: string | null; description: string }> {
   const snap = await snapshot(c, cwd);
-  if (s.kind === "worktree") return { text: await diffAgainst(c, cwd, s.against, s.paths), head: snap.head, description: `working tree against ${s.against}` };
+  if (s.kind === "worktree") return { text: (await diffAgainst(c, cwd, s.against, s.paths)).toString("utf8"), head: snap.head, description: `working tree against ${s.against}` };
   const rev = s.kind === "commit" ? s.rev : s.base;
-  if (!REV.test(rev) || rev.startsWith("-")) throw new ProtocolError("InvalidRequest", "the revision is not a plain revision");
-  const args = s.kind === "commit" ? ["show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--patch", rev, "--"] : [...DIFF, `${rev}...HEAD`, "--"];
+  const commit = await commitOf(c, cwd, rev);
+  const args = s.kind === "commit" ? [...SHOW, ...DIFF_TEXT, "--no-renames", "--patch", commit, "--"] : [...DIFF, `${commit}...HEAD`, "--"];
   const r = await git(c, cwd, args, { maxBytes: MAX_DIFF, partial: true });
   if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB");
   return { text: text(r), head: snap.head, description: s.kind === "commit" ? `commit ${rev}` : `branch against ${rev}` };
 }
 
+/** Files of the folder whose staged version differs from HEAD. */
 export async function userStaged(c: ToolCtx, cwd: string): Promise<string[]> {
-  const r = await git(c, cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames"]);
+  const r = await git(c, cwd, ["diff", ...DIFF_NAMES, "--cached", "--name-only", "-z", "--no-renames"]);
   return text(r).split("\0").filter(Boolean);
 }
 
@@ -201,9 +279,9 @@ export async function gitHunks(a: Args, c: ToolCtx): Promise<ToolResult> {
   const vcs = need(c);
   const cwd = rootFsPath(c.roots, num(a, "root", 0));
   const against = a["against"] === "index" || a["against"] === "staged" ? (a["against"] as "index" | "staged") : "head";
-  const files = vcs.parseDiff(await diffAgainst(c, cwd, against, relPaths(a)));
+  const files = changedFiles(vcs, await diffAgainst(c, cwd, against, relPaths(a)));
   const snap = await snapshot(c, cwd);
-  const out = files.map((f) => ({ ...f, sensitive: isSensitivePath(splitRelative(f.path)) || vcs.forbiddenPath(f.path) !== null }));
+  const out = files.map((f) => ({ path: f.path, oldPath: f.oldPath, status: f.status, binary: f.binary, modeChange: f.modeChange, hunks: f.hunks, sensitive: isSensitiveName(f.path) || vcs.forbiddenPath(f.path) !== null, selectable: reportedSegments(f.path) !== undefined }));
   return result({ against, base: snap, files: out, untracked: (await untracked(c, cwd)).slice(0, 500), userStaged: await userStaged(c, cwd) }, `${out.length} changed file(s), ${out.reduce((n, f) => n + f.hunks.length, 0)} hunk(s) against ${against}.`);
 }
 
@@ -211,12 +289,11 @@ export async function gitHunks(a: Args, c: ToolCtx): Promise<ToolResult> {
 /** `git_show`: one commit's metadata and bounded patch. */
 export async function gitShow(a: Args, c: ToolCtx): Promise<ToolResult> {
   const cwd = rootFsPath(c.roots, num(a, "root", 0));
-  const rev = typeof a["rev"] === "string" ? a["rev"] : "HEAD";
-  if (!REV.test(rev) || rev.startsWith("-")) throw new ProtocolError("InvalidRequest", "rev is not a plain revision");
-  const meta = text(await git(c, cwd, ["show", "-s", "--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%B", "--no-color", rev, "--"])).split("\x1f");
+  const commit = await commitOf(c, cwd, typeof a["rev"] === "string" ? a["rev"] : "HEAD");
+  const meta = text(await git(c, cwd, ["show", "-s", "--no-show-signature", "--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%B", "--no-color", commit, "--"])).split("\x1f");
   const max = Math.min(num(a, "maxBytes", 200_000), 1_000_000);
-  const patch = await git(c, cwd, ["show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "--patch", rev, "--"], { maxBytes: max, partial: true });
-  return { content: [{ type: "text", text: text(patch) }], structuredContent: { commit: meta[0]?.trim(), author: meta[1], email: meta[2], date: meta[3], parents: (meta[4] ?? "").split(" ").filter(Boolean), message: (meta[5] ?? "").trim(), truncated: patch.truncated } };
+  const patch = await shownPatch(c, cwd, [...SHOW, ...DIFF_NAMES, "--no-renames", "--name-only", "-z", commit, "--"], (withheld) => [...SHOW, ...DIFF_TEXT, "--stat", "--patch", commit, "--", ...excluding(withheld)], max);
+  return { content: [{ type: "text", text: patch.text + withheldNote(patch.withheld) }], structuredContent: { commit: meta[0]?.trim(), author: meta[1], email: meta[2], date: meta[3], parents: (meta[4] ?? "").split(" ").filter(Boolean), message: masked((meta[5] ?? "").trim()), truncated: patch.truncated, ...(patch.withheld.length > 0 ? { withheld: patch.withheld } : {}) } };
 }
 
 interface Region {
@@ -273,7 +350,7 @@ export async function gitConflicts(a: Args, c: ToolCtx): Promise<ToolResult> {
     const kind = sides.ours && sides.theirs ? (sides.base ? "both modified" : "both added") : sides.ours ? "deleted by them" : "deleted by us";
     let regions: Region[] = [];
     let note: string | undefined;
-    if (isSensitivePath(splitRelative(path))) note = "credential file: contents are not shown";
+    if (isSensitiveName(path)) note = "credential file: contents are not shown";
     else {
       try {
         const t = await resolveTarget(c.files, c.roots, path, idx, true);
@@ -349,6 +426,8 @@ interface CommitPlan {
   includeStaged: boolean;
   /** The approved content: the working-tree entry of every planned path at plan time. Apply refuses when any differs. */
   contents: Record<string, Entry>;
+  /** What each group commits, by group and path: the approved content, or HEAD's with the chosen hunks up to that group. */
+  targets: Record<string, Entry>[];
   /** Tree id of the whole working tree at plan time when test evidence is linked, else null. */
   sourceTree: string | null;
 }
@@ -377,7 +456,7 @@ export async function planDetail(c: ToolCtx, id: string): Promise<{ text: string
 /** Full text of a stored commit plan for resource reads. */
 export function planText(store: CommitPlanStore, env: ExecutionEnvelope, id: string): { text: string; expiresInMs: number } {
   const p = store.get(env, id);
-  const body = { planId: p.id, planDigest: p.digest, base: p.base, includeStaged: p.includeStaged, order: p.order, groups: p.groups, contents: p.contents, sourceTree: p.sourceTree };
+  const body = { planId: p.id, planDigest: p.digest, base: p.base, includeStaged: p.includeStaged, order: p.order, groups: p.groups, contents: p.contents, targets: p.targets, sourceTree: p.sourceTree };
   return { text: JSON.stringify(body, null, 2), expiresInMs: Math.max(0, p.createdAt + PLAN_TTL_MS - store.clock()) };
 }
 
@@ -402,7 +481,7 @@ export class CommitPlanStore {
     this.prune();
     while (this.items.size >= MAX_PLANS) this.items.delete(this.items.keys().next().value as string);
     const id = `plan-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
-    const digest = createHash("sha256").update(JSON.stringify([plan.rootUri, plan.checkout, plan.base, plan.groups, plan.order, plan.contents, plan.sourceTree])).digest("hex").slice(0, 16);
+    const digest = createHash("sha256").update(JSON.stringify([plan.rootUri, plan.checkout, plan.base, plan.groups, plan.order, plan.contents, plan.targets, plan.sourceTree])).digest("hex").slice(0, 16);
     const full: CommitPlan = { ...plan, id, digest, caller: env.callerId, generation: env.activationGeneration, createdAt: this.now() };
     this.items.set(id, full);
     return full;
@@ -469,7 +548,9 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   if (snap.branch === null) problem(null, "detached-head", "HEAD is detached; check out a branch before committing");
   if (snap.head === null) problem(null, "no-head", "the repository has no commit yet");
 
-  const files = vcs.parseDiff(await diffAgainst(c, cwd, "head", []));
+  const { prefix } = await placeOf(c, cwd);
+  const diff = await diffAgainst(c, cwd, "head", []);
+  const files = vcs.parseDiff(diff);
   const byPath = new Map(files.map((f) => [f.path, f]));
   const fresh = new Set(await untracked(c, cwd));
   const staged = new Set(await userStaged(c, cwd));
@@ -488,6 +569,7 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
       if (isNew && f.hunks) problem(gi + 1, "new-file-hunks", `${f.path} is untracked; commit it as a whole file`, f.path);
       if (staged.has(f.path) && !includeStaged) problem(gi + 1, "prestaged", `${f.path} has changes the user staged; they would be committed or reshuffled. Set includeStaged to allow it`, f.path);
       if (f.hunks) {
+        if (f.hunks.length === 0) problem(gi + 1, "unknown-hunk", `no hunk of ${f.path} is named; name some, or omit hunks to take the whole file`, f.path);
         for (const h of f.hunks) {
           if (!d?.hunks.some((x) => x.id === h)) problem(gi + 1, "unknown-hunk", `hunk ${h} is not in the current diff of ${f.path}`, f.path);
           const key = `${f.path}#${h}`;
@@ -500,7 +582,7 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
         if (prev !== undefined && prev !== gi) problem(gi + 1, "duplicate-file", `${f.path} is already committed whole by group ${prev + 1}`, f.path);
         claimed.set(f.path, gi);
       }
-      changedPaths.push(f.path);
+      changedPaths.push(prefix + f.path);
     }
     for (const v of vcs.validateMessage(g.message, changedPaths)) problem(gi + 1, v.code, v.message);
   });
@@ -531,20 +613,28 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
     }
   }
 
-  if (problems.length > 0 || !("order" in ordered)) {
-    return result({ valid: false, problems, base: snap }, `The plan has ${problems.length} problem(s); fix them and plan again.\n${problems.slice(0, 20).map((p) => `- ${p.group ? `group ${p.group}: ` : ""}${p.message}`).join("\n")}`);
-  }
+  const invalid = (): ToolResult => result({ valid: false, problems, base: snap }, `The plan has ${problems.length} problem(s); fix them and plan again.\n${problems.slice(0, 20).map((p) => `- ${p.group ? `group ${p.group}: ` : ""}${p.message}`).join("\n")}`);
+  if (problems.length > 0 || !("order" in ordered) || snap.head === null) return invalid();
   const paths = [...new Set(groups.flatMap((g) => g.files.map((f) => f.path)))];
   const contents = Object.fromEntries(await worktreeEntries(c, cwd, paths, snap.head));
-  const plan = c.commitPlans.create(env, { rootUri, checkout, base: snap, groups, order: ordered.order, includeStaged, contents, sourceTree });
+  const targets = await groupTargets(c, vcs, cwd, snap.head, diff, byPath, groups, ordered.order, contents, problem);
+  // A file the user staged and that is taken by hunks keeps its staged version. That is only harmless when that version is
+  // the whole working file or what the plan commits: any other one would show up as a staged change that takes the commit back.
+  const partial = [...new Set(groups.flatMap((g) => g.files.filter((f) => f.hunks && staged.has(f.path)).map((f) => f.path)))];
+  const index = await indexEntries(c, cwd, partial);
+  for (const p of partial) {
+    const last = [...ordered.order].reverse().find((gi) => p in targets[gi]!);
+    const mine = index.get(p);
+    if (!same(mine, contents[p]) && (last === undefined || !same(mine, targets[last]![p]))) problem(null, "prestaged-differs", `the version of ${p} the user staged is neither the file as it is now nor what the plan commits, so it would undo part of the commit; take the whole file, or ask the user to unstage it`, p);
+  }
+  if (problems.length > 0) return invalid();
+  const plan = c.commitPlans.create(env, { rootUri, checkout, base: snap, groups, order: ordered.order, includeStaged, contents, targets, sourceTree });
   return result({ valid: true, planId: plan.id, planDigest: plan.digest, order: ordered.order.map((i) => i + 1), groups: groups.map((g, i) => ({ index: i + 1, message: g.message.split("\n")[0], files: g.files.length, dependsOn: g.dependsOn.map((x) => x + 1), evidence: g.evidence })), base: snap, expiresInMs: PLAN_TTL_MS, apply: "git_commit_apply" }, `Plan ${plan.id} (${groups.length} commit(s)) is valid. Nothing was staged or committed; apply it with git_commit_apply.`);
 }
 
 // ---- applying -----------------------------------------------------------------------------------------------------
 
 const fail = (msg: string): ProtocolError => new ProtocolError("Conflict", msg);
-
-const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
 
 /** Runs `f` with a throw-away index that starts at `head` (or empty): the user's index can never be part of it. */
 async function withAltIndex<T>(c: ToolCtx, cwd: string, head: string | null, f: (alt: string) => Promise<T>): Promise<T> {
@@ -564,44 +654,107 @@ const same = (a: Entry | undefined, b: Entry | undefined): boolean => {
   return x === y || (x !== null && y !== null && x.mode === y.mode && x.oid === y.oid);
 };
 
-/** Parses `ls-files -s -z` (mode oid stage) or, with `tree`, `ls-tree -z` (mode type oid) records into path entries. */
-function parseEntries(out: Buffer, tree = false): Map<string, Entry> {
+/** Parses `ls-files -s -z` records (mode oid stage) into path entries. */
+function parseEntries(out: Buffer): Map<string, Entry> {
   const m = new Map<string, Entry>();
   for (const rec of out.toString("utf8").split("\0").filter(Boolean)) {
     const tab = rec.indexOf("\t");
-    const parts = rec.slice(0, tab).split(" ");
-    const mode = parts[0];
-    const oid = tree ? parts[2] : parts[1];
+    const [mode, oid] = rec.slice(0, tab).split(" ");
     if (mode && oid) m.set(rec.slice(tab + 1), { mode, oid });
   }
   return m;
 }
 
+/** Runs `git ls-files -s` for exactly `paths`, in portions a command line can hold. */
+async function indexEntries(c: ToolCtx, cwd: string, paths: string[], env: Record<string, string> = {}): Promise<Map<string, Entry>> {
+  const found = new Map<string, Entry>();
+  for (let i = 0; i < paths.length; i += 100) {
+    for (const [p, e] of parseEntries((await git(c, cwd, ["ls-files", "-s", "-z", "--", ...paths.slice(i, i + 100)], { env: { ...env, ...LITERAL } })).stdout)) found.set(p, e);
+  }
+  return found;
+}
+
+// `git add` looks inside submodules and so runs the filter programs they configure; `update-index` records their HEAD only.
+const UPDATE = ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"];
+
 /** The working-tree state of `paths` exactly as `git add` would stage it (filters, symlinks and modes included). */
 export async function worktreeEntries(c: ToolCtx, cwd: string, paths: string[], head: string | null): Promise<Map<string, Entry>> {
   return withAltIndex(c, cwd, head, async (alt) => {
-    const env = { GIT_INDEX_FILE: alt, ...LITERAL };
-    for (let i = 0; i < paths.length; i += 100) {
-      const chunk = paths.slice(i, i + 100);
-      try {
-        await git(c, cwd, ["add", "--force", "--", ...chunk], { env });
-      } catch {
-        // a path that is neither in HEAD nor on disk (already removed by an earlier commit) is simply absent
-        for (const p of chunk) await git(c, cwd, ["add", "--force", "--", p], { env }).catch(() => undefined);
-      }
+    const env = { GIT_INDEX_FILE: alt };
+    // a file comes before the files of a folder that took its name, so it is gone when they are added
+    const list = [...paths].sort().map((p) => `${p}\0`);
+    if ((await runGitRaw(UPDATE, cwd, c.signal, { env, stdin: list.join("") })).code !== 0) {
+      // a path that cannot be staged (it lies behind a link, or a folder is in its place) is not a file of the working tree
+      for (const p of list) if ((await runGitRaw(UPDATE, cwd, c.signal, { env, stdin: p })).code !== 0) await git(c, cwd, ["update-index", "-z", "--force-remove", "--stdin"], { env, stdin: p });
     }
-    const found = parseEntries((await git(c, cwd, ["ls-files", "-s", "-z", "--", ...paths], { env })).stdout);
+    const found = await indexEntries(c, cwd, paths, env);
     return new Map(paths.map((p) => [p, found.get(p) ?? null]));
   });
 }
 
 /** One tree id for the whole working tree (tracked and untracked, not ignored): the revision test runs are bound to. */
 export async function worktreeRevision(c: ToolCtx, cwd: string, head: string | null): Promise<string> {
-  return withAltIndex(c, cwd, head, async (alt) => {
-    const env = { GIT_INDEX_FILE: alt, ...LITERAL };
-    await git(c, cwd, ["add", "-A"], { env });
-    return text(await git(c, cwd, ["write-tree"], { env })).trim();
+  const top = resolve(cwd, (await placeOf(c, cwd)).up);
+  return withAltIndex(c, top, head, async (alt) => {
+    const env = { GIT_INDEX_FILE: alt };
+    const list = async (...which: string[]): Promise<string> => (await git(c, top, ["ls-files", "-z", ...which], { env, maxBytes: MAX_LISTING })).stdout.toString("latin1");
+    // Names stay bytes (latin1 keeps each one). A repository inside this one is listed with a slash that update-index refuses.
+    const changed = (await list("--modified", "--deleted")) + (await list("--others", "--exclude-standard")).replace(/\/\0/g, "\0");
+    await git(c, top, UPDATE, { env, stdin: Buffer.from(changed, "latin1") });
+    return text(await git(c, top, ["write-tree"], { env })).trim();
   });
+}
+const MAX_LISTING = 134_217_728;
+
+/** The id Git gives this file content, in the hash of the repository `like` is an id of. */
+const blobId = (content: Buffer, like: string): string => createHash(like.length === 64 ? "sha256" : "sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+
+/**
+ * What every group commits for each of its files. Hunks are applied to HEAD's content at the line the diff names, together
+ * with the hunks of the groups before, all of them taken from the one diff the plan was made from: later groups neither look
+ * hunks up again nor search for their place. The contents are written as (unreferenced) objects, so applying the plan
+ * stages entries and reads no file. A diff whose hunks together do not give the approved content is a `problem`.
+ */
+async function groupTargets(c: ToolCtx, vcs: VcsApi, cwd: string, head: string, diff: Buffer, byPath: Map<string, DiffFile>, groups: PlanGroup[], order: number[], contents: Record<string, Entry>, problem: (group: number | null, code: string, message: string, path?: string) => void): Promise<Record<string, Entry>[]> {
+  const targets = groups.map((): Record<string, Entry> => ({}));
+  const taken = new Map<string, { base: Buffer; ids: Set<string> }>();
+  for (const gi of order) {
+    const g = groups[gi]!;
+    for (const f of g.files) {
+      const approved = contents[f.path] ?? null;
+      const d = byPath.get(f.path);
+      targets[gi]![f.path] = approved;
+      if (d === undefined || !f.hunks || g.files.some((x) => x.path === f.path && !x.hunks)) continue;
+      const section = diff.subarray(d.start, d.end);
+      try {
+        let t = taken.get(f.path);
+        if (t === undefined) {
+          t = { base: d.status === "added" ? Buffer.alloc(0) : (await git(c, cwd, ["cat-file", "blob", `${head}:./${f.path}`], { maxBytes: MAX_BASE })).stdout, ids: new Set() };
+          const all = vcs.applyHunks(section, f.path, d.hunks.map((h) => h.id), t.base);
+          if (approved === null ? all.length > 0 : blobId(all, head) !== approved.oid) throw new ProtocolError("InvalidRequest", "its hunks do not add up to the file");
+          taken.set(f.path, t);
+        }
+        for (const h of f.hunks) t.ids.add(h);
+        if (approved === null || t.ids.size === d.hunks.length) continue;
+        const oid = text(await git(c, cwd, ["hash-object", "-w", "--stdin"], { stdin: vcs.applyHunks(section, f.path, [...t.ids], t.base) })).trim();
+        targets[gi]![f.path] = { mode: approved.mode, oid };
+      } catch (e) {
+        if (!(e instanceof ProtocolError) || e.code === "Cancelled") throw e;
+        problem(gi + 1, "hunks", `${f.path} cannot be committed by hunks (${e.message}); plan again, or take the whole file`, f.path);
+      }
+    }
+  }
+  return targets;
+}
+const MAX_BASE = 268_435_456;
+
+/** Sets exactly these entries in an index. */
+async function setEntries(c: ToolCtx, cwd: string, index: string, entries: Record<string, Entry>, head: string): Promise<void> {
+  const { prefix } = await placeOf(c, cwd);
+  const none = `0 ${"0".repeat(head.length)}`;
+  // removals first: a removed file may make room for a folder
+  const info = Object.entries(entries).sort(([, x], [, y]) => Number(x !== null) - Number(y !== null)).map(([p, e]) => `${e ? `${e.mode} ${e.oid}` : none}\t${prefix}${p}\0`).join("");
+  await git(c, cwd, ["update-index", "-z", "--index-info"], { env: { GIT_INDEX_FILE: index }, stdin: info });
 }
 
 /** Revision of the repository at `cwd` for a test run's record; undefined when it is not a usable git repository. */
@@ -615,14 +768,14 @@ export async function sourceRevisionOf(c: ToolCtx, cwd: string): Promise<string 
 }
 
 /**
- * Brings the user's real index in line with a new commit for `own` (paths the user had NOT staged), under Git's own
- * lock protocol: the lock file is created exclusively, the index is checked to be exactly what we last saw, the new
+ * Brings the user's real index in line with a new commit for `own` (the entries just committed whose staged version is not
+ * the user's to keep), under Git's own lock protocol: the lock file is created exclusively, the index is checked to be exactly what we last saw, the new
  * index is written to the lock file and renamed over the index. Another Git client either fails on the lock or has
- * its change noticed; nothing is reset by path and nothing the user staged is touched.
+ * its change noticed; nothing is reset by path and nothing else the user staged is touched.
  */
-async function refreshUserIndex(c: ToolCtx, cwd: string, own: string[], newHead: string, expectedDigest: string): Promise<{ ok: true; digest: string } | { ok: false; reason: string }> {
-  if (own.length === 0) return { ok: true, digest: expectedDigest };
-  const gitDir = await gitDirOf(c, cwd);
+async function refreshUserIndex(c: ToolCtx, cwd: string, own: Record<string, Entry>, newHead: string, expectedDigest: string): Promise<{ ok: true; digest: string } | { ok: false; reason: string }> {
+  if (Object.keys(own).length === 0) return { ok: true, digest: expectedDigest };
+  const { gitDir } = await placeOf(c, cwd);
   const indexPath = join(gitDir, "index");
   const lockPath = `${indexPath}.lock`;
   let fd: number;
@@ -637,10 +790,7 @@ async function refreshUserIndex(c: ToolCtx, cwd: string, own: string[], newHead:
     if ((await indexDigestOf(c, cwd)) !== expectedDigest) return { ok: false, reason: "the index was changed by someone else" };
     const tmpIndex = join(tmp, "index");
     if (existsSync(indexPath)) copyFileSync(indexPath, tmpIndex);
-    const tree = parseEntries((await git(c, cwd, ["ls-tree", "-r", "-z", newHead, "--", ...own], { env: LITERAL })).stdout, true);
-    const zero = "0".repeat(newHead.length);
-    const info = own.map((p) => { const e = tree.get(p); return e ? `${e.mode} ${e.oid}\t${p}\0` : `0 ${zero}\t${p}\0`; }).join("");
-    await git(c, cwd, ["update-index", "-z", "--index-info"], { env: { GIT_INDEX_FILE: tmpIndex }, stdin: info });
+    await setEntries(c, cwd, tmpIndex, own, newHead);
     writeSync(fd, readFileSync(tmpIndex));
     closeSync(fd);
     fd = -1;
@@ -656,36 +806,12 @@ async function refreshUserIndex(c: ToolCtx, cwd: string, own: string[], newHead:
   }
 }
 
-async function stageGroup(c: ToolCtx, vcs: VcsApi, cwd: string, alt: string, g: PlanGroup): Promise<string[]> {
-  const env = { GIT_INDEX_FILE: alt };
-  const paths = g.files.map((f) => f.path);
-  const diffText = await diffAgainst(c, cwd, "head", paths);
-  const touched: string[] = [];
-  for (const f of g.files) {
-    if (f.hunks) {
-      let patch: string;
-      try {
-        patch = vcs.selectPatch(diffText, f.path, f.hunks);
-      } catch {
-        throw fail(`${f.path} changed since the plan was made: a planned hunk is no longer in its diff`);
-      }
-      const r = await runGitRaw(["--no-pager", "-c", "core.fsmonitor=false", "apply", "--cached", "--recount", "--whitespace=nowarn", "-"], cwd, c.signal, { env, stdin: patch });
-      if (r.code !== 0) throw fail(`the hunks of ${f.path} no longer apply: ${r.stderr.split("\n")[0] ?? ""}`.slice(0, 300));
-    } else {
-      const r = await runGitRaw(["--no-pager", "-c", "core.fsmonitor=false", "add", "--force", "--", f.path], cwd, c.signal, { env });
-      if (r.code !== 0) throw fail(`${f.path} could not be staged: ${r.stderr.split("\n")[0] ?? ""}`.slice(0, 300));
-    }
-    touched.push(f.path);
-  }
-  return touched;
-}
-
 /**
  * `git_commit_apply`: creates the planned commits from an alternate index that starts at HEAD, so what the user staged
  * never enters a commit and their index is left as it was. What gets committed is exactly what was approved: the
  * working-tree content of every planned path is compared with the entries recorded at plan time (blob ids and modes)
- * before anything happens and again for each group after it is staged, and every created commit must carry exactly the
- * tree that was staged. Preconditions are checked again immediately before each effect; any mismatch stops the run,
+ * before anything happens and again for each group, the entries computed at plan time are what is staged, and every created
+ * commit must carry exactly the tree that was staged. Preconditions are checked again immediately before each effect; any mismatch stops the run,
  * and a run that stops after some commits reports exactly which exist.
  */
 export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
@@ -721,7 +847,10 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
   const created: { group: number; commit: string; tree: string; paths: string[]; verified: boolean }[] = [];
   let head = before.head;
   let expectedDigest = before.indexDigest;
-  let userIndexOnly = await userStaged(c, cwd);
+  // staged versions that stay as they are: all but those of files a group takes whole
+  const kept = new Set(await userStaged(c, cwd));
+  const keptBefore = await indexEntries(c, cwd, [...kept]);
+  const { prefix } = await placeOf(c, cwd);
   let indexNote: string | undefined;
   for (const gi of plan.order) {
     const g = plan.groups[gi]!;
@@ -737,41 +866,39 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
       const cur = await snapshot(c, cwd);
       if (cur.head !== head || cur.branch !== before.branch) throw fail("HEAD moved while the plan was being applied");
       if (cur.indexDigest !== expectedDigest) throw fail("the index changed while the plan was being applied");
-      const wholePaths = g.files.filter((f) => !f.hunks).map((f) => f.path);
+      const target = plan.targets[gi]!;
+      const files = Object.keys(target);
+      const onDisk = await worktreeEntries(c, cwd, files, head);
+      const off = files.filter((p) => !same(onDisk.get(p), plan.contents[p]));
+      if (off.length > 0) throw fail(`${off.join(", ")} changed after the plan was approved`);
       const staged = await withAltIndex(c, cwd, head, async (alt) => {
-        const aenv = { GIT_INDEX_FILE: alt, ...LITERAL };
-        const touched = await stageGroup(c, vcs, cwd, alt, g);
-        // exactly the group's paths differ from HEAD in the alternate index
-        const diff = text(await git(c, cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames"], { env: aenv })).split("\0").filter(Boolean).sort();
-        const expected = [...new Set(touched)].sort();
+        const aenv = { GIT_INDEX_FILE: alt };
+        await setEntries(c, cwd, alt, target, head!);
+        // exactly the group's paths differ from HEAD in the alternate index, anywhere in the repository
+        const diff = text(await git(c, cwd, ["diff", "--no-relative", "--cached", "--name-only", "-z", "--no-renames"], { env: aenv })).split("\0").filter(Boolean).sort();
         if (diff.length === 0) throw fail("the group stages no change (it may already be committed)");
-        if (diff.some((p) => !expected.includes(p))) throw fail("the staged set contains paths outside the group");
-        // a whole file is staged with exactly the approved blob and mode
-        if (wholePaths.length > 0) {
-          const got = parseEntries((await git(c, cwd, ["ls-files", "-s", "-z", "--", ...wholePaths], { env: aenv })).stdout);
-          const off = wholePaths.filter((p) => !same(got.get(p), plan.contents[p]));
-          if (off.length > 0) throw fail(`${off.join(", ")} changed after the plan was approved`);
-        }
+        if (diff.some((p) => !p.startsWith(prefix) || !(p.slice(prefix.length) in target))) throw fail("the staged set contains paths outside the group");
         const msg = vcs.validateMessage(g.message, diff);
         if (msg.length > 0) throw fail(`the message no longer fits the staged change: ${msg[0]!.message}`);
         const tree = text(await git(c, cwd, ["write-tree"], { env: aenv })).trim();
-        const commit = await runGitRaw([...HOOKED_BASE, "commit", "-q", "-F", "-", "--allow-empty-message"], cwd, c.signal, { env: { GIT_INDEX_FILE: alt }, stdin: g.message + "\n", timeoutMs: 180_000 });
+        const commit = await runGitRaw(["commit", "-q", "-F", "-", "--allow-empty-message"], cwd, c.signal, { hooks: true, env: { GIT_INDEX_FILE: alt }, stdin: g.message + "\n", timeoutMs: 180_000 });
         if (commit.code !== 0) throw fail(`git commit refused: ${(commit.stderr.split("\n").find((l) => l.trim() !== "") ?? "no reason given").trim()}`.slice(0, 300));
-        return { diff, tree };
+        return { paths: diff.map((p) => p.slice(prefix.length)), tree };
       });
       // verify what was created: its parent, and that its tree is exactly the staged one (a hook cannot have changed it)
       const ids = text(await git(c, cwd, ["rev-parse", "HEAD", "HEAD^{tree}", "HEAD^@"])).trim().split("\n");
       const newHead = ids[0] ?? "";
       const verified = ids[1] === staged.tree && ids.length === 3 && ids[2] === head;
       if (!verified) throw new ProtocolError("Conflict", `the commit ${newHead.slice(0, 10)} was created but does not match the approved plan (a hook may have changed it, or HEAD moved); inspect it`);
-      // bring the user's index in line with the new HEAD for the committed paths the user had not staged (lock protocol)
-      const own = staged.diff.filter((p) => !userIndexOnly.includes(p));
+      // bring the user's index in line with the new HEAD (lock protocol): for the committed files the user had not staged,
+      // and for those taken whole, whose staged version would otherwise be a staged change that takes the commit back
+      for (const f of g.files) if (!f.hunks) kept.delete(f.path);
+      const own = Object.fromEntries(Object.entries(target).filter(([p]) => !kept.has(p)));
       const refreshed = await refreshUserIndex(c, cwd, own, newHead, expectedDigest);
       if (refreshed.ok) expectedDigest = refreshed.digest;
       else indexNote = refreshed.reason;
-      created.push({ group: gi + 1, commit: newHead, tree: staged.tree, paths: staged.diff, verified });
+      created.push({ group: gi + 1, commit: newHead, tree: staged.tree, paths: staged.paths, verified });
       head = newHead;
-      userIndexOnly = userIndexOnly.filter((p) => !staged.diff.includes(p));
     } catch (e) {
       stop(e);
     }
@@ -779,7 +906,8 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
   const after = await snapshot(c, cwd);
   // the user's own staged entries must be exactly what they were
   const stagedAfter = await userStaged(c, cwd);
-  const preserved = userIndexOnly.every((p) => stagedAfter.includes(p));
+  const keptAfter = await indexEntries(c, cwd, [...kept]);
+  const preserved = [...kept].every((p) => same(keptAfter.get(p), keptBefore.get(p)));
   const finalNow = await worktreeEntries(c, cwd, planned, after.head);
   const sourceUnchanged = planned.every((p) => same(finalNow.get(p), plan.contents[p]) || created.some((x) => x.paths.includes(p)));
   c.commitPlans.discard(plan.id);

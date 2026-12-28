@@ -3,9 +3,9 @@ import type { ToolCtx } from "./catalog.js";
 import type { Owner } from "./changes.js";
 import { rootFsPath } from "./cwd.js";
 import type { ToolResult } from "./files.js";
-import { isSensitivePath, joinUri, splitRelative } from "./fsguard.js";
+import { isSensitivePath, joinUri, reportedSegments, splitRelative } from "./fsguard.js";
 import { requireRootIndex, rootIndexOf } from "./roots.js";
-import { checkoutOf, diffAgainst, need, snapshot, untracked, userStaged, worktreeEntries, type Entry, type PlanFile, type PlanGroup, type Snapshot } from "./gitops.js";
+import { changedFiles, checkoutOf, diffAgainst, need, snapshot, untracked, userStaged, worktreeEntries, type Entry, type PlanFile, type PlanGroup, type Snapshot } from "./gitops.js";
 
 /**
  * Agent-aware commit drafts. A draft is a read-only, short-lived, owner-bound proposal of WHICH changes belong to the
@@ -60,6 +60,7 @@ const TTL_MS = 15 * 60_000;
 const MAX_DRAFTS = 10;
 const MAX_FILES = 300;
 const MAX_HUNKS_SHOWN = 200;
+const UNADDRESSABLE = "its name cannot be given to the tools; commit it yourself";
 
 export class GitDraftStore {
   private readonly items = new Map<string, Draft>();
@@ -232,8 +233,8 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
   const base = await snapshot(c, cwd);
   if (base.inProgress) throw new ProtocolError("Conflict", `a ${base.inProgress} is in progress; finish or abort it first`);
   const diff = await diffAgainst(c, cwd, "head", filter);
-  const parsed = vcs.parseDiff(diff);
-  const added = addedLinesByHunk(diff);
+  const parsed = changedFiles(vcs, diff);
+  const added = addedLinesByHunk(diff.toString("utf8"));
   const staged = new Set(await userStaged(c, cwd));
   const fresh = (await untracked(c, cwd)).filter((p) => filter.length === 0 || filter.some((f) => p === f || p.startsWith(`${f}/`)));
   const me: Owner = { caller: env.callerId, ...(env.agentId !== undefined ? { agentId: env.agentId } : {}), ...(env.attemptGeneration !== undefined ? { attempt: env.attemptGeneration } : {}) };
@@ -241,7 +242,11 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
   const files: DraftFile[] = [];
 
   for (const f of parsed.slice(0, MAX_FILES)) {
-    const segs = splitRelative(f.path);
+    const segs = reportedSegments(f.path);
+    if (segs === undefined) {
+      files.push({ path: f.path, status: f.status, whole: false, attribution: "unattributed", dirty: false, staged: staged.has(f.path), blocked: UNADDRESSABLE, reason: UNADDRESSABLE, hunks: [], selected: false });
+      continue;
+    }
     const uri = joinUri(rootUri, segs);
     const sensitive = isSensitivePath(segs) ? "credential file" : vcs.forbiddenPath(f.path);
     const { text, dirty } = f.status === "deleted" ? { text: undefined, dirty: false } : await diskAndDirty(c, uri);
@@ -269,7 +274,11 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
     files.push({ path: f.path, status: f.status, whole: false, attribution, dirty, staged: staged.has(f.path), blocked, reason: blocked, hunks, selected: hunks.some((h) => h.selected) });
   }
   for (const p of fresh.slice(0, Math.max(0, MAX_FILES - files.length))) {
-    const segs = splitRelative(p);
+    const segs = reportedSegments(p);
+    if (segs === undefined) {
+      files.push({ path: p, status: "untracked", whole: true, attribution: "unattributed", dirty: false, staged: false, blocked: UNADDRESSABLE, reason: UNADDRESSABLE, hunks: [], selected: false });
+      continue;
+    }
     const uri = joinUri(rootUri, segs);
     const sensitive = isSensitivePath(segs) ? "credential file" : vcs.forbiddenPath(p);
     const { text, dirty } = await diskAndDirty(c, uri);

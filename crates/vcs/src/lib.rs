@@ -1,5 +1,5 @@
-//! The pure part of CodeMCP's Git handling: reading `git diff` output into files and hunks with stable ids, building a patch
-//! for selected hunks, checking commit messages against what a commit really changes, and ordering commit groups.
+//! The pure part of CodeMCP's Git handling: reading `git diff` output into files and hunks with stable ids, building the
+//! content a file has with only some of its hunks, checking commit messages against what a commit really changes, and ordering commit groups.
 //!
 //! Nothing here runs Git. The workspace extension executes Git with an argument vector, and this crate decides what that
 //! output means and whether a proposed commit plan is acceptable.
@@ -21,6 +21,9 @@ pub enum VcsError {
     /// A hunk can only be selected for a text change.
     #[error("{0} has no hunks to select (binary, mode or rename only)")]
     NoHunks(String),
+    /// The base content is not the one the diff was made from.
+    #[error("the diff of {0} was made from other content")]
+    BaseMismatch(String),
 }
 
 /// How a file changed.
@@ -45,8 +48,8 @@ pub enum Status {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hunk {
-    /// Stable id: a digest of the path and the hunk's added and removed lines (not its context or position), plus the
-    /// occurrence number for repeated identical changes.
+    /// Id: a digest of the path and the hunk's added and removed lines (not its context or position), so it survives edits
+    /// elsewhere. Equal changes of one file are told apart by their occurrence number, which holds for this diff only.
     pub id: String,
     /// The `@@ -a,b +c,d @@ context` line.
     pub header: String,
@@ -62,9 +65,9 @@ pub struct Hunk {
     pub added: u32,
     /// Lines removed.
     pub removed: u32,
-    /// The hunk's lines with their ` `, `+`, `-` and `\` prefixes, each ending in a newline.
+    /// The hunk's lines byte for byte as Git printed them, with their ` `, `+`, `-` and `\` prefixes.
     #[serde(skip)]
-    pub body: String,
+    pub body: Vec<u8>,
 }
 
 /// One file of a diff.
@@ -83,9 +86,10 @@ pub struct FileDiff {
     pub mode_change: Option<(String, String)>,
     /// Hunks, in file order.
     pub hunks: Vec<Hunk>,
-    /// Everything before the first hunk (`diff --git`, `index`, `---`, `+++`, mode and rename lines).
-    #[serde(skip)]
-    pub header: String,
+    /// Offset of the file's first byte in the diff.
+    pub start: usize,
+    /// Offset after the file's last byte in the diff.
+    pub end: usize,
 }
 
 fn unquote(p: &str) -> String {
@@ -125,7 +129,8 @@ fn unquote(p: &str) -> String {
 }
 
 fn strip_ab(p: &str) -> String {
-    let p = unquote(p);
+    // Git ends a `---`/`+++` name that contains a space with a TAB; a TAB inside a name is always quoted
+    let p = unquote(p.strip_suffix('\t').unwrap_or(p));
     p.strip_prefix("a/")
         .or_else(|| p.strip_prefix("b/"))
         .unwrap_or(&p)
@@ -147,49 +152,57 @@ fn parse_range(s: &str) -> Option<(u32, u32)> {
     }
 }
 
-/// Reads `git diff` output (`--no-color`, any of the usual options) into files and hunks.
-pub fn parse_diff(text: &str) -> Result<Vec<FileDiff>, VcsError> {
+/// Reads `git diff` output (`--no-color`, prefixes `a/` and `b/`) into files and hunks. Content is kept byte for byte: line
+/// endings and bytes that are not UTF-8 are part of a change.
+pub fn parse_diff(diff: &[u8]) -> Result<Vec<FileDiff>, VcsError> {
     let mut files: Vec<FileDiff> = Vec::new();
     let mut cur: Option<FileDiff> = None;
-    let mut hunk: Option<(Hunk, String)> = None;
+    let mut hunk: Option<Hunk> = None;
     let mut seen: BTreeMap<String, u32> = BTreeMap::new();
 
-    let finish_hunk = |cur: &mut Option<FileDiff>,
-                       hunk: &mut Option<(Hunk, String)>,
-                       seen: &mut BTreeMap<String, u32>| {
-        if let (Some(f), Some((mut h, body))) = (cur.as_mut(), hunk.take()) {
-            // only the changed lines identify a hunk: context and line numbers shift when other hunks change
-            let changed: String = body.lines().filter(|l| l.starts_with(['+', '-'])).fold(
-                String::new(),
-                |mut s, l| {
-                    s.push_str(l);
-                    s.push('\n');
-                    s
-                },
-            );
-            let key = hex(&Sha256::digest(
-                format!("{}\n{}", f.path, changed).as_bytes(),
-            ));
-            let n = seen.entry(key.clone()).or_insert(0);
-            h.id = if *n == 0 { key } else { format!("{key}-{n}") };
-            *n += 1;
-            h.body = body;
-            f.hunks.push(h);
-        }
-    };
+    let finish_hunk =
+        |cur: &mut Option<FileDiff>, hunk: &mut Option<Hunk>, seen: &mut BTreeMap<String, u32>| {
+            if let (Some(f), Some(mut h)) = (cur.as_mut(), hunk.take()) {
+                // only the changed lines identify a hunk: context and line numbers shift when other hunks change
+                let mut digest = Sha256::new();
+                digest.update(f.path.as_bytes());
+                digest.update(b"\n");
+                for l in h.body.split_inclusive(|b| *b == b'\n') {
+                    if matches!(l.first(), Some(b'+' | b'-')) {
+                        digest.update(l);
+                    }
+                }
+                let key = hex(&digest.finalize());
+                let n = seen.entry(key.clone()).or_insert(0);
+                h.id = if *n == 0 { key } else { format!("{key}-{n}") };
+                *n += 1;
+                f.hunks.push(h);
+            }
+        };
 
-    for line in text.split_inclusive('\n') {
-        let l = line.trim_end_matches(['\n', '\r']);
+    let mut next = 0;
+    for line in diff.split_inclusive(|b| *b == b'\n') {
+        let at = next;
+        next += line.len();
+        if let Some(h) = hunk.as_mut()
+            && let Some(kind @ (b' ' | b'+' | b'-' | b'\\')) = line.first()
+        {
+            h.added += u32::from(*kind == b'+');
+            h.removed += u32::from(*kind == b'-');
+            h.body.extend_from_slice(line);
+            continue;
+        }
+        finish_hunk(&mut cur, &mut hunk, &mut seen);
+        let l = String::from_utf8_lossy(line);
+        let l = l.trim_end_matches(['\n', '\r']);
         if let Some(rest) = l.strip_prefix("diff --git ") {
-            finish_hunk(&mut cur, &mut hunk, &mut seen);
-            if let Some(f) = cur.take() {
+            if let Some(mut f) = cur.take() {
+                f.end = at;
                 files.push(f);
             }
-            // `a/x b/x`; with spaces in names the two halves are equal, so split in the middle
-            let half = rest.len() / 2;
-            let path = rest
-                .get(..half)
-                .map_or_else(|| strip_ab(rest), |a| strip_ab(a.trim_end()));
+            // `a/x b/x`: the two halves are equal, so split in the middle; the later header lines name a file whose
+            // name changed
+            let path = strip_ab(rest.get(..rest.len() / 2).unwrap_or(rest));
             cur = Some(FileDiff {
                 path,
                 old_path: None,
@@ -197,7 +210,8 @@ pub fn parse_diff(text: &str) -> Result<Vec<FileDiff>, VcsError> {
                 binary: false,
                 mode_change: None,
                 hunks: Vec::new(),
-                header: line.to_owned(),
+                start: at,
+                end: diff.len(),
             });
             continue;
         }
@@ -207,88 +221,60 @@ pub fn parse_diff(text: &str) -> Result<Vec<FileDiff>, VcsError> {
             }
             return Err(VcsError::Malformed("text before the first file header"));
         };
-        if hunk.is_none()
-            || !(l.starts_with(' ')
-                || l.starts_with('+')
-                || l.starts_with('-')
-                || l.starts_with('\\'))
+        if let Some(rest) = l.strip_prefix("@@ ") {
+            let spec = rest.split(" @@").next().unwrap_or("");
+            let mut parts = spec.split(' ');
+            let (Some(old), Some(new)) = (
+                parts.next().and_then(parse_range),
+                parts.next().and_then(parse_range),
+            ) else {
+                return Err(VcsError::Malformed("bad hunk header"));
+            };
+            hunk = Some(Hunk {
+                id: String::new(),
+                header: l.to_owned(),
+                old_start: old.0,
+                old_lines: old.1,
+                new_start: new.0,
+                new_lines: new.1,
+                added: 0,
+                removed: 0,
+                body: Vec::new(),
+            });
+        } else if let Some(p) = l.strip_prefix("rename from ") {
+            f.old_path = Some(unquote(p));
+            f.status = Status::Renamed;
+        } else if let Some(p) = l.strip_prefix("rename to ") {
+            f.path = unquote(p);
+        } else if let Some(p) = l.strip_prefix("copy from ") {
+            f.old_path = Some(unquote(p));
+            f.status = Status::Copied;
+        } else if let Some(p) = l.strip_prefix("copy to ") {
+            f.path = unquote(p);
+        } else if l.starts_with("new file mode") {
+            f.status = Status::Added;
+        } else if l.starts_with("deleted file mode") {
+            f.status = Status::Deleted;
+        } else if let Some(m) = l.strip_prefix("old mode ") {
+            f.mode_change = Some((m.to_owned(), String::new()));
+        } else if let Some(m) = l.strip_prefix("new mode ") {
+            let old = f.mode_change.take().map(|(o, _)| o).unwrap_or_default();
+            f.mode_change = Some((old, m.to_owned()));
+            if f.status == Status::Modified {
+                f.status = Status::ModeOnly;
+            }
+        } else if l.starts_with("Binary files ") || l.starts_with("GIT binary patch") {
+            f.binary = true;
+        } else if let Some(p) = l.strip_prefix("+++ ") {
+            if p != "/dev/null" && f.status != Status::Renamed && f.status != Status::Copied {
+                f.path = strip_ab(p);
+            }
+        } else if let Some(p) = l.strip_prefix("--- ")
+            && p != "/dev/null"
+            && f.status == Status::Deleted
         {
-            if let Some(rest) = l.strip_prefix("@@ ") {
-                finish_hunk(&mut cur, &mut hunk, &mut seen);
-                let spec = rest.split(" @@").next().unwrap_or("");
-                let mut parts = spec.split(' ');
-                let (Some(old), Some(new)) = (
-                    parts.next().and_then(parse_range),
-                    parts.next().and_then(parse_range),
-                ) else {
-                    return Err(VcsError::Malformed("bad hunk header"));
-                };
-                hunk = Some((
-                    Hunk {
-                        id: String::new(),
-                        header: l.to_owned(),
-                        old_start: old.0,
-                        old_lines: old.1,
-                        new_start: new.0,
-                        new_lines: new.1,
-                        added: 0,
-                        removed: 0,
-                        body: String::new(),
-                    },
-                    String::new(),
-                ));
-                continue;
-            }
-            // header lines of the current file
-            if let Some(p) = l.strip_prefix("rename from ") {
-                f.old_path = Some(unquote(p));
-                f.status = Status::Renamed;
-            } else if let Some(p) = l.strip_prefix("rename to ") {
-                f.path = unquote(p);
-            } else if let Some(p) = l.strip_prefix("copy from ") {
-                f.old_path = Some(unquote(p));
-                f.status = Status::Copied;
-            } else if let Some(p) = l.strip_prefix("copy to ") {
-                f.path = unquote(p);
-            } else if l.starts_with("new file mode") {
-                f.status = Status::Added;
-            } else if l.starts_with("deleted file mode") {
-                f.status = Status::Deleted;
-            } else if let Some(m) = l.strip_prefix("old mode ") {
-                f.mode_change = Some((m.to_owned(), String::new()));
-            } else if let Some(m) = l.strip_prefix("new mode ") {
-                let old = f.mode_change.take().map(|(o, _)| o).unwrap_or_default();
-                f.mode_change = Some((old, m.to_owned()));
-                if f.hunks.is_empty() && f.status == Status::Modified {
-                    f.status = Status::ModeOnly;
-                }
-            } else if l.starts_with("Binary files ") || l.starts_with("GIT binary patch") {
-                f.binary = true;
-            } else if let Some(p) = l.strip_prefix("+++ ") {
-                if p != "/dev/null" && f.status != Status::Renamed && f.status != Status::Copied {
-                    f.path = strip_ab(p);
-                }
-            } else if let Some(p) = l.strip_prefix("--- ") {
-                if p == "/dev/null" {
-                    // added file
-                } else if f.status == Status::Deleted {
-                    f.path = strip_ab(p);
-                }
-            }
-            f.header.push_str(line);
-            continue;
+            f.path = strip_ab(p);
         }
-        // hunk body line
-        let Some((h, body)) = hunk.as_mut() else {
-            continue;
-        };
-        match l.as_bytes().first() {
-            Some(b'+') => h.added += 1,
-            Some(b'-') => h.removed += 1,
-            _ => {}
-        }
-        body.push_str(l);
-        body.push('\n');
     }
     finish_hunk(&mut cur, &mut hunk, &mut seen);
     if let Some(f) = cur.take() {
@@ -297,25 +283,57 @@ pub fn parse_diff(text: &str) -> Result<Vec<FileDiff>, VcsError> {
     Ok(files)
 }
 
-/// A patch of `file` containing only the hunks named by `ids` (for `git apply --cached --recount`).
-pub fn select_patch(file: &FileDiff, ids: &[String]) -> Result<String, VcsError> {
+/// The content of `file` with only the hunks named by `ids` applied to `base`, the content its diff was made from. Every
+/// hunk goes to the line its diff names and its context and removed lines must be there byte for byte: nothing is searched
+/// for, so a repeated block can never take a change meant for another one.
+pub fn apply_hunks(file: &FileDiff, ids: &[String], base: &[u8]) -> Result<Vec<u8>, VcsError> {
     if file.hunks.is_empty() {
         return Err(VcsError::NoHunks(file.path.clone()));
     }
     let wanted: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
-    for id in &wanted {
-        if !file.hunks.iter().any(|h| h.id == *id) {
-            return Err(VcsError::UnknownHunk((*id).to_owned()));
+    if let Some(id) = wanted
+        .iter()
+        .find(|id| !file.hunks.iter().any(|h| h.id == **id))
+    {
+        return Err(VcsError::UnknownHunk((*id).to_owned()));
+    }
+    let mismatch = || VcsError::BaseMismatch(file.path.clone());
+    let mut out = Vec::with_capacity(base.len());
+    let mut rest = base.split_inclusive(|b| *b == b'\n');
+    let mut line = 0;
+    for h in file.hunks.iter().filter(|h| wanted.contains(h.id.as_str())) {
+        // an insertion (`-n,0`) goes after line n, every other hunk starts at line n
+        let before = if h.old_lines == 0 {
+            h.old_start
+        } else {
+            h.old_start.saturating_sub(1)
+        };
+        while line < before {
+            out.extend_from_slice(rest.next().ok_or_else(mismatch)?);
+            line += 1;
+        }
+        let mut body = h.body.split_inclusive(|b| *b == b'\n').peekable();
+        while let Some(l) = body.next() {
+            let Some((kind, mut text)) = l.split_first() else {
+                continue;
+            };
+            // `\ No newline at end of file` takes back the newline of the line before it
+            if body.next_if(|n| n.starts_with(b"\\")).is_some() {
+                text = text.strip_suffix(b"\n").unwrap_or(text);
+            }
+            if matches!(kind, b' ' | b'-') {
+                if rest.next() != Some(text) {
+                    return Err(mismatch());
+                }
+                line += 1;
+            }
+            if matches!(kind, b' ' | b'+') {
+                out.extend_from_slice(text);
+            }
         }
     }
-    let mut out = file.header.clone();
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    for h in file.hunks.iter().filter(|h| wanted.contains(h.id.as_str())) {
-        out.push_str(&h.header);
-        out.push('\n');
-        out.push_str(&h.body);
+    for l in rest {
+        out.extend_from_slice(l);
     }
     Ok(out)
 }

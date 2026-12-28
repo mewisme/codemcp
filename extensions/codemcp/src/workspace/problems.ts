@@ -231,7 +231,7 @@ async function diffAround(c: ToolCtx, root: number, path: string, range: CodeSli
   // Both are waited for even when one fails: no git may still run in the workspace after the call has answered.
   const settled = await Promise.allSettled(
     [false, true].map(async (staged) => {
-      const { stdout } = await runGit(gitArgs({ op: "diff", staged, paths: [path], literal: true }), cwd, 262_144, c.signal, true);
+      const { stdout } = await runGit(gitArgs({ op: "diff", staged, paths: [path] }), cwd, 262_144, c.signal, true);
       const hunks = stdout.split(/^(?=@@ |diff --git )/m).filter((h) => {
         const m = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(h);
         if (!m) return false;

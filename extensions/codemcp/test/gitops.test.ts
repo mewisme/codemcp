@@ -371,6 +371,218 @@ describe("applying", () => {
   }, 60_000);
 });
 
+describe("exact content", () => {
+  type Row = Record<string, unknown>;
+  const commit = async (groups: unknown[], extra: Record<string, unknown> = {}): Promise<Row> => {
+    const p = sc(await run("git_commit_plan", { groups, ...extra }));
+    expect(p["valid"], JSON.stringify(p["problems"])).toBe(true);
+    return sc(await run("git_commit_apply", { planId: p["planId"] }));
+  };
+  const codes = async (groups: unknown[], extra: Record<string, unknown> = {}): Promise<string[]> => ((sc(await run("git_commit_plan", { groups, ...extra }))["problems"] as { code: string }[] | undefined) ?? []).map((x) => x.code);
+  const blob = (rev: string): Buffer => execFileSync("git", ["cat-file", "blob", rev], { cwd: repo });
+  const seed = (p: string, content: string | Buffer): void => {
+    mkdirSync(dirname(join(repo, p)), { recursive: true });
+    writeFileSync(join(repo, p), content);
+    g("add", "--", p);
+    g("commit", "-q", "-m", "chore: more seed");
+  };
+  const by = (path: string, ...hunks: string[]): unknown => ({ path, hunks });
+
+  it("puts a hunk in repeated text at its own line when an earlier hunk is left out", async () => {
+    const rows = Array.from({ length: 8 }, () => Array.from({ length: 10 }, (_, i) => `row ${i + 1}\n`)).flat();
+    seed("src/table.rs", rows.join(""));
+    const expected = rows.map((r, i) => (i === 24 ? "CHANGED\n" : r)).join("");
+    write("src/table.rs", "added\n".repeat(10) + expected);
+    const h = await hunksOf("src/table.rs");
+    expect(h).toHaveLength(2);
+    await commit([{ message: "fix(src): change one row", files: [by("src/table.rs", h[1]!.id)] }]);
+    expect(blob("HEAD:src/table.rs").toString()).toBe(expected);
+  });
+
+  it.each([2, 3])("commits %i equal hunks in separate groups, each at its own place", async (n) => {
+    seed("src/long.rs", lines(70));
+    const at = [10, 30, 50].slice(0, n);
+    const edited = (upTo: number): string => at.slice(0, upTo).reduce((t, l) => t.replace(`line ${l}\n`, `line ${l}\nequal\n`), lines(70));
+    write("src/long.rs", edited(n));
+    const h = await hunksOf("src/long.rs");
+    expect(h).toHaveLength(n);
+    await commit(h.map((x, i) => ({ message: `feat(src): insert number ${i + 1}`, files: [by("src/long.rs", x.id)], ...(i > 0 ? { dependsOn: [i] } : {}) })));
+    for (let i = 1; i <= n; i++) expect(blob(`HEAD~${n - i}:src/long.rs`).toString()).toBe(edited(i));
+    expect(g("status", "--porcelain")).toBe("");
+  });
+
+  it("commits hunks byte for byte: CRLF files, mixed line endings, a change of the line ending alone, bytes that are not UTF-8", async () => {
+    const crlf = (t: string): string => t.replaceAll("\n", "\r\n");
+    const cases: [string, Buffer, Buffer, Buffer][] = [
+      ["crlf", ...[lines(30), lines(30).replace("line 3\n", "THREE\n"), lines(30).replace("line 3\n", "THREE\n").replace("line 28\n", "Z\n")].map((t) => Buffer.from(crlf(t)))] as [string, Buffer, Buffer, Buffer],
+      ["mixed", Buffer.from(lines(30)), Buffer.from(lines(30).replace("line 3\n", "line 3\r\nnew\r\n")), Buffer.from(lines(30).replace("line 3\n", "line 3\r\nnew\r\n").replace("line 28\n", "Z\r\n"))],
+      ["latin1", Buffer.from(lines(30)), Buffer.from(lines(30).replace("line 3\n", "caf\u00e9\n"), "latin1"), Buffer.from(lines(30).replace("line 3\n", "caf\u00e9\n").replace("line 28\n", "Z\n"), "latin1")],
+    ];
+    for (const [name, base, first, both] of cases) {
+      const path = `src/${name}.rs`;
+      seed(path, base);
+      writeFileSync(join(repo, path), both);
+      const h = await hunksOf(path);
+      expect(h, name).toHaveLength(2);
+      await commit([{ message: "fix(src): correct line three", files: [by(path, h[0]!.id)] }]);
+      expect(blob(`HEAD:${path}`).equals(first), name).toBe(true);
+      await commit([{ message: "fix(src): correct the end", files: [by(path, (await hunksOf(path))[0]!.id)] }]);
+      expect(blob(`HEAD:${path}`).equals(both), name).toBe(true);
+    }
+  });
+
+  it.each(["diff.noprefix=true", "diff.mnemonicPrefix=true", "diff.suppressBlankEmpty=true", "diff.context=0", "diff.interHunkContext=40", "diff.relative=true"])("commits by hunk whatever the user's diff settings are: %s", async (setting) => {
+    const spaced = lines(30).replace("line 4\n", "\n");
+    seed("src/a.rs", spaced);
+    g("config", ...(setting.split("=") as [string, string]));
+    write("src/a.rs", spaced.replace("line 3\n", "THREE\n").replace("line 28\n", "Z\n"));
+    const h = await hunksOf("src/a.rs");
+    expect(h).toHaveLength(2);
+    await commit([{ message: "fix(src): correct line three", files: [by("src/a.rs", h[0]!.id)] }]);
+    expect(blob("HEAD:src/a.rs").toString()).toBe(spaced.replace("line 3\n", "THREE\n"));
+  });
+
+  it("handles names with spaces and lists names the tools cannot address beside ordinary files", async () => {
+    seed("src/my file.rs", lines(5));
+    // such names cannot be created on every system, so they exist in the index and HEAD only and show as deleted
+    g("config", "core.protectNTFS", "false");
+    const odd = ["src/aux.rs", "src/a:b.rs", "src/what?.rs", "src/%41.rs"];
+    for (const n of odd) g("update-index", "--add", "--cacheinfo", `100644,${g("rev-parse", "HEAD:src/b.rs").trim()},${n}`);
+    g("commit", "-q", "-m", "chore: odd names");
+    write("src/my file.rs", lines(5).replace("line 3\n", "THREE\n"));
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    const files = sc(await run("git_hunks", {}))["files"] as { path: string; selectable: boolean; hunks: { id: string }[] }[];
+    expect(files.filter((f) => f.selectable).map((f) => f.path).sort()).toEqual(["src/a.rs", "src/my file.rs"]);
+    expect(files.filter((f) => !f.selectable).map((f) => f.path).sort()).toEqual([...odd].sort());
+    const draft = sc(await run("git_draft", {}))["files"] as { path: string; blocked?: string }[];
+    expect(draft.filter((f) => odd.includes(f.path)).map((f) => f.blocked ?? "")).toEqual(odd.map(() => expect.stringContaining("name")));
+    expect(draft.find((f) => f.path === "src/my file.rs")?.blocked).toBeUndefined();
+    await commit([{ message: "fix(src): correct line three", files: [by("src/my file.rs", files.find((f) => f.path === "src/my file.rs")!.hunks[0]!.id)] }]);
+    expect(blob("HEAD:src/my file.rs").toString()).toBe(lines(5).replace("line 3\n", "THREE\n"));
+  });
+
+  it("works in a folder of a larger repository and shows nothing of the folders beside it", async () => {
+    seed("pkg/src/a.rs", lines(30));
+    seed("pkg/old.rs", "old\n");
+    seed("other/private.rs", "sibling\n");
+    write("other/private.rs", "sibling content\n");
+    g("add", "other/private.rs");
+    write("other/loose.rs", "x\n");
+    write("pkg/src/a.rs", lines(30).replace("line 3\n", "THREE\n").replace("line 28\n", "<<<<<<< HEAD\n"));
+    write("pkg/new.rs", "new\n");
+    rmSync(join(repo, "pkg/old.rs"));
+    const whole = roots;
+    roots = [{ name: "pkg", uri: uriOf(join(repo, "pkg")), scheme: "file", authority: "", index: 0 }];
+    try {
+      const listed = sc(await run("git_hunks", {}));
+      expect((listed["files"] as { path: string }[]).map((f) => f.path)).toEqual(["old.rs", "src/a.rs"]);
+      expect(listed).toMatchObject({ untracked: ["new.rs"], userStaged: [] });
+      const diff = await run("git_diff", {});
+      expect(diff.content[0]).toMatchObject({ text: expect.stringContaining("+++ b/src/a.rs") });
+      const status = sc(await run("git_status", {}));
+      expect((status["entries"] as { path: string }[]).map((e) => e.path).sort()).toEqual(["new.rs", "old.rs", "src/a.rs"]);
+      const review = sc(await run("review_diff", {}));
+      expect(review["verdict"]).toBe("blocking");
+      expect((review["findings"] as { path: string; stale: boolean }[])[0]).toMatchObject({ path: "src/a.rs", stale: false });
+      const h = await hunksOf("src/a.rs");
+      const done = await commit([{ message: "feat(pkg): change the package", files: [by("src/a.rs", h[0]!.id), { path: "new.rs" }, { path: "old.rs" }] }]);
+      expect(done).toMatchObject({ userStagedPreserved: true, userIndexRefreshed: true });
+      expect((done["commits"] as { paths: string[] }[])[0]!.paths.sort()).toEqual(["new.rs", "old.rs", "src/a.rs"]);
+      expect(g("show", "--name-only", "--format=", "HEAD").trim().split("\n")).toEqual(["pkg/new.rs", "pkg/old.rs", "pkg/src/a.rs"]);
+      expect(blob("HEAD:pkg/src/a.rs").toString()).toBe(lines(30).replace("line 3\n", "THREE\n"));
+      expect(g("status", "--porcelain")).toBe("M  other/private.rs\n M pkg/src/a.rs\n?? other/loose.rs\n");
+      const siblingCommit = g("log", "-1", "--format=%H", "--", "other/private.rs").trim();
+      for (const r of [await run("git_show", { rev: siblingCommit }), diff]) expect(JSON.stringify(r)).not.toMatch(/sibling|private\.rs/);
+    } finally {
+      roots = whole;
+    }
+  });
+
+  it("leaves credential files out of patches, names them, and masks secrets in the rest", async () => {
+    const text = async (tool: string, args: Record<string, unknown> = {}): Promise<string> => JSON.stringify(await run(tool, args));
+    const token = `ghp_${"a1B2".repeat(9)}`;
+    seed("conf/.env", "NAME=committedvalue\n" + lines(20));
+    const added = g("rev-parse", "HEAD").trim();
+    write("conf/.env", "NAME=committedvalue\n" + lines(20).replace("line 6\n", "OTHER=editedvalue\n"));
+    write("src/b.rs", `${lines(5)}${token}\n`);
+    for (const shown of [await run("git_diff", {}), await run("git_diff", { paths: ["conf", "src"] })]) {
+      expect(JSON.stringify(shown)).not.toMatch(/committedvalue|editedvalue/);
+      expect(JSON.stringify(shown)).not.toContain(token);
+      expect(JSON.stringify(shown.content)).toContain("+++ b/src/b.rs");
+      expect(shown.structuredContent["withheld"]).toEqual(["conf/.env"]);
+      expect(JSON.stringify(shown.content)).toContain("conf/.env");
+    }
+    expect(await text("git_hunks")).not.toMatch(/committedvalue|editedvalue/);
+    expect(sc(await run("git_show", { rev: added }))["withheld"]).toEqual(["conf/.env"]);
+    expect(await text("git_show", { rev: added })).not.toContain("committedvalue");
+    // the content does not come back under another name of the object
+    await expect(run("git_show", { rev: g("rev-parse", "HEAD:conf/.env").trim() })).rejects.toMatchObject({ code: "InvalidRequest" });
+    // nor as the removed lines of a rename
+    g("mv", "-f", "conf/.env", "conf/plain.txt");
+    write("conf/plain.txt", lines(20));
+    g("add", "-A", "conf");
+    expect(await text("git_diff", { staged: true })).not.toMatch(/committedvalue|editedvalue/);
+    g("commit", "-q", "-m", "chore: rename", "--", "conf");
+    expect(await text("git_show")).not.toMatch(/committedvalue|editedvalue/);
+  });
+
+  it("works with an index whose listing is larger than the output limit of a command", async () => {
+    const id = g("rev-parse", "HEAD:src/b.rs").trim();
+    const names = Array.from({ length: 19_000 }, (_, i) => `many/${String(i).padStart(6, "0")}${"x".repeat(190)}`);
+    const input = (rows: string[]): { cwd: string; input: string } => ({ cwd: repo, input: rows.map((r) => `${r}\0`).join("") });
+    execFileSync("git", ["update-index", "-z", "--index-info"], input(names.map((n) => `100644 ${id}\t${n}`)));
+    g("commit", "-q", "-m", "chore: many files");
+    execFileSync("git", ["update-index", "-z", "--skip-worktree", "--stdin"], input(names));
+    expect(execFileSync("git", ["ls-files", "-s", "-z"], { cwd: repo, maxBuffer: 64 << 20 }).length).toBeGreaterThan(4_194_304);
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    const h = await hunksOf("src/a.rs");
+    expect(sc(await run("git_draft", { paths: ["src"] }))["draftId"]).toBeDefined();
+    expect(sc(await run("review_diff", {}))["reviewId"]).toBeDefined();
+    await commit([{ message: "fix(src): correct line three", files: [by("src/a.rs", h[0]!.id)] }]);
+    expect(blob("HEAD:src/a.rs").toString()).toBe(lines(30).replace("line 3\n", "THREE\n"));
+  });
+
+  it("leaves no staged version behind that would take the commit back", async () => {
+    const one = lines(30).replace("line 3\n", "THREE\n");
+    const both = one.replace("line 28\n", "Z\n");
+    const stage = (staged: string, disk: string): void => { write("src/a.rs", staged); g("add", "src/a.rs"); write("src/a.rs", disk); };
+    // the whole file, edited again after it was staged
+    stage(one, both);
+    const done = await commit([{ message: "feat(src): change two lines", files: [{ path: "src/a.rs" }] }], { includeStaged: true });
+    expect(done).toMatchObject({ userIndexRefreshed: true });
+    expect(g("diff", "--cached")).toBe("");
+    expect(blob("HEAD:src/a.rs").toString()).toBe(both);
+    // by hunks: the first hunk is staged, the second one is chosen
+    g("reset", "-q", "--hard", "HEAD~1");
+    stage(one, both);
+    const h = await hunksOf("src/a.rs");
+    expect(await codes([{ message: "feat(src): change the end", files: [by("src/a.rs", h[1]!.id)] }], { includeStaged: true })).toEqual(["prestaged-differs"]);
+    // choosing exactly what is staged leaves nothing staged
+    await commit([{ message: "feat(src): change line three", files: [by("src/a.rs", h[0]!.id)] }], { includeStaged: true });
+    expect(g("diff", "--cached")).toBe("");
+    expect(blob("HEAD:src/a.rs").toString()).toBe(one);
+    // a fully staged file keeps the rest staged
+    g("reset", "-q", "--hard", "HEAD~1");
+    stage(both, both);
+    const kept = await commit([{ message: "feat(src): change line three", files: [by("src/a.rs", h[0]!.id)] }], { includeStaged: true });
+    expect(kept).toMatchObject({ userStagedPreserved: true });
+    expect(blob(":src/a.rs").toString()).toBe(both);
+    expect(blob("HEAD:src/a.rs").toString()).toBe(one);
+  });
+
+  it("follows a file that became a folder and a folder that became a file", async () => {
+    seed("src/x", "file\n");
+    seed("src/y/inner.rs", "inner\n");
+    rmSync(join(repo, "src/x"));
+    write("src/x/now.rs", "folder\n");
+    rmSync(join(repo, "src/y"), { recursive: true });
+    write("src/y", "file\n");
+    await commit([{ message: "refactor(src): swap files and folders", files: [{ path: "src/x/now.rs" }, { path: "src/x" }, { path: "src/y" }, { path: "src/y/inner.rs" }] }]);
+    expect(g("ls-tree", "-r", "--name-only", "HEAD", "src").trim().split("\n")).toEqual(["src/a.rs", "src/b.rs", "src/x/now.rs", "src/y"]);
+    expect(g("status", "--porcelain")).toBe("");
+  });
+});
+
 describe("conflict resolution", () => {
   const conflict = (): void => {
     write("src/c.txt", "start\ncommon\nend\n");

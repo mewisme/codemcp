@@ -93,8 +93,7 @@ describe("git adapter", () => {
     }
     expect(() => gitArgs({ op: "log", maxCount: 0 })).toThrow();
     expect(() => gitArgs({ op: "log", maxCount: 5, path: "../x" })).toThrow();
-    const args = gitArgs({ op: "diff", staged: false, paths: ["a.txt"] });
-    expect(args).toEqual(expect.arrayContaining(["--no-ext-diff", "--no-textconv", "--no-pager"]));
+    expect(gitArgs({ op: "diff", staged: false, paths: ["a.txt"] })).toEqual(expect.arrayContaining(["--no-ext-diff", "--no-textconv"]));
   });
 
   it("reports a non-repository as a clear error", async () => {

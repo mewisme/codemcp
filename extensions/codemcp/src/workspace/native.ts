@@ -13,12 +13,12 @@ export interface NativeApi {
   astLanguageForPath(path: string): string | null;
   astSearch(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
   astOutline(language: string, source: string, maxResults: number): string;
-  vcsParseDiff(text: string): string;
+  vcsParseDiff(diff: Uint8Array): string;
   isolationCreate(root: string, scratch: string, id: string): string;
   isolationReset(path: string, scratch: string, baselineTree: string): void;
   isolationApply(path: string, scratch: string, patch: string): string;
   isolationRemove(root: string, path: string, scratch: string): void;
-  vcsSelectPatch(diffText: string, path: string, idsJson: string): string;
+  vcsApplyHunks(diff: Uint8Array, path: string, idsJson: string, base: Uint8Array): Buffer;
   vcsValidateMessage(message: string, changedJson: string): string;
   vcsOrderGroups(depsJson: string): string;
   vcsForbiddenPath(path: string): string | null;

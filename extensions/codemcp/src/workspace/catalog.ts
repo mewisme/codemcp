@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { resolveCwd, rootFsPath } from "./cwd.js";
-import { gitCommitApply, gitCommitPlan, gitConflicts, gitHunks, gitResolvePreview, gitShow, type CommitPlanStore, type VcsApi } from "./gitops.js";
+import { gitCommitApply, gitCommitPlan, gitConflicts, gitDiff, gitHunks, gitResolvePreview, gitShow, type CommitPlanStore, type VcsApi } from "./gitops.js";
 import { experimentCancel, experimentCompare, experimentPrepare, experimentResults, experimentRun, type ExperimentStore, type IsolationApi } from "./experiment.js";
 import { reviewImport, reviewStart, reviewStatus, type ReviewStore } from "./review.js";
 import { page, resourceList, resourceRead, moreFooter } from "./resources.js";
@@ -16,8 +16,8 @@ import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./c
 import { relativeToRoot } from "./roots.js";
 import type { EditorApi, Loc } from "./editor-api.js";
 import { currentText, isReadable, readBoundary, readFile, recheckTarget, resolveTarget, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
-import { joinUri, splitRelative } from "./fsguard.js";
-import { gitArgs, parseStatus, runGit } from "./git.js";
+import { joinUri, reportedSegments, splitRelative } from "./fsguard.js";
+import { gitArgs, gitStatus, runGit } from "./git.js";
 import { MIN_OPTIMIZE_BYTES, optimizeOutput, type Minimizer, type OutputMode } from "./output-intel.js";
 import { runCommand, writeLogInput, type RunOptions } from "./runner.js";
 import { displayCommand, secretValues } from "./redact.js";
@@ -297,38 +297,24 @@ async function codeActions(a: Args, c: ToolCtx): Promise<ToolResult> {
 
 /** A path Git reported, as a file or directory entry the policy lets the agent read (names Git cannot express as a plain relative path are not shown). */
 function readableName(paths: PathFilter, root: number, name: string): boolean {
-  let segs: string[];
-  try {
-    segs = splitRelative(name.replace(/\/$/, ""));
-  } catch {
-    return false;
-  }
+  const segs = reportedSegments(name.replace(/\/$/, ""));
+  if (segs === undefined) return false;
   return name.endsWith("/") ? paths.mayDescend("read", root, segs) : paths.allows("read", root, segs);
 }
 
 async function gitTool(a: Args, c: ToolCtx, op: "status" | "diff" | "log"): Promise<ToolResult> {
   const cwd = rootFsPath(c.roots, rootIndex(a));
   if (op === "status") {
-    const r = await runGit(gitArgs({ op: "status" }), cwd, 1_048_576, c.signal);
-    const status = parseStatus(r.stdout);
+    const status = await gitStatus(cwd, 1_048_576, c.signal);
     if (c.paths === undefined) return result(status);
     // Under a path policy only entries the agent may read are shown; a rename needs both names readable.
     const shown = status.entries.filter((e) => [e.path, e.origPath].every((p) => p === undefined || readableName(c.paths!, rootIndex(a), p)));
     return result({ ...status, entries: shown });
   }
   if (op === "diff") {
-    const max = num(a, "maxBytes", 262_144);
+    const policy = c.paths;
     const paths = Array.isArray(a["paths"]) ? (a["paths"] as string[]) : [];
-    if (c.paths !== undefined) {
-      // Names first (no content), keep the readable ones, then diff exactly those as literal paths.
-      const names = await runGit(gitArgs({ op: "diffNames", staged: bool(a, "staged"), paths, literal: true }), cwd, 1_048_576, c.signal);
-      const allowed = names.stdout.split("\0").filter((n) => n !== "" && readableName(c.paths!, rootIndex(a), n));
-      if (allowed.length === 0) return { content: text("(no changes)"), structuredContent: { truncated: false, bytes: 0 } };
-      const limited = await runGit(gitArgs({ op: "diff", staged: bool(a, "staged"), paths: allowed, literal: true }), cwd, max, c.signal, true);
-      return { content: text(limited.stdout), structuredContent: { truncated: limited.truncated, bytes: Buffer.byteLength(limited.stdout) } };
-    }
-    const r = await runGit(gitArgs({ op: "diff", staged: bool(a, "staged"), paths }), cwd, max, c.signal, true);
-    return { content: text(r.stdout || "(no changes)"), structuredContent: { truncated: r.truncated, bytes: Buffer.byteLength(r.stdout) } };
+    return gitDiff(c, cwd, { staged: bool(a, "staged"), paths, maxBytes: num(a, "maxBytes", 262_144) }, policy && ((name) => readableName(policy, rootIndex(a), name)));
   }
   const logPath = str(a, "path");
   if (c.paths !== undefined && logPath !== undefined) {

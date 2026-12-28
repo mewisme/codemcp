@@ -1,45 +1,63 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
 import { splitRelative } from "./fsguard.js";
 import { safeEnv } from "./redact.js";
 
-/** Fixed option set for every Git invocation: no pager, no external diff/textconv programs, no prompts, no repo-config helpers. */
-const BASE = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "core.hooksPath=", "-c", "diff.external=", "-c", "protocol.ext.allow=never"];
+/** Settings of every Git invocation: no pager, no file-monitor program, no remote helper program. A hook of a commit inherits them. */
+const HOOKED_BASE = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "protocol.ext.allow=never"];
+
+/**
+ * What every command that is not a commit adds: no hooks, no signature program, no external diff program (a diff that forgets
+ * `--no-ext-diff` fails instead of running one), and output that does not depend on the
+ * user's settings (names are quoted only when they hold a control character or a quote, empty context lines keep their space).
+ */
+const BASE = [...HOOKED_BASE, "-c", "core.hooksPath=", "-c", "log.showSignature=false", "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false"];
+
+/** No network: in a partial clone Git would start the program its remote names to fetch an object that is missing. */
+const NO_FETCH = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" };
+
+/**
+ * Options of every diff: no external programs, submodules as one line without looking inside them (that would run the filter
+ * programs a submodule configures), and only the current folder, with names relative to it, when it is not the repository's top.
+ */
+export const DIFF_NAMES = ["--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=dirty", "--relative"];
+
+/** Options of every diff whose text is read or shown: its shape is fixed, whatever the user configured. */
+export const DIFF_TEXT = [...DIFF_NAMES, "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "--inter-hunk-context=0"];
 
 export type GitOp =
   | { op: "status" }
-  | { op: "diff"; staged: boolean; paths: string[]; literal?: boolean }
-  /** Names (NUL-separated) of the files a diff would show, no content. */
-  | { op: "diffNames"; staged: boolean; paths: string[]; literal?: boolean }
+  /** `exclude` are names Git reported that must not be shown. */
+  | { op: "diff"; staged: boolean; paths: string[]; exclude?: string[] | undefined }
+  /** Names (NUL-separated) of the files a diff would show, both names of a rename, no content. */
+  | { op: "diffNames"; staged: boolean; paths: string[] }
   | { op: "log"; maxCount: number; path?: string | undefined };
 
-/** Validated pathspecs; `literal` stops Git reading glob characters in a name, so a name never matches other files. */
-function pathspecs(paths: string[], literal: boolean): string[] {
-  return paths.map((p) => (literal ? ":(literal)" : "") + splitRelative(p).join("/"));
-}
+/** Validated pathspecs; literal, so Git reads no glob characters in a name and a name never matches other files. */
+const pathspecs = (paths: string[]): string[] => paths.map((p) => `:(literal)${splitRelative(p).join("/")}`);
+
+/** Pathspecs that leave out exactly these names, which Git reported itself. */
+export const excluding = (names: string[]): string[] => names.map((n) => `:(exclude,literal)${n}`);
 
 /** Builds argv for a read-only Git operation. Paths are validated workspace-relative segments placed after `--`. */
 export function gitArgs(o: GitOp): string[] {
   switch (o.op) {
     case "status":
-      return [...BASE, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"];
-    case "diff": {
-      return [...BASE, "diff", "--no-color", "--no-ext-diff", "--no-textconv", ...(o.staged ? ["--staged"] : []), "--", ...pathspecs(o.paths, o.literal === true)];
-    }
+      return ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=dirty", "--", "."];
+    case "diff":
+      return ["diff", ...DIFF_TEXT, ...(o.staged ? ["--staged"] : []), "--", ...pathspecs(o.paths), ...excluding(o.exclude ?? [])];
     case "diffNames":
-      return [...BASE, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", ...(o.staged ? ["--staged"] : []), "--", ...pathspecs(o.paths, o.literal === true)];
+      return ["diff", ...DIFF_NAMES, "--no-renames", "--name-only", "-z", ...(o.staged ? ["--staged"] : []), "--", ...pathspecs(o.paths)];
     case "log": {
       if (!Number.isInteger(o.maxCount) || o.maxCount < 1 || o.maxCount > 100) throw new ProtocolError("InvalidRequest", "maxCount out of range");
-      const path = o.path === undefined ? [] : ["--", splitRelative(o.path).join("/")];
-      return [...BASE, "log", `-n${o.maxCount}`, "--no-color", "--no-textconv", "--date=iso-strict", "--pretty=format:%H%x1f%an%x1f%ad%x1f%s", ...path];
+      const path = o.path === undefined ? [] : ["--", ...pathspecs([o.path])];
+      return ["log", `-n${o.maxCount}`, "--no-color", "--no-textconv", "--no-show-signature", "--date=iso-strict", "--pretty=format:%H%x1f%an%x1f%ad%x1f%s", ...path];
     }
   }
 }
-
-/** Argument prefix for commands that may run the user's hooks: everything of BASE except the hooks override. */
-export const HOOKED_BASE = BASE.filter((_, i) => !(BASE[i] === "-c" && BASE[i + 1]?.startsWith("core.hooksPath=")) && !(BASE[i]?.startsWith("core.hooksPath=") ?? false));
 
 export interface GitRun {
   code: number;
@@ -58,6 +76,8 @@ export interface GitRunOptions {
   timeoutMs?: number | undefined;
   /** The caller can use a cut output and reports it: output past `maxBytes` then yields `truncated: true`, otherwise it is a `PayloadTooLarge` failure. */
   partial?: boolean | undefined;
+  /** The command is a commit: the user's hooks run, with Git behaving in them as the user configured it. */
+  hooks?: boolean | undefined;
 }
 
 export interface GitResult {
@@ -148,46 +168,42 @@ function outputTooLarge(max: number): ProtocolError {
   return new ProtocolError("PayloadTooLarge", `git wrote more than ${max} bytes; narrow the request`);
 }
 
+/** Git, its full argument vector and environment for a command in `cwd`, after the filter driver check. */
+async function prepare(args: string[], cwd: string, signal: AbortSignal, o: GitRunOptions): Promise<{ git: string; argv: string[]; env: NodeJS.ProcessEnv }> {
+  resolvedGit ??= resolveGit();
+  const git = resolvedGit;
+  if (git === undefined) throw new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host");
+  await assertNoFilterDrivers(git, cwd, signal);
+  const env = { ...safeEnv(process.env), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", ...(o.hooks === true ? {} : NO_FETCH), ...o.env };
+  return { git, argv: [...(o.hooks === true ? HOOKED_BASE : BASE), ...args], env };
+}
+
 /**
  * Runs a read-only Git command. Output longer than `maxBytes` is a typed failure (`PayloadTooLarge`), except for a caller that
  * asks for `partial`: it gets the first `maxBytes` with `truncated: true` and must say so to its own caller.
  */
 export async function runGit(args: string[], cwd: string, maxBytes: number, signal: AbortSignal, partial = false): Promise<GitResult> {
-  resolvedGit ??= resolveGit();
-  const git = resolvedGit;
-  if (git === undefined) throw new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host");
-  await assertNoFilterDrivers(git, cwd, signal);
-  return new Promise((resolve, reject) => {
-    const child = execFile(git, args, { cwd, env: { ...safeEnv(process.env), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1" }, timeout: 20_000, maxBuffer: maxBytes + 1, windowsHide: true, encoding: "buffer", signal }, (err, stdout, stderr) => {
-      const out = Buffer.from(stdout);
-      if (err) {
-        const e = err as NodeJS.ErrnoException & { code?: string | number };
-        if (e.code === "ENOENT") return reject(new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host"));
-        if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return partial ? resolve({ stdout: out.subarray(0, maxBytes).toString("utf8"), truncated: true }) : reject(outputTooLarge(maxBytes));
-        if (signal.aborted) return reject(new ProtocolError("Cancelled", "git was cancelled"));
-        const msg = Buffer.from(stderr).toString("utf8");
-        if (/not a git repository/i.test(msg)) return reject(new ProtocolError("InvalidRequest", "the workspace root is not a Git repository"));
-        return reject(new ProtocolError("Internal", "git failed"));
-      }
-      if (out.length > maxBytes && !partial) return reject(outputTooLarge(maxBytes));
-      resolve({ stdout: out.length > maxBytes ? out.subarray(0, maxBytes).toString("utf8") : out.toString("utf8"), truncated: out.length > maxBytes });
-    });
-    child.stdin?.end();
-  });
+  const r = await runGitRaw(args, cwd, signal, { maxBytes, partial, timeoutMs: 20_000 });
+  if (r.code !== 0) {
+    if (/not a git repository/i.test(r.stderr)) throw new ProtocolError("InvalidRequest", "the workspace root is not a Git repository");
+    if (/lazy fetching disabled/i.test(r.stderr)) throw new ProtocolError("InvalidRequest", NOT_FETCHED);
+    throw new ProtocolError("Internal", "git failed");
+  }
+  return { stdout: r.stdout.toString("utf8"), truncated: r.truncated };
 }
+
+/** Shown when a partial clone lacks an object the command needs. */
+export const NOT_FETCHED = "this partial clone does not have the content yet, and CodeMCP does not fetch it; fetch it yourself first";
 
 /**
  * Runs git and returns its exit status instead of failing on a non-zero one, for callers that interpret it. The same
- * safeguards apply: absolute git, no filter drivers, sanitized environment, no prompts.
+ * safeguards apply: absolute git, no filter drivers, fixed settings, sanitized environment, no prompts, no network.
  */
 export async function runGitRaw(args: string[], cwd: string, signal: AbortSignal, o: GitRunOptions = {}): Promise<GitRun> {
-  resolvedGit ??= resolveGit();
-  const git = resolvedGit;
-  if (git === undefined) throw new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host");
-  await assertNoFilterDrivers(git, cwd, signal);
+  const { git, argv, env } = await prepare(args, cwd, signal, o);
   const max = o.maxBytes ?? 4_194_304;
   return new Promise((resolve, reject) => {
-    const child = execFile(git, args, { cwd, env: { ...safeEnv(process.env), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", ...o.env }, timeout: o.timeoutMs ?? 60_000, maxBuffer: max + 1, windowsHide: true, encoding: "buffer", signal }, (err, stdout, stderr) => {
+    const child = execFile(git, argv, { cwd, env, timeout: o.timeoutMs ?? 60_000, maxBuffer: max + 1, windowsHide: true, encoding: "buffer", signal }, (err, stdout, stderr) => {
       const out = Buffer.from(stdout);
       const errText = Buffer.from(stderr).toString("utf8").slice(0, 600);
       if (signal.aborted) return reject(new ProtocolError("Cancelled", "git was cancelled"));
@@ -204,6 +220,30 @@ export async function runGitRaw(args: string[], cwd: string, signal: AbortSignal
     if (o.stdin !== undefined) child.stdin?.end(o.stdin);
     else child.stdin?.end();
   });
+}
+
+/** SHA-256 of what a Git command prints, however long that is; nothing is held in memory. */
+export async function digestGit(args: string[], cwd: string, signal: AbortSignal): Promise<string> {
+  const { git, argv, env } = await prepare(args, cwd, signal, {});
+  return new Promise((resolve, reject) => {
+    const hash = createHash("sha256");
+    const child = spawn(git, argv, { cwd, env, timeout: 60_000, windowsHide: true, signal, stdio: ["ignore", "pipe", "ignore"] });
+    child.stdout.on("data", (chunk: Buffer) => hash.update(chunk));
+    child.on("error", () => reject(signal.aborted ? new ProtocolError("Cancelled", "git was cancelled") : new ProtocolError("Internal", "git could not be run")));
+    child.on("close", (code) => {
+      if (code === 0) resolve(hash.digest("hex"));
+      else reject(new ProtocolError("InvalidRequest", `git ${args[0]} failed`));
+    });
+  });
+}
+
+/** Branch and changed paths of the folder `cwd`, with paths relative to it (Git names them from the repository's top). */
+export async function gitStatus(cwd: string, maxBytes: number, signal: AbortSignal): Promise<ReturnType<typeof parseStatus>> {
+  const prefix = (await runGit(["rev-parse", "--show-prefix"], cwd, 65_536, signal)).stdout.replace(/\n$/, "");
+  const status = parseStatus((await runGit(gitArgs({ op: "status" }), cwd, maxBytes, signal)).stdout);
+  if (prefix === "") return status;
+  const local = (p: string): string => p.slice(prefix.length) || "./";
+  return { ...status, entries: status.entries.map((e) => ({ ...e, path: local(e.path), ...(e.origPath !== undefined ? { origPath: local(e.origPath) } : {}) })) };
 }
 
 /** Parses `git status --porcelain=v2 --branch -z` into a compact structure. */

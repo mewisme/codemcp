@@ -4,7 +4,7 @@ import { selectSkills, type EffectiveContext } from "./capabilities/effective.js
 import type { EditorApi } from "./editor-api.js";
 import { currentText, isReadable, readBoundary, type FileAccess } from "./files.js";
 import { fileURLToPath } from "node:url";
-import { gitArgs, parseStatus, runGit } from "./git.js";
+import { gitStatus } from "./git.js";
 import { maskSecrets } from "./redact.js";
 import { relativeToRoot } from "./roots.js";
 import { discoverSkills, type SkillInfo } from "./skills.js";
@@ -317,8 +317,7 @@ async function git(v: Selection): Promise<Gathered> {
     if (r.scheme !== "file") continue;
     const out: string[] = [];
     try {
-      const res = await runGit(gitArgs({ op: "status" }), fileURLToPath(r.uri), 262_144, d.signal);
-      const s = parseStatus(res.stdout);
+      const s = await gitStatus(fileURLToPath(r.uri), 262_144, d.signal);
       out.push(`${label(v, r)}branch ${s.branch ?? "(detached)"}${s.upstream ? ` → ${s.upstream} (+${s.ahead} −${s.behind})` : ""}, ${s.entries.length} changed path(s)`);
       for (const e of s.entries.slice(0, 25)) out.push(`  ${e.xy} ${e.path}`);
       if (s.entries.length > 25) out.push(`  … ${s.entries.length - 25} more`);

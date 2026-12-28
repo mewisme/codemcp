@@ -31,7 +31,7 @@ const fakeApi = (version: string, protocolVersion = 1): NativeApi => ({
   isolationReset: () => undefined,
   isolationApply: () => "[]",
   isolationRemove: () => undefined,
-      vcsSelectPatch: () => "",
+      vcsApplyHunks: () => Buffer.alloc(0),
       vcsValidateMessage: () => "[]",
       vcsOrderGroups: () => "{}",
       vcsForbiddenPath: () => null,

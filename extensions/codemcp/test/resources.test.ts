@@ -141,7 +141,7 @@ describe("resolution", () => {
     await expect(read(`codemcp://proposals/${pid}`, {}, "mallory")).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(read(`codemcp://proposals/${pid}`, {}, "alice", 2)).rejects.toMatchObject({ code: "InvalidRequest" });
 
-    const plan = plans.create(env("git_commit_plan"), { rootUri: "file:///ws", checkout: "/ws/.git", base: { head: "abc", branch: "main", indexDigest: "d", inProgress: null }, groups: [{ message: "feat(a): change", files: [{ path: "a.txt" }], dependsOn: [], evidence: [] }], order: [1], includeStaged: false, contents: {}, sourceTree: null });
+    const plan = plans.create(env("git_commit_plan"), { rootUri: "file:///ws", checkout: "/ws/.git", base: { head: "abc", branch: "main", indexDigest: "d", inProgress: null }, groups: [{ message: "feat(a): change", files: [{ path: "a.txt" }], dependsOn: [], evidence: [] }], order: [1], includeStaged: false, contents: {}, targets: [], sourceTree: null });
     expect(JSON.parse(text(await read(`codemcp://git/plans/${plan.id}`)))).toMatchObject({ planId: plan.id, planDigest: plan.digest, order: [1] });
     await expect(read(`codemcp://git/plans/${plan.id}`, {}, "mallory")).rejects.toMatchObject({ code: "InvalidRequest" });
     // The old alias is gone: `codemcp://plans/...` now belongs to work plans, which this context has no store for.

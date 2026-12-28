@@ -1,6 +1,7 @@
 //! Diff reading and hunk selection against real `git diff` output, and the commit message and plan rules.
 use codemcp_vcs::{
-    Status, VcsError, forbidden_path, order_groups, parse_diff, select_patch, validate_message,
+    FileDiff, Status, VcsError, apply_hunks, forbidden_path, order_groups, parse_diff,
+    validate_message,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -13,6 +14,10 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
+    String::from_utf8_lossy(&git_bytes(dir, args)).into_owned()
+}
+
+fn git_bytes(dir: &Path, args: &[&str]) -> Vec<u8> {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -23,7 +28,27 @@ fn git(dir: &Path, args: &[&str]) -> String {
         "git {args:?}: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    out.stdout
+}
+
+/// The changes of the working tree against the index.
+fn changes(dir: &Path) -> Vec<FileDiff> {
+    parse_diff(&git_bytes(dir, &["diff", "--no-color", "--no-ext-diff"])).unwrap()
+}
+
+/// `file` with only the hunks at `picked` (positions in the diff) applied to `base`.
+fn with_hunks(file: &FileDiff, picked: &[usize], base: &[u8]) -> Vec<u8> {
+    let ids: Vec<String> = picked.iter().map(|i| file.hunks[*i].id.clone()).collect();
+    apply_hunks(file, &ids, base).unwrap()
+}
+
+/// Commits `base` as `f.txt`, writes `edited` over it and returns the change.
+fn change(d: &Path, base: &[u8], edited: &[u8]) -> FileDiff {
+    std::fs::write(d.join("f.txt"), base).unwrap();
+    git(d, &["add", "."]);
+    git(d, &["commit", "-q", "--allow-empty", "-m", "base"]);
+    std::fs::write(d.join("f.txt"), edited).unwrap();
+    changes(d).remove(0)
 }
 
 fn repo(name: &str) -> PathBuf {
@@ -65,7 +90,7 @@ fn reads_modified_added_deleted_renamed_binary_and_mode_changes() {
     std::fs::write(d.join("bin.dat"), [9u8, 9, 9, 9]).unwrap();
     git(&d, &["update-index", "--chmod=+x", "run.sh"]);
     git(&d, &["add", "-A"]);
-    let text = git(
+    let text = git_bytes(
         &d,
         &[
             "-c",
@@ -105,63 +130,126 @@ fn reads_modified_added_deleted_renamed_binary_and_mode_changes() {
         by("run.sh").mode_change,
         Some(("100644".into(), "100755".into()))
     );
-    assert!(select_patch(by("bin.dat"), &[]).is_err());
+    assert!(apply_hunks(by("bin.dat"), &[], b"").is_err());
 }
 
 #[test]
-fn stages_exactly_the_selected_hunks_into_an_alternate_index() {
+fn applies_exactly_the_selected_hunks() {
     let d = repo("select");
-    std::fs::write(d.join("f.txt"), lines(40)).unwrap();
-    git(&d, &["add", "."]);
-    git(&d, &["commit", "-q", "-m", "base"]);
     let edited = lines(40)
         .replace("line 3\n", "THREE\n")
         .replace("line 20\n", "TWENTY\n")
         .replace("line 38\n", "THIRTY-EIGHT\n");
-    std::fs::write(d.join("f.txt"), &edited).unwrap();
-    let files = parse_diff(&git(&d, &["diff", "--no-color", "--no-ext-diff"])).unwrap();
-    let f = &files[0];
+    let base = lines(40);
+    let f = change(&d, base.as_bytes(), edited.as_bytes());
     assert_eq!(f.hunks.len(), 3);
-    // select the first and the third hunk
-    let patch = select_patch(f, &[f.hunks[0].id.clone(), f.hunks[2].id.clone()]).unwrap();
-    // an alternate index leaves the real one untouched
-    let alt = d.join("alt-index");
-    std::fs::copy(d.join(".git/index"), &alt).unwrap();
-    std::fs::write(d.join("p.patch"), &patch).unwrap();
-    let ok = Command::new("git")
-        .args(["apply", "--cached", "--recount", "p.patch"])
-        .env("GIT_INDEX_FILE", &alt)
-        .current_dir(&d)
-        .output()
-        .unwrap();
-    assert!(
-        ok.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ok.stderr)
-    );
-    let staged = Command::new("git")
-        .args(["show", ":f.txt"])
-        .env("GIT_INDEX_FILE", &alt)
-        .current_dir(&d)
-        .output()
-        .unwrap();
-    let staged = String::from_utf8_lossy(&staged.stdout).into_owned();
     assert_eq!(
-        staged,
+        String::from_utf8(with_hunks(&f, &[0, 2], base.as_bytes())).unwrap(),
         lines(40)
             .replace("line 3\n", "THREE\n")
             .replace("line 38\n", "THIRTY-EIGHT\n")
     );
     assert_eq!(
-        git(&d, &["diff", "--cached", "--name-only"]),
-        "",
-        "the real index is unchanged"
+        with_hunks(&f, &[0, 1, 2], base.as_bytes()),
+        edited.as_bytes()
     );
-    // an unknown id is refused rather than ignored
+    assert_eq!(with_hunks(&f, &[], base.as_bytes()), base.as_bytes());
+    // an unknown id is refused rather than ignored, and so is content the diff was not made from
     assert_eq!(
-        select_patch(f, &["deadbeef".into()]),
+        apply_hunks(&f, &["deadbeef".into()], base.as_bytes()),
         Err(VcsError::UnknownHunk("deadbeef".into()))
     );
+    assert_eq!(
+        apply_hunks(&f, &[f.hunks[1].id.clone()], lines(12).as_bytes()),
+        Err(VcsError::BaseMismatch("f.txt".into()))
+    );
+    assert_eq!(
+        apply_hunks(
+            &f,
+            &[f.hunks[1].id.clone()],
+            format!("shift\n{base}").as_bytes()
+        ),
+        Err(VcsError::BaseMismatch("f.txt".into()))
+    );
+}
+
+#[test]
+fn a_hunk_in_repeated_text_stays_at_its_line_when_an_earlier_hunk_is_left_out() {
+    let d = repo("repeat");
+    let block: String = (1..=10).map(|i| format!("row {i}\n")).collect();
+    let base = block.repeat(8);
+    let mut changed: Vec<&str> = base.split_inclusive('\n').collect();
+    changed[24] = "CHANGED\n";
+    let expected = changed.concat();
+    let edited = format!("{}{expected}", "added\n".repeat(10));
+    let f = change(&d, base.as_bytes(), edited.as_bytes());
+    assert_eq!(f.hunks.len(), 2);
+    assert_eq!(
+        String::from_utf8(with_hunks(&f, &[1], base.as_bytes())).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn line_endings_and_foreign_bytes_survive_selection() {
+    let d = repo("bytes");
+    let crlf = lines(30).replace('\n', "\r\n");
+    let cases: [(&str, Vec<u8>, Vec<u8>); 4] = [
+        (
+            "CRLF file",
+            crlf.clone().into_bytes(),
+            crlf.replace("line 3\r\n", "THREE\r\n")
+                .replace("line 28\r\n", "TWENTY-EIGHT\r\n")
+                .into_bytes(),
+        ),
+        (
+            "LF file that gains CRLF lines",
+            lines(30).into_bytes(),
+            lines(30)
+                .replace("line 3\n", "line 3\nnew\r\n")
+                .replace("line 28\n", "28\r\n")
+                .into_bytes(),
+        ),
+        (
+            "only the line ending changes",
+            lines(30).into_bytes(),
+            lines(30)
+                .replace("line 3\n", "line 3\r\n")
+                .replace("line 28\n", "line 28\r\n")
+                .into_bytes(),
+        ),
+        ("Latin-1 text", lines(30).into_bytes(), {
+            let mut v = lines(30)
+                .replace("line 28\n", "TWENTY-EIGHT\n")
+                .into_bytes();
+            v.splice(0..0, *b"caf\xe9\n");
+            v
+        }),
+    ];
+    for (name, base, edited) in cases {
+        let f = change(&d, &base, &edited);
+        assert_eq!(f.hunks.len(), 2, "{name}");
+        assert_eq!(with_hunks(&f, &[0, 1], &base), edited, "{name}");
+        // the first hunk alone: the edited start of the file with the committed rest
+        let one = with_hunks(&f, &[0], &base);
+        let half = |v: &[u8]| v.iter().take(60).copied().collect::<Vec<u8>>();
+        assert_eq!(half(&one), half(&edited), "{name}");
+        assert!(one.ends_with(&base[base.len() - 60..]), "{name}");
+    }
+}
+
+#[test]
+fn a_changed_file_with_a_space_in_its_name_keeps_its_name() {
+    let d = repo("space");
+    std::fs::write(d.join("old name.txt"), "a\n").unwrap();
+    std::fs::write(d.join("gone name.txt"), "a\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-q", "-m", "base"]);
+    std::fs::write(d.join("old name.txt"), "b\n").unwrap();
+    std::fs::remove_file(d.join("gone name.txt")).unwrap();
+    let found = changes(&d);
+    let names: Vec<&str> = found.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(names, ["gone name.txt", "old name.txt"]);
 }
 
 #[test]
@@ -179,7 +267,7 @@ fn hunk_ids_follow_content_not_position_and_repeats_stay_distinct() {
         .replace("line 3\n", "THREE\n")
         .replace("line 30\n", "THIRTY\n");
     std::fs::write(d.join("f.txt"), &edited).unwrap();
-    let before = parse_diff(&git(&d, &["diff", "--no-color"])).unwrap();
+    let before = changes(&d);
     let ids_before: Vec<_> = before[0].hunks.iter().map(|h| h.id.clone()).collect();
     assert_ne!(ids_before[0], ids_before[1]);
     // a new change between them shifts the second hunk's line numbers but not its content
@@ -188,7 +276,7 @@ fn hunk_ids_follow_content_not_position_and_repeats_stay_distinct() {
         edited.replace("line 15\n", "line 15\nmid1\nmid2\n"),
     )
     .unwrap();
-    let after = parse_diff(&git(&d, &["diff", "--no-color"])).unwrap();
+    let after = changes(&d);
     let ids_after: Vec<_> = after[0].hunks.iter().map(|h| h.id.clone()).collect();
     assert!(
         ids_after.contains(&ids_before[0]) && ids_after.contains(&ids_before[1]),
@@ -200,8 +288,9 @@ fn hunk_ids_follow_content_not_position_and_repeats_stay_distinct() {
     let end = g.rfind("a\n").unwrap();
     g.replace_range(end..end + 2, "A\n");
     std::fs::write(d.join("g.txt"), g).unwrap();
-    let gd = parse_diff(&git(&d, &["diff", "--no-color", "g.txt"])).unwrap();
-    let ids: Vec<_> = gd[0].hunks.iter().map(|h| h.id.clone()).collect();
+    let found = changes(&d);
+    let gd = found.iter().find(|f| f.path == "g.txt").unwrap();
+    let ids: Vec<_> = gd.hunks.iter().map(|h| h.id.clone()).collect();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
 }
@@ -209,27 +298,10 @@ fn hunk_ids_follow_content_not_position_and_repeats_stay_distinct() {
 #[test]
 fn a_missing_final_newline_survives_selection() {
     let d = repo("eof");
-    std::fs::write(d.join("f.txt"), "a\nb").unwrap();
-    git(&d, &["add", "."]);
-    git(&d, &["commit", "-q", "-m", "base"]);
-    std::fs::write(d.join("f.txt"), "a\nb\nc").unwrap();
-    let files = parse_diff(&git(&d, &["diff", "--no-color"])).unwrap();
-    let patch = select_patch(&files[0], &[files[0].hunks[0].id.clone()]).unwrap();
-    assert!(patch.contains("\\ No newline at end of file"));
-    let alt = d.join("alt");
-    std::fs::copy(d.join(".git/index"), &alt).unwrap();
-    std::fs::write(d.join("p.patch"), patch).unwrap();
-    let ok = Command::new("git")
-        .args(["apply", "--cached", "--recount", "p.patch"])
-        .env("GIT_INDEX_FILE", &alt)
-        .current_dir(&d)
-        .output()
-        .unwrap();
-    assert!(
-        ok.status.success(),
-        "{}",
-        String::from_utf8_lossy(&ok.stderr)
-    );
+    for (base, edited) in [("a\nb", "a\nb\nc"), ("a\nb\n", "a\nb"), ("a\nb", "a\nb\n")] {
+        let f = change(&d, base.as_bytes(), edited.as_bytes());
+        assert_eq!(with_hunks(&f, &[0], base.as_bytes()), edited.as_bytes());
+    }
 }
 
 fn paths(p: &[&str]) -> Vec<String> {

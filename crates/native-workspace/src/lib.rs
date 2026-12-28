@@ -209,27 +209,34 @@ pub fn isolation_remove(root: String, path: String, scratch: String) -> Result<(
     .map_err(iso_err)
 }
 
-/// Reads `git diff` output into files and hunks with stable ids (JSON).
+/// Reads `git diff` output into files and hunks with ids (JSON); `start` and `end` of a file are its byte range in `diff`.
 #[napi]
-pub fn vcs_parse_diff(text: String) -> Result<String> {
-    let files = codemcp_vcs::parse_diff(&text).map_err(|e| vcs_err(&e))?;
+pub fn vcs_parse_diff(diff: Buffer) -> Result<String> {
+    let files = codemcp_vcs::parse_diff(&diff).map_err(|e| vcs_err(&e))?;
     serde_json::to_string(&files).map_err(|_| Error::new(Status::GenericFailure, "encode"))
 }
 
-/// A patch of one file of `diff_text` with only the hunks in `ids_json` (a JSON list of hunk ids).
+/// The content of one file of `diff` with only the hunks in `ids_json` (a JSON list of hunk ids) applied to `base`.
 #[napi]
-pub fn vcs_select_patch(diff_text: String, path: String, ids_json: String) -> Result<String> {
+pub fn vcs_apply_hunks(
+    diff: Buffer,
+    path: String,
+    ids_json: String,
+    base: Buffer,
+) -> Result<Buffer> {
     let ids: Vec<String> = serde_json::from_str(&ids_json).map_err(|_| {
         vcs_err(&codemcp_vcs::VcsError::Malformed(
             "hunk ids are not a JSON list of strings",
         ))
     })?;
-    let files = codemcp_vcs::parse_diff(&diff_text).map_err(|e| vcs_err(&e))?;
+    let files = codemcp_vcs::parse_diff(&diff).map_err(|e| vcs_err(&e))?;
     let file = files
         .iter()
         .find(|f| f.path == path)
         .ok_or_else(|| vcs_err(&codemcp_vcs::VcsError::NoHunks(path.clone())))?;
-    codemcp_vcs::select_patch(file, &ids).map_err(|e| vcs_err(&e))
+    codemcp_vcs::apply_hunks(file, &ids, &base)
+        .map(Buffer::from)
+        .map_err(|e| vcs_err(&e))
 }
 
 /// Checks a commit message against the changed paths (JSON list of violations; empty when acceptable).
