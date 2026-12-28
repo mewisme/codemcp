@@ -3331,7 +3331,32 @@ pub mod matchers {
 		use super::{ComparableValue, Follow, Matcher, MatcherIO, WalkEntry};
 		use crate::host::Host;
 
-		const SECONDS_PER_DAY: i64 = 60 * 60 * 24;
+		const NANOS_PER_SECOND: i128 = 1_000_000_000;
+		const NANOS_PER_MINUTE: i128 = 60 * NANOS_PER_SECOND;
+		const NANOS_PER_DAY: i128 = 24 * 60 * NANOS_PER_MINUTE;
+
+		/// Nanoseconds since the epoch, negative before it.
+		fn nanos(time: SystemTime) -> i128 {
+			match time.duration_since(UNIX_EPOCH) {
+				Ok(since) => since.as_nanos() as i128,
+				Err(before) => -(before.duration().as_nanos() as i128),
+			}
+		}
+
+		/// GNU find's reading of `n`, `+n` and `-n` for a file last touched at `file`: `n` is the
+		/// `unit` long window that starts right after `origin - n * unit`, and `+n` is every time
+		/// before it. `-n` is every time after `recent - n * unit`.
+		fn in_window(value: &ComparableValue, file: i128, origin: i128, recent: i128, unit: i128) -> bool {
+			let ago = |from: i128, n: u64| from - i128::from(n) * unit;
+			match *value {
+				ComparableValue::MoreThan(n) => file < ago(origin, n),
+				ComparableValue::EqualTo(n) => {
+					let start = ago(origin, n);
+					start < file && file <= start + unit
+				},
+				ComparableValue::LessThan(n) => file > ago(recent, n),
+			}
+		}
 
 		fn get_time(matcher_io: &mut MatcherIO, today_start: bool, time_zone: &TimeZone) -> SystemTime {
 			if today_start {
@@ -3588,33 +3613,12 @@ pub mod matchers {
 				let this_time = self
 					.file_time_type
 					.get_file_time(file_info.metadata().await?)?;
-				let mut is_negative = false;
-				// durations can't be negative. So duration_since returns a duration
-				// wrapped in an error if now < this_time.
-				let age = match start_time.duration_since(this_time) {
-					Ok(duration) => duration,
-					Err(e) => {
-						is_negative = true;
-						e.duration()
-					},
-				};
-				let age_in_seconds: i64 = age.as_secs() as i64 * if is_negative { -1 } else { 1 };
-
-				// rust division truncates towards zero (see
-				// https://github.com/rust-lang/rust/blob/master/src/libcore/ops.rs#L580 )
-				// so a simple age_in_seconds / SECONDS_PER_DAY gives the wrong answer
-				// for negative ages: a file whose age is 1 second in the future needs to
-				// count as -1 day old, not 0.
-				// If today_start is true, we should count it as 0 days old.
-				// because today is 00:00:00, so we need to subtract 1 day.
-				let negative_offset = if is_negative && !self.today_start {
-					-1
-				} else {
-					0
-				};
-
-				let age_in_days = age_in_seconds / SECONDS_PER_DAY + negative_offset;
-				Ok(self.days.imatches(age_in_days))
+				// Day 0 starts at midnight under `-daystart`, else 24 hours ago. As in GNU find,
+				// `-n` reaches one second further back than the windows of `n` and `+n`.
+				let start = nanos(start_time);
+				let origin = if self.today_start { start } else { start - NANOS_PER_DAY };
+				let recent = origin + NANOS_PER_DAY - NANOS_PER_SECOND;
+				Ok(in_window(&self.days, nanos(this_time), origin, recent, NANOS_PER_DAY))
 			}
 
 			pub fn new(file_time_type: FileTimeType, days: ComparableValue, today_start: bool, time_zone: TimeZone) -> Self {
@@ -3658,17 +3662,10 @@ pub mod matchers {
 				let this_time = self
 					.file_time_type
 					.get_file_time(file_info.metadata().await?)?;
-				let mut is_negative = false;
-				let age = match start_time.duration_since(this_time) {
-					Ok(duration) => duration,
-					Err(e) => {
-						is_negative = true;
-						e.duration()
-					},
-				};
-				let age_in_seconds: i64 = age.as_secs() as i64 * if is_negative { -1 } else { 1 };
-				let age_in_minutes = age_in_seconds / 60 + if is_negative { -1 } else { 0 };
-				Ok(self.minutes.imatches(age_in_minutes))
+				// Minutes count back from now, or from the end of today under `-daystart`.
+				let start = nanos(start_time);
+				let origin = if self.today_start { start + NANOS_PER_DAY } else { start };
+				Ok(in_window(&self.minutes, nanos(this_time), origin, origin, NANOS_PER_MINUTE))
 			}
 
 			pub fn new(file_time_type: FileTimeType, minutes: ComparableValue, today_start: bool, time_zone: TimeZone) -> Self {
@@ -4250,15 +4247,6 @@ pub mod matchers {
 				Self::MoreThan(limit) => value > limit,
 				Self::EqualTo(limit) => value == limit,
 				Self::LessThan(limit) => value < limit,
-			}
-		}
-
-		/// same as matches, but takes a signed value
-		fn imatches(&self, value: i64) -> bool {
-			match *self {
-				Self::MoreThan(limit) => value >= 0 && (value as u64) > limit,
-				Self::EqualTo(limit) => value >= 0 && (value as u64) == limit,
-				Self::LessThan(limit) => value < 0 || (value as u64) < limit,
 			}
 		}
 	}
@@ -5699,12 +5687,12 @@ mod tests {
 
 	#[tokio::test(flavor = "multi_thread")]
 	async fn daystart_days_use_the_shell_time_zone() {
-		assert_daystart_uses_the_shell_time_zone("-mtime", "1").await;
+		assert_daystart_uses_the_shell_time_zone("-mtime", "2").await;
 	}
 
 	#[tokio::test(flavor = "multi_thread")]
 	async fn daystart_minutes_use_the_shell_time_zone() {
-		assert_daystart_uses_the_shell_time_zone("-mmin", "1620").await;
+		assert_daystart_uses_the_shell_time_zone("-mmin", "3061").await;
 	}
 
 	async fn assert_newermt_uses_the_shell_time_zone(dates: &[&str]) {
