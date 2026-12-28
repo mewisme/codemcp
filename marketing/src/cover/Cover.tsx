@@ -29,7 +29,7 @@ export function Cover({ play = false }: { play?: boolean }) {
       </div>
       <Cursor x={1762} y={830} press={0.42} scale={3.1} />
       {play && (
-        <div style={{ position: "absolute", left: 1370 - 105, top: 440 - 105, width: 210, height: 210, borderRadius: 210, background: "rgba(18,17,16,0.88)", boxShadow: `0 0 0 6px ${color.cream}, 0 30px 80px rgba(0,0,0,0.5)`, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <div style={{ position: "absolute", left: 960 - 105, top: 540 - 105, width: 210, height: 210, borderRadius: 210, background: "rgba(18,17,16,0.88)", boxShadow: `0 0 0 6px ${color.cream}, 0 30px 80px rgba(0,0,0,0.5)`, display: "flex", alignItems: "center", justifyContent: "center" }}>
           <svg width={90} height={90} viewBox="0 0 24 24">
             <path d="M7 4 L20 12 L7 20 Z" fill={color.cream} stroke={color.cream} strokeWidth={2} strokeLinejoin="round" />
           </svg>
