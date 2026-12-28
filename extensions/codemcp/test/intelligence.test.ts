@@ -147,6 +147,28 @@ describe("project_context", () => {
     expect((sc(await run("project_context", { include: ["tree"] })) as { sources: { cached: boolean }[] }).sources[0]!.cached).toBe(false);
   });
 
+  it("does not keep a source that changed while it was read", async () => {
+    cache.clear();
+    const list = files.list;
+    let stale = true;
+    files.list = async (uri) => {
+      const entries = await list(uri);
+      if (stale) {
+        stale = false;
+        writeFileSync(join(work, "during-the-build.txt"), "n");
+        editor.fireChange();
+      }
+      return entries;
+    };
+    try {
+      await run("project_context", { include: ["tree"] });
+    } finally {
+      files.list = list;
+    }
+    expect(stale).toBe(false);
+    expect(text(await run("project_context", { include: ["tree"] }))).toContain("during-the-build.txt");
+  });
+
   it("keeps within the overall budget by dropping whole low-priority sources and reporting them", async () => {
     cache.clear();
     writeFileSync(join(work, "CLAUDE.md"), "Long guidance line. ".repeat(200));

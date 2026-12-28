@@ -364,8 +364,8 @@ const TITLES: Record<SourceId, string> = { instructions: "Project instructions",
 
 /**
  * Assembles project context from precise sources under per-source budgets and an overall cap, each section attributed
- * and secret-masked. Sources that do not fit the overall cap are dropped whole (reported), never silently truncated mid-way
- * beyond their own budget.
+ * and secret-masked. A source is cut to the room that is left under the overall cap, and dropped only when almost nothing
+ * is left; the reports say both.
  */
 export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] | undefined; /** Index of the only folder to describe. */ root?: number | undefined; maxBytes: number; mode?: "full" | "manifest" | "delta"; known?: Partial<Record<SourceId, string>> }): Promise<ContextResult> {
   const include = opts.include && opts.include.length ? ALL_SOURCES.filter((s) => opts.include!.includes(s)) : ALL_SOURCES;
@@ -394,9 +394,11 @@ export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] 
     let entry = p.cacheable ? d.cache.get(key) : undefined;
     const cached = entry !== undefined;
     if (!entry) {
+      const generation = d.cache.generation;
       const r = await p.run();
       entry = { parts: r.parts.filter((x) => x.trim() !== "").map((x) => maskSecrets(x, [])), rest: maskSecrets(r.rest ?? "", []), origin: r.origin, at: Date.now() };
-      if (p.cacheable) d.cache.set(key, entry);
+      // Something changed while the source was read: what was read may be the old state, and no later event would drop it.
+      if (p.cacheable && d.cache.generation === generation) d.cache.set(key, entry);
     }
     if (entry.parts.length === 0 && (entry.rest ?? "").trim() === "") {
       if (opts.mode === "delta" && opts.known?.[id] !== undefined) emptied.push(id);
