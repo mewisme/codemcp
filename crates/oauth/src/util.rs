@@ -62,6 +62,21 @@ pub(crate) fn ct_eq(a: &str, b: &str) -> bool {
     a.as_bytes().ct_eq(b.as_bytes()).into()
 }
 
+/// The short code that names a pending consent to a person: the waiting browser page and the approval page both show
+/// it, so the owner can tell their own request from one somebody else sent.
+pub fn consent_code(consent_id: &str) -> String {
+    // The two pages are compared by eye: no I, L, O, U, 0 or 1.
+    const T: &[u8; 30] = b"ABCDEFGHJKMNPQRSTVWXYZ23456789";
+    let mut out = String::with_capacity(9);
+    for (i, b) in sha256(consent_id.as_bytes()).iter().take(8).enumerate() {
+        if i == 4 {
+            out.push('-');
+        }
+        out.push(char::from(T[usize::from(*b) % T.len()]));
+    }
+    out
+}
+
 /// PKCE S256 transform of a verifier.
 /// RFC 7636 `S256` challenge for a verifier (useful for clients and tests).
 pub fn pkce_challenge(verifier: &str) -> String {

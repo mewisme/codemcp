@@ -10,7 +10,7 @@ export const ISSUE_KEYS = ["method_disabled", "oauth_not_running", "bearer_no_gr
 export type AuthIssueKey = (typeof ISSUE_KEYS)[number];
 export const BLOCKER_KEYS = ["method_required", "openai_tunnel_configured", "named_tunnel_configured", "quick_tunnel_configured", "oauth_enabled"] as const;
 export type AuthBlockerKey = (typeof BLOCKER_KEYS)[number];
-export const WARNING_KEYS = ["starts_quick_tunnel", "route_loses_all_methods"] as const;
+export const WARNING_KEYS = ["starts_quick_tunnel", "route_loses_all_methods", "issuer_changes"] as const;
 export type AuthWarningKey = (typeof WARNING_KEYS)[number];
 
 /** What the three switches say. */
@@ -39,6 +39,13 @@ export interface AuthSnapshot {
   storageError: string | null;
 }
 
+export interface AuthWarning {
+  key: AuthWarningKey;
+  route?: AuthRouteId;
+  /** `issuer_changes`: how many authorized clients lose access. */
+  grants?: number;
+}
+
 export interface AuthPreview {
   revision: number;
   after: AuthSnapshot;
@@ -46,7 +53,7 @@ export interface AuthPreview {
   /** Live MCP sessions the change ends, by the credential they used. */
   sessions: { oauth: number; bearer: number; anonymous: number };
   blockers: AuthBlockerKey[];
-  warnings: { key: AuthWarningKey; route?: AuthRouteId }[];
+  warnings: AuthWarning[];
 }
 
 export const choiceOf = (s: AuthSnapshot): AuthChoice => ({ requireAuth: s.requireAuth, oauth: s.methods.oauth, bearer: s.methods.bearer });
@@ -102,7 +109,8 @@ export function parseAuthPreview(v: unknown): AuthPreview | undefined {
   const warnings = list(o?.["warnings"], (x) => {
     const key = oneOf(WARNING_KEYS, obj(x)?.["key"]);
     const route = oneOf(AUTH_ROUTES, obj(obj(x)?.["params"])?.["route"]);
-    return key === undefined ? undefined : { key, ...(route !== undefined ? { route } : {}) };
+    const grants = count(obj(obj(x)?.["params"])?.["grants"]);
+    return key === undefined ? undefined : { key, ...(route !== undefined ? { route } : {}), ...(grants !== undefined ? { grants } : {}) };
   });
   if (!o || revision === undefined || !after || oauth === undefined || bearer === undefined || anonymous === undefined) return undefined;
   if (!blockers || blockers.some((b) => b === undefined) || !warnings || typeof o["reduces"] !== "boolean") return undefined;

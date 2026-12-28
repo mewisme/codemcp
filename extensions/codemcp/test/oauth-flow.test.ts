@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import type { UiState } from "../src/ui/models.js";
 import { copyUrl, deleteClient, deleteRevokedGrant, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps, type OAuthFlowUi } from "../src/ui/oauth-flow.js";
-import { parseGrantPage, parseOAuthStatus, type LocalAuth, type OAuthStatus } from "../src/ui/oauth.js";
+import { parseGrantPage, parseOAuthStatus, validatePublicUrl, type LocalAuth, type OAuthStatus } from "../src/ui/oauth.js";
 import { GRANT, STATUS } from "./support/oauth.js";
 import { info, snap, state } from "./support/ui-state.js";
 
@@ -11,7 +11,7 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
   const calls: [string, Record<string, unknown>][] = [];
   const said: string[] = [];
   const asked: { kind: string; title: string; detail: string }[] = [];
-  const script = { confirm: true, input: undefined as string | undefined, choice: undefined as string | undefined, gatewayError: undefined as ((m: string, p: Record<string, unknown>) => Error | undefined) | undefined };
+  const script = { confirm: true, input: undefined as string | undefined, port: "8790" as string | undefined, choice: undefined as string | undefined, gatewayError: undefined as ((m: string, p: Record<string, unknown>) => Error | undefined) | undefined };
   const facts = {
     oauth: "status" in over ? (over.status ? parseOAuthStatus(over.status) : undefined) : parseOAuthStatus(STATUS),
     localAuth: over.localAuth ?? "bearer",
@@ -24,7 +24,7 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
   const ui: OAuthFlowUi = {
     choose: async (title, _p, items) => { asked.push({ kind: "choose", title, detail: items.map((i) => i.label).join("|") }); return script.choice as never; },
     confirm: async (title, detail, button) => { asked.push({ kind: "confirm", title, detail: `${detail} [${button}]` }); return script.confirm; },
-    input: async (o) => { asked.push({ kind: "input", title: o.title, detail: o.prompt }); if (script.input !== undefined) { const bad = o.validate(script.input); if (bad) return undefined; } return script.input; },
+    input: async (o) => { asked.push({ kind: "input", title: o.title, detail: `${o.prompt} [${o.value ?? ""}]` }); if (o.title.includes("port")) return script.port; if (script.input !== undefined) { const bad = o.validate(script.input); if (bad) return undefined; } return script.input; },
     info: (m) => said.push(`info: ${m}`),
     warn: (m) => said.push(`warn: ${m}`),
     copy: async (t) => { copied.push(t); },
@@ -34,7 +34,8 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
       calls.push([m, p]);
       const e = script.gatewayError?.(m, p);
       if (e) throw e;
-      if (m === "oauth.grants") return { grants: facts.grants, total: facts.grants.length };
+      if (m === "oauth.grants") { const at = Number(p["offset"]); return { grants: facts.grants.slice(at, at + Number(p["limit"])), total: facts.grants.length }; }
+      if (m === "oauth.revoke") return { revoked: true };
       if (m === "oauth.clients") return { clients };
       if (m === "oauth.clientDelete") return { deleted: true, revoked: 2 };
       if (m === "oauth.deleteRevoked") return { deleted: true };
@@ -91,12 +92,48 @@ describe("enable and URL", () => {
     await setPublicUrl(r.d);
     expect(r.calls).toEqual([["oauth.configure", { enabled: true, publicUrl: "https://other.example.com", confirmIssuerChange: true }]]);
   });
-  it("an empty answer hands the address back to CodeMCP", async () => {
+  it("asks before handing the person's own address back to CodeMCP, because every client loses access", async () => {
     const r = rig();
     r.script.input = "";
+    r.script.confirm = false;
     await setPublicUrl(r.d);
-    expect(r.calls).toEqual([["oauth.configure", { enabled: true, publicUrl: null }]]);
+    expect(r.asked.at(-1)!.detail).toMatch(/2 authorized clients will stop working/);
+    expect(r.calls).toEqual([]);
+    r.script.confirm = true;
+    await setPublicUrl(r.d);
+    expect(r.calls).toEqual([["oauth.configure", { enabled: true, publicUrl: null, confirmIssuerChange: true }]]);
     expect(r.said.join(" ")).toMatch(/chooses the OAuth address/);
+    const off = rig({ status: { ...STATUS, enabled: false, state: "not_configured" } });
+    off.script.input = "";
+    await setPublicUrl(off.d);
+    expect(off.asked.filter((a) => a.kind === "confirm")).toEqual([]);
+  });
+  it("offers only the person's own address again, never a tunnel's, and refuses a Quick Tunnel address", async () => {
+    const quick = "https://odd-name.trycloudflare.com";
+    const r = rig({ status: { ...STATUS, ingress: "quick", issuer: quick, mcpUrl: `${quick}/mcp` } });
+    r.script.input = quick;
+    await setPublicUrl(r.d);
+    expect(r.asked[0]!.detail).toMatch(/\[\]$/);
+    expect(r.calls).toEqual([]);
+    expect(validatePublicUrl(quick)).toMatchObject({ ok: false, reason: expect.stringMatching(/Quick Tunnel/) });
+    const own = rig();
+    await setPublicUrl(own.d);
+    expect(own.asked[0]!.detail).toContain("[https://mcp.example.com]");
+  });
+  it("lets the person move the local port their proxy forwards to", async () => {
+    const r = rig();
+    r.script.input = "https://mcp.example.com";
+    r.script.port = "9000";
+    await setPublicUrl(r.d);
+    expect(r.asked[1]!.detail).toContain("[8790]");
+    expect(r.calls).toEqual([["oauth.configure", { enabled: true, publicUrl: "https://mcp.example.com", port: 9000 }]]);
+    for (const port of ["80", "70000", "x", undefined]) {
+      const no = rig();
+      no.script.input = "https://mcp.example.com";
+      no.script.port = port;
+      await setPublicUrl(no.d);
+      expect(no.calls).toEqual([]);
+    }
   });
   it("does not ask for confirmation when the origin did not change", async () => {
     const r = rig();
@@ -199,6 +236,26 @@ describe("authorized clients", () => {
     r.script.confirm = true;
     await revokeGrant(r.d, "g-1");
     expect(r.calls.at(-1)).toEqual(["oauth.revoke", { grantId: "g-1" }]);
+  });
+  it("finds a client beyond the newest hundred", async () => {
+    const r = rig({ grants: Array.from({ length: 101 }, (_, i) => ({ ...GRANT, id: `g-${i}`, clientDisplay: `Client ${i}` })) });
+    await revokeGrant(r.d, "g-100");
+    expect(r.asked[0]!.title).toBe("Revoke Client 100?");
+    expect(r.calls.at(-1)).toEqual(["oauth.revoke", { grantId: "g-100" }]);
+    expect(r.said.at(-1)).toMatch(/^info: Revoked/);
+  });
+  it("never says a client was revoked when the gateway could not save it or did not find it", async () => {
+    const r = rig();
+    r.script.gatewayError = (m) => (m.startsWith("oauth.revoke") ? new Error("storage: could not be saved") : undefined);
+    await revokeGrant(r.d, "g-1");
+    await revokeAll(r.d);
+    expect(r.said).toHaveLength(2);
+    for (const line of r.said) expect(line).toMatch(/^warn: Access is cut off now, but this could not be saved/);
+    const gone = rig();
+    const ask = gone.d.gateway;
+    gone.d.gateway = async (m, p) => (m === "oauth.revoke" ? { revoked: false } : ask(m, p));
+    await revokeGrant(gone.d, "g-1");
+    expect(gone.said).toEqual(["warn: That client is no longer in the list."]);
   });
   it("refuses an id of the wrong shape and tells when the client is gone", async () => {
     const r = rig();

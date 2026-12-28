@@ -247,8 +247,15 @@ const discoveryCheck = (): Button => ({ label: t("presentation.oauth_page.run_di
 const issuerChanged = (s: OAuthStatus | undefined): Block[] =>
   s?.issuerChanged ? [{ t: "banner", tone: "warn", icon: "warning", title: t("presentation.oauth_page.the_public_url_changed"), text: t("presentation.oauth_page.clients_approved_for_the_earlier_url") }] : [];
 
+/** An address that waits for the owner: OAuth comes back by itself when the tunnel does, or moves once the owner accepts what that costs. */
+function addressProblem(code: string): Block | undefined {
+  const text = code === "named_unavailable" ? t("presentation.oauth_page.the_named_tunnel_is_not_connected")
+    : code === "address_changed" ? t("presentation.oauth_page.the_named_tunnel_has_another_hostname") : undefined;
+  return text === undefined ? undefined : { t: "banner", tone: "error", icon: "error", title: t("presentation.oauth_page.oauth_waits_for_its_address"), text, actions: [{ label: t("presentation.oauth_page.use_another_address"), icon: "arrow-swap", action: "oauth.enable" }] };
+}
+
 const gatewayProblem = (s: OAuthStatus | undefined): Block[] =>
-  s?.error ? [{ t: "banner", tone: "error", icon: "error", title: t("presentation.oauth_page.the_gateway_reported_a_problem"), text: plain(`${s.error.code}: ${s.error.message}`, 240) }] : [];
+  s?.error ? [addressProblem(s.error.code) ?? { t: "banner", tone: "error", icon: "error", title: t("presentation.oauth_page.the_gateway_reported_a_problem"), text: plain(`${s.error.code}: ${s.error.message}`, 240) }] : [];
 
 function pendingBlocks(st: UiState, v: OAuthView): Block[] {
   const review: Button = { label: t("presentation.oauth_page.review_request"), action: "oauth.reviewPending" };

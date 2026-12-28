@@ -558,8 +558,8 @@ async fn revocation_is_immediate() {
         .find(|g| g.status == GrantStatus::Active)
         .unwrap()
         .id;
-    assert!(h.server.revoke_grant(&gid));
-    assert!(!h.server.revoke_grant(&gid));
+    assert!(h.server.revoke_grant(&gid).unwrap());
+    assert!(!h.server.revoke_grant(&gid).unwrap());
     assert_eq!(
         h.server
             .verify_access_token(t3["access_token"].as_str().unwrap(), None),
@@ -568,7 +568,7 @@ async fn revocation_is_immediate() {
 
     let t4 = tokens(&h, &["read"]).await;
     let t5 = tokens(&h, &["read"]).await;
-    assert_eq!(h.server.revoke_all(), 2);
+    assert_eq!(h.server.revoke_all().unwrap(), 2);
     for t in [t4, t5] {
         assert_eq!(
             h.server
@@ -598,7 +598,7 @@ async fn deleting_revoked_grant_forgets_history_without_restoring_any_access() {
 
     assert!(!h.server.delete_revoked_grant(&active_id));
     assert!(h.server.verify_access_token(active_token, None).is_ok());
-    assert!(h.server.revoke_grant(&revoked_id));
+    assert!(h.server.revoke_grant(&revoked_id).unwrap());
     assert!(h.server.delete_revoked_grant(&revoked_id));
     assert!(!h.server.delete_revoked_grant(&revoked_id));
     assert!(
@@ -615,11 +615,148 @@ async fn deleting_revoked_grant_forgets_history_without_restoring_any_access() {
 async fn revoke_all_kills_unredeemed_codes() {
     let h = harness();
     let code = get_code(&h, params(CIMD, CB), &["read"]).await;
-    h.server.revoke_all();
+    h.server.revoke_all().unwrap();
     assert_eq!(
         err(h.server.token(&code_form(CIMD, &code, CB))).1,
         "invalid_grant"
     );
+}
+
+/// Makes the database refuse to record a revocation (as a full disk would) until the returned guard is called.
+fn refuse_revocations(path: &std::path::Path) -> impl FnOnce() {
+    let other = rusqlite::Connection::open(path).unwrap();
+    other
+        .execute_batch(
+            "CREATE TRIGGER full BEFORE UPDATE OF revoked_ms ON grants
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    move || other.execute_batch("DROP TRIGGER full").unwrap()
+}
+
+#[tokio::test]
+async fn a_revocation_the_database_refuses_is_reported_and_in_force() {
+    let path = temp_db("refused");
+    let clock = Arc::new(ManualClock::new(5_000_000));
+    let h = harness_with(cfg(), Store::open(&path).unwrap(), clock.clone());
+    let access = |t: &serde_json::Value| t["access_token"].as_str().unwrap().to_owned();
+    let refresh = |h: &Harness, t: &serde_json::Value| {
+        h.server.token(&f(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", CIMD),
+            ("refresh_token", t["refresh_token"].as_str().unwrap()),
+        ]))
+    };
+    let one = tokens(&h, &["read"]).await;
+    let other = tokens(&h, &["read"]).await;
+    let id = h
+        .server
+        .verify_access_token(&access(&one), None)
+        .unwrap()
+        .grant_id;
+
+    let recover = refuse_revocations(&path);
+    assert!(h.server.revoke_grant(&id).is_err());
+    assert_eq!(
+        h.server.verify_access_token(&access(&one), None),
+        Err(VerifyError::Revoked)
+    );
+    assert_eq!(err(refresh(&h, &one)).1, "invalid_grant");
+    let shown = |h: &Harness| {
+        h.server
+            .list_grants(Page::default())
+            .into_iter()
+            .find(|g| g.id == id)
+            .unwrap()
+            .status
+    };
+    assert_eq!(shown(&h), GrantStatus::Revoked);
+    assert!(h.server.verify_access_token(&access(&other), None).is_ok());
+
+    assert!(h.server.revoke_all().is_err());
+    assert_eq!(
+        h.server.verify_access_token(&access(&other), None),
+        Err(VerifyError::Revoked)
+    );
+    clock.advance(1);
+    let later = tokens(&h, &["read"]).await;
+    assert!(
+        h.server.verify_access_token(&access(&later), None).is_ok(),
+        "a client approved afterwards works"
+    );
+
+    // Once the database accepts writes again the next sweep records them, so a restart keeps them.
+    recover();
+    h.server.sweep();
+    let again = harness_with(cfg(), Store::open(&path).unwrap(), clock);
+    for t in [&one, &other] {
+        assert_eq!(
+            again.server.verify_access_token(&access(t), None),
+            Err(VerifyError::Revoked)
+        );
+    }
+    assert!(
+        again
+            .server
+            .verify_access_token(&access(&later), None)
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn an_owner_client_the_database_cannot_delete_is_refused_all_the_same() {
+    let path = temp_db("refused-client");
+    let h = harness_with(
+        cfg(),
+        Store::open(&path).unwrap(),
+        Arc::new(ManualClock::new(5_000_000)),
+    );
+    let created = h
+        .server
+        .create_static_client("Connector", &[CB.to_owned()])
+        .unwrap();
+    let id = created.client.client_id;
+    let code = get_code(&h, params(&id, CB), &["read"]).await;
+    let mut form = code_form(&id, &code, CB);
+    form.push(("client_secret".to_owned(), created.client_secret));
+    let t = ok(h.server.token(&form));
+    let access = t["access_token"].as_str().unwrap();
+    assert!(h.server.verify_access_token(access, None).is_ok());
+
+    let _recover = refuse_revocations(&path);
+    assert!(h.server.delete_static_client(&id).is_err());
+    assert_eq!(
+        h.server.verify_access_token(access, None),
+        Err(VerifyError::Revoked)
+    );
+    assert!(
+        h.server
+            .begin_authorization(params(&id, CB), binding())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn each_pending_consent_has_its_own_code() {
+    let h = harness();
+    let first = h
+        .server
+        .begin_authorization(params(CIMD, CB), binding())
+        .await
+        .unwrap();
+    let other = "https://other.example/client.json";
+    h.resolver.put(meta(other, &[CB]));
+    let second = h
+        .server
+        .begin_authorization(params(other, CB), binding())
+        .await
+        .unwrap();
+    let shown = h.server.pending();
+    let code = |id: &str| shown.iter().find(|p| p.id == id).unwrap().code.clone();
+    assert_eq!(code(&first.id), consent_code(&first.id));
+    assert_ne!(code(&first.id), code(&second.id));
+    assert_eq!(code(&first.id).len(), 9);
 }
 
 #[tokio::test]
@@ -636,7 +773,7 @@ async fn restart_keeps_grants_and_revocations_but_not_pending_or_codes() {
             .verify_access_token(t_revoked["access_token"].as_str().unwrap(), None)
             .unwrap()
             .grant_id;
-        assert!(h.server.revoke_grant(&gid));
+        assert!(h.server.revoke_grant(&gid).unwrap());
         revoked_at = t_revoked["access_token"].as_str().unwrap().to_owned();
         stale_code = get_code(&h, params(CIMD, CB), &["read"]).await;
         let pc = h

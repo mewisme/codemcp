@@ -110,7 +110,21 @@ impl Hub {
                 _ => None,
             };
             if let Some(slot) = slot {
-                v["tunnel"] = json!({"state": slot["state"], "lastError": slot["lastError"]});
+                // "Ready" is said only of an address that can answer.
+                let ready = v["state"] == "ready";
+                match slot["state"].as_str() {
+                    Some(state) => {
+                        v["tunnel"] = json!({"state": state, "lastError": slot["lastError"]});
+                        if ready
+                            && matches!(state, "failed" | "auth_failed" | "stopping" | "stopped")
+                        {
+                            v["state"] = json!("unreachable");
+                        }
+                    }
+                    None if ready && cf.named_connecting() => v["state"] = json!("starting"),
+                    None if ready => v["state"] = json!("unreachable"),
+                    None => {}
+                }
             }
         }
         // The tunnels OAuth could use now: a Named Tunnel in OAuth mode, and a Quick Tunnel (started when chosen).

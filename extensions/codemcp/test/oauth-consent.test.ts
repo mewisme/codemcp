@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { modelOf, offered, pageCtx, said, shellOf } from "./support/decision.js";
 import { ProtocolError } from "@codemcp/protocol";
-import { ConsentGate, OAuthConsent, consentHtml, consentModel, type ConsentModel, type ConsentUi } from "../src/ui/oauth-consent.js";
+import { ConsentGate, OAuthConsent, consentHtml, consentModel, consentView, type ConsentModel, type ConsentUi } from "../src/ui/oauth-consent.js";
 import { parseConsentRequest } from "../src/ui/oauth.js";
 import { CONSENT } from "./support/oauth.js";
 
@@ -38,6 +38,21 @@ const everything = (st: ReturnType<typeof rig>["st"]): string => JSON.stringify(
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
 afterEach(() => { vi.useRealTimers(); });
+
+describe("telling one's own request from someone else's", () => {
+  it("shows the browser's code, where the request came from and when, and asks to compare", () => {
+    const at = { workspace: "proj", remote: "local" };
+    const view = consentView(consentModel(parseConsentRequest(payload()), at, NOW));
+    const facts = view.sections.flatMap((s) => (s.kind === "facts" ? s.facts : []));
+    expect(facts[0]).toEqual({ label: "Code in the browser", value: "K7PQ-2MXB", strong: true });
+    expect(facts.find((f) => f.label === "Request came from")!.value).toBe("https://acme.example");
+    expect(facts.find((f) => f.label === "Started at")!.value).not.toBe("");
+    expect(view.sections[0]).toMatchObject({ kind: "alert", text: expect.stringMatching(/K7PQ-2MXB.*Deny/) });
+  });
+  it.each([undefined, "", "k7pq-2mxb", "K7PQ2MXB"])("never shows a request without a readable code (%s)", (code) => {
+    expect(() => parseConsentRequest(payload({ code }))).toThrow(ProtocolError);
+  });
+});
 
 describe("consent flow", () => {
   it("opens the page immediately and approves exactly the checked scopes, echoing the ids", async () => {

@@ -1,6 +1,6 @@
 // The authentication policy in words, shared by the Authentication page and the confirmation that applies a change.
 import { t } from "../../i18n.js";
-import type { AuthBlockerKey, AuthMethod, AuthRoute, AuthRouteId, AuthWarningKey } from "../auth-policy.js";
+import type { AuthBlockerKey, AuthMethod, AuthRoute, AuthRouteId, AuthWarning } from "../auth-policy.js";
 
 export const methodName = (m: AuthMethod): string => (m === "oauth" ? t("presentation.auth.oauth") : t("presentation.auth.bearer_token"));
 
@@ -34,8 +34,10 @@ export function blockerText(key: AuthBlockerKey): string {
   }
 }
 
-export function warningText(w: { key: AuthWarningKey; route?: AuthRouteId }): string {
-  return w.key === "starts_quick_tunnel"
-    ? t("presentation.auth.starts_quick_tunnel")
-    : t("presentation.auth.route_loses_every_method", { route: w.route === undefined ? "" : routeName(w.route) });
+export function warningText(w: AuthWarning): string {
+  switch (w.key) {
+    case "starts_quick_tunnel": return t("presentation.auth.starts_quick_tunnel");
+    case "route_loses_all_methods": return t("presentation.auth.route_loses_every_method", { route: w.route === undefined ? "" : routeName(w.route) });
+    case "issuer_changes": return t("presentation.auth.clients_lose_the_oauth_address", { count: w.grants ?? 1 });
+  }
 }

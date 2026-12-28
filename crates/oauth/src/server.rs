@@ -8,7 +8,7 @@ use url::Url;
 use crate::client::{ClientResolver, MAX_REDIRECT_URIS};
 use crate::clock::Clock;
 use crate::config::IssuerConfig;
-use crate::error::{ConfigError, OAuthError};
+use crate::error::{ConfigError, OAuthError, StoreError};
 use crate::redirect::{
     is_loopback_redirect, redirect_matches, validate_cimd_id, validate_redirect_uri,
 };
@@ -21,8 +21,8 @@ use crate::types::{
     TokenResult, VerifiedToken, VerifyError,
 };
 use crate::util::{
-    RateLimiter, b64url, ct_eq, enc, hex, pkce_challenge, rand_bytes, remote_key, sanitize_display,
-    sha256_hex, valid_pkce_string,
+    RateLimiter, b64url, consent_code, ct_eq, enc, hex, pkce_challenge, rand_bytes, remote_key,
+    sanitize_display, sha256_hex, valid_pkce_string,
 };
 
 const MAX_PENDING: usize = 8;
@@ -572,6 +572,7 @@ impl OAuthServer {
         let expires_ms = now + self.cfg.consent_ttl_ms;
         let view = PendingView {
             id: id.clone(),
+            code: consent_code(&id),
             client_display: client.name,
             client_id: client_id.to_owned(),
             identity: client.identity,
@@ -891,7 +892,8 @@ impl OAuthServer {
         st.used.retain(|_, (_, _, until)| *until > now);
         if let Some((grant_id, grant_client, _)) = st.used.get(&hash) {
             let (gid, gclient) = (grant_id.clone(), grant_client.clone());
-            let revoked = self.store.revoke_grant(&gid, now).unwrap_or(false);
+            // A revocation that could not be recorded is in force too.
+            let revoked = self.store.revoke_grant(&gid, now).unwrap_or(true);
             drop(st);
             if revoked {
                 self.notify_revoked((gid, gclient, self.cfg.issuer.clone()));
@@ -1053,18 +1055,24 @@ impl OAuthServer {
     }
 
     /// Deletes an owner-created client, revokes its grants and drops its unredeemed codes. `None` when unknown.
-    pub fn delete_static_client(&self, client_id: &str) -> Option<Vec<RevokedGrant>> {
+    ///
+    /// # Errors
+    ///
+    /// When the store could not record it. The client is refused all the same until the process ends.
+    pub fn delete_static_client(
+        &self,
+        client_id: &str,
+    ) -> Result<Option<Vec<RevokedGrant>>, StoreError> {
         // The state lock spans the delete and the purge: decide and code redemption (which also hold it) either
         // finish before the row disappears (and are revoked with it) or see it gone.
         let mut st = self.st();
         let rows = self
             .store
-            .delete_static_client(client_id, self.clock.now_ms())
-            .ok()??;
+            .delete_static_client(client_id, self.clock.now_ms());
         st.codes.retain(|_, c| c.client_id != client_id);
         st.pending.retain(|_, p| p.view.client_id != client_id);
         drop(st);
-        Some(self.revoked_grants(rows))
+        Ok(rows?.map(|r| self.revoked_grants(r)))
     }
 
     // ---- resource server --------------------------------------------------------------------
@@ -1153,9 +1161,12 @@ impl OAuthServer {
     }
 
     /// Revokes a grant and all its tokens immediately. False when unknown or already revoked.
-    pub fn revoke_grant(&self, grant_id: &str) -> bool {
-        let now = self.clock.now_ms();
-        let revoked = self.store.revoke_grant(grant_id, now).unwrap_or(false);
+    ///
+    /// # Errors
+    ///
+    /// When the store could not record it. The tokens are refused all the same until the process ends.
+    pub fn revoke_grant(&self, grant_id: &str) -> Result<bool, StoreError> {
+        let revoked = self.store.revoke_grant(grant_id, self.clock.now_ms());
         // A code approved for a grant that was never redeemed must die with it.
         self.st().codes.retain(|_, c| c.seed.id != grant_id);
         revoked
@@ -1168,13 +1179,14 @@ impl OAuthServer {
     }
 
     /// Revokes every grant and drops all unredeemed codes; returns grants revoked.
-    pub fn revoke_all(&self) -> usize {
-        let n = self
-            .store
-            .revoke_all(self.clock.now_ms())
-            .map_or(0, |v| v.len());
+    ///
+    /// # Errors
+    ///
+    /// When the store could not record it. Every token is refused all the same until the process ends.
+    pub fn revoke_all(&self) -> Result<usize, StoreError> {
+        let revoked = self.store.revoke_all(self.clock.now_ms());
         self.st().codes.clear();
-        n
+        Ok(revoked?.len())
     }
 
     /// After an issuer change (see [`Store::issuer_changed`]): revokes everything and adopts the

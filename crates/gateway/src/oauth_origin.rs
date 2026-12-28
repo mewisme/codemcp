@@ -17,7 +17,7 @@ use axum::routing::{get, post};
 use codemcp_mcp::{MAX_REQUEST_BYTES, McpServer};
 use codemcp_oauth::{
     AuthorizeError, AuthorizeParams, BrowserBinding, BrowserPoll, OAuthServer, TokenResult,
-    VerifyError,
+    VerifyError, consent_code,
 };
 use codemcp_protocol::Category;
 use serde_json::{Value, json};
@@ -132,10 +132,22 @@ impl OAuthOrigin {
     }
 }
 
-/// Binds `127.0.0.1:port` (0 = ephemeral). A busy fixed port is an error, never silently replaced: the tunnel route
-/// points at it.
-pub async fn serve(p: OriginParams, port: u16) -> std::io::Result<OAuthOrigin> {
-    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
+/// What to do when the wanted loopback port is taken.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BusyPort {
+    /// Report it: the owner's proxy points at exactly that port.
+    Fail,
+    /// Listen on another port: nothing outside points at it.
+    PickAnother,
+}
+
+/// Binds `127.0.0.1:port` (0 = ephemeral).
+pub async fn serve(p: OriginParams, port: u16, busy: BusyPort) -> std::io::Result<OAuthOrigin> {
+    let bind = |port| TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)));
+    let listener = match bind(port).await {
+        Err(_) if port != 0 && busy == BusyPort::PickAnother => bind(0).await?,
+        r => r?,
+    };
     let addr = listener.local_addr()?;
     let alive = Arc::new(AtomicBool::new(true));
     let path_of = |name: &str| {
@@ -336,7 +348,17 @@ async fn mcp_post(State(st): State<Arc<State_>>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let token = match verify(&st, &parts.headers) {
         Ok(t) => t,
-        Err(r) => return r,
+        Err(r) => {
+            // What it asked for is unknown: the body of an unauthenticated request is not read.
+            if let Some(hub) = st.p.hub.upgrade() {
+                hub.catalogs.requested(
+                    crate::client_catalogs::UNAUTHENTICATED,
+                    "",
+                    Some(i64::from(r.status().as_u16())),
+                );
+            }
+            return r;
+        }
     };
     let Ok(bytes) = axum::body::to_bytes(body, MAX_REQUEST_BYTES).await else {
         return json_error(StatusCode::PAYLOAD_TOO_LARGE, -32600, "request too large");
@@ -403,9 +425,22 @@ fn esc(s: &str) -> String {
     o
 }
 
-fn html(status: StatusCode, head: &str, title: &str, message: &str) -> Response {
+/// A static page; `code` is shown large under the message.
+fn html(
+    status: StatusCode,
+    head: &str,
+    title: &str,
+    message: &str,
+    code: Option<&str>,
+) -> Response {
+    let code = code.map_or_else(String::new, |c| {
+        format!(
+            "<p style=\"font:600 2rem ui-monospace,monospace;letter-spacing:.1em\">{}</p>",
+            esc(c)
+        )
+    });
     let body = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{head}<title>{}</title><style>body{{font:16px system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem}}</style></head><body><h1>{}</h1><p>{}</p></body></html>",
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{head}<title>{}</title><style>body{{font:16px system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem}}</style></head><body><h1>{}</h1><p>{}</p>{code}</body></html>",
         esc(title),
         esc(title),
         esc(message)
@@ -436,7 +471,7 @@ fn html(status: StatusCode, head: &str, title: &str, message: &str) -> Response 
 }
 
 fn error_page(status: StatusCode, message: &str) -> Response {
-    html(status, "", "Authorization failed", message)
+    html(status, "", "Authorization failed", message, None)
 }
 
 fn waiting_page(authorize_path: &str, id: &str) -> Response {
@@ -450,7 +485,8 @@ fn waiting_page(authorize_path: &str, id: &str) -> Response {
         StatusCode::OK,
         &head,
         "Waiting for approval in VS Code",
-        "Approve this connection in your VS Code window. This page continues automatically.",
+        "Approve this connection in your VS Code window, and only if it shows the same code. This page continues automatically.",
+        Some(&consent_code(id)),
     )
 }
 

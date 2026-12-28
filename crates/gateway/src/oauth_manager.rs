@@ -3,10 +3,11 @@
 
 use crate::endpoint::write_json_private;
 use crate::hub::Hub;
-use crate::oauth_origin::{Bindings, OAuthOrigin, OriginParams, serve};
+use crate::oauth_origin::{Bindings, BusyPort, OAuthOrigin, OriginParams, serve};
+use crate::redial::{Attempts, Redial};
 use codemcp_mcp::McpServer;
 use codemcp_oauth::{
-    ClientIdentity, Decision, GrantStatus, GrantView, HttpClientResolver, IssuerConfig,
+    ClientIdentity, Decision, GrantStatus, GrantView, HttpClientResolver, IssuedFor, IssuerConfig,
     OAuthServer, Page, PendingConsent, PendingView, Store, StoreError, SystemClock,
     WorkspaceBinding,
 };
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 use url::{Host, Url};
 
@@ -66,6 +67,55 @@ impl Default for Persisted {
             prefer: None,
         }
     }
+}
+
+/// Whether `host` is a Quick Tunnel name: it dies with its tunnel.
+fn is_temporary(host: &str) -> bool {
+    host.to_ascii_lowercase().ends_with(".trycloudflare.com")
+}
+
+fn temporary_url(url: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(is_temporary))
+        .unwrap_or(false)
+}
+
+/// Who answers for the grants of the previous address when the address changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AddressChange {
+    /// The owner accepted that they end.
+    Confirmed,
+    /// The owner is changing settings and can still be asked.
+    Ask,
+    /// CodeMCP follows its tunnels by itself; there is nobody to ask.
+    Unattended,
+}
+
+impl AddressChange {
+    /// Whether moving to `next` (`None`: a Quick Tunnel address not assigned yet) would end grants nobody gave up. The
+    /// grants of a Quick Tunnel address are lost with that address, so replacing it takes nothing more away.
+    fn needs_owner(self, issued: &IssuedFor, next: Option<&str>) -> bool {
+        if self == Self::Confirmed || issued.active == 0 || next == Some(issued.issuer.as_str()) {
+            return false;
+        }
+        let follows = self == Self::Unattended || next.is_none_or(temporary_url);
+        !(follows && temporary_url(&issued.issuer))
+    }
+}
+
+/// Why the origin is not running: a stable code and an English sentence.
+type Failure = (&'static str, String);
+
+/// The Named Tunnel whose address the clients were approved for is not there. Nothing is published until it returns.
+const NAMED_UNAVAILABLE: &str = "named_unavailable";
+/// The address CodeMCP would use is not the one the clients were approved for.
+const ADDRESS_CHANGED: &str = "address_changed";
+const START_FAILED: &str = "start_failed";
+const ROLLBACK_FAILED: &str = "rollback_failed";
+
+fn start_failed(m: impl Into<String>) -> Failure {
+    (START_FAILED, m.into())
 }
 
 /// The URLs derived from the settings.
@@ -210,6 +260,8 @@ struct Mstate {
     starting: bool,
     error: Option<(String, String)>,
     self_test: Option<(i64, bool)>,
+    /// The address was replaced without the owner's doing; clients have to be given the new one.
+    moved: bool,
 }
 
 /// Grants whose move to the active workspace is waiting for the owner, and grants asked recently without an approval.
@@ -228,6 +280,7 @@ pub struct OAuthManager {
     rebinds: Mutex<Rebinds>,
     gate: tokio::sync::Mutex<()>,
     st: Mutex<Mstate>,
+    watcher: Mutex<Option<JoinHandle<()>>>,
 }
 
 fn open_store(dir: &Path) -> Result<(Store, bool), String> {
@@ -275,6 +328,24 @@ fn all_grants(server: &OAuthServer) -> Vec<GrantView> {
     out
 }
 
+fn address_changed(i: &IssuedFor) -> Failure {
+    (
+        ADDRESS_CHANGED,
+        format!(
+            "the public URL changed: {} authorized clients were approved for the previous issuer {} and would stop working. Repeat the change with confirmIssuerChange to revoke them and continue",
+            i.active, i.issuer
+        ),
+    )
+}
+
+/// What to report when the database did not record a revocation.
+fn not_recorded(_: StoreError) -> ProtocolError {
+    ProtocolError::new(
+        ErrorCode::Internal,
+        "storage: the revocation is in force now but could not be saved; until it is saved, restarting the gateway would undo it",
+    )
+}
+
 impl OAuthManager {
     /// Creates a manager; settings are read from `<state_dir>/oauth/config.json`.
     pub fn new(hub: Weak<Hub>, mcp: Arc<McpServer>, state_dir: &Path) -> Self {
@@ -291,7 +362,7 @@ impl OAuthManager {
             .as_deref()
             .and_then(|u| Url::parse(u).ok())
             .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-            .is_some_and(|h| h.ends_with(".trycloudflare.com"))
+            .is_some_and(|h| is_temporary(&h))
         {
             cfg.public_url = None;
         }
@@ -306,6 +377,7 @@ impl OAuthManager {
                 cfg,
                 ..Mstate::default()
             }),
+            watcher: Mutex::new(None),
         }
     }
 
@@ -637,32 +709,15 @@ impl OAuthManager {
         }
     }
 
-    /// Starts the origin when OAuth is enabled and it is not running (idempotent).
+    /// Starts the origin when OAuth is enabled and it is not running, and replaces a Quick Tunnel that ended.
     pub async fn ensure(&self) {
         let _gate = self.gate.lock().await;
         let cfg = self.st().cfg.clone();
-        if !cfg.enabled || self.st().live.is_some() {
+        if !cfg.enabled || (self.st().live.is_some() && !self.quick_ended().await) {
             return;
         }
-        {
-            let mut st = self.st();
-            st.starting = true;
-            st.error = None;
-        }
-        let r = self.start_planned(&cfg, false).await;
-        match r {
-            Ok(mut live) => {
-                self.adopt(&mut live).await;
-                let mut st = self.st();
-                st.starting = false;
-                st.live = Some(live);
-            }
-            Err(m) => {
-                let mut st = self.st();
-                st.starting = false;
-                st.error = Some(("start_failed".to_owned(), m));
-            }
-        }
+        self.st().starting = true;
+        self.publish(&cfg).await;
     }
 
     /// Re-chooses the automatic address after the Named Tunnel was set up, changed or stopped: a Named Tunnel in
@@ -673,7 +728,79 @@ impl OAuthManager {
         if !cfg.enabled || !Self::automatic(&cfg) {
             return;
         }
-        let planned = self.plan(&cfg).await;
+        self.publish(&cfg).await;
+    }
+
+    /// Whether the Quick Tunnel that carries the running origin has given up. It cannot come back on its address.
+    async fn quick_ended(&self) -> bool {
+        let quick = self
+            .st()
+            .live
+            .as_ref()
+            .is_some_and(|l| l.ingress == Ingress::Quick);
+        let cf = self
+            .hub
+            .upgrade()
+            .and_then(|h| h.cloudflare_manager().cloned());
+        match cf {
+            Some(cf) if quick => cf.oauth_quick_ended().await,
+            _ => false,
+        }
+    }
+
+    /// Whether [`Self::ensure`] has something to repair: an automatic address whose Quick Tunnel ended, or whose start
+    /// failed for a reason that may pass. An address that waits for the owner or for the Named Tunnel is not retried.
+    async fn needs_repair(&self) -> bool {
+        let failed = {
+            let st = self.st();
+            if !st.cfg.enabled || st.starting || !Self::automatic(&st.cfg) {
+                return false;
+            }
+            st.live.is_none()
+                && st.error.as_ref().is_some_and(|(code, _)| {
+                    matches!(code.as_str(), START_FAILED | ROLLBACK_FAILED)
+                })
+        };
+        failed || self.quick_ended().await
+    }
+
+    /// Repairs an automatic address in the background, waiting longer after each attempt. Ends with the gateway.
+    pub fn watch(self: &Arc<Self>, redial: Redial) {
+        let me = Arc::downgrade(self);
+        let task = tokio::spawn(async move {
+            let mut attempts = Attempts::default();
+            let mut due: Option<Instant> = None;
+            loop {
+                tokio::time::sleep(redial.poll()).await;
+                let Some(me) = me.upgrade() else {
+                    return;
+                };
+                if !me.needs_repair().await {
+                    due = None;
+                    attempts.serving(Instant::now(), &redial);
+                    continue;
+                }
+                attempts.not_serving();
+                let at = *due.get_or_insert_with(|| Instant::now() + attempts.next_delay(&redial));
+                if Instant::now() >= at {
+                    due = None;
+                    me.ensure().await;
+                }
+            }
+        });
+        let old = self
+            .watcher
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(task);
+        if let Some(old) = old {
+            old.abort();
+        }
+    }
+
+    /// Brings the origin to the address the settings call for. The caller holds the gate.
+    async fn publish(&self, cfg: &Persisted) {
+        let planned = self.plan(cfg, AddressChange::Unattended).await;
         let same = match &planned {
             Ok((eff, ingress)) => {
                 let want = resolve(eff).ok().map(|u| u.issuer);
@@ -685,6 +812,7 @@ impl OAuthManager {
             Err(_) => false,
         };
         if same {
+            self.st().starting = false;
             return;
         }
         let previous = {
@@ -697,84 +825,149 @@ impl OAuthManager {
             live.stop().await;
         }
         let r = match planned {
-            Ok((eff, ingress)) => self.start_live(&eff, true).await.map(|mut l| {
-                l.ingress = ingress;
-                l
-            }),
-            Err(m) => Err(m),
+            Ok((eff, ingress)) => {
+                self.start_live(&eff, ingress, AddressChange::Unattended)
+                    .await
+            }
+            Err(e) => Err(e),
         };
         match r {
             Ok(mut live) => {
+                let moved = live.adopt_pending;
                 self.adopt(&mut live).await;
                 let mut st = self.st();
                 st.starting = false;
                 st.self_test = None;
+                st.moved |= moved;
                 st.live = Some(live);
             }
-            Err(m) => {
+            Err((code, m)) => {
                 let mut st = self.st();
                 st.starting = false;
                 st.self_test = None;
-                st.error = Some(("start_failed".to_owned(), m));
+                st.error = Some((code.to_owned(), m));
             }
         }
+    }
+
+    /// The Named Tunnel's hostname when an automatic address uses it. A Named Tunnel in Access mode is never reused:
+    /// its hostname is protected by Access, which OAuth clients cannot satisfy.
+    async fn named_host(&self, cfg: &Persisted) -> Option<String> {
+        if cfg.prefer.as_deref() == Some("quick") {
+            return None;
+        }
+        let hub = self.hub.upgrade()?;
+        let (host, mode) = hub.cloudflare_manager()?.named_plan().await?;
+        (mode == "oauth").then_some(host)
+    }
+
+    /// What the stored grants were issued for; `None` without a readable database (starting reports a damaged one).
+    fn issued_for(&self) -> Option<IssuedFor> {
+        let running = self.st().live.as_ref().map(|l| l.server.store().clone());
+        let store = match running {
+            Some(s) => s,
+            None => {
+                let path = self.dir.join("oauth.db");
+                if !path.exists() {
+                    return None;
+                }
+                Store::open(&path).ok()?
+            }
+        };
+        store.issued_for(now_ms()).ok()?
+    }
+
+    /// How many working grants turning OAuth on would end, because the address it would use is not theirs.
+    pub async fn grants_lost_by_enabling(&self) -> usize {
+        let cfg = self.st().cfg.clone();
+        let next = if Self::automatic(&cfg) {
+            self.named_host(&cfg).await.map(|h| format!("https://{h}"))
+        } else {
+            match resolve(&cfg) {
+                Ok(u) => Some(u.issuer),
+                Err(_) => return 0,
+            }
+        };
+        self.issued_for()
+            .filter(|i| AddressChange::Ask.needs_owner(i, next.as_deref()))
+            .map_or(0, |i| i.active)
     }
 
     /// Chooses where the origin is published. An owner-chosen URL (or development loopback) is left alone. Otherwise
-    /// the Named Tunnel carries OAuth when one is set up in OAuth mode, and a Quick Tunnel is started when none is.
-    /// A Named Tunnel in Access mode is never reused: its hostname is protected by Access, which OAuth clients
-    /// cannot satisfy.
-    async fn plan(&self, cfg: &Persisted) -> Result<(Persisted, Ingress), String> {
-        let hub = self.hub.upgrade();
-        let cf = hub.as_ref().and_then(|h| h.cloudflare_manager());
+    /// the Named Tunnel carries OAuth when one is set up in OAuth mode, and a Quick Tunnel is started when none is,
+    /// unless clients were approved for a lasting address: they would lose access for good, so OAuth waits instead.
+    async fn plan(
+        &self,
+        cfg: &Persisted,
+        change: AddressChange,
+    ) -> Result<(Persisted, Ingress), Failure> {
         if !Self::automatic(cfg) {
             return Ok((cfg.clone(), Ingress::Manual));
         }
-        let cf = cf.ok_or_else(|| "Cloudflare tunnels are not available".to_owned())?;
+        let cf = self
+            .hub
+            .upgrade()
+            .and_then(|h| h.cloudflare_manager().cloned())
+            .ok_or_else(|| start_failed("Cloudflare tunnels are not available"))?;
         let mut eff = cfg.clone();
-        match cf.named_plan().await {
-            Some((host, mode)) if mode == "oauth" && cfg.prefer.as_deref() != Some("quick") => {
-                eff.public_url = Some(format!("https://{host}"));
-                Ok((eff, Ingress::Named))
-            }
-            // No Named Tunnel, one in Access mode (its hostname is protected by Access, which OAuth clients cannot
-            // satisfy), or the owner chose the Quick Tunnel: a Quick Tunnel carries OAuth.
-            _ => {
-                let url = cf.ensure_oauth_quick().await.map_err(|e| e.message)?;
-                eff.public_url = Some(url);
-                Ok((eff, Ingress::Quick))
-            }
+        if let Some(host) = self.named_host(cfg).await {
+            eff.public_url = Some(format!("https://{host}"));
+            return Ok((eff, Ingress::Named));
         }
+        if let Some(i) = self.issued_for().filter(|i| change.needs_owner(i, None)) {
+            return Err(if change == AddressChange::Ask {
+                address_changed(&i)
+            } else {
+                (
+                    NAMED_UNAVAILABLE,
+                    format!(
+                        "OAuth waits for {}: {} authorized clients were approved for that address and would lose access at another one",
+                        i.issuer, i.active
+                    ),
+                )
+            });
+        }
+        let url = cf
+            .ensure_oauth_quick()
+            .await
+            .map_err(|e| start_failed(e.message))?;
+        eff.public_url = Some(url);
+        Ok((eff, Ingress::Quick))
     }
 
-    /// Plans the address and starts the origin on it. A Quick Tunnel address is new on every start, so its previous
-    /// grants (which belonged to the old address) are replaced without asking.
-    async fn start_planned(&self, cfg: &Persisted, confirm: bool) -> Result<Live, String> {
-        let (eff, ingress) = self.plan(cfg).await?;
-        let mut live = self
-            .start_live(&eff, confirm || ingress == Ingress::Quick)
-            .await?;
-        live.ingress = ingress;
-        Ok(live)
+    /// Plans the address and starts the origin on it.
+    async fn start_planned(&self, cfg: &Persisted, change: AddressChange) -> Result<Live, Failure> {
+        let (eff, ingress) = self.plan(cfg, change).await?;
+        self.start_live(&eff, ingress, change).await
     }
 
     async fn start_live(
         &self,
         cfg: &Persisted,
-        confirm_issuer_change: bool,
-    ) -> Result<Live, String> {
-        let urls = resolve(cfg)?;
+        ingress: Ingress,
+        change: AddressChange,
+    ) -> Result<Live, Failure> {
+        let urls = resolve(cfg).map_err(start_failed)?;
         let mut icfg = IssuerConfig::new(&urls.issuer, &urls.resource);
         icfg.scopes_supported.clone_from(&cfg.scopes);
         icfg.allow_loopback_http = !urls.secure;
-        icfg.validate().map_err(|e| e.to_string())?;
+        icfg.validate().map_err(|e| start_failed(e.to_string()))?;
         std::fs::create_dir_all(&self.dir)
-            .map_err(|_| "the OAuth state directory could not be created".to_owned())?;
-        let (store, storage_reset) = open_store(&self.dir)?;
+            .map_err(|_| start_failed("the OAuth state directory could not be created"))?;
+        let (store, storage_reset) = open_store(&self.dir).map_err(start_failed)?;
         let clock = Arc::new(SystemClock);
         let resolver = Arc::new(HttpClientResolver::new(&icfg, clock.clone()));
-        let server =
-            Arc::new(OAuthServer::new(icfg, store, clock, resolver).map_err(|e| e.to_string())?);
+        let issued = store
+            .issued_for(now_ms())
+            .map_err(|_| start_failed("the OAuth database could not be read"))?;
+        // Grants of another issuer are refused by validation, so they stay unusable until the change is committed.
+        if let Some(i) = issued.filter(|i| change.needs_owner(i, Some(&urls.issuer))) {
+            return Err(address_changed(&i));
+        }
+        let server = Arc::new(
+            OAuthServer::new(icfg, store, clock, resolver)
+                .map_err(|e| start_failed(e.to_string()))?,
+        );
         {
             // The server revokes a grant itself when it sees a replayed code or refresh token.
             let (hub, bindings) = (self.hub.clone(), self.bindings.clone());
@@ -785,11 +978,7 @@ impl OAuthManager {
                 }
             });
         }
-        // Grants of another issuer are refused by validation, so they stay unusable until the change is committed.
         let adopt_pending = server.store().issuer_changed();
-        if adopt_pending && !confirm_issuer_change {
-            return Err("the public URL changed: every existing grant belongs to the previous issuer and would stop working. Repeat the change with confirmIssuerChange to revoke them and continue".to_owned());
-        }
         let origin = serve(
             OriginParams {
                 server: Arc::clone(&server),
@@ -802,11 +991,16 @@ impl OAuthManager {
                 bindings: self.bindings.clone(),
             },
             cfg.port,
+            // Only the owner's own proxy is pointed at the port; a tunnel hands requests over in memory.
+            if ingress == Ingress::Manual {
+                BusyPort::Fail
+            } else {
+                BusyPort::PickAnother
+            },
         )
         .await
         .map_err(|_| {
-            "the origin port is not available; choose another port and update the tunnel's service URL"
-                .to_owned()
+            start_failed("the origin port is not available; choose another port and update the tunnel's service URL")
         })?;
         let sweeper = {
             let s = Arc::clone(&server);
@@ -819,7 +1013,7 @@ impl OAuthManager {
             })
         };
         Ok(Live {
-            ingress: Ingress::Manual,
+            ingress,
             server,
             origin,
             sweeper,
@@ -913,6 +1107,11 @@ impl OAuthManager {
             }
             if !Self::automatic(&new) {
                 let urls = resolve(&new).map_err(|m| bad(&m))?;
+                if is_temporary(&urls.host) {
+                    return Err(bad(
+                        "publicUrl must not be a trycloudflare.com address: it belongs to a Quick Tunnel and ends with it",
+                    ));
+                }
                 if new.public_url.is_some() {
                     new.public_url = Some(urls.issuer);
                 }
@@ -927,6 +1126,7 @@ impl OAuthManager {
                 st.starting = false;
                 st.error = None;
                 st.self_test = None;
+                st.moved = false;
                 st.live.take()
             };
             if let Some(live) = previous {
@@ -957,7 +1157,12 @@ impl OAuthManager {
         if let Some(live) = previous.take() {
             live.stop().await;
         }
-        let started = self.start_planned(&new, confirm).await;
+        let change = if confirm {
+            AddressChange::Confirmed
+        } else {
+            AddressChange::Ask
+        };
+        let started = self.start_planned(&new, change).await;
         let failure = match started {
             Ok(mut live) => match self.persist(&new) {
                 Ok(()) => {
@@ -967,6 +1172,7 @@ impl OAuthManager {
                         st.cfg = new.clone();
                         st.starting = false;
                         st.self_test = None;
+                        st.moved = false;
                         st.live.replace(live)
                     };
                     if let Some(old_live) = displaced {
@@ -980,22 +1186,27 @@ impl OAuthManager {
                     e.message
                 }
             },
-            Err(m) => m,
+            Err((_, m)) => m,
         };
         // Back to what was acknowledged before: the running origin (kept when it overlapped) or a restored one.
         let mut error = None;
         let needs_restore = self.st().live.is_none() && old.enabled;
         let restored = if needs_restore {
-            match self.start_planned(&old, false).await {
+            match self.start_planned(&old, AddressChange::Unattended).await {
                 Ok(mut live) => {
                     self.adopt(&mut live).await;
                     Some(live)
                 }
-                Err(m) => {
-                    error = Some((
-                        "rollback_failed".to_owned(),
-                        format!("the previous address could not be restored: {m}"),
-                    ));
+                Err((code, m)) => {
+                    error = Some(if code == START_FAILED {
+                        (
+                            ROLLBACK_FAILED.to_owned(),
+                            format!("the previous address could not be restored: {m}"),
+                        )
+                    } else {
+                        // It was waiting for its address before, and still is.
+                        (code.to_owned(), m)
+                    });
                     None
                 }
             }
@@ -1075,7 +1286,8 @@ impl OAuthManager {
             "scopesOffered": cfg.scopes,
             "pendingConsents": pending,
             "grants": {"active": active, "total": total},
-            "issuerChanged": st.live.as_ref().is_some_and(|l| l.server.store().issuer_changed()),
+            // Said until the first client is approved at the new address.
+            "issuerChanged": st.live.as_ref().is_some_and(|l| l.server.store().issuer_changed()) || (st.moved && active == 0),
             "error": error.map(|(code, message)| json!({"code": code, "message": message})),
             "lastSelfTest": st.self_test.map(|(at, ok)| json!({"at": at, "ok": ok})),
         })
@@ -1168,13 +1380,16 @@ impl OAuthManager {
             self.bindings.forget(principal);
         }
         let revoked = server.revoke_grant(id);
-        if revoked && let Some(principal) = principal {
+        // A revocation that could not be saved is in force as well.
+        if *revoked.as_ref().unwrap_or(&true)
+            && let Some(principal) = principal
+        {
             self.bindings.forget(&principal);
             if let Some(hub) = self.hub.upgrade() {
                 hub.on_principal_revoked(&principal);
             }
         }
-        Ok(json!({"revoked": revoked}))
+        Ok(json!({"revoked": revoked.map_err(not_recorded)?}))
     }
 
     /// `oauth.deleteRevoked`: forget only an already revoked grant. The
@@ -1226,8 +1441,23 @@ impl OAuthManager {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty() && s.len() <= 128)
             .ok_or_else(|| bad("clientId is required"))?;
-        let Some(revoked) = server.delete_static_client(id) else {
-            return Ok(json!({"deleted": false, "revoked": 0}));
+        let principals: Vec<String> = all_grants(&server)
+            .iter()
+            .filter(|g| g.client_id == id)
+            .map(|g| server.principal_id(&g.client_id, &g.id))
+            .collect();
+        let revoked = match server.delete_static_client(id) {
+            Ok(Some(revoked)) => revoked,
+            Ok(None) => return Ok(json!({"deleted": false, "revoked": 0})),
+            Err(e) => {
+                for p in &principals {
+                    self.bindings.forget(p);
+                    if let Some(hub) = self.hub.upgrade() {
+                        hub.on_principal_revoked(p);
+                    }
+                }
+                return Err(not_recorded(e));
+            }
         };
         for g in &revoked {
             self.bindings.forget(&g.principal);
@@ -1243,12 +1473,12 @@ impl OAuthManager {
     /// `oauth.revokeAll`.
     pub fn revoke_all(&self) -> Result<Value, ProtocolError> {
         let server = self.server()?;
-        let n = server.revoke_all();
+        let revoked = server.revoke_all();
         self.bindings.clear();
         if let Some(hub) = self.hub.upgrade() {
             hub.on_principal_revoked("oauth:");
         }
-        Ok(json!({"revoked": n}))
+        Ok(json!({"revoked": revoked.map_err(not_recorded)?}))
     }
 
     /// `oauth.test`: checks the public URL from this machine the way a remote client would.
@@ -1384,6 +1614,14 @@ impl OAuthManager {
 
     /// Stops the origin (gateway shutdown).
     pub async fn shutdown(&self) {
+        let watcher = self
+            .watcher
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(w) = watcher {
+            w.abort();
+        }
         let _gate = self.gate.lock().await;
         let live = self.st().live.take();
         if let Some(l) = live {
@@ -1488,6 +1726,9 @@ async fn consent(hub: &Weak<Hub>, server: &OAuthServer, p: &PendingConsent) -> b
     let payload = json!({
         "consentId": p.id,
         "decisionToken": p.decision_token,
+        "code": view.code,
+        "requestOrigin": view.request_origin,
+        "startedAtUnixMs": view.created_ms,
         "client": client_json(&view),
         "redirectUri": view.redirect_uri,
         "redirectHost": view.redirect_host,

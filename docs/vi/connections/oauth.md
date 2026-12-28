@@ -18,7 +18,7 @@ CodeMCP có thể công khai MCP endpoint qua **OAuth 2.1** để ChatGPT, Claud
    - **Reverse proxy/tunnel tự vận hành:** forward hostname đến `localOriginUrl` và **giữ nguyên header `Host: mcp.example.com`**. Gateway so sánh `Host` với tên đã cấu hình; không tin `X-Forwarded-*`.
 3. Chọn **Run discovery check** (IPC `oauth.test`). Nó kiểm tra metadata công khai, issuer/resource, hỗ trợ PKCE `S256`, và `/mcp` không token trả `401` với challenge `resource_metadata`. **Không chứng minh client ChatGPT thực sự đăng nhập được.**
 4. Chọn **Copy MCP URL** và đưa URL này vào MCP client. Client tự discovery authorization server.
-5. Lần kết nối đầu mở trang browser **Waiting for approval in VS Code** và consent trong cửa sổ active. Trang cho biết tên client, cách nhận diện, địa chỉ redirect và các scope được yêu cầu. Khi Approve, grant xuất hiện tại **Authentication → Authorized clients**.
+5. Lần kết nối đầu mở trang browser **Waiting for approval in VS Code** và consent trong cửa sổ active. Trang cho biết tên client, cách nhận diện, địa chỉ redirect và các scope được yêu cầu. Cả hai trang hiện cùng một mã ngắn: hãy so sánh, và từ chối yêu cầu có mã khác với mã trong trình duyệt của bạn hoặc yêu cầu bạn không bắt đầu. Khi Approve, grant xuất hiện tại **Authentication → Authorized clients**.
 6. Có thể **Revoke** một grant hoặc **Revoke all** ngay lập tức; request tiếp theo sẽ bị từ chối và [những gì client đang chạy](../guides/permissions-and-operations.md#khi-client-hủy-mất-kết-nối-hoặc-mất-quyền-truy-cập) bị dừng.
 
 ## Scopes
@@ -36,7 +36,8 @@ Scope OAuth **không nâng permission mode**. Workspace Trust, permission mode, 
 - Grant thuộc workspace được duyệt. Nếu chuyển workspace, request nhận `WorkspaceChanged` ("kết nối được duyệt cho workspace khác; hãy duyệt việc chuyển nó sang workspace này trong VS Code rồi thử lại") và cửa sổ đang giữ workspace mở một trang hỏi grant có được đi theo bạn không. **Approve** chuyển grant sang workspace này: quyền, token và hạn dùng không đổi, client chỉ cần thử lại. **Deny**, đóng trang, Escape, hết hạn hoặc workspace đổi giữa chừng thì grant ở nguyên chỗ cũ và một phút sau mới hỏi lại. Quay về workspace cũ mà chưa chuyển thì grant lại dùng được ở đó.
 - Nếu không có window active/không thể liên lạc, consent bị từ chối ngay. Timeout, câu trả lời sai request hoặc workspace đổi lúc đang hỏi đều dẫn tới từ chối.
 - Grants, clients và revocation được lưu trong `<state-dir>/oauth/oauth.db`, chỉ lưu hash, **không lưu token gốc**; tồn tại qua restart. Pending consent và authorization code thì không. Database hỏng được chuyển thành `oauth.db.corrupt-<time>`, tạo mới và status `storage_reset` (mất các grant cũ).
-- Thay public origin cũng thay **issuer**, làm tất cả grant cũ không hợp lệ; cần xác nhận bằng `confirmIssuerChange` trước khi chuyển, rồi thu hồi grant.
+- Thu hồi mà không ghi được vào database (chẳng hạn đầy đĩa) được báo là lỗi (`storage`). Việc thu hồi vẫn có hiệu lực ngay và gateway tiếp tục thử lưu; khi chưa lưu được, khởi động lại sẽ làm mất việc thu hồi đó.
+- Thay public origin cũng thay **issuer**, làm tất cả grant cũ không hợp lệ. Khi còn client được ủy quyền, phải xác nhận bằng `confirmIssuerChange` trước khi chuyển, rồi grant bị thu hồi. Không còn grant nào hoạt động thì không hỏi.
 
 ## Hợp đồng IPC (dành cho UI và test)
 
@@ -55,9 +56,9 @@ Scope OAuth **không nâng permission mode**. Workspace Trust, permission mode, 
 | `ingress.setLocalAuth` | `{mode:"bearer"\|"none",acknowledge?}` | `{mode}` |
 | `auth.status` | `{}` | `{revision, requireAuth, methods:{oauth,bearer}, routes, offBlockers, storageError}` |
 | `auth.preview` | `{requireAuth,oauth,bearer}` | `{revision, after, reduces, sessions, blockers, warnings}` (không đổi gì) |
-| `auth.apply` | `{requireAuth,oauth,bearer,revision,acknowledge?}` | trạng thái mới; nguyên tử, tắt xác thực cần `acknowledge` |
+| `auth.apply` | `{requireAuth,oauth,bearer,revision,acknowledge?,confirmIssuerChange?}` | trạng thái mới; nguyên tử, tắt xác thực cần `acknowledge`, cần `confirmIssuerChange` khi preview cảnh báo `issuer_changes` |
 
-`oauth.status.state` gồm `not_configured` (cả khi disabled), `starting`, `ready`, `unreachable` (self-test thất bại), `awaiting_approval`, `error`. `grants` có `active`/`total`. `oauth.grants` trả `id`, `clientId`, `clientDisplay`, `identity`, `scopes`, thời điểm tạo/lần sử dụng/hết hạn, `status`, `workspace`.
+`oauth.status.state` gồm `not_configured` (cả khi disabled), `starting`, `ready`, `unreachable` (self-test thất bại, hoặc tunnel mang OAuth đã kết thúc), `awaiting_approval`, `error`. `error.code` là `named_unavailable` hoặc `address_changed`: xem [bên dưới](#oauth-được-công-khai-ở-đâu). `grants` có `active`/`total`. `oauth.grants` trả `id`, `clientId`, `clientDisplay`, `identity`, `scopes`, thời điểm tạo/lần sử dụng/hết hạn, `status`, `workspace`.
 
 Cửa sổ trả lời `ui.oauth.consent` bằng `{consentId, decisionToken, approve, scopes}`. Token quyết định chỉ được gửi tới cửa sổ active và không xuất hiện trong status.
 
@@ -81,20 +82,23 @@ thức nào xét nó: credential bị từ chối không bao giờ được th�
 kết nối sẽ bị ngắt, và hỏi trước khi áp dụng; nếu có phần nào thất bại thì không gì thay đổi. Khi còn yêu cầu xác thực
 phải bật ít nhất một phương thức. Chỉ tắt được **Require authentication** cho endpoint cục bộ (loopback), khi OAuth tắt
 và không cấu hình tunnel nào, và nó bật lại khi gateway khởi động lại. Bật OAuth có thể khởi động Quick Tunnel để công
-khai nó.
+khai nó. Nếu OAuth sẽ chạy ở địa chỉ khác với địa chỉ mà các client đã được duyệt, câu hỏi cũng cho biết bao nhiêu client sẽ
+ngừng hoạt động.
 
 ## OAuth được công khai ở đâu?
 
 Khi không điền public URL thủ công, gateway tự chọn:
 
 1. **Named Tunnel** có `authMode: oauth`: OAuth dùng hostname của Named. Khi hostname giữ nguyên, grant có thể tiếp tục hợp lệ.
-2. **Nếu không có Named phù hợp:** CodeMCP khởi động Quick Tunnel **riêng cho OAuth**, dừng khi tắt OAuth. Đây là môi trường phát triển: mỗi lần khởi động hostname khác, issuer khác, grant cũ bị thay và client phải cấu hình lại. Nó **khác** Quick Tunnel bearer read-only khởi động bằng lệnh **Start Quick Tunnel…**.
+2. **Nếu không có Named phù hợp:** CodeMCP khởi động Quick Tunnel **riêng cho OAuth**, dừng khi tắt OAuth. Đây là môi trường phát triển: mỗi lần khởi động hostname khác, issuer khác, grant cũ bị thay và client phải cấu hình lại. Nó **khác** Quick Tunnel bearer read-only khởi động bằng lệnh **Start Quick Tunnel…**. Khi tunnel này kết thúc hẳn (máy ngủ, mất mạng vài phút), trạng thái là **Unreachable** và gateway tự mở tunnel mới; thông báo **The public URL changed** hiện cho đến khi có client được duyệt ở địa chỉ mới.
+
+CodeMCP không bao giờ tự rời một địa chỉ lâu dài khi còn client được ủy quyền cho địa chỉ đó. Khi Named Tunnel bị dừng, bị Cloudflare từ chối hoặc chưa kết nối xong, OAuth chờ nó (`named_unavailable`) và các grant được giữ nguyên; khi tunnel có hostname khác, OAuth chờ bạn (`address_changed`). **Use another address…** trên trang chuyển OAuth sau khi bạn xác nhận rằng mọi client phải kết nối lại.
 
 Nếu Named OAuth khả dụng, **Authentication → Configuration** (hoặc **CodeMCP: Switch OAuth Address (Named / Quick Tunnel)…**) có nút **Switch to the Quick Tunnel** / **Switch to the Named Tunnel**. Đổi address phải xác nhận vì client đã được duyệt sẽ phải reconnect. Lựa chọn được lưu dưới `ingress=auto\|named\|quick`; `oauth.status` trả `ingress`, `prefer` và `available`. Chuyển sang Named sẽ đóng Quick.
 
 `oauth.configure` thực hiện **all-or-nothing**: origin mới khởi động và cấu hình mới được lưu thành công trước khi thay origin cũ và thu hồi grant issuer cũ. Khi không khởi động được (port bận, tunnel lỗi) hoặc lưu thất bại, origin cũ được giữ/khôi phục, grant không bị thu hồi, status báo trạng thái thực (`rollback_failed` nếu không khôi phục được). Consent gắn với window/workspace/activation generation khi được hỏi; nếu context đổi, kể cả đóng/mở lại đúng workspace, consent cũ bị từ chối.
 
-Named Tunnel ở `access` **không thể** vận chuyển OAuth. Khi đó OAuth dùng Quick Tunnel và tự chuyển sang Named khi Named được đổi sang `oauth`. URL người dùng nhập thủ công (**Use my own HTTPS URL…**) sẽ không được CodeMCP tự công khai; phải cấu hình proxy/tunnel ngoài. Không lưu cố định hostname `*.trycloudflare.com` được nhập thủ công. Extension gửi Named config cho gateway **trước** khi bật OAuth để tránh mở rồi đóng Quick Tunnel không cần thiết.
+Named Tunnel ở `access` **không thể** vận chuyển OAuth. Khi đó OAuth dùng Quick Tunnel và tự chuyển sang Named khi Named được đổi sang `oauth`. URL người dùng nhập thủ công (**Use my own HTTPS URL…**) sẽ không được CodeMCP tự công khai; phải cấu hình proxy/tunnel ngoài. Hostname `*.trycloudflare.com` bị từ chối ở đây. Extension gửi Named config cho gateway **trước** khi bật OAuth để tránh mở rồi đóng Quick Tunnel không cần thiết.
 
 ## Giới hạn và khắc phục sự cố
 
@@ -104,7 +108,7 @@ Named Tunnel ở `access` **không thể** vận chuyển OAuth. Khi đó OAuth 
 - `403` liên tục: header `Host` khác public hostname cấu hình; reverse proxy phải giữ nguyên Host.
 - `401 invalid_token`: token đã hết hạn, bị thu hồi, thuộc issuer khác hoặc không phải OAuth token.
 - **Waiting for approval** không kết thúc: cửa sổ không active, consent đóng hoặc timeout; yêu cầu bị deny sau tối đa 2 phút.
-- **Port busy:** port OAuth loopback được cố định; chọn port khác trong cấu hình, chỉnh route nếu dùng proxy thủ công.
+- **Port busy** (chỉ khi dùng URL HTTPS của riêng bạn): port cục bộ được cố định để route của proxy vẫn đúng. **Use my own HTTPS URL…** cũng hỏi port: nhập port khác rồi sửa route. Qua Named hoặc Quick Tunnel thì port không quan trọng, và port khác được dùng khi port đã lưu bị chiếm.
 - `devLoopback` chỉ dành cho phát triển: cho phép issuer `http://127.0.0.1:<port>` hoặc `http://localhost:<port>` và Host local, không bật production.
 - Chưa hỗ trợ: client secret cho client tự đăng ký (chỉ client do chủ máy tạo mới có), implicit/password grant, OpenID Connect ID token, chính sách scope riêng cho từng client.
 - **Kiểm thử:** server, consent và ingress được test end-to-end với gateway thật + test window double (`crates/gateway/tests/ingress/oauth_http.rs`), qua tunnel giả lập (`oauth_tunnel.rs`). **Chưa xác minh** với HTTPS public host, Cloudflare route thật hoặc connector ChatGPT/Claude thật do môi trường test không có tài khoản/domain.

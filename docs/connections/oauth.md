@@ -34,7 +34,8 @@ and none of those credentials is accepted on it (nor is an OAuth token accepted 
    the `resource_metadata` challenge.
 4. Copy the **MCP URL** into the client. The client discovers the authorization server itself.
 5. The first connection opens a browser page ("Waiting for approval in VS Code") and a prompt in the active window. It
-   names the client, how it identified itself, where the result will be sent and the scopes. Approve once; the grant is then
+   names the client, how it identified itself, where the result will be sent and the scopes. Both show the same short code:
+   compare them, and deny a request whose code is not the one in your browser or that you did not start. Approve once; the grant is then
    listed under *Authentication → Authorized clients*.
 6. **Revoke** one connection or all of them at any time. Revocation is immediate: the very next request is refused, and
    [what the client has running](../guides/permissions-and-operations.md#when-a-client-cancels-disconnects-or-loses-its-access) is stopped.
@@ -72,14 +73,16 @@ local endpoint, and a connection's principal (`oauth:<id>`) is distinct per gran
 * Grants, clients and revocations are stored in `<state dir>/oauth/oauth.db` (hashes only, never token values) and survive
   restarts; pending prompts and authorization codes do not. If the database is damaged it is set aside as
   `oauth.db.corrupt-<time>`, a new one is created and the status reports `storage_reset` (all grants are lost).
-* Changing the public origin changes the issuer, which orphans every grant. The change is refused until you confirm it
-  (`confirmIssuerChange`); confirming revokes all grants.
+* A revocation that cannot be written to the database (a full disk, for example) is reported as an error (`storage`). It is
+  in force at once all the same, and the gateway keeps trying to save it; until it is saved, a restart would undo it.
+* Changing the public origin changes the issuer, which orphans every grant. While clients are authorized the change is refused
+  until you confirm it (`confirmIssuerChange`); confirming revokes all grants. Without an active grant nothing is asked.
 
 ## IPC contract (for UI and tests)
 
 | Method | Payload | Result |
 | --- | --- | --- |
-| `oauth.status` | `{}` | `{enabled, state, issuer, mcpUrl, publicHost, localOriginUrl, port, devLoopback, scopesOffered, pendingConsents, grants: {active, total}, issuerChanged, error?: {code, message}, lastSelfTest?: {at, ok}}`; `state` is `not_configured` (also when disabled), `starting`, `ready`, `unreachable` (last self test failed), `awaiting_approval`, `error` |
+| `oauth.status` | `{}` | `{enabled, state, issuer, mcpUrl, publicHost, localOriginUrl, port, devLoopback, scopesOffered, pendingConsents, grants: {active, total}, issuerChanged, error?: {code, message}, lastSelfTest?: {at, ok}}`; `state` is `not_configured` (also when disabled), `starting`, `ready`, `unreachable` (last self test failed, or the tunnel that carries OAuth has ended), `awaiting_approval`, `error`. `error.code` `named_unavailable` and `address_changed`: see [below](#where-oauth-is-published) |
 | `oauth.configure` | `{enabled, publicUrl?, port?, devLoopback?, scopes?, confirmIssuerChange?}` | status |
 | `oauth.test` | `{}` | `{ok, checks: [{id, ok, detail}]}` |
 | `oauth.grants` | `{offset?, limit?}` | `{grants: [{id, clientId, clientDisplay, identity, scopes, createdMs, lastUsedMs, expiresMs, status, workspace}], total}` |
@@ -92,7 +95,7 @@ local endpoint, and a connection's principal (`oauth:<id>`) is distinct per gran
 | `ingress.setLocalAuth` | `{mode: "bearer" \| "none", acknowledge?}` | `{mode}` |
 | `auth.status` | `{}` | `{revision, requireAuth, methods: {oauth, bearer}, routes, offBlockers, storageError}` |
 | `auth.preview` | `{requireAuth, oauth, bearer}` | `{revision, after, reduces, sessions, blockers, warnings}` (changes nothing) |
-| `auth.apply` | `{requireAuth, oauth, bearer, revision, acknowledge?}` | the new status; atomic, `acknowledge` needed to turn authentication off |
+| `auth.apply` | `{requireAuth, oauth, bearer, revision, acknowledge?, confirmIssuerChange?}` | the new status; atomic, `acknowledge` needed to turn authentication off, `confirmIssuerChange` when the preview warned `issuer_changes` |
 
 The window answers `ui.oauth.consent` (sent by the gateway) with `{consentId, decisionToken, approve, scopes}`. Status never
 contains a secret; the decision token goes only to the active window.
@@ -122,7 +125,8 @@ On the **Sign-in** tab you change the switches and choose **Save changes**. Code
 which connected sessions will end, and asks before applying it; nothing changes if any part fails. At least one method
 must stay on while authentication is required. **Require authentication** can be turned off only for the local
 (loopback) endpoint, with OAuth off and no tunnel configured, and it comes back on when the gateway restarts. Turning
-OAuth on may start a Quick Tunnel to publish it.
+OAuth on may start a Quick Tunnel to publish it. When OAuth would come up at another address than the one your clients were
+approved for, the question also says how many of them stop working.
 
 ## Where OAuth is published
 
@@ -133,7 +137,14 @@ When you do not enter your own URL, the gateway chooses the public address:
 2. **Otherwise a Quick Tunnel**, started on demand when OAuth is enabled and stopped when OAuth is turned off. It serves only the
    OAuth origin, on the one name Cloudflare assigned; any other host is refused. The address is new on every
    start, so grants made for the old address are replaced (clients must be added again). It is separate from the read-only
-   bearer Quick Tunnel of *Start Quick Tunnel…*.
+   bearer Quick Tunnel of *Start Quick Tunnel…*. When it ends for good (the computer slept, the network was away for minutes), the
+   state is **Unreachable** and the gateway starts a new one by itself; **The public URL changed** is shown until a client is
+   approved at the new address.
+
+CodeMCP never leaves a lasting address by itself while clients are authorized for it. When the Named Tunnel is stopped, refused
+by Cloudflare or not connected yet, OAuth waits for it (`named_unavailable`) and the grants stay; when the tunnel gets another
+hostname, OAuth waits for you (`address_changed`). **Use another address…** on the page moves OAuth after you confirm that
+every client must connect again.
 
 When a Named Tunnel in OAuth mode is available, **Authentication → Configuration** (or *CodeMCP: Switch OAuth Address (Named / Quick
 Tunnel)…*) shows **Switch to the Quick Tunnel** / **Switch to the Named Tunnel**. It asks first, because the public address changes
@@ -144,8 +155,7 @@ A change of OAuth settings (`oauth.configure`) is all or nothing. The replacemen
 
 A Named Tunnel in `access` authMode is never used for OAuth: its hostname is protected by Cloudflare Access, which OAuth clients
 cannot satisfy. OAuth uses a Quick Tunnel instead, and moves onto the Named Tunnel as soon as it is in OAuth mode. An address you enter yourself
-(*Use my own HTTPS URL…*) is left alone and nothing is published for it; a saved `*.trycloudflare.com` address is never kept as
-one. The editor asks the gateway to start OAuth after it has pushed the Named Tunnel settings, so a Quick Tunnel is not started
+(*Use my own HTTPS URL…*) is left alone and nothing is published for it; a `*.trycloudflare.com` address is refused there. The editor asks the gateway to start OAuth after it has pushed the Named Tunnel settings, so a Quick Tunnel is not started
 and torn down at every launch.
 
 ## Limits and troubleshooting
@@ -160,8 +170,9 @@ and torn down at every launch.
 * `401` with `invalid_token`: the token was revoked, expired, belongs to another issuer or is not an OAuth access token.
 * "Waiting for approval" never completes: no window with an active workspace, or the prompt was dismissed. The request is
   denied after at most two minutes.
-* Port busy: the origin port is fixed so the tunnel route stays valid; choose another port in the settings and update the
-  route.
+* Port busy (your own HTTPS URL only): the local port is fixed so that your proxy's route stays valid. *Use my own HTTPS URL…*
+  also asks for the port: enter another one and update the route. Through a Named or Quick Tunnel the port does not matter, and
+  another one is used when it is taken.
 * `devLoopback` (development) allows `http://127.0.0.1:<port>` or `http://localhost:<port>` as the origin and also accepts
   that local name in `Host`; leave it off in production.
 * Not supported: client secrets for self-registered clients (only owner-created clients have one), the implicit and password

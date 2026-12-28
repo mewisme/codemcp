@@ -70,6 +70,9 @@ pub struct CloudflareManager {
     redial: Redial,
     next_generation: AtomicU64,
     named: Arc<Mutex<Option<Slot>>>,
+    /// Hostname and `authMode` of the Named Tunnel that is being connected. It counts as set up meanwhile, so OAuth does
+    /// not move away from an address that is about to answer.
+    connecting: std::sync::Mutex<Option<(String, String)>>,
     quick: Mutex<Option<Slot>>,
     /// The owner's Quick Tunnel was started or stopped in this process, so there is nothing left to resume.
     quick_settled: AtomicBool,
@@ -206,6 +209,41 @@ async fn start_and_wait(
     }
 }
 
+/// A connector in one of these states does not connect again by itself.
+fn ended(state: TunnelState) -> bool {
+    matches!(
+        state,
+        TunnelState::Failed
+            | TunnelState::Stopped
+            | TunnelState::Stopping
+            | TunnelState::AuthFailed
+    )
+}
+
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Marks the Named Tunnel as being connected for as long as it lives.
+struct Connecting<'a>(&'a std::sync::Mutex<Option<(String, String)>>);
+
+impl<'a> Connecting<'a> {
+    fn announce(
+        slot: &'a std::sync::Mutex<Option<(String, String)>>,
+        hostname: &str,
+        mode: &str,
+    ) -> Self {
+        *lock(slot) = Some((hostname.to_owned(), mode.to_owned()));
+        Self(slot)
+    }
+}
+
+impl Drop for Connecting<'_> {
+    fn drop(&mut self) {
+        *lock(self.0) = None;
+    }
+}
+
 fn status_json(handle: &TunnelHandle, detail: &Value, quick: bool) -> Value {
     let s: TunnelStatus = handle.status();
     let routes = handle.routes_snapshot();
@@ -266,6 +304,7 @@ impl CloudflareManager {
             redial,
             next_generation: AtomicU64::new(0),
             named: Arc::new(Mutex::new(None)),
+            connecting: std::sync::Mutex::new(None),
             quick: Mutex::new(None),
             quick_settled: AtomicBool::new(false),
             oauth_quick: Mutex::new(None),
@@ -398,6 +437,7 @@ impl CloudflareManager {
         if flag(p, "onlyIfChanged") && self.named_runs(&detail["configDigest"], token).await {
             return Ok(self.status().await);
         }
+        let _connecting = Connecting::announce(&self.connecting, &hostname, mode);
         let handler: Arc<dyn TunnelHttpHandler> =
             Arc::new(HostRoutes::new(vec![(hostname, source)]));
         let config = tunnel_config(TunnelConfig::managed(SecretString::new(token)), &self.seams);
@@ -522,8 +562,17 @@ impl CloudflareManager {
         Ok(s)
     }
 
-    /// The Named Tunnel's hostname and `authMode`, when one is set up.
+    /// Whether a Named Tunnel is being connected right now.
+    pub fn named_connecting(&self) -> bool {
+        lock(&self.connecting).is_some()
+    }
+
+    /// The Named Tunnel's hostname and `authMode`, when one is set up or being connected.
     pub async fn named_plan(&self) -> Option<(String, String)> {
+        let connecting = lock(&self.connecting).clone();
+        if connecting.is_some() {
+            return connecting;
+        }
         let g = self.named.lock().await;
         let d = &g.as_ref()?.detail;
         Some((
@@ -532,16 +581,22 @@ impl CloudflareManager {
         ))
     }
 
+    /// Whether the Quick Tunnel of the OAuth origin was started and has ended for good.
+    pub async fn oauth_quick_ended(&self) -> bool {
+        self.oauth_quick
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|s| ended(s.handle.status().state))
+    }
+
     /// The URL of the Quick Tunnel that publishes the OAuth origin, started when it is not running. The route
     /// answers OAuth only, on the assigned name; nothing else is served through it.
     pub async fn ensure_oauth_quick(&self) -> Result<String, ProtocolError> {
         let mut slot = self.oauth_quick.lock().await;
         if let Some(s) = slot.as_ref()
             && let Some(q) = s.handle.quick()
-            && !matches!(
-                s.handle.status().state.as_str(),
-                "failed" | "stopped" | "stopping" | "auth_failed"
-            )
+            && !ended(s.handle.status().state)
         {
             return Ok(q.url.clone());
         }

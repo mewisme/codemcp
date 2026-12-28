@@ -1033,6 +1033,55 @@ async fn consent_payload_labels_dynamic_clients_and_never_leaks_the_decision_tok
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_waiting_page_and_the_approval_request_show_the_same_code() {
+    let e = env("oauth-code", &["read"], Act::Silent).await;
+    let mut codes = Vec::new();
+    for name in ["Mine", "Theirs"] {
+        let reg = register(&e, name).await;
+        let r = begin(&e, &reg, "read", &pkce(name), "s", &[]).await;
+        let page = r.text().await.unwrap();
+        eventually_async(|| e.script.seen().len() > codes.len(), "consent request").await;
+        let seen = e.script.seen().pop().unwrap();
+        assert_eq!(seen["client"]["display"], name);
+        let code = seen["code"].as_str().unwrap().to_owned();
+        assert!(page.contains(&code), "{code} is not on {page}");
+        assert!(seen["startedAtUnixMs"].is_i64(), "{seen}");
+        codes.push(code);
+    }
+    assert_ne!(codes[0], codes[1]);
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revocation_that_cannot_be_saved_is_an_error_and_still_cuts_the_client_off() {
+    let e = env("oauth-revoke-full", &["read"], Act::Approve(vec!["read"])).await;
+    let t = connect_client(&e, "Client", "read").await;
+    let grants = e.w.request("oauth.grants", json!({})).await.payload;
+    let id = grants["grants"][0]["id"].clone();
+    // The same file as read-only pages of a full disk: the database refuses the write.
+    let db = rusqlite::Connection::open(e.dir.join("oauth/oauth.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER full BEFORE UPDATE OF revoked_ms ON grants
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+    )
+    .unwrap();
+    for (method, payload) in [
+        ("oauth.revoke", json!({"grantId": id})),
+        ("oauth.revokeAll", json!({})),
+    ] {
+        let r = e.w.request(method, payload).await;
+        assert!(
+            r.error.expect(method).message.starts_with("storage:"),
+            "{method}"
+        );
+        let r = e.call(&t.access, "workspace_info", json!({})).await;
+        assert_eq!(r.status(), 401, "{method}");
+    }
+    assert_eq!(e.status().await["grants"]["active"], 0);
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cimd_clients_are_labelled_with_their_verified_host() {
     let e = env("oauth-cimd", &["read"], Act::Approve(vec!["read"])).await;
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2136,6 +2185,7 @@ async fn configure_validates_the_public_url_and_guards_issuer_changes() {
         "https://mcp.example.com/?a=1",
         "https://mcp.example.com/#f",
         "https://localhost",
+        "https://quiet-fake-tunnel.trycloudflare.com",
         "ftp://mcp.example.com",
         "not a url",
     ] {

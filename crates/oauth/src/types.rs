@@ -130,6 +130,8 @@ pub struct PendingConsent {
 pub struct PendingView {
     /// Pending consent id.
     pub id: String,
+    /// The [short code](crate::consent_code) the waiting browser shows for this request.
+    pub code: String,
     /// Client display name (plain text, sanitised).
     pub client_display: String,
     /// Client identifier.

@@ -69,6 +69,11 @@ export interface DeletedClient { deleted: boolean; revoked: number }
 export interface ConsentRequest {
   consentId: string;
   decisionToken: string;
+  /** The short code the browser that started this request shows; the owner compares the two. */
+  code: string;
+  /** Where the browser came from, as it said; empty when it did not. */
+  requestOrigin: string;
+  startedAtUnixMs: number;
   client: { display: string; id: string; identity: ClientIdentity; host: string };
   redirectUri: string;
   redirectHost: string;
@@ -111,6 +116,7 @@ export const GRANT_ID = /^[A-Za-z0-9._:-]{1,80}$/;
 export const CLIENT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const SCOPE = /^[A-Za-z][A-Za-z0-9._:-]{0,31}$/;
 const OPAQUE = /^[A-Za-z0-9._~:+/=-]{1,256}$/;
+const CONSENT_CODE = /^[A-Z2-9]{4}-[A-Z2-9]{4}$/;
 const CHECK_ID = /^[A-Za-z0-9._:-]{1,64}$/;
 
 class Bad extends Error {}
@@ -309,9 +315,14 @@ export function parseConsentRequest(raw: unknown): ConsentRequest {
     const opaque = (v: unknown, what: string): string => { const s = str(v, 256, what); if (!OPAQUE.test(s)) return bad(what); return s; };
     const workspaceIdentity = str(field(o, "workspaceIdentity"), 128, "workspaceIdentity");
     if (workspaceIdentity === "") return bad("workspaceIdentity");
+    const code = str(field(o, "code"), 9, "code");
+    if (!CONSENT_CODE.test(code)) return bad("code");
     return {
       consentId: opaque(field(o, "consentId"), "consentId"),
       decisionToken: opaque(field(o, "decisionToken"), "decisionToken"),
+      code,
+      requestOrigin: optStr(field(o, "requestOrigin"), 512, "requestOrigin"),
+      startedAtUnixMs: time(field(o, "startedAtUnixMs"), "startedAtUnixMs"),
       client: {
         display: str(field(c, "display"), 300, "client.display"),
         id: str(field(c, "id"), 2048, "client.id"),
@@ -416,6 +427,7 @@ export function validatePublicUrl(input: string): { ok: true; origin: string } |
   if (u.search !== "" || u.hash !== "") return { ok: false, reason: t("ui.oauth.remove_the_query_or_fragment_only") };
   if (u.pathname !== "/" && u.pathname !== "") return { ok: false, reason: t("ui.oauth.remove_the_path_only_the_origin") };
   if (u.hostname === "") return { ok: false, reason: t("ui.oauth.the_url_has_no_host") };
+  if (u.hostname.endsWith(".trycloudflare.com")) return { ok: false, reason: t("ui.oauth.that_is_a_quick_tunnel_address") };
   return { ok: true, origin: u.origin };
 }
 

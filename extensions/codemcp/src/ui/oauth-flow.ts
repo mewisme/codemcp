@@ -57,15 +57,29 @@ async function askUrl(d: OAuthFlowDeps, current: string): Promise<string | null 
   return r.ok ? r.origin : undefined;
 }
 
+/** The local port the person's own tunnel or proxy forwards to. Resolves `undefined` when dismissed. */
+async function askPort(d: OAuthFlowDeps, current: number | null): Promise<number | undefined> {
+  const problem = (v: string): string | undefined => (/^\d{4,5}$/.test(v.trim()) && Number(v) >= 1024 && Number(v) <= 65535 ? undefined : t("ui.oauth_flow.enter_a_port_from"));
+  const text = await d.ui.input({
+    title: t("ui.oauth_flow.codemcp_local_port_for_your_proxy"),
+    prompt: t("ui.oauth_flow.the_port_your_proxy_forwards_to"),
+    ...(current !== null ? { value: String(current) } : {}),
+    validate: problem,
+  });
+  return text === undefined || problem(text) !== undefined ? undefined : Number(text);
+}
+
 /** Sends `oauth.configure`. A changed issuer is said out loud and confirmed first; a gateway that asks for the confirmation is answered the same way. */
-async function configure(d: OAuthFlowDeps, status: OAuthStatus | undefined, enabled: boolean, origin: string | null | undefined): Promise<boolean> {
+async function configure(d: OAuthFlowDeps, status: OAuthStatus | undefined, enabled: boolean, origin: string | null | undefined, port?: number): Promise<boolean> {
   let confirmed = false;
-  if (typeof origin === "string" && status !== undefined && issuerWouldChange(status.issuer, origin)) {
+  // Handing the address back leaves the person's own URL for one CodeMCP picks.
+  const leaves = origin === null ? status?.enabled === true && status.ingress === "manual" : typeof origin === "string" && status !== undefined && issuerWouldChange(status.issuer, origin);
+  if (leaves && status !== undefined) {
     const has = status.grants.total > 0;
     if (!(await d.ui.confirm(t("ui.oauth_flow.change_the_oauth_public_url"), `${issuerChangeWarning()}${has ? ` ${t("ui.oauth_flow.authorized_clients_will_stop_working", { count: status.grants.total })}` : ""}`, t("ui.oauth_flow.change_url")))) return false;
     confirmed = true;
   }
-  const payload = (): Record<string, unknown> => ({ enabled, ...(origin !== undefined ? { publicUrl: origin } : {}), ...(confirmed ? { confirmIssuerChange: true } : {}) });
+  const payload = (): Record<string, unknown> => ({ enabled, ...(origin !== undefined ? { publicUrl: origin } : {}), ...(port !== undefined ? { port } : {}), ...(confirmed ? { confirmIssuerChange: true } : {}) });
   try {
     await d.gateway("oauth.configure", payload());
   } catch (e) {
@@ -120,9 +134,15 @@ export async function switchIngress(d: OAuthFlowDeps): Promise<void> {
 
 export async function setPublicUrl(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
-  const origin = await askUrl(d, status?.issuer ?? "");
+  // Only an address the person entered is offered again: a tunnel's own address is not theirs to keep.
+  const origin = await askUrl(d, status?.ingress === "manual" ? status.issuer : "");
   if (origin === undefined) return;
-  if (!(await configure(d, status, status?.enabled === true, origin))) return;
+  let port: number | undefined;
+  if (origin !== null) {
+    port = await askPort(d, status?.port ?? null);
+    if (port === undefined) return;
+  }
+  if (!(await configure(d, status, status?.enabled === true, origin, port === status?.port ? undefined : port))) return;
   if (origin === null) { d.ui.info(t("ui.oauth_flow.codemcp_now_chooses_the_oauth_address")); return; }
   d.ui.info(status?.enabled === true ? t("ui.oauth_flow.the_oauth_public_url_was_updated") : t("ui.oauth_flow.the_oauth_public_url_was_saved"));
 }
@@ -190,11 +210,29 @@ export function grantChoice(g: OAuthGrant, now: number, here: string | undefined
   };
 }
 
+const GRANTS_PER_READ = 100;
+
+/** Every grant the gateway keeps, newest first. */
 async function grantList(d: OAuthFlowDeps): Promise<OAuthGrant[]> {
-  const r = await d.gateway("oauth.grants", { offset: 0, limit: 100 });
-  const page = parseGrantPage(r, 0);
-  if (!page) throw new ProtocolError("InvalidRequest", "the gateway sent a list of authorized clients this editor could not read");
-  return page.grants;
+  const all = new Map<string, OAuthGrant>();
+  for (let offset = 0; ; offset += GRANTS_PER_READ) {
+    const page = parseGrantPage(await d.gateway("oauth.grants", { offset, limit: GRANTS_PER_READ }), offset);
+    if (!page) throw new ProtocolError("InvalidRequest", "the gateway sent a list of authorized clients this editor could not read");
+    for (const g of page.grants) all.set(g.id, g);
+    if (page.grants.length + page.dropped === 0 || offset + GRANTS_PER_READ >= page.total) return [...all.values()];
+  }
+}
+
+/** Sends a revocation. One the gateway could not save is in force but may not last: it says so and returns nothing. */
+async function sendRevocation(d: OAuthFlowDeps, method: string, payload: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+  try {
+    return await d.gateway(method, payload);
+  } catch (e) {
+    if (!(e instanceof Error && e.message.startsWith("storage:"))) throw e;
+    await d.refresh();
+    d.ui.warn(t("ui.oauth_flow.the_revocation_was_not_saved"));
+    return undefined;
+  }
 }
 
 /** Revokes one grant after a confirmation naming the client. */
@@ -203,9 +241,11 @@ export async function revokeGrant(d: OAuthFlowDeps, grantId: string): Promise<vo
   const g = (await grantList(d)).find((x) => x.id === grantId);
   if (!g) { d.ui.warn(t("ui.oauth_flow.that_client_is_no_longer_in")); await d.refresh(); return; }
   if (!(await d.ui.confirm(t("ui.oauth_flow.revoke_revoke", { revoke: shown(g.clientDisplay, 60) }), t("ui.oauth_flow.stops_working_immediately_and_its_tokens", { value: shown(g.clientDisplay, 60) }), t("ui.oauth_flow.revoke_client")))) return;
-  await d.gateway("oauth.revoke", { grantId: g.id });
+  const r = await sendRevocation(d, "oauth.revoke", { grantId: g.id });
+  if (!r) return;
   await d.refresh();
-  d.ui.info(t("ui.oauth_flow.revoked_revoked", { revoked: shown(g.clientDisplay, 60) }));
+  if (r["revoked"] !== true) d.ui.warn(t("ui.oauth_flow.that_client_is_no_longer_in"));
+  else d.ui.info(t("ui.oauth_flow.revoked_revoked", { revoked: shown(g.clientDisplay, 60) }));
 }
 
 /** Irreversibly forgets a revoked grant's history and token hashes. This is
@@ -236,7 +276,7 @@ export async function revokeAll(d: OAuthFlowDeps): Promise<void> {
   const n = status?.grants.active ?? 0;
   if (n === 0) { d.ui.info(t("ui.oauth_flow.no_authorized_client_is_active")); return; }
   if (!(await d.ui.confirm(t("ui.oauth_flow.revoke_every_authorized_mcp_client"), t("ui.oauth_flow.clients_stop_working_immediately_each_must", { count: n }), t("ui.oauth_flow.revoke_all_clients")))) return;
-  await d.gateway("oauth.revokeAll", {});
+  if (!(await sendRevocation(d, "oauth.revokeAll", {}))) return;
   await d.refresh();
   d.ui.info(t("ui.oauth_flow.revoked_every_authorized_client"));
 }
@@ -319,7 +359,9 @@ export async function deleteClient(d: OAuthFlowDeps, clientId?: string): Promise
   if (!c) { d.ui.warn(t("ui.oauth_flow.that_client_is_no_longer_in")); await d.refresh(); return; }
   const label = shown(c.name, 60);
   if (!(await d.ui.confirm(t("ui.oauth_flow.delete_label", { label }), t("ui.oauth_flow.is_removed_and_every_connection_that", { label, value: shown(c.clientId, 100) }), t("ui.oauth_flow.delete_client")))) return;
-  const r = parseDeletedClient(await d.gateway("oauth.clientDelete", { clientId: c.clientId }));
+  const answer = await sendRevocation(d, "oauth.clientDelete", { clientId: c.clientId });
+  if (!answer) return;
+  const r = parseDeletedClient(answer);
   if (!r) throw new ProtocolError("InvalidRequest", "the gateway sent an answer to deleting the client that this editor could not read");
   await d.refresh();
   if (!r.deleted) d.ui.warn(t("ui.oauth_flow.was_already_gone", { label }));

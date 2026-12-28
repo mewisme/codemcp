@@ -15,7 +15,7 @@ import { countdownView, decisionLabels, remaining, visible, type PageContext } f
 import { decisionHtml } from "./decision-page.js";
 import type { DecisionView, FactView } from "./decision-model.js";
 import { parseConsentRequest, identityLabel, scopeInfo, type ConsentAnswer, type ConsentRequest } from "./oauth.js";
-import { t } from "../i18n.js";
+import { currentLanguage, t } from "../i18n.js";
 
 /** The most scopes the page may carry and the gate accepts. */
 const MAX_SCOPES = 16;
@@ -30,6 +30,9 @@ export interface ScopeRow { scope: string; word: string; help: string; high: boo
 
 export interface ConsentModel {
   title: string;
+  code: string;
+  requestOrigin: string;
+  started: string;
   client: string;
   identity: string;
   clientId: string;
@@ -62,6 +65,9 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
   const name = shown(req.client.display, 80);
   return {
     title: t("ui.oauth_consent.wants_to_connect_to_this_workspace", { name }),
+    code: req.code,
+    requestOrigin: shown(req.requestOrigin, 200),
+    started: new Date(req.startedAtUnixMs).toLocaleTimeString(currentLanguage()),
     client: name,
     identity: shown(identityLabel(req.client.identity, shown(req.client.host, 100)), 160),
     clientId: shown(req.client.id, 300),
@@ -81,6 +87,9 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
 /** What the consent page shows, as the model the page renders. */
 export function consentView(m: ConsentModel): DecisionView {
   const facts: FactView[] = [
+    { label: t("ui.oauth_consent.code_in_the_browser"), value: m.code, strong: true },
+    { label: t("ui.oauth_consent.started_at"), value: m.started },
+    { label: t("ui.oauth_consent.request_came_from"), value: m.requestOrigin === "" ? t("common.not_reported") : m.requestOrigin },
     { label: t("common.client"), value: m.client },
     { label: t("ui.oauth_consent.who_it_says_it_is"), value: m.identity + (m.dynamic ? `. ${t("ui.oauth_consent.anyone_can_register_under_any_name")}` : "") },
     { label: t("common.client_id"), value: m.clientId },
@@ -91,7 +100,7 @@ export function consentView(m: ConsentModel): DecisionView {
   ];
   const sections: DecisionView["sections"] = [];
   if (m.loopback) sections.push({ kind: "alert", role: "alert", text: t("ui.oauth_consent.the_response_goes_to_an_address", { redirectHost: m.redirectHost }) });
-  sections.push({ kind: "facts", facts });
+  sections.push({ kind: "alert", role: "note", text: t("ui.oauth_consent.compare_the_code", { code: m.code }) }, { kind: "facts", facts });
   sections.push(m.scopes.length > 0
     ? { kind: "pick", legend: t("ui.oauth_consent.permissions_to_grant"), hint: t("ui.oauth_consent.tick_what_this_client_may_do"), rows: m.scopes.map((s) => ({ scope: s.scope, word: s.word, help: s.help, high: s.high, requested: s.requested, checked: s.checked, offered: s.offered })) }
     : { kind: "alert", role: "alert", text: t("ui.oauth_consent.this_server_offers_no_permission_so") });

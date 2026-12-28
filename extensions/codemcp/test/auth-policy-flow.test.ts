@@ -41,6 +41,13 @@ describe("saving the authentication switches", () => {
     expect(r.refreshed()).toBe(1);
   });
 
+  it("says how many clients another OAuth address cuts off, and sends that confirmation only then", async () => {
+    const r = rig({ preview: preview({ warnings: [{ key: "issuer_changes", params: { grants: 2 } }] }) });
+    await saveAuthPolicy(r.d, { ...bearerOnly, oauth: true }, 3);
+    expect(r.asked[0]!.detail).toContain("2 authorized clients stop working");
+    expect(r.applied()).toEqual([{ ...bearerOnly, oauth: true, revision: 3, confirmIssuerChange: true }]);
+  });
+
   it("applies nothing until the person confirms", async () => {
     const r = rig({ confirm: false });
     await expect(saveAuthPolicy(r.d, bearerOnly, 3)).resolves.toEqual({ status: "declined" });

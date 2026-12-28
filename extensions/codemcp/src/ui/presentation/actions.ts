@@ -68,6 +68,7 @@ export const ACTIONS = {
   "cloudflare.named.reconnect": cmd("codemcp.cloudflare.named.reconnect"),
   "cloudflare.startQuick": cmd("codemcp.cloudflare.startQuick"),
   "cloudflare.stopQuick": cmd("codemcp.cloudflare.stopQuick"),
+  "oauth.enable": cmd("codemcp.oauth.enable"),
   "oauth.setPublicUrl": cmd("codemcp.oauth.setPublicUrl"),
   "oauth.switchIngress": cmd("codemcp.oauth.switchIngress"),
   "oauth.copyUrl": cmd("codemcp.oauth.copyUrl"),

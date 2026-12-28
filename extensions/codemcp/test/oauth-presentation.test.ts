@@ -87,6 +87,12 @@ describe("Authentication page", () => {
     expect(blocks.find((b) => b.t === "banner" && b.tone === "error")).toMatchObject({ text: expect.stringContaining("invalid_client") });
     expect(JSON.stringify(page(state({ oauth: failing }), "diagnostics"))).toContain("invalid_client");
   });
+  it.each([["named_unavailable", /starts by itself/], ["address_changed", /another hostname/]])("explains why OAuth waits (%s) and offers another address only as a choice", (code, text) => {
+    const st = state({ oauth: status({ state: "error", error: { code, message: "raw gateway text" } }) });
+    const banner = page(st).blocks.find((b) => b.t === "banner" && b.tone === "error");
+    expect(banner).toMatchObject({ title: "OAuth waits for its address", text: expect.stringMatching(text), actions: [{ action: "oauth.enable" }] });
+    expect(ACTIONS["oauth.enable"]).toMatchObject({ command: "codemcp.oauth.enable" });
+  });
   it("labels the self-test as discovery and never as a client sign-in", () => {
     expect(button(state({ oauth: status() }), "Run discovery check")).toBeDefined();
   });
@@ -290,7 +296,7 @@ describe("what a page button can reach", () => {
   });
   it("maps every OAuth action onto a contributed command and nothing else", () => {
     const ids = Object.keys(ACTIONS).filter((k) => k.startsWith("oauth."));
-    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.deleteRevoked", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
+    expect(ids.sort()).toEqual(["oauth.client.create", "oauth.client.delete", "oauth.copyUrl", "oauth.deleteRevoked", "oauth.enable", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
     for (const id of ids) { const spec = ACTIONS[id as keyof typeof ACTIONS]; expect(spec.kind === "command" && titles.has(spec.command), id).toBe(true); }
   });
   it("accepts only listed grants as targets, and the page can name no other thing", () => {

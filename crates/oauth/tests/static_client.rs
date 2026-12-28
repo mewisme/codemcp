@@ -83,11 +83,11 @@ async fn deleting_the_client_revokes_its_grants_and_unredeemed_codes() {
     let access = t["access_token"].as_str().unwrap().to_owned();
     let pending_code = get_code(&h, params(&id, REDIRECT), &["read"]).await;
 
-    let revoked = h.server.delete_static_client(&id).unwrap();
+    let revoked = h.server.delete_static_client(&id).unwrap().unwrap();
     assert_eq!(revoked.len(), 1);
     assert!(h.server.verify_access_token(&access, Some("read")).is_err());
     assert!(h.server.list_static_clients().is_empty());
-    assert!(h.server.delete_static_client(&id).is_none());
+    assert!(h.server.delete_static_client(&id).unwrap().is_none());
     assert!(matches!(
         h.server
             .begin_authorization(params(&id, REDIRECT), binding())
@@ -164,7 +164,7 @@ async fn deleting_the_client_kills_a_pending_consent_and_never_degrades_to_publi
         .begin_authorization(params(&id, REDIRECT), binding())
         .await
         .unwrap();
-    h.server.delete_static_client(&id).unwrap();
+    h.server.delete_static_client(&id).unwrap().unwrap();
     assert!(
         h.server
             .decide(&pc.id, &pc.decision_token, approve_all(&["read"]))
@@ -201,7 +201,7 @@ async fn a_code_issued_before_the_delete_cannot_be_exchanged_with_the_old_secret
         .unwrap();
     let id = made.client.client_id.clone();
     let code = get_code(&h, params(&id, REDIRECT), &["read"]).await;
-    h.server.delete_static_client(&id).unwrap();
+    h.server.delete_static_client(&id).unwrap().unwrap();
     assert_eq!(
         err(h
             .server
@@ -247,7 +247,8 @@ async fn delete_racing_decide_and_exchange_never_leaves_a_live_grant() {
         if round % 2 == 0 {
             std::thread::yield_now();
         }
-        let del = std::thread::spawn(move || h3.server.delete_static_client(&id).is_some());
+        let del =
+            std::thread::spawn(move || h3.server.delete_static_client(&id).unwrap().is_some());
         let exchanged = exchange.join().unwrap();
         decide.join().unwrap();
         assert!(del.join().unwrap());

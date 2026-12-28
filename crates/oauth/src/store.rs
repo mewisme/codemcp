@@ -7,6 +7,7 @@
 //! durable; a revoked token keeps its row until its natural expiry.
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -64,6 +65,34 @@ pub struct Store {
 struct Inner {
     conn: Mutex<Connection>,
     issuer_changed: AtomicBool,
+    denied: Mutex<Denied>,
+}
+
+/// Revocations the database could not record. They hold for as long as the process lives, and [`Store::sweep`] tries to
+/// record them again.
+#[derive(Default)]
+struct Denied {
+    grants: HashSet<String>,
+    static_clients: HashSet<String>,
+    /// Every grant created up to this time.
+    created_until: Option<i64>,
+}
+
+impl Denied {
+    fn covers(&self, g: &GrantRow) -> bool {
+        self.grants.contains(&g.id)
+            || self.static_clients.contains(&g.client_id)
+            || self.created_until.is_some_and(|t| g.created_ms <= t)
+    }
+}
+
+/// The address the stored grants were issued for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssuedFor {
+    /// Issuer string.
+    pub issuer: String,
+    /// Grants that still work there.
+    pub active: usize,
 }
 
 impl std::fmt::Debug for Store {
@@ -336,6 +365,7 @@ impl Store {
             inner: Arc::new(Inner {
                 conn: Mutex::new(conn),
                 issuer_changed: AtomicBool::new(false),
+                denied: Mutex::default(),
             }),
         })
     }
@@ -345,6 +375,35 @@ impl Store {
             .conn
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn denied(&self) -> MutexGuard<'_, Denied> {
+        self.inner
+            .denied
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The issuer the stored grants belong to and how many of them still work; `None` while none was ever recorded.
+    pub fn issued_for(&self, now: i64) -> Result<Option<IssuedFor>, StoreError> {
+        let conn = self.lock();
+        let issuer = conn
+            .query_row("SELECT value FROM meta WHERE key = 'issuer'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(issuer) = issuer else {
+            return Ok(None);
+        };
+        let active: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM grants WHERE revoked_ms IS NULL AND expires_ms > ?1",
+            [now],
+            |r| r.get(0),
+        )?;
+        Ok(Some(IssuedFor {
+            issuer,
+            active: usize::try_from(active).unwrap_or(usize::MAX),
+        }))
     }
 
     /// True when the store was created for a different issuer string than the one bound by
@@ -483,6 +542,9 @@ impl Store {
         id: &str,
     ) -> Result<Option<StaticClientRow>, StoreError> {
         let conn = self.lock();
+        if self.denied().static_clients.contains(id) {
+            return Ok(None);
+        }
         Ok(conn
             .query_row(
                 "SELECT client_id, name, redirect_uris, secret_hash, created_ms \
@@ -505,8 +567,24 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Deletes an owner-created client and revokes every grant it holds. `None` when the id is unknown.
+    /// Deletes an owner-created client and revokes every grant it holds. `None` when the id is unknown. When the
+    /// database cannot record it, the client and its grants are refused all the same.
     pub(crate) fn delete_static_client(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<Option<Vec<RevokedRow>>, StoreError> {
+        let r = self.record_static_client_deletion(id, now);
+        let mut denied = self.denied();
+        if r.is_ok() {
+            denied.static_clients.remove(id);
+        } else {
+            denied.static_clients.insert(id.to_owned());
+        }
+        r
+    }
+
+    fn record_static_client_deletion(
         &self,
         id: &str,
         now: i64,
@@ -540,7 +618,9 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if !static_client_live(&tx, &seed.client_id)? {
+        if self.denied().static_clients.contains(&seed.client_id)
+            || !static_client_live(&tx, &seed.client_id)?
+        {
             return Ok(false);
         }
         let identity =
@@ -613,7 +693,7 @@ impl Store {
         let Some((kind, revoked, rotated_to, exp, scopes, grant)) = found else {
             return Ok(RotateOutcome::InvalidGrant);
         };
-        if kind != "refresh" {
+        if kind != "refresh" || self.denied().covers(&grant) {
             return Ok(RotateOutcome::InvalidGrant);
         }
         if revoked || rotated_to.is_some() {
@@ -693,7 +773,7 @@ impl Store {
             "SELECT t.kind, t.scopes, t.expires_ms, t.revoked, {GRANT_COLS_G} \
              FROM tokens t JOIN grants g ON g.id = t.grant_id WHERE t.hash = ?1"
         );
-        let row = conn
+        let mut row = conn
             .query_row(&sql, [hash], |r| {
                 Ok(TokenRow {
                     kind: r.get(0)?,
@@ -704,6 +784,11 @@ impl Store {
                 })
             })
             .optional()?;
+        if let Some(t) = &mut row
+            && self.denied().covers(&t.grant)
+        {
+            t.revoked = true;
+        }
         if let Some(t) = &row
             && t.kind == "access"
             && !t.revoked
@@ -739,8 +824,20 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Revokes one grant and all its tokens. False when unknown or already revoked.
+    /// Revokes one grant and all its tokens. False when unknown or already revoked. When the database cannot record it,
+    /// the tokens are refused all the same.
     pub(crate) fn revoke_grant(&self, id: &str, now: i64) -> Result<bool, StoreError> {
+        let r = self.record_grant_revocation(id, now);
+        let mut denied = self.denied();
+        if r.is_ok() {
+            denied.grants.remove(id);
+        } else {
+            denied.grants.insert(id.to_owned());
+        }
+        r
+    }
+
+    fn record_grant_revocation(&self, id: &str, now: i64) -> Result<bool, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let n = revoke_grant_tx(&tx, id, now)?;
@@ -766,8 +863,21 @@ impl Store {
         Ok(deleted > 0)
     }
 
-    /// Revokes every grant; returns `(grant id, client id)` of the newly revoked ones.
+    /// Revokes every grant; returns `(grant id, client id)` of the newly revoked ones. When the database cannot record
+    /// it, every grant that exists now is refused all the same.
     pub(crate) fn revoke_all(&self, now: i64) -> Result<Vec<RevokedRow>, StoreError> {
+        let r = self.record_revocation_of_all(now);
+        let mut denied = self.denied();
+        if r.is_ok() {
+            denied.grants.clear();
+            denied.created_until = None;
+        } else {
+            denied.created_until = Some(now);
+        }
+        r
+    }
+
+    fn record_revocation_of_all(&self, now: i64) -> Result<Vec<RevokedRow>, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let revoked = revoke_all_tx(&tx, now)?;
@@ -835,15 +945,55 @@ impl Store {
             ],
             |r| grant_from_row(r, 0),
         )?;
+        let denied = self.denied();
         let mut out = Vec::new();
         for g in rows {
-            out.push(g?.view(now));
+            let mut g = g?;
+            if denied.covers(&g) {
+                g.revoked_ms.get_or_insert(now);
+            }
+            out.push(g.view(now));
         }
         Ok(out)
     }
 
+    /// Records the revocations the database refused earlier.
+    fn record_denied(&self, now: i64) -> Result<(), StoreError> {
+        let (grants, clients, all) = {
+            let d = self.denied();
+            (
+                d.grants.iter().cloned().collect::<Vec<_>>(),
+                d.static_clients.iter().cloned().collect::<Vec<_>>(),
+                d.created_until,
+            )
+        };
+        if let Some(until) = all {
+            let mut conn = self.lock();
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute(
+                "UPDATE tokens SET revoked = 1 WHERE revoked = 0 AND grant_id IN \
+                 (SELECT id FROM grants WHERE created_ms <= ?1)",
+                [until],
+            )?;
+            tx.execute(
+                "UPDATE grants SET revoked_ms = ?1 WHERE revoked_ms IS NULL AND created_ms <= ?2",
+                params![now, until],
+            )?;
+            tx.commit()?;
+            self.denied().created_until = None;
+        }
+        for id in grants {
+            self.revoke_grant(&id, now)?;
+        }
+        for id in clients {
+            self.delete_static_client(&id, now)?;
+        }
+        Ok(())
+    }
+
     /// Bounded cleanup of expired clients, tokens and long-dead grants.
     pub(crate) fn sweep(&self, now: i64) -> Result<(), StoreError> {
+        self.record_denied(now)?;
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(

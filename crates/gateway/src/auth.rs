@@ -302,6 +302,10 @@ impl Hub {
         if next.oauth && !now.oauth && f.oauth_automatic && !named_oauth {
             warnings.push(issue("starts_quick_tunnel", json!({})));
         }
+        let lost = self.grants_lost(now, next).await;
+        if lost > 0 {
+            warnings.push(issue("issuer_changes", json!({"grants": lost})));
+        }
         let before = routes(&f, now);
         let mut predicted = f;
         predicted.oauth_enabled = next.oauth;
@@ -335,8 +339,16 @@ impl Hub {
         }))
     }
 
+    /// How many authorized clients the change cuts off for good, because OAuth would come up at another address.
+    async fn grants_lost(&self, now: Policy, next: Policy) -> usize {
+        match self.oauth_manager() {
+            Some(o) if next.oauth && !now.oauth => o.grants_lost_by_enabling().await,
+            _ => 0,
+        }
+    }
+
     /// Switches OAuth through its manager, which restores the previous origin when the change fails.
-    async fn switch_oauth(&self, enabled: bool) -> Result<(), ProtocolError> {
+    async fn switch_oauth(&self, enabled: bool, confirmed: bool) -> Result<(), ProtocolError> {
         let o = self.oauth_manager().ok_or_else(|| {
             error(
                 ErrorCode::UnsupportedCapability,
@@ -344,7 +356,7 @@ impl Hub {
                 "OAuth is not available",
             )
         })?;
-        o.configure(&json!({"enabled": enabled}))
+        o.configure(&json!({"enabled": enabled, "confirmIssuerChange": confirmed}))
             .await
             .map(|_| ())
             .map_err(|e| error(e.code, "oauth_failed", &e.message))
@@ -377,13 +389,21 @@ impl Hub {
                 "any program on this machine could then use your workspace tools without a token",
             ));
         }
+        let confirmed = p.get("confirmIssuerChange").and_then(Value::as_bool) == Some(true);
+        if !confirmed && self.grants_lost(now, next).await > 0 {
+            return Err(error(
+                ErrorCode::Conflict,
+                "issuer_changes",
+                "OAuth would come up at another address and every authorized client would stop working",
+            ));
+        }
         // Additions first, then reductions, so that a failure can always be undone without leaving less than before.
         let bearer_added = next.bearer && !now.bearer;
         if bearer_added {
             self.tokens.set_bearer(true)?;
         }
         if next.oauth != now.oauth
-            && let Err(e) = self.switch_oauth(next.oauth).await
+            && let Err(e) = self.switch_oauth(next.oauth, confirmed).await
         {
             if bearer_added {
                 self.tokens.set_bearer(false)?;
@@ -395,7 +415,7 @@ impl Hub {
             && let Err(e) = self.tokens.set_bearer(false)
         {
             if next.oauth != now.oauth {
-                self.switch_oauth(now.oauth).await?;
+                self.switch_oauth(now.oauth, false).await?;
             }
             return Err(e);
         }

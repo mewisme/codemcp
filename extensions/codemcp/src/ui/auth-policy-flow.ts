@@ -19,7 +19,7 @@ export type AuthSaveOutcome = { status: "applied" | "declined" } | { status: "fa
 export function authErrorText(e: unknown): string {
   const message = e instanceof Error ? e.message : t("common.request_failed");
   const [, slug, rest] = /^([a-z_]+):\s*(.*)$/s.exec(message) ?? [];
-  if (slug === "stale_revision") return t("ui.auth_policy.changed_elsewhere");
+  if (slug === "stale_revision" || slug === "issuer_changes") return t("ui.auth_policy.changed_elsewhere");
   if (slug === "oauth_failed") return t("ui.auth_policy.oauth_could_not_change", { detail: plain(rest ?? "", 200) });
   if (slug === "storage") return t("ui.auth_policy.could_not_be_saved", { detail: plain(rest ?? "", 200) });
   const blocker = BLOCKER_KEYS.find((k) => k === slug);
@@ -54,7 +54,7 @@ export async function saveAuthPolicy(d: AuthPolicyDeps, choice: AuthChoice, revi
       choice.requireAuth ? t("ui.auth_policy.apply_button") : t("ui.auth_policy.off_button"),
     );
     if (!ok) return { status: "declined" };
-    await d.gateway("auth.apply", { ...payload, revision: preview.revision, ...(choice.requireAuth ? {} : { acknowledge: true }) });
+    await d.gateway("auth.apply", { ...payload, revision: preview.revision, ...(choice.requireAuth ? {} : { acknowledge: true }), ...(preview.warnings.some((w) => w.key === "issuer_changes") ? { confirmIssuerChange: true } : {}) });
   } catch (e) {
     return failed(authErrorText(e));
   }

@@ -192,6 +192,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     ));
     hub.set_oauth(Arc::clone(&oauth));
     oauth.autostart().await;
+    oauth.watch(cfg.tunnel_redial);
     let telegram = crate::telegram::TelegramManager::open(Arc::downgrade(&hub), &cfg.state_dir, {
         let mut t = options.telegram;
         // Same rule as `CODEMCP_OPENAI_BASE_URL`: an override of the API origin for tests; the client only

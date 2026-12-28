@@ -60,6 +60,7 @@ tokio = { version = "1", features = ["test-util"] }
 codemcp-upstream = { path = "../upstream", features = ["test-support"] }
 codemcp-telegram = { path = "../telegram", features = ["fake"] }
 codemcp-cf-tunnel = { path = "../cf-tunnel", features = ["mock-edge"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 rsa = { version = "0.9", features = ["pem", "sha2"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
 rand08 = { package = "rand", version = "0.8" }
