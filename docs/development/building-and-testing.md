@@ -73,7 +73,7 @@ Rules for tests:
 - Opt-in real runs print `SKIPPED` or pass silently when unset: `CODEMCP_NET_TESTS=1` (grammar downloads and the real Bun release),
   `CODEMCP_BENCH=1` (benchmarks), `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real Cloudflare Quick Tunnel). Browser tests skip without
   Camoufox (`CODEMCP_CAMOUFOX_EXE`). `CODEMCP_NET_TESTS=1 pnpm exec vitest run extensions/codemcp/test/assets-camoufox-live.test.ts`
-  installs Camoufox and runs every Rust browser test on it (also the advisory `live browser` CI job); symlink and file-mode tests skip where the platform cannot create them.
+  installs Camoufox and runs every Rust browser test on it (also the advisory `Live browser` CI job); symlink and file-mode tests skip where the platform cannot create them.
 - Run timing-sensitive tests repeatedly and assert real properties, not exact ordering of concurrent starts.
 
 ## Dev loop in your own Stable (agent-driven reload)

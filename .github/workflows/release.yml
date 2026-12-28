@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   preflight:
+    name: Check tag and CI
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -76,7 +77,7 @@ jobs:
 
   package:
     needs: preflight
-    name: Package ${{ matrix.target }}
+    name: Build VSIX (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -152,6 +153,7 @@ jobs:
           retention-days: 30
 
   consolidate:
+    name: Assemble release files
     needs: [preflight, package]
     runs-on: ubuntu-latest
     permissions:
@@ -210,6 +212,7 @@ jobs:
   # A protected environment MUST be configured with human reviewers before releasing.
   # It must match both marketplaces' trusted-publisher environment field.
   publish-microsoft:
+    name: Publish to VS Marketplace
     if: github.event_name == 'push'
     needs: [preflight, consolidate]
     runs-on: ubuntu-latest
@@ -253,6 +256,7 @@ jobs:
           done
 
   publish-open-vsx:
+    name: Publish to Open VSX
     if: github.event_name == 'push'
     needs: [preflight, consolidate]
     runs-on: ubuntu-latest
@@ -300,6 +304,7 @@ jobs:
           done
 
   github-release:
+    name: Create GitHub Release
     if: github.event_name == 'push'
     needs: [preflight, consolidate, publish-microsoft, publish-open-vsx]
     runs-on: ubuntu-latest
