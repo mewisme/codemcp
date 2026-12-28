@@ -1,0 +1,147 @@
+{
+  "cacheTtlMs": 86400000,
+  "endpoints": [
+    {
+      "accounts": [
+        {
+          "discovery": {
+            "expiresAt": 1798525688249,
+            "fetchedAt": 1798439288249,
+            "modelCount": 2,
+            "refreshing": false,
+            "state": "fresh"
+          },
+          "hasKey": true,
+          "health": {
+            "inFlight": 0,
+            "state": "healthy"
+          },
+          "label": "main",
+          "maxConcurrent": 2
+        },
+        {
+          "discovery": {
+            "expiresAt": null,
+            "fetchedAt": null,
+            "modelCount": null,
+            "refreshing": false,
+            "state": "never"
+          },
+          "hasKey": false,
+          "health": {
+            "inFlight": 0,
+            "state": "nokey"
+          },
+          "label": "spare",
+          "maxConcurrent": 1
+        }
+      ],
+      "anthropicVersion": null,
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "creationId": "00000000000000000000000000000000",
+      "family": "openai-chat",
+      "headers": [
+        {
+          "hasSecret": false,
+          "name": "x-org"
+        }
+      ],
+      "id": "contract",
+      "label": "Contract",
+      "models": [
+        {
+          "accounts": [
+            "main"
+          ],
+          "capabilities": {
+            "images": null,
+            "thinking": null,
+            "tools": null
+          },
+          "contextWindow": null,
+          "effort": {
+            "from": null,
+            "levels": [],
+            "support": "unknown"
+          },
+          "id": "contract-model-a",
+          "maxOutput": null,
+          "source": "discovered"
+        },
+        {
+          "accounts": [
+            "main"
+          ],
+          "capabilities": {
+            "images": null,
+            "thinking": null,
+            "tools": null
+          },
+          "contextWindow": null,
+          "effort": {
+            "from": null,
+            "levels": [],
+            "support": "unknown"
+          },
+          "id": "contract-model-b",
+          "maxOutput": null,
+          "source": "discovered"
+        },
+        {
+          "accounts": [
+            "main"
+          ],
+          "capabilities": {
+            "images": null,
+            "thinking": null,
+            "tools": true
+          },
+          "contextWindow": 32000,
+          "effort": {
+            "from": null,
+            "levels": [],
+            "support": "unknown"
+          },
+          "id": "manual-model",
+          "maxOutput": null,
+          "source": "manual"
+        }
+      ],
+      "revision": "68dec3a2db891ce9a40424ddd15b3a4941496a05d77f91c6a12b6eac41dae75f",
+      "state": "ready",
+      "template": null,
+      "timeoutMs": 20000,
+      "storedModels": [
+        {
+          "id": "manual-model",
+          "contextWindow": 32000,
+          "capabilities": {
+            "tools": true
+          }
+        }
+      ]
+    }
+  ],
+  "fault": null,
+  "policy": {
+    "workloads": {}
+  },
+  "routing": {
+    "defaultEffortIncompatible": [],
+    "maxRefs": 8,
+    "revision": 0,
+    "workloads": {}
+  },
+  "templates": [
+    {
+      "baseUrl": "https://api.anthropic.com/v1",
+      "builtIn": true,
+      "creationId": "",
+      "family": "anthropic",
+      "id": "anthropic",
+      "label": "Anthropic",
+      "profiles": [],
+      "revision": "fffd75f113e1a84809717e74d7d5fc0ec2b56d7c2d94f8804a074cae430ce7c3"
+    }
+  ]
+}

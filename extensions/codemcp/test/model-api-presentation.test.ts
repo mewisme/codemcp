@@ -9,7 +9,7 @@ import { freshView, pageOf } from "../src/ui/presentation/pages.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { knownTarget, targetArg } from "../src/ui/presentation/targets.js";
 import type { UiState } from "../src/ui/models.js";
-import { ENDPOINT, ENDPOINTS, HEALTHY } from "./support/model-api.js";
+import { ENDPOINT, ENDPOINTS, HEALTHY, RECORDED } from "./support/model-api.js";
 import { state } from "./support/ui-state.js";
 
 const KEY = "codemcp.endpoint.openai.account.main";
@@ -21,6 +21,13 @@ const rows = (bs: Block[], label: string): GridRow[] => bs.flatMap((b) => (b.t =
 const actions = (bs: Block[]) => bs.flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : []));
 
 describe("endpoint facts", () => {
+  it("shows what the real gateway reports: each account's key and health, and the models", () => {
+    const real = parseEndpoints(RECORDED as unknown as Record<string, unknown>)!;
+    expect(real.endpoints[0]!.accounts.map((a) => [a.label, a.health.state, a.hasKey])).toEqual([["main", "healthy", true], ["spare", "nokey", false]]);
+    const bs = flat(endpointsBlocks(state({ endpoints: real }), { id: "contract" }));
+    expect(rows(bs, "Accounts of contract").map((r) => r.cells.slice(0, 2).map((c) => c.text))).toEqual([["main · up to 2", "Saved and sent"], ["spare · up to 1", "No key"]]);
+    expect(rows(bs, "Models of contract").map((r) => r.cells[0]!.text)).toEqual(["contract-model-a", "contract-model-b", "manual-model"]);
+  });
   it("reads endpoints strictly and never a secret field", () => {
     const e = endpoints();
     expect(e.endpoints[0]!.accounts.map((a) => [a.label, a.health.state, a.hasKey])).toEqual([["main", "healthy", true], ["spare", "cooling", true]]);

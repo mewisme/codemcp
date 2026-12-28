@@ -41,6 +41,15 @@ function allSectionsText(st: Parameters<typeof subagentBlocks>[0], openEndpoint?
 }
 const sleep = (ms: number): Promise<void> => new Promise<void>((r) => setTimeout(r, ms));
 type Json = Record<string, unknown>;
+/** Every field path of a reply with the kinds of state and source it names; values that differ from run to run are left out. */
+function shape(value: unknown, at = "", out = new Set<string>()): string[] {
+  if (Array.isArray(value)) for (const item of value) shape(item, `${at}[]`, out);
+  else if (typeof value === "object" && value !== null) for (const [k, v] of Object.entries(value)) {
+    out.add(`${at}.${k}`);
+    shape(v, `${at}.${k}`, out);
+  } else if (/\.(state|source|support)$/.test(at)) out.add(`${at}=${String(value)}`);
+  return [...out].sort();
+}
 
 let dir = "";
 let folder = "";
@@ -205,7 +214,12 @@ describe("model endpoints, accounts, headers, models and routing", () => {
     expect(raw["ok"]).toBe(true);
     const found = parseDiscovered(raw);
     expect(found?.map((m) => m.id)).toEqual(expect.arrayContaining(["contract-model-a", "contract-model-b"]));
-    const list = parseEndpoints(await call("model.endpoint.list"))!;
+    const raw2 = await call("model.endpoint.list");
+    // The shared fixture of the model endpoint tests is this reply: record it again when the shape changes.
+    const recorded = JSON.parse(readFileSync(resolve(here, "../../extensions/codemcp/test/support/model-endpoints.json"), "utf8")) as { endpoints: unknown[]; templates: unknown[] };
+    const reply = raw2 as { endpoints: Json[]; templates: unknown[] };
+    expect(shape({ ...reply, endpoints: reply.endpoints.filter((e) => e["id"] === "contract"), templates: reply.templates.slice(0, 1) })).toEqual(shape(recorded));
+    const list = parseEndpoints(raw2)!;
     const models = list.endpoints[0]!.models;
     expect(models.find((m) => m.id === "contract-model-a")!.source).toBe("discovered");
     expect(models.find((m) => m.id === "manual-model")!.source).toBe("manual");
