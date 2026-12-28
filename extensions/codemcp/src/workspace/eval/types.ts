@@ -166,4 +166,6 @@ export interface EvalBackend {
   probe(signal: AbortSignal): Promise<BackendStatus>;
   /** Starts a kernel; rejects with a `ProtocolError` carrying the reason when the runtime is not usable. */
   start(spec: KernelSpec, signal: AbortSignal): Promise<KernelHandle>;
+  /** Drops what the backend remembers about the runtime, so the next probe looks again. */
+  forget?(): void;
 }

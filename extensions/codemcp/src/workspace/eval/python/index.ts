@@ -58,6 +58,7 @@ export function createPythonBackend(deps: PythonBackendDeps): PythonBackend {
   return {
     runtime: "python",
     resolve,
+    forget: () => resolver.forget(),
     async probe(signal: AbortSignal): Promise<BackendStatus> {
       const r = await find(undefined, signal, false);
       if (signal.aborted) return { runtime: "python", state: "unavailable", reason: "the check was cancelled", retryable: true };

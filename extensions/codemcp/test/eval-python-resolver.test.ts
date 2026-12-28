@@ -1,6 +1,6 @@
 // interpreter selection (configured, active env, project .venv, system), version window, honest status, and project-mode %pip.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -89,6 +89,38 @@ describe("python interpreter resolver", () => {
     expect(!ws.ok && ws.reason).toMatch(/workspace settings/);
     expect((await bad(sysPython, "workspace", true)).ok).toBe(true);
   }, T);
+
+  it("looks again behind the py launcher when the Python it named changed, is gone or could not be used", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-pylauncher-"));
+    try {
+      const [old, fresh] = [join(dir, "python312.exe"), join(dir, "python313.exe")];
+      for (const f of [join(dir, "py.exe"), old]) writeFileSync(f, "1");
+      const answer = (executable: string, version: [number, number, number]) => ({ version, executable, venv: false, implementation: "cpython" });
+      let now: ReturnType<typeof answer> | string = "the interpreter could not be started";
+      let asked = 0;
+      const resolver = new InterpreterResolver(() => (asked++, Promise.resolve(now)));
+      const version = async (): Promise<string | undefined> => {
+        const r = await resolver.resolve({ env: { PATH: dir }, roots: [], platform: "win32" });
+        return r.ok ? r.interpreter.version : undefined;
+      };
+      expect(await version()).toBeUndefined(); // no Python is installed yet
+      now = answer(old, [3, 15, 0]);
+      expect(await version()).toBeUndefined(); // one that is not supported
+      now = answer(old, [3, 12, 1]);
+      expect([await version(), await version(), asked]).toEqual(["3.12.1", "3.12.1", 3]); // a usable one is remembered
+      writeFileSync(old, "upgraded");
+      now = answer(old, [3, 12, 9]);
+      expect(await version()).toBe("3.12.9");
+      rmSync(old);
+      writeFileSync(fresh, "1");
+      now = answer(fresh, [3, 13, 0]);
+      expect([await version(), await version(), asked]).toEqual(["3.13.0", "3.13.0", 5]);
+      resolver.forget();
+      expect([await version(), asked]).toEqual(["3.13.0", 6]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("reports unavailable without a path and retryable when nothing is found", async () => {
     const empty = mkdtempSync(join(tmpdir(), "cm-pyempty-"));

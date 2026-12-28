@@ -169,39 +169,58 @@ export const versionSupported = (v: readonly number[]): boolean => {
 
 export const SUPPORTED_RANGE = `${MIN_PYTHON.join(".")}-${MAX_PYTHON.join(".")}`;
 
+/** Why an interpreter that answered cannot run kernels. */
+function unsupported(p: Probed): string | undefined {
+  if (p.implementation !== "cpython") return `only CPython is supported (this is ${p.implementation})`;
+  if (!versionSupported(p.version)) return `Python ${p.version.join(".")} is outside the supported range ${SUPPORTED_RANGE}`;
+  return undefined;
+}
+
+/** What tells one version of a file from another; undefined when the file is not there. */
+function identity(path: string): string | undefined {
+  try {
+    const st = statSync(path);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return undefined;
+  }
+}
+
 interface CacheEntry {
-  mtimeMs: number;
-  size: number;
+  /** Identity of the candidate and of the executable it reported: a launcher or shim stays the same while the Python behind it changes. */
+  candidate: string;
+  reported: string | undefined;
   probed: Probed | string;
 }
 
-/** Resolves interpreters and remembers each candidate's probe keyed by its executable's identity (path, mtime, size). */
+/** Resolves interpreters and remembers each candidate's probe for as long as the files it depends on stay the same. */
 export class InterpreterResolver {
   private readonly cache = new Map<string, CacheEntry>();
 
+  constructor(private readonly ask: typeof runProbe = runProbe) {}
+
+  /** Drops every remembered probe. */
+  forget(): void {
+    this.cache.clear();
+  }
+
   /** Probes at most once per executable version. Failures that look transient (timeouts) are not cached. */
   private async probe(c: Candidate, env: NodeJS.ProcessEnv): Promise<Probed | string> {
-    let st;
-    try {
-      st = statSync(c.exe);
-    } catch {
-      return "the interpreter file does not exist";
-    }
+    const candidate = identity(c.exe);
+    if (candidate === undefined) return "the interpreter file does not exist";
     const key = `${c.exe}\0${c.args.join(" ")}`;
     const hit = this.cache.get(key);
-    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.probed;
-    const probed = await runProbe(c, env);
-    if (typeof probed !== "string" || !probed.includes("in time")) this.cache.set(key, { mtimeMs: st.mtimeMs, size: st.size, probed });
+    if (hit?.candidate === candidate && (typeof hit.probed === "string" || identity(hit.probed.executable) === hit.reported)) return hit.probed;
+    const probed = await this.ask(c, env);
+    // What a launcher cannot offer now it may offer once a Python is installed, which changes no file seen here.
+    const lasting = c.args.length > 0 ? typeof probed !== "string" && unsupported(probed) === undefined : typeof probed !== "string" || !probed.includes("in time");
+    if (lasting) this.cache.set(key, { candidate, reported: typeof probed === "string" ? undefined : identity(probed.executable), probed });
+    else this.cache.delete(key);
     return probed;
   }
 
   async resolve(o: ResolveOptions): Promise<Resolution> {
     const platform = o.platform ?? process.platform;
-    const unsupported = (p: Probed): string | undefined => {
-      if (p.implementation !== "cpython") return `only CPython is supported (this is ${p.implementation})`;
-      if (!versionSupported(p.version)) return `Python ${p.version.join(".")} is outside the supported range ${SUPPORTED_RANGE}`;
-      return undefined;
-    };
     const accept = (c: Candidate, p: Probed): Resolution => ({ ok: true, interpreter: { executable: p.executable, version: p.version.join("."), source: c.source, venv: p.venv } });
 
     if (o.configured !== undefined) {
