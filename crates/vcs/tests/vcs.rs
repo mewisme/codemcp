@@ -337,6 +337,35 @@ fn accepts_descriptive_conventional_messages_that_match_the_change() {
 }
 
 #[test]
+fn tells_documentation_from_build_files_and_sources_with_such_names() {
+    for code in [
+        "requirements.txt",
+        "tools/requirements-dev.txt",
+        "requirements/base.txt",
+        "constraints.txt",
+        "src/CMakeLists.txt",
+        "src/license_check.rs",
+        "licenses/verify.py",
+        "scripts/changelog.mjs",
+    ] {
+        assert_eq!(codes("fix: correct a value", &[code]), [""; 0], "{code}");
+        assert_eq!(codes("docs: x", &[code]), ["type-mismatch"], "{code}");
+    }
+    for text in [
+        "LICENSE",
+        "crates/x/LICENSE-MIT",
+        "LICENSE.APACHE2",
+        "CHANGELOG",
+        "CHANGELOG.md",
+        "notes.txt",
+        "docs/conf.py",
+    ] {
+        assert_eq!(codes("docs: correct a value", &[text]), [""; 0], "{text}");
+        assert_eq!(codes("fix: x", &[text]), ["type-mismatch"], "{text}");
+    }
+}
+
+#[test]
 fn rejects_malformed_mismatched_and_label_messages() {
     assert_eq!(codes("added stuff", &["a.rs"]), ["header"]);
     assert!(codes("feature(x): y", &["x.rs"]).contains(&"type"));
@@ -410,6 +439,7 @@ fn orders_groups_by_dependency_and_rejects_cycles_and_bad_references() {
     );
     assert_eq!(order_groups(&[vec![1], vec![]]).unwrap(), [1, 0]);
     assert_eq!(order_groups(&[vec![], vec![]]).unwrap(), [0, 1]);
+    assert_eq!(order_groups(&[vec![], vec![0, 0]]).unwrap(), [0, 1]);
     assert_eq!(order_groups(&[vec![1], vec![0]]).unwrap_err().code, "cycle");
     assert_eq!(order_groups(&[vec![0]]).unwrap_err().code, "dependency");
     assert_eq!(order_groups(&[vec![5]]).unwrap_err().code, "dependency");

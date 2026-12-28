@@ -371,13 +371,29 @@ fn is_test_path(p: &str) -> bool {
 
 fn is_doc_path(p: &str) -> bool {
     let lower = p.to_ascii_lowercase();
-    lower.starts_with("docs/")
-        || lower.ends_with(".md")
-        || lower.ends_with(".mdx")
-        || lower.ends_with(".txt")
-        || lower.ends_with(".rst")
-        || lower.contains("license")
-        || lower.contains("changelog")
+    if lower.starts_with("docs/") {
+        return true;
+    }
+    let (dir, name) = lower.rsplit_once('/').unwrap_or(("", &lower));
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    match ext {
+        "md" | "mdx" | "rst" => true,
+        // Text files that a build or a package manager reads.
+        "txt" => {
+            name != "cmakelists.txt"
+                && !name.contains("requirements")
+                && !name.contains("constraints")
+                && dir.rsplit('/').next() != Some("requirements")
+        }
+        // `LICENSE`, `LICENSE-MIT`, `LICENSE.apache2`, `CHANGELOG-1.2`, but not `license_check.rs`.
+        _ => {
+            (name.contains("license") || name.contains("changelog"))
+                && matches!(
+                    ext.trim_end_matches(|c: char| c.is_ascii_digit()),
+                    "" | "html" | "htm" | "adoc" | "org" | "pdf" | "rtf" | "mit" | "apache" | "bsd"
+                )
+        }
+    }
 }
 
 /// Paths a commit must never contain: credentials, build output, dependency folders, private plans.
@@ -652,7 +668,11 @@ pub fn order_groups(deps: &[Vec<usize>]) -> Result<Vec<usize>, Violation> {
             ));
         }
     }
-    let mut indegree: Vec<usize> = deps.iter().map(Vec::len).collect();
+    // A dependency named twice is still one.
+    let mut indegree: Vec<usize> = deps
+        .iter()
+        .map(|d| d.iter().collect::<BTreeSet<_>>().len())
+        .collect();
     let mut order = Vec::with_capacity(n);
     let mut ready: Vec<usize> = (0..n).filter(|&i| indegree[i] == 0).collect();
     while let Some(i) = ready.first().copied() {
