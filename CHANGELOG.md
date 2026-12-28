@@ -752,6 +752,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - Error summaries in forms and form editors go away when the last field is corrected, and a refused save moves focus to the first invalid field.
 - A setting with an unusable stored value says so, shows what CodeMCP uses instead and offers Reset; nothing is written until you press it.
 - The sidebar keeps the workspace name and gives the reason when the gateway is unavailable. A database written by a newer CodeMCP stops the retries and asks you to update; the data is kept.
+- Manage Memory no longer verifies, overwrites or deletes a memory that changed while its dialog was open, and Delete Local Data checks again for other windows after you confirm.
 - Capabilities shows definition warnings under "Needs attention" and a failed reload instead of older data alone.
 
 ## 0.5.0 - 2026-12-27

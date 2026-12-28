@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
-import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { confirmPick } from "./flow-vscode.js";
 import { MAX_MEMORY_FILE_BYTES, exportMemory, importMemory } from "./memory-transfer.js";
+import { diffText } from "./plans-review.js";
 import { t } from "../i18n.js";
 
 export interface ManageDeps {
@@ -13,10 +14,13 @@ export interface ManageDeps {
   projects(): readonly { identity: string; name: string }[];
 }
 
-type Mem = { id: string; scope: string; kind: string; text: string; source: string; principal: string; confidence: number; verified: boolean; createdAtUnixMs: number; project?: string; store?: string };
+type Mem = { id: string; scope: string; kind: string; text: string; source: string; principal: string; confidence: number; verified: boolean; createdAtUnixMs: number; revision: number; project?: string; store?: string };
 
 /** How many memories of each store are loaded at a time. */
 const MEMORY_PAGE = 100;
+
+/** The store refused because the entry is no longer at the revision the person was shown. */
+const isStale = (e: unknown): boolean => e instanceof ProtocolError && e.code === "Conflict";
 
 const problem = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed"));
 
@@ -107,11 +111,28 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       const verifyLabel = t("ui.manage.verify_as_correct");
       const deleteLabel = t("ui.manage.delete");
       const act = await vscode.window.showQuickPick([m.verified ? editLabel : verifyLabel, ...(m.verified ? [] : [editLabel]), deleteLabel], { title: m.text.slice(0, 80) });
-      if (act === verifyLabel) await mem("update", { id: m.id, verified: true, confidence: 1 }, store);
+      // Every change names the revision that was on screen: an entry that changed since is not verified, overwritten or deleted unseen.
+      const change = async (method: "update" | "delete", args: Record<string, unknown>, revision = m.revision): Promise<void> => {
+        try {
+          await mem(method, { id: m.id, expectedRevision: revision, ...args }, store);
+        } catch (e) {
+          throw isStale(e) ? new Error(t("ui.manage.memory_changed")) : e;
+        }
+      };
+      if (act === verifyLabel) await change("update", { verified: true, confidence: 1 });
       else if (act === editLabel) {
         const text = await vscode.window.showInputBox({ title: t("ui.manage.edit_memory_your_edit_makes_it"), value: m.text, ignoreFocusOut: true });
-        if (text && text !== m.text) await mem("update", { id: m.id, text, verified: true, confidence: 1 }, store);
-      } else if (act === deleteLabel) await mem("delete", { id: m.id }, store);
+        if (!text || text === m.text) return;
+        const edit = { text, verified: true, confidence: 1 };
+        try {
+          await mem("update", { id: m.id, expectedRevision: m.revision, ...edit }, store);
+        } catch (e) {
+          if (!isStale(e)) throw e;
+          // What the person typed is kept: they see what is saved now and say whether theirs replaces it.
+          const now = (await mem("get", { id: m.id }, store)) as unknown as Mem;
+          if (await confirmPick(t("ui.manage.memory_changed_while_editing"), t("ui.manage.memory_changed_diff", { diff: diffText(now.text, text) }), t("ui.plans_vscode.save_my_text"))) await change("update", edit, now.revision);
+        }
+      } else if (act === deleteLabel) await change("delete", {});
     }
   };
 

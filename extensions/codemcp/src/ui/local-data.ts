@@ -80,6 +80,11 @@ export async function deleteLocalData(d: LocalDataDeps): Promise<LocalDataOutcom
     return "refused";
   }
   if (!(await d.confirm(t("ui.local_data.delete_all_local_data"), t("ui.local_data.what_is_deleted", { dirs: dirs.join("\n") }), t("ui.local_data.delete")))) return "cancelled";
+  // The dialog can stay open for a long time: a window that connected meanwhile still uses the data and the gateway.
+  if (d.otherWindows() > 0) {
+    d.refused(t("ui.local_data.close_the_other_windows"));
+    return "refused";
+  }
   await d.stop();
   // A window this one did not know of starts a gateway of its own as soon as ours is gone.
   if (await gatewayAppears(state, d.takeoverMs ?? TAKEOVER_MS, d.isAlive ?? alive)) {

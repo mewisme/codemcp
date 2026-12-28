@@ -2905,6 +2905,9 @@ export interface Messages {
   "ui.manage.manage_memory": undefined;
   "ui.manage.manual_only": undefined;
   "ui.manage.memories_do_not_fit": { count: Arg; free: Arg };
+  "ui.manage.memory_changed": undefined;
+  "ui.manage.memory_changed_diff": { diff: Arg };
+  "ui.manage.memory_changed_while_editing": undefined;
   "ui.manage.memory_database_of_the_previous_workspace": undefined;
   "ui.manage.no_memories_yet": undefined;
   "ui.manage.no_skills_found_in_github_skills": undefined;

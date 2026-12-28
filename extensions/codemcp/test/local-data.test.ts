@@ -52,6 +52,13 @@ describe("Delete Local Data", () => {
     expect(existsSync(join(root, "globalStorage", "another.extension", "data"))).toBe(true);
   });
 
+  it("stops nothing when another window connected while the question was open", async () => {
+    let others = 0;
+    expect(await deleteLocalData(deps({ otherWindows: () => others, confirm: async () => { others = 1; return true; } }))).toBe("refused");
+    expect(events).toEqual(["refused"]);
+    expect(existsSync(join(state, "coordinator.db"))).toBe(true);
+  });
+
   it("changes nothing without a yes, while another window is connected, or in a state directory chosen by the user", async () => {
     expect(await deleteLocalData(deps({ confirm: async () => false }))).toBe("cancelled");
     expect(events).toEqual([]);
