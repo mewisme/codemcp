@@ -40,6 +40,14 @@ incremental = true
 [profile.dev.package."*"]
 debug = 0
 
+# Tests make RSA keys, once per test process under cargo-nextest: unoptimized, one key can cost a loaded runner more than
+# the 15 s a request is given.
+[profile.dev.package.rsa]
+opt-level = 3
+
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
 # Ported oh-my-pi crates that stand in for their crates.io namesakes (the other ported crates depend on them by name).
 [patch.crates-io]
 xutf = { path = "crates/shell-xutf" }

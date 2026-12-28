@@ -69,7 +69,8 @@ jobs:
       - run: cargo nextest run --workspace --locked --profile ci
         env:
           CODEMCP_REQUIRE_RUNTIMES: "1"
-          NEXTEST_TEST_THREADS: ${{ runner.os == 'Linux' && '8' || '4' }}
+          # As many as the runners have cores: each test is a process, and tests with servers of their own wait on each other.
+          NEXTEST_TEST_THREADS: "4"
 
   rust-archive:
     name: Build Rust tests (win32-x64)
