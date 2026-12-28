@@ -26,6 +26,19 @@ describe("current React console design", () => {
     expect(tokens).toContain("var(--vscode-editor-background)");
   });
 
+  it("keeps switches and progress bars visible in high contrast, where the button colour can be the page colour", () => {
+    const css = source("theme/globals.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const high = "body:is(.vscode-high-contrast, .vscode-high-contrast-light) ";
+    const rule = (selector: string): string => css.split("\n").find((line) => line.startsWith(`${high}${selector} {`)) ?? "";
+    expect(css.split("\n").find((line) => line.startsWith(high) && line.includes('[data-slot="switch"]') && line.includes("border-color"))).toContain("border-color: var(--ds-line-strong)");
+    // On and off differ in fill, and the thumb is never the colour of its track.
+    expect(rule('[data-slot="switch"]')).toContain("background: var(--ds-bg)");
+    expect(rule('[data-slot="switch-thumb"]')).toContain("background: var(--ds-text)");
+    expect(rule('[data-slot="switch"][data-state="checked"]')).toContain("background: var(--ds-text)");
+    expect(rule('[data-slot="switch-thumb"][data-state="checked"]')).toContain("background: var(--ds-bg)");
+    expect(rule('[data-slot="progress"]')).toContain("border: 1px solid var(--ds-line-strong)");
+    expect(rule('[data-slot="progress-indicator"]')).toContain("background: var(--ds-text)");
+  });
 
   it("renders semantic host-owned metrics, metrics and cards", () => {
     const blocks = source("webview/control-center/blocks.tsx");
