@@ -6,6 +6,7 @@
 // display are separate facts. A terminal whose process is still running, whose end could not be verified, that is the active
 // terminal or that is pinned is never closed by cleanup.
 import type { TerminalFinish, TerminalInfo, TerminalSink } from "./editor-api.js";
+import { t } from "../i18n.js";
 import { maskSecrets, secretValues } from "./redact.js";
 
 export const REVEAL_POLICIES = ["never", "onError", "first", "always"] as const;
@@ -44,7 +45,7 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
 
 export interface TerminalSettingsReading {
   settings: TerminalSettings;
-  /** Why something the user set was ignored, in words. */
+  /** Why something the user set was ignored, in words of the editor's language. */
   problems: string[];
 }
 
@@ -56,19 +57,19 @@ export function readTerminalSettings(get: <T>(key: string, fallback: T) => T): T
   const bool = (key: string, fallback: boolean): boolean => {
     const v: unknown = get<unknown>(key, fallback);
     if (typeof v === "boolean") return v;
-    problems.push(`codemcp.${key} must be true or false; the default (${String(fallback)}) is used`);
+    problems.push(t("ui.terminals.setting_boolean", { key: `codemcp.${key}`, used: String(fallback) }));
     return fallback;
   };
   const num = (key: string, lim: { min: number; max: number; default: number }): number => {
     const v = int(get<unknown>(key, lim.default), lim.min, lim.max);
     if (v !== undefined) return v;
-    problems.push(`codemcp.${key} must be a whole number from ${lim.min} to ${lim.max}; ${lim.default} is used`);
+    problems.push(t("ui.terminals.setting_number", { key: `codemcp.${key}`, min: String(lim.min), max: String(lim.max), used: String(lim.default) }));
     return lim.default;
   };
   const revealRaw: unknown = get<unknown>("terminal.reveal", "onError");
   let revealPolicy: RevealPolicy = "onError";
   if (typeof revealRaw === "string" && (REVEAL_POLICIES as readonly string[]).includes(revealRaw)) revealPolicy = revealRaw as RevealPolicy;
-  else problems.push("codemcp.terminal.reveal must be never, onError, first or always; onError is used");
+  else problems.push(t("ui.terminals.setting_choice", { key: "codemcp.terminal.reveal", choices: REVEAL_POLICIES.join(", "), used: revealPolicy }));
   return {
     settings: {
       cleanupEnabled: bool("terminal.cleanup.enabled", true),
@@ -143,7 +144,9 @@ interface Entry {
 
 export interface TerminalManagerOptions {
   now?: () => number;
-  settings?: TerminalSettings;
+  reading?: TerminalSettingsReading;
+  /** Told why settings the user wrote are ignored, once for each change of what is wrong. */
+  onProblems?: (problems: readonly string[]) => void;
   sweepIntervalMs?: number;
 }
 
@@ -152,7 +155,9 @@ export interface CleanupResult { closed: number; kept: number }
 export class TerminalLifecycleManager {
   private readonly entries = new Map<number, Entry>();
   private seq = 0;
-  private settings: TerminalSettings;
+  private settings: TerminalSettings = DEFAULT_TERMINAL_SETTINGS;
+  /** The setting problems reported last, so an unrelated change does not report them again. */
+  private reported = "";
   private timer: NodeJS.Timeout | undefined;
   private readonly subs: Subscription[];
   private firstRevealed = false;
@@ -160,16 +165,24 @@ export class TerminalLifecycleManager {
   private readonly now: () => number;
   private readonly sweepMs: number;
 
-  constructor(private readonly host: TerminalHost, o: TerminalManagerOptions = {}) {
+  constructor(private readonly host: TerminalHost, private readonly o: TerminalManagerOptions = {}) {
     this.now = o.now ?? Date.now;
-    this.settings = o.settings ?? DEFAULT_TERMINAL_SETTINGS;
+    if (o.reading) this.accept(o.reading);
     this.sweepMs = o.sweepIntervalMs ?? SWEEP_INTERVAL_MS;
     this.subs = [host.onClose((raw) => this.closedByUser(raw)), host.onActive(() => this.sweep())];
   }
 
-  configure(s: TerminalSettings): void {
-    this.settings = s;
+  configure(r: TerminalSettingsReading): void {
+    this.accept(r);
     this.sweep();
+  }
+
+  private accept(r: TerminalSettingsReading): void {
+    this.settings = r.settings;
+    const said = r.problems.join("\n");
+    if (said === this.reported) return;
+    this.reported = said;
+    if (r.problems.length > 0) this.o.onProblems?.(r.problems);
   }
 
   /** Creates a terminal for one run. It is not shown unless the reveal policy says so. */
@@ -197,19 +210,20 @@ export class TerminalLifecycleManager {
     if (e.opened || e.gone) return;
     e.opened = true;
     if (e.droppedChars > 0) e.handle.fire(`[CodeMCP] ${e.droppedChars} earlier characters were not kept\r\n`);
-    for (const t of e.hidden.splice(0)) e.handle.fire(t);
+    for (const text of e.hidden.splice(0)) e.handle.fire(text);
     e.hiddenChars = 0;
   }
 
   private write(e: Entry, text: string): void {
     if (e.gone || text.length === 0) return;
-    const t = e.mask(text);
+    // A pseudoterminal moves down for a line feed but not back to the first column.
+    const shown = e.mask(text).replace(/\r?\n/g, "\r\n");
     if (e.opened) {
-      e.handle.fire(t);
+      e.handle.fire(shown);
       return;
     }
-    e.hidden.push(t);
-    e.hiddenChars += t.length;
+    e.hidden.push(shown);
+    e.hiddenChars += shown.length;
     while (e.hiddenChars > HIDDEN_BUFFER_CHARS && e.hidden.length > 0) {
       const over = e.hiddenChars - HIDDEN_BUFFER_CHARS;
       const first = e.hidden[0]!;

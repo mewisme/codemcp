@@ -3894,6 +3894,9 @@ export interface Messages {
   "ui.telemetry.report_send": undefined;
   "ui.telemetry.report_sent": { id: Arg };
   "ui.telemetry.report_title": undefined;
+  "ui.terminals.setting_boolean": { key: Arg; used: Arg };
+  "ui.terminals.setting_choice": { choices: Arg; key: Arg; used: Arg };
+  "ui.terminals.setting_number": { key: Arg; max: Arg; min: Arg; used: Arg };
   "ui.tokens_flow.accept_legacy_button": undefined;
   "ui.tokens_flow.accept_legacy_detail": undefined;
   "ui.tokens_flow.accept_legacy_title": undefined;

@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
+import { t } from "../i18n.js";
 import { vscodeDebug } from "./debug-editor.js";
 import { EditNotAttempted, UNSAVED_MESSAGE, type CodeActionItem, type DiagnosticItem, type DocOutcome, type EditorApi, type FileEdit, type Loc, type OutlineItem, type SymbolItem } from "./editor-api.js";
 import { TerminalLifecycleManager, readTerminalSettings, type TerminalHandle, type TerminalHost } from "./terminal-manager.js";
@@ -138,8 +139,11 @@ function vscodeTerminalHost(): TerminalHost {
 
 /** The VS Code implementation of {@link EditorApi}: public, stable APIs only. */
 export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
-  const readTerminals = () => readTerminalSettings((key, fallback) => vscode.workspace.getConfiguration("codemcp").get(key, fallback)).settings;
-  const terminals = new TerminalLifecycleManager(vscodeTerminalHost(), { settings: readTerminals() });
+  const readTerminals = () => readTerminalSettings((key, fallback) => vscode.workspace.getConfiguration("codemcp").get(key, fallback));
+  const terminals = new TerminalLifecycleManager(vscodeTerminalHost(), {
+    reading: readTerminals(),
+    onProblems: (problems) => void vscode.window.showWarningMessage(t("common.codemcp_codemcp", { codemcp: problems.join(" ") })),
+  });
   activeTerminals = terminals;
   subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("codemcp.terminal")) terminals.configure(readTerminals()); }),

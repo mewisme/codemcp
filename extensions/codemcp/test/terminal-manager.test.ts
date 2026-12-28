@@ -24,9 +24,10 @@ function rig(settings: Partial<TerminalSettings> = {}) {
     onClose: (l) => { closeListeners.push(l); return { dispose: () => void subs.close++ }; },
     onActive: (l) => { activeListeners.push(l); return { dispose: () => void subs.active++ }; },
   };
-  const manager = new TerminalLifecycleManager(host, { settings: { ...DEFAULT_TERMINAL_SETTINGS, ...settings } });
+  const problems: (readonly string[])[] = [];
+  const manager = new TerminalLifecycleManager(host, { reading: { settings: { ...DEFAULT_TERMINAL_SETTINGS, ...settings }, problems: [] }, onProblems: (p) => void problems.push(p) });
   return {
-    manager, terminals, subs,
+    manager, terminals, subs, problems,
     userClose: (t: FakeTerminal): void => { for (const l of closeListeners) l(t); },
     focus: (t: FakeTerminal | undefined): void => { active = t; for (const l of activeListeners) l(); },
   };
@@ -82,6 +83,15 @@ describe("terminal lifecycle: output before the terminal opens", () => {
     expect(r.terminals[0]!.written).toEqual(["one ", "two"]);
     s.write("three");
     expect(r.terminals[0]!.written.at(-1)).toBe("three");
+  });
+
+  it("returns to the first column at every line break, before and after the terminal opens", () => {
+    const r = rig();
+    const s = r.manager.open("cmd");
+    s.write("$ one\ntwo\r\nthree\n");
+    r.terminals[0]!.onOpen();
+    s.write("four\nfive\r\n");
+    expect(r.terminals[0]!.written).toEqual(["$ one\r\ntwo\r\nthree\r\n", "four\r\nfive\r\n"]);
   });
 
   it("bounds what a terminal nobody opened keeps, says what was dropped, and keeps the newest text", () => {
@@ -203,7 +213,7 @@ describe("terminal lifecycle: quota and age", () => {
   it("follows a changed setting at the next sweep", () => {
     const r = rig();
     finishOk(r.manager.open("a")); finishOk(r.manager.open("b"));
-    r.manager.configure({ ...DEFAULT_TERMINAL_SETTINGS, maxCompleted: 1 });
+    r.manager.configure({ settings: { ...DEFAULT_TERMINAL_SETTINGS, maxCompleted: 1 }, problems: [] });
     expect(r.terminals.map((t) => t.disposed)).toEqual([1, 0]);
   });
 });
@@ -310,6 +320,21 @@ describe("terminal settings", () => {
     const { settings, problems } = read({ "terminal.cleanup.enabled": "yes", "terminal.cleanup.maxCompleted": 0, "terminal.cleanup.successTtlMinutes": 1.5, "terminal.cleanup.failureTtlMinutes": 99_999, "terminal.reveal": "sometimes", "terminal.cleanup.onDeactivate": 1 });
     expect(settings).toEqual(DEFAULT_TERMINAL_SETTINGS);
     expect(problems).toHaveLength(6);
+  });
+
+  it("reports what is wrong once per change, and at the start", () => {
+    const r = rig();
+    const bad = read({ "terminal.cleanup.maxCompleted": 0 });
+    r.manager.configure(bad);
+    r.manager.configure(read({ "terminal.cleanup.maxCompleted": 0, "terminal.reveal": "always" }));
+    expect(r.problems).toEqual([["codemcp.terminal.cleanup.maxCompleted must be a whole number from 1 to 100; 5 is used."]]);
+    r.manager.configure(read({}));
+    r.manager.configure(bad);
+    expect(r.problems).toHaveLength(2);
+    const host: TerminalHost = { create: () => { throw new Error("unused"); }, active: () => undefined, onClose: () => ({ dispose: () => undefined }), onActive: () => ({ dispose: () => undefined }) };
+    const atStart: (readonly string[])[] = [];
+    new TerminalLifecycleManager(host, { reading: bad, onProblems: (p) => void atStart.push(p) }).dispose();
+    expect(atStart).toEqual([bad.problems]);
   });
 
   it("accepts every reveal policy and converts minutes to milliseconds", () => {
