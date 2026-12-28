@@ -3,6 +3,7 @@
 // disagree. It leaves only in `capabilities.credential.set` over this window's own gateway link, and only while the server
 // still is what it was typed for. The gateway keeps it in memory, so every new link sends it again. No secret is read into a
 // page, a log line or an error text. Free of `vscode`.
+import { createHash } from "node:crypto";
 import { t } from "../i18n.js";
 import type { CapAuthType, CapServer } from "./capabilities-model.js";
 import { validateSecret } from "./model-api.js";
@@ -55,12 +56,15 @@ export function originOf(server: Pick<CapServer, "transport" | "target" | "diges
 }
 
 const scrub = (text: string, secret: string): string => (secret === "" ? text : text.split(secret).join("***"));
+const digestOf = (secret: string): string => createHash("sha256").update(secret).digest("hex");
 
 export class CapabilityCredentials {
   private chain: Promise<unknown> = Promise.resolve();
   private readonly problems = new Map<string, CredentialIssue>();
-  /** What this link already sent: a change event must not send the same secret again and again. */
-  private readonly delivered = new Set<string>();
+  /** Digest of what the gateway already has over this link: neither a change event nor storing what the gateway itself reported sends it again. */
+  private readonly delivered = new Map<string, string>();
+  /** The sign-ins this window started, by alias: the tokens of one may arrive as an event only, when its request took too long. */
+  private readonly signingIn = new Map<string, CapServer>();
 
   constructor(private readonly d: CapabilityCredentialDeps) {}
 
@@ -80,7 +84,7 @@ export class CapabilityCredentials {
     if (!this.d.attached()) return "detached";
     try {
       await this.d.request("capabilities.credential.set", { credentialRef: record.ref, alias: record.alias, origin: record.origin, kind: record.kind, secret });
-      this.delivered.add(key);
+      this.delivered.set(key, digestOf(secret));
       this.problems.delete(key);
       this.d.changed();
       return "delivered";
@@ -103,16 +107,26 @@ export class CapabilityCredentials {
     });
   }
 
+  /** From now on tokens the gateway reports for this server are kept even though none are stored yet. */
+  expectTokens(server: CapServer): void { this.signingIn.set(server.alias, server); }
+
   /** Stores the tokens of a finished authorization, then sends them like any credential. */
   setTokens(server: CapServer, ref: string, tokens: unknown): Promise<Delivery> {
     return this.serial(async () => {
       const secret = tokenText(tokens);
       if (secret === undefined) throw new Error(t("capabilities.credential.cannot_hold"));
+      this.signingIn.delete(server.alias);
       return this.keep(server, ref, secret);
     });
   }
 
   private async keep(server: CapServer, ref: string, secret: string): Promise<Delivery> {
+    const record = await this.remember(server, ref, secret);
+    this.d.changed();
+    return this.push(record, secret);
+  }
+
+  private async remember(server: CapServer, ref: string, secret: string): Promise<CredentialRecord> {
     const origin = originOf(server);
     if (!CREDENTIAL_REF.test(ref) || origin === undefined) throw new Error(t("capabilities.credential.cannot_hold"));
     const where = this.d.folderOf(server);
@@ -120,13 +134,13 @@ export class CapabilityCredentials {
     const names = this.d.names.load();
     if (!names.some((n) => n.alias === record.alias && n.ref === ref)) await this.d.names.save([...names, { alias: record.alias, ref }]);
     await this.d.secrets.store(keyOf(record), JSON.stringify({ ...record, secret }));
-    this.d.changed();
-    return this.push(record, secret);
+    return record;
   }
 
   /**
    * What the gateway reports about tokens it holds (`capabilities.tokens`): refreshed ones replace the stored ones, null
-   * means they were revoked. Only the OAuth record of that server and reference is touched.
+   * means they were revoked. Only the OAuth record of that server and reference is touched, or made when this window
+   * started its sign-in.
    */
   updateTokens(alias: string, ref: string, tokens: unknown): Promise<void> {
     return this.serial(async () => {
@@ -135,11 +149,21 @@ export class CapabilityCredentials {
       const url = (tokens as { serverUrl?: unknown } | null)?.serverUrl;
       const name = this.d.names.load().find((n) => n.alias === alias && n.ref === ref);
       const record = name && (await this.stored(name));
+      const key = keyOf({ alias, ref });
+      const started = this.signingIn.get(alias);
+      if (started && secret !== null && typeof url === "string" && originOf({ transport: "streamableHttp", target: url, digest: "" }) === originOf(started)) {
+        this.signingIn.delete(alias);
+        this.delivered.set(key, digestOf(secret));
+        this.problems.delete(key);
+        await this.remember(started, ref, secret);
+        this.d.changed();
+        return;
+      }
       if (!name || record?.kind !== "oauth") return;
       if (secret === null) return this.forget(name);
       if (typeof url === "string" && originOf({ transport: "streamableHttp", target: url, digest: "" }) !== record.origin) return;
       if (record.secret === secret) return;
-      this.delivered.add(keyOf(name)); // the gateway has these already
+      this.delivered.set(key, digestOf(secret)); // the gateway has these already
       await this.d.secrets.store(keyOf(name), JSON.stringify({ ...record, secret }));
     });
   }
@@ -149,6 +173,7 @@ export class CapabilityCredentials {
     await this.d.names.save(this.d.names.load().filter((n) => n.alias !== name.alias || n.ref !== name.ref));
     this.problems.delete(keyOf(name));
     this.delivered.delete(keyOf(name));
+    this.signingIn.delete(name.alias);
     this.d.changed();
   }
 
@@ -190,6 +215,7 @@ export class CapabilityCredentials {
         const record = await this.stored(name);
         if (!record) continue;
         const key = keyOf(name);
+        const { secret, ...rest } = record;
         if (originOf(server) !== record.origin || this.d.folderOf(server) !== record.where || server.auth.type !== record.kind) {
           this.delivered.delete(key);
           if (!this.problems.has(key)) {
@@ -198,8 +224,7 @@ export class CapabilityCredentials {
           }
           continue;
         }
-        if (this.delivered.has(key)) continue;
-        const { secret, ...rest } = record;
+        if (this.delivered.get(key) === digestOf(secret)) continue;
         try { if ((await this.push(rest, secret)) === "delivered") sent++; } catch { /* remembered in `problems` */ }
       }
       return sent;

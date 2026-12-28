@@ -185,9 +185,8 @@ export function registerCapabilities(context: vscode.ExtensionContext, coordinat
       changed();
     }),
     context.secrets.onDidChange((e) => {
-      if (!e.key.startsWith("codemcp.capability.")) return;
-      credentials.linkLost();
-      sendCredentials();
+      // Also fires for what this window stored; only a value the gateway does not have is sent.
+      if (e.key.startsWith("codemcp.capability.")) sendCredentials();
     }),
     coordination.onDidChange(() => {
       const next = coordination.heldLease()?.generation;

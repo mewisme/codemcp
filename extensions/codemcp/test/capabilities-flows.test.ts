@@ -192,7 +192,7 @@ describe("OAuth", () => {
   it("completes with what the pasted address carries and keeps the tokens", async () => {
     const stored: unknown[] = [];
     const h = harness({ confirms: [true, true], inputs: ["http://127.0.0.1:1/cb?code=c1&state=s1&iss=https%3A%2F%2Fissuer.example"] }, oauth);
-    h.deps.credentials = { setTokens: async (_server: unknown, ref: string, tokens: unknown) => { stored.push([ref, tokens]); return "delivered"; } } as never;
+    h.deps.credentials = { expectTokens: () => undefined, setTokens: async (_server: unknown, ref: string, tokens: unknown) => { stored.push([ref, tokens]); return "delivered"; } } as never;
     h.deps.request = async (method, payload) => { h.requests.push({ method, payload }); return method === "capabilities.oauth.begin" ? { url: "https://issuer.example/authorize", state: "s1", issuer: "https://issuer.example" } : { credentialRef: "work", tokens: { accessToken: "at" } }; };
     await h.flows.authorize("docs");
     expect(h.requests).toEqual([
@@ -320,6 +320,42 @@ describe("credentials", () => {
     expect(s.secrets.size).toBe(0);
     expect(s.credentials.saved()).toEqual([]);
     expect(s.sent.at(-1)).toEqual({ method: "capabilities.credential.clear", credentialRef: "work", alias: "docs" });
+  });
+
+  it("does not send back tokens the gateway reported, but sends what another window stored", async () => {
+    const s = store();
+    s.move({ auth: { type: "oauth", credential: "missing" } });
+    const tokens = { serverUrl: "https://mcp.example.com/mcp", accessToken: "a1" };
+    await s.credentials.setTokens(s.server(), "work", tokens);
+    await s.credentials.updateTokens("docs", "work", { ...tokens, accessToken: "a2" });
+    // The editor tells every window about a stored secret, also the one that stored it.
+    await s.credentials.sync();
+    expect(s.sent).toHaveLength(1);
+    const [key, text] = [...s.secrets][0]!;
+    s.secrets.set(key, text.replace("a2", "a3"));
+    await s.credentials.sync();
+    expect(s.sent).toHaveLength(2);
+    expect(s.sent[1]!["secret"]).toContain("a3");
+  });
+
+  it("keeps the first tokens of a sign-in this window started when only the event arrives", async () => {
+    const s = store();
+    s.move({ auth: { type: "oauth", credential: "missing" } });
+    const tokens = { serverUrl: "https://mcp.example.com/mcp", accessToken: "a1" };
+    await s.credentials.updateTokens("docs", "work", tokens);
+    expect(s.secrets.size).toBe(0);
+    s.credentials.expectTokens(s.server());
+    await s.credentials.updateTokens("docs", "work", { ...tokens, serverUrl: "https://evil.example/mcp" });
+    expect(s.secrets.size).toBe(0);
+    await s.credentials.updateTokens("docs", "work", tokens);
+    expect(s.credentials.saved()).toEqual(["docs"]);
+    // The gateway has them already; a new link gets them.
+    await s.credentials.sync();
+    expect(s.sent).toEqual([]);
+    s.credentials.linkLost();
+    await s.credentials.sync();
+    expect(s.sent).toHaveLength(1);
+    expect(s.sent[0]).toMatchObject({ kind: "oauth", secret: JSON.stringify(tokens) });
   });
 
   it("takes refreshed tokens for the named server only, though two share a reference", async () => {

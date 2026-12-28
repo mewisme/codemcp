@@ -28,13 +28,18 @@ describe("the time a request gets", () => {
     });
     await new Promise<void>((resolve) => server.listen(process.platform === "win32" ? `\\\\.\\pipe\\${endpoint}` : endpoint, resolve));
     const { client } = await IpcClient.connect({ endpoint, token: "t" } as Parameters<typeof IpcClient.connect>[0], { componentVersion: "1", protocolVersion: 1 } as unknown as Parameters<typeof IpcClient.connect>[1], "w", "Code");
-    for (const method of ["model.endpoint.discover", "model.endpoint.test", "model.endpoint.list", "tunnel.cloudflare.configure", "tunnel.cloudflare.quick.start", "coordinator.deactivate", "operations.stop"]) await client.request(method, {});
+    for (const method of ["model.endpoint.discover", "model.endpoint.test", "model.endpoint.list", "tunnel.cloudflare.configure", "tunnel.cloudflare.quick.start", "coordinator.deactivate", "operations.stop", "capabilities.connect", "capabilities.refresh", "capabilities.oauth.begin", "capabilities.oauth.complete", "capabilities.oauth.revoke", "capabilities.snapshot"]) await client.request(method, {});
     expect(allowed["model.endpoint.discover"]).toBeGreaterThan(600_000);
     expect(allowed["model.endpoint.test"]).toBeGreaterThan(600_000);
     expect(allowed["model.endpoint.list"]).toBeLessThanOrEqual(10_000);
     // 15 s for an address and 20 s for the registration; 8 s to list the work, 15 s to end it, 10 s to confirm and 8 s to look again.
     for (const method of ["tunnel.cloudflare.configure", "tunnel.cloudflare.quick.start"]) expect(allowed[method], method).toBeGreaterThan(35_000);
     for (const method of ["coordinator.deactivate", "operations.stop"]) expect(allowed[method], method).toBeGreaterThan(41_000);
+    // Four listings of up to 600 s after 20 s for the first answer, twice; 60 s for a step of an authorization.
+    expect(allowed["capabilities.connect"]).toBeGreaterThan(4_840_000 + 60_000);
+    expect(allowed["capabilities.refresh"]).toBeGreaterThan(2_400_000);
+    for (const method of ["begin", "complete", "revoke"]) expect(allowed[`capabilities.oauth.${method}`], method).toBeGreaterThan(60_000);
+    expect(allowed["capabilities.snapshot"]).toBeLessThanOrEqual(10_000);
     client.close();
     peer?.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));

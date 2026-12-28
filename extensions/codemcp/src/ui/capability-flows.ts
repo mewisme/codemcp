@@ -496,6 +496,7 @@ export class CapabilityFlows {
       const redirected = await this.d.ui.input({ title: t("capabilities.oauth.paste_title"), prompt: t("capabilities.oauth.paste_prompt"), password: true, validate: (v) => (redirectParams(v)?.state === state ? undefined : t("capabilities.oauth.paste_invalid")) });
       const params = redirected === undefined ? undefined : redirectParams(redirected);
       if (!params || params.state !== state) return;
+      this.d.credentials.expectTokens(server);
       const done = await this.d.request("capabilities.oauth.complete", { ...params });
       if (!isObject(done) || typeof done["credentialRef"] !== "string") throw new ProtocolError("InvalidRequest", t("capabilities.oauth.no_tokens"));
       await this.d.credentials.setTokens(server, done["credentialRef"], done["tokens"]);

@@ -20,6 +20,14 @@ const TUNNEL_STATUS_MS = 45_000;
 /** Stopping work: the host lists it (8 s), each owner ends it (15 s), the gateway waits for the confirmations (10 s) and looks again. */
 const STOP_MS = 60_000;
 
+/**
+ * Connecting a server is up to 20 s for the first answer and four listings, each up to the server's own `timeoutMs` (600 s at most),
+ * and all of it once more with a renewed token (60 s). Refreshing is the listings only.
+ */
+const SERVER_MS = 5_000_000;
+/** A step of an authorization is given 60 s at the authorization server. */
+const SIGN_IN_MS = 90_000;
+
 const SLOW: Readonly<Partial<Record<string, number>>> = {
   "model.endpoint.discover": PROVIDER_MS,
   "model.endpoint.test": PROVIDER_MS,
@@ -32,6 +40,11 @@ const SLOW: Readonly<Partial<Record<string, number>>> = {
   "oauth.ensure": TUNNEL_MS,
   "auth.apply": TUNNEL_MS,
   "ingress.setLocalAuth": TUNNEL_MS,
+  "capabilities.connect": SERVER_MS,
+  "capabilities.refresh": SERVER_MS,
+  "capabilities.oauth.begin": SIGN_IN_MS,
+  "capabilities.oauth.complete": SIGN_IN_MS,
+  "capabilities.oauth.revoke": SIGN_IN_MS,
   "coordinator.deactivate": STOP_MS,
   "coordinator.reconcile": STOP_MS,
   "operations.stop": STOP_MS,
