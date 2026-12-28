@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import { anySignal } from "../abort-any.js";
 import type { ArtifactInfo, ArtifactStore } from "../artifacts.js";
 import { defaultLockDeps } from "../assets/lock.js";
 import { NO_LOG, type ExecLogStore } from "../exec-log.js";
@@ -185,18 +186,6 @@ const hex = (n: number): string => randomBytes(n).toString("hex");
 const noop = (): void => undefined;
 const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
 
-function anySignal(...signals: AbortSignal[]): AbortSignal {
-  const ac = new AbortController();
-  for (const s of signals) {
-    if (s.aborted) {
-      ac.abort();
-      break;
-    }
-    s.addEventListener("abort", () => ac.abort(), { once: true });
-  }
-  return ac.signal;
-}
-
 const STOPPED = Symbol("stopped");
 /** `p`, or `STOPPED` as soon as the signal aborts; `p` itself goes on. */
 function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T | typeof STOPPED> {
@@ -243,6 +232,8 @@ export class EvalManager {
   private readonly attempts = new Map<string, number>();
   /** Background jobs by id (live and recently finished). Owner-checked on every access; emptied with the activation. */
   private readonly jobs = new Map<string, Job>();
+  /** Background calls still in their foreground period: each may become a job, so it holds one of the places from the start. */
+  private readonly reserved = new Set<Job>();
 
   constructor(private readonly deps: EvalManagerDeps) {
     this.limits = { ...DEFAULT_LIMITS, ...deps.limits };
@@ -272,7 +263,7 @@ export class EvalManager {
     if (!backend) return { runtime, state: "unsupported", reason: "this runtime is not part of this build of the extension" };
     const hit = this.probes.get(runtime);
     if (hit && this.now() - hit.at < (hit.status.state === "ready" ? 5000 : 1000)) return hit.status;
-    const status = await statusOf(backend.probe(anySignal(signal, AbortSignal.timeout(10_000))), runtime);
+    const status = await statusOf(backend.probe(anySignal([signal, AbortSignal.timeout(10_000)])), runtime);
     this.probes.set(runtime, { at: this.now(), status });
     return status;
   }
@@ -317,7 +308,7 @@ export class EvalManager {
   private async runBackground(call: EvalCall): Promise<EvalOutput> {
     this.pruneJobs();
     const owner = ownerOf(call.env);
-    const running = [...this.jobs.values()].filter((j) => j.settledAt === undefined);
+    const running = [...this.reserved, ...[...this.jobs.values()].filter((j) => j.settledAt === undefined)];
     if (running.filter((j) => ownerKey(j.owner) === ownerKey(owner)).length >= this.limits.maxJobsPerOwner) throw new ProtocolError("RateLimited", `you already have ${this.limits.maxJobsPerOwner} background jobs running; wait for one or stop it with execute_interrupt {jobId}`);
     if (running.length >= this.limits.maxJobs) throw new ProtocolError("RateLimited", "too many background eval jobs are running in this editor; try again when one has finished");
     const link = new AbortController();
@@ -325,6 +316,7 @@ export class EvalManager {
     if (call.signal.aborted) link.abort();
     else call.signal.addEventListener("abort", forward, { once: true });
     const job: Job = { id: `evj-${hex(8)}`, owner, runtime: runtimeOf(call.args.language), language: call.args.language, title: call.args.title, startedAt: this.now(), link, fg: new AbortController(), detached: false, kernel: undefined, cell: undefined, result: undefined, error: undefined, settledAt: undefined, settled: Promise.resolve() };
+    this.reserved.add(job);
     const outcome = this.runInner({ ...call, signal: link.signal }, job).then((v) => ({ v }), (e: unknown) => ({ e }));
     job.settled = outcome.then((o) => {
       job.settledAt = this.now();
@@ -332,6 +324,7 @@ export class EvalManager {
       else job.error = e2err(o.e);
     });
     const first = await Promise.race([outcome, delay(call.args.foregroundMs).then(() => undefined)]);
+    this.reserved.delete(job);
     if (first !== undefined) {
       call.signal.removeEventListener("abort", forward);
       if ("v" in first) return first.v;
@@ -460,7 +453,7 @@ export class EvalManager {
     try {
       check();
       k.turn = turn;
-      const stop = anySignal(call.signal, abort.signal);
+      const stop = anySignal([call.signal, abort.signal]);
       const release = await this.slots.acquire(stop).catch((e: unknown) => {
         check();
         throw e;
@@ -522,7 +515,7 @@ export class EvalManager {
     };
     const unsupported = (): Promise<never> => Promise.reject(new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host"));
     const refuseDetached = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => (...a: A): Promise<R> => (job?.detached ? Promise.reject(new ProtocolError("UnsupportedCapability", "this cell continues in the background after its eval call returned; it can no longer call CodeMCP tools")) : f(...a));
-    const built: CellBridge = this.bridge ? this.bridge.forCell({ env, kernelId: k.id, cellId, signal: job ? anySignal(call.signal, job.fg.signal) : call.signal, isCurrent: isLive, artifacts: call.artifacts }) : { toolCall: unsupported, toolList: unsupported, toolRegister: unsupported, toolUnregister: unsupported };
+    const built: CellBridge = this.bridge ? this.bridge.forCell({ env, kernelId: k.id, cellId, signal: job ? anySignal([call.signal, job.fg.signal]) : call.signal, isCurrent: isLive, artifacts: call.artifacts }) : { toolCall: unsupported, toolList: unsupported, toolRegister: unsupported, toolUnregister: unsupported };
     const bridge: CellBridge = { toolCall: refuseDetached(built.toolCall), toolList: refuseDetached(built.toolList), toolRegister: refuseDetached(built.toolRegister), toolUnregister: refuseDetached(built.toolUnregister) };
     const events: KernelEvents = {
       stdout: (t) => collector.stdout(t),
@@ -537,7 +530,8 @@ export class EvalManager {
           if (installNotes < MAX_INSTALL_NOTES) installNotes++;
           else notes.splice(notes.findIndex((n) => n.op === "install"), 1);
         } else if (notes.length - installNotes >= MAX_NOTES) return;
-        notes.push({ op, message: maskSecrets(s.message ?? "", secrets).slice(0, MAX_NOTE_CHARS) });
+        const data = op === "log" && s.data !== undefined && s.data !== null ? ` ${JSON.stringify(s.data)}` : "";
+        notes.push({ op, message: maskSecrets(`${s.message ?? ""}${data}`, secrets).slice(0, MAX_NOTE_CHARS) });
       },
       ...bridge,
     };
@@ -616,7 +610,7 @@ export class EvalManager {
       stateLost = true;
       warnings.push(warned);
     }
-    if (state === "cancelled" || state === "timedOut") warnings.push(stateLost ? "the cell was stopped and the kernel with it: its globals are gone" : "the cell was interrupted; globals it set before that remain");
+    if (state === "cancelled" || state === "timedOut") warnings.push(stateLost ? "the cell was stopped and the kernel with it: its globals are gone" : `the cell was interrupted; globals it set before that remain${k.runtime === "bun" ? ", and asynchronous work it started may go on until the session is reset (it can no longer call CodeMCP tools)" : ""}`);
     if (state === "died") warnings.push("the kernel died while the cell ran; the cell was NOT run again and the session's globals are gone");
     if (termination !== undefined && termination.outcome !== "gone") warnings.push(termination.outcome === "survivors" ? `stopping left ${termination.survivors} process(es) running` : "it could not be confirmed that every process of the kernel stopped");
     this.recordEnded(this.cellResource(k, cell, state, termination), termination, k.handle?.pid ?? this.deadPids.get(k.id));
@@ -679,7 +673,7 @@ export class EvalManager {
     if (status.state !== "ready" && status.installable !== true) throw new ProtocolError("UnsupportedCapability", `the ${k.runtime} runtime is ${status.state}${status.reason ? `: ${status.reason}` : ""}${status.retryable ? " (try again later)" : ""}`);
     k.dir = await this.makeDir();
     const nonce = hex(16);
-    const signal = anySignal(k.life.signal, AbortSignal.timeout(this.limits.startTimeoutMs));
+    const signal = anySignal([k.life.signal, AbortSignal.timeout(this.limits.startTimeoutMs)]);
     const handle = await backend.start({ runtime: k.runtime, cwd: k.cwd, dir: k.dir, env: kernelEnv(this.baseEnv), nonce, maxFrameBytes: this.limits.maxFrameBytes, ...(this.bridge ? { bridge: { ...this.bridge.limits, agentDepth: k.owner.agentId === undefined ? 0 : 1 } } : {}) }, signal).catch((e: unknown) => {
       if (!(e instanceof ProtocolError)) throw e;
       throw new ProtocolError(status.state !== "ready" && e.code !== "Cancelled" ? "UnsupportedCapability" : e.code, scrubReason(e.message, 600));
@@ -992,6 +986,7 @@ export class EvalManager {
   /** Forget what was probed about the runtimes (a setting changed what they would answer). */
   forgetProbes(): void {
     this.probes.clear();
+    for (const b of Object.values(this.deps.backends)) b?.forget?.();
   }
 
   // ---- operations -------------------------------------------------------------------------------------------------------

@@ -32,7 +32,7 @@ Start kernel chờ việc cài đặt tối đa 90 giây; việc cài vẫn ti�
 - Unhandled rejection/uncaught exception khi cell chạy làm cell fail; sau cell hiển thị stderr ở cell kế tiếp.
 - Text dài bị cắt trước khi gửi: message của `log` 2000 ký tự, tiêu đề `phase` 500, message lỗi 8000, traceback 64 KiB. Data của log quá lớn cho một frame bị bỏ.
 - Cwd của cell là workspace root đã chọn, còn worker khởi động ở managed directory với `--no-env-file` và `--no-install`: `.env`, `bunfig.toml`, `package.json` của project **không được load ngầm** và thiếu package không tự tải lúc import.
-- stdout/stderr chung giới hạn **16 MiB mỗi cell**, vượt bị drop và `output-truncated`. `process.stdout.write` tôn trọng backpressure bằng `false`/`drain`. Display lớn hơn nửa frame limit bị bỏ kèm stderr.
+- stdout/stderr chung giới hạn **16 MiB mỗi cell**, vượt bị drop và `output-truncated`. `process.stdout.write` tôn trọng backpressure bằng `false`/`drain`. Display lớn hơn nửa frame limit (với ảnh: lớn hơn gần trọn một frame) bị bỏ kèm stderr.
 
 ## Control channel
 
@@ -49,7 +49,7 @@ Nonce không nằm trong argv/env; host gửi trong `hello` đầu, worker giữ
 ## Lifecycle
 
 - `execute` áp dụng `timeoutMs` và abort signal. Ban đầu interrupt hợp tác: cell async đợi promise/timer/fetch có thể dừng `cancelled`/`timedOut` mà **giữ globals**.
-- Nếu cell sync không trả lời sau grace (ví dụ `while(true){}`), kill worker và toàn bộ descendant qua process-tree killer. Result `stateLost:true` cùng termination `gone`/`survivors`/`unknown`; cell sau khởi động mới. Promise do cell cancelled để lại có thể tiếp tục trong worker nếu nó chưa bị kill.
+- Nếu cell sync không trả lời sau grace (ví dụ `while(true){}`), kill worker và toàn bộ descendant qua process-tree killer. Result `stateLost:true` cùng termination `gone`/`survivors`/`unknown`; cell sau khởi động mới. Promise do cell cancelled để lại có thể tiếp tục trong worker nếu nó chưa bị kill, cho tới khi session được reset. Phần việc mà một cell đã kết thúc để lại không còn gọi CodeMCP tool hay cài package được: yêu cầu đó báo `Cancelled` và không bao giờ được gửi dưới danh nghĩa cell đang chạy.
 - Worker tự exit/bị kill ngoài → `died`, `stateLost:true`, resolve `exited`; không replay. Trên Linux và macOS, các tiến trình nó để lại trong process group được dừng trước và result cho biết kết cục (`termination`). Trên Windows không tìm được chúng khi worker đã mất, nên chúng vẫn chạy.
 - `reset` khởi động worker mới, xóa mọi globals; `dispose` kill tree và trả Bun lease.
 

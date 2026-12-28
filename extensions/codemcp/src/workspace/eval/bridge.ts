@@ -46,7 +46,8 @@ export const BRIDGE_LIMITS: BridgeLimits & { maxInFlightPerKernel: number; maxIn
   maxKernelTools: 32,
   maxCallMs: 10 * 60_000,
   maxImages: 8,
-  maxImageBytes: 2 * 1024 * 1024,
+  /** Base64 characters. The gateway's answer is one frame of at most 1 MiB, so a larger limit would never apply. */
+  maxImageBytes: 900 * 1024,
   defaultToolTtlMs: 60 * 60_000,
   maxToolTtlMs: 24 * 60 * 60_000,
 };
@@ -73,22 +74,10 @@ export interface DefinedTool {
 /** Tool names a cell may ask the gateway for: the shape of CodeMCP's own tool names. */
 const GATEWAY_TOOL_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** The tools a bridge never calls (the gateway refuses them too; this keeps the request from leaving the host). */
-const REFUSED = new Set(["execute", "execute_sessions", "execute_status", "execute_interrupt", "execute_reset"]);
+const REFUSED = new Set(["execute", "wait", "execute_sessions", "execute_status", "execute_interrupt", "execute_reset"]);
 
 const hex = (n: number): string => randomBytes(n).toString("hex");
 const noop = (): void => undefined;
-
-function anySignal(...signals: AbortSignal[]): AbortSignal {
-  const ac = new AbortController();
-  for (const s of signals) {
-    if (s.aborted) {
-      ac.abort();
-      break;
-    }
-    s.addEventListener("abort", () => ac.abort(), { once: true });
-  }
-  return ac.signal;
-}
 
 function jsonDepth(v: unknown, d = 0): number {
   if (d > 64 || typeof v !== "object" || v === null) return d;
@@ -130,10 +119,10 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 
   function forCell(call: BridgeCall): CellBridge {
     const life = lifeOf(call.kernelId);
-    const alive = (stop: AbortSignal): void => {
+    const alive = (signal: AbortSignal): void => {
       if (!call.isCurrent()) throw new ProtocolError("WorkspaceChanged", "the workspace activation ended; the tool call was dropped");
       if (life.signal.aborted) throw new ProtocolError("Cancelled", "the kernel was reset or stopped; the tool call was dropped");
-      if (stop.aborted) throw new ProtocolError("Cancelled", "the cell was stopped; the tool call was dropped");
+      if (signal.aborted || call.signal.aborted) throw new ProtocolError("Cancelled", "the cell was stopped; the tool call was dropped");
     };
     let calls = 0;
 
@@ -155,34 +144,35 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
     }
 
     /** One request to the gateway, abandoned (and cancelled over there) the moment the cell or the kernel is stopped. */
-    async function ask(method: "eval.toolCall" | "eval.toolList", payload: Record<string, unknown>, requestId: string, stop: AbortSignal): Promise<Record<string, unknown>> {
+    async function ask(method: "eval.toolCall" | "eval.toolList", payload: Record<string, unknown>, requestId: string, signal: AbortSignal): Promise<Record<string, unknown>> {
       const link = deps.link();
       if (!link) throw new ProtocolError("TransportUnavailable", "this window is not connected to the gateway");
       const remaining = call.env.deadlineUnixMs - now();
       if (remaining <= 0) throw new ProtocolError("DeadlineExceeded", "the eval call ran out of time");
       const timeoutMs = Math.min(remaining, limits.maxCallMs);
-      let onAbort: (() => void) | undefined;
+      // The kernel and the call outlive this request many times over: nothing of it stays behind on their signals.
+      const listening = new AbortController();
       const aborted = new Promise<never>((_, reject) => {
-        onAbort = () => {
+        const onAbort = (): void => {
+          listening.abort();
           // The gateway ends the child right away instead of at the end of the parent.
           void link.request("eval.toolCancel", { parentOperationId: call.env.operationId, requestId }, 5000).catch(noop);
           reject(new ProtocolError("Cancelled", "the tool call was cancelled"));
         };
-        stop.addEventListener("abort", onAbort, { once: true });
+        for (const s of [signal, call.signal, life.signal]) s.addEventListener("abort", onAbort, { signal: listening.signal });
       });
       aborted.catch(noop);
       try {
         return await Promise.race([link.request(method, { parentOperationId: call.env.operationId, requestId, ...payload }, timeoutMs).catch((e: unknown) => Promise.reject(asProtocolError(e))), aborted]);
       } finally {
-        if (onAbort) stop.removeEventListener("abort", onAbort);
+        listening.abort();
       }
     }
 
     const toolCall: CellBridge["toolCall"] = async (req, signal) => {
-      const stop = anySignal(signal, call.signal);
-      alive(stop);
+      alive(signal);
       if (typeof req.tool !== "string" || !GATEWAY_TOOL_NAME.test(req.tool)) throw new ProtocolError("InvalidRequest", "a tool name is letters, digits and underscores, up to 64, starting with a letter");
-      if (REFUSED.has(req.tool)) throw new ProtocolError("InvalidRequest", "eval and the eval session tools cannot be called from code running in eval");
+      if (REFUSED.has(req.tool)) throw new ProtocolError("InvalidRequest", "execute, the tools that manage its sessions and wait cannot be called from a cell");
       if (!isObject(req.args)) throw new ProtocolError("InvalidRequest", "tool arguments must be an object");
       let text: string;
       try {
@@ -194,19 +184,18 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
       if (jsonDepth(req.args) > limits.maxArgsDepth) throw new ProtocolError("InvalidRequest", `tool arguments nest deeper than ${limits.maxArgsDepth} levels`);
       if (++calls > limits.maxCallsPerCell) throw new ProtocolError("RateLimited", `a cell may make at most ${limits.maxCallsPerCell} tool calls`);
       const requestId = `b-${hex(8)}`;
-      const payload = await slot(() => ask("eval.toolCall", { tool: req.tool, args: req.args }, requestId, anySignal(stop, life.signal)));
+      const payload = await slot(() => ask("eval.toolCall", { tool: req.tool, args: req.args }, requestId, signal));
       // The answer may have come after the end of whatever asked: it is then dropped, whatever it says.
-      alive(stop);
+      alive(signal);
       if (payload["isError"] === true) throw await failed(req.tool, payload, call);
       return shape(payload, call, limits);
     };
 
     const toolList: CellBridge["toolList"] = async (signal) => {
-      const stop = anySignal(signal, call.signal);
-      alive(stop);
+      alive(signal);
       const requestId = `l-${hex(8)}`;
-      const payload = await slot(() => ask("eval.toolList", {}, requestId, anySignal(stop, life.signal)));
-      alive(stop);
+      const payload = await slot(() => ask("eval.toolList", {}, requestId, signal));
+      alive(signal);
       return [...gatewayTools(payload), ...kernelTools(call.kernelId)];
     };
 
@@ -216,8 +205,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
     };
 
     const toolRegister: CellBridge["toolRegister"] = async (spec: KernelToolSpec, signal) => {
-      const stop = anySignal(signal, call.signal);
-      alive(stop);
+      alive(signal);
       const bad = (m: string): ProtocolError => new ProtocolError("InvalidRequest", m);
       if (!isObject(spec)) throw bad("a tool definition must be an object");
       const nameProblem = kernelToolNameProblem(spec.name);
@@ -228,15 +216,16 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
       let ttl = spec.ttlMs ?? limits.defaultToolTtlMs;
       if (typeof ttl !== "number" || !Number.isFinite(ttl) || ttl < 1000) throw bad("ttlMs must be at least 1000");
       ttl = Math.min(ttl, limits.maxToolTtlMs);
+      // A kernel's tool never takes the place of a CodeMCP tool: its name must not be the name of anything the gateway advertises.
+      const requestId = `l-${hex(8)}`;
+      const advertised = gatewayTools(await slot(() => ask("eval.toolList", {}, requestId, signal)));
+      alive(signal);
+      if (advertised.some((a) => a.name === spec.name)) throw new ProtocolError("Conflict", `\`${spec.name}\` is the name of a CodeMCP tool`);
+      // Read only now: another definition of this kernel may have been recorded during the wait.
       const mine = defined.get(call.kernelId) ?? new Map();
       const t = now();
       for (const [n, d] of mine) if (d.expiresAt <= t) mine.delete(n);
       if (!mine.has(spec.name) && mine.size >= limits.maxKernelTools) throw new ProtocolError("RateLimited", `a kernel may define at most ${limits.maxKernelTools} tools`);
-      // A kernel's tool never takes the place of a CodeMCP tool: its name must not be the name of anything the gateway advertises.
-      const requestId = `l-${hex(8)}`;
-      const advertised = gatewayTools(await slot(() => ask("eval.toolList", {}, requestId, anySignal(stop, life.signal))));
-      alive(stop);
-      if (advertised.some((a) => a.name === spec.name)) throw new ProtocolError("Conflict", `\`${spec.name}\` is the name of a CodeMCP tool`);
       const key = `${call.kernelId}\u0000${spec.name}`;
       const version = (versions.get(key) ?? 0) + 1;
       versions.set(key, version);
@@ -247,7 +236,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
     };
 
     const toolUnregister: CellBridge["toolUnregister"] = async (name, signal) => {
-      alive(anySignal(signal, call.signal));
+      alive(signal);
       defined.get(call.kernelId)?.delete(name);
     };
 
@@ -314,8 +303,8 @@ async function failed(tool: string, payload: Record<string, unknown>, call: Brid
 }
 
 /**
- * The gateway's answer as what a cell receives: text, images and structured data, bounded. A result larger than a cell should hold
- * inline is stored whole as an owner-scoped artifact and the cell gets the beginning and its id (never a silently cut result).
+ * The gateway's answer as what a cell receives: text and structured data within one limit, images within their own. An answer over
+ * either is stored whole as an owner-scoped artifact and the cell gets what fits and its id (never a silently cut result).
  */
 async function shape(payload: Record<string, unknown>, call: BridgeCall, limits: typeof BRIDGE_LIMITS): Promise<BridgeResult> {
   const blocks = Array.isArray(payload["content"]) ? (payload["content"] as unknown[]) : [];
@@ -332,21 +321,23 @@ async function shape(payload: Record<string, unknown>, call: BridgeCall, limits:
       kept.push({ type: "text", text: b["text"] });
     } else if (b["type"] === "image" && typeof b["data"] === "string") {
       const mime = typeof b["mimeType"] === "string" ? b["mimeType"].slice(0, 100) : "application/octet-stream";
-      imageBytes += b["data"].length;
-      if (images.length >= limits.maxImages || imageBytes > limits.maxImageBytes) {
+      if (images.length >= limits.maxImages || imageBytes + b["data"].length > limits.maxImageBytes) {
         dropped++;
         continue;
       }
+      imageBytes += b["data"].length;
       images.push({ mime, data: b["data"] });
       kept.push({ type: "image", mimeType: mime, data: b["data"] });
     }
   }
   const text = texts.join("\n");
-  const size = Buffer.byteLength(JSON.stringify({ kept, structured }), "utf8");
-  if (size <= limits.maxResultBytes && dropped === 0) return { content: kept, ...(structured ? { structured } : {}), text, images };
-  // Too much for a cell: the complete answer goes to an artifact only the caller can read; the cell gets the head and the id.
+  const inline = Buffer.byteLength(JSON.stringify({ texts, structured }), "utf8") <= limits.maxResultBytes;
+  if (inline && dropped === 0) return { content: kept, ...(structured ? { structured } : {}), text, images };
+  // Too much for a cell: the complete answer goes to an artifact only the caller can read; the cell gets what fits and the id.
   const artifactId = await store(payload, call);
-  const head = text.length > 8192 ? `${text.slice(0, 8192)}\n[...]` : text;
-  const note = artifactId !== undefined ? `[the result is larger than a cell receives inline; read all of it with artifact_read ${artifactId}]` : `[the result is larger than a cell receives inline and could not be stored; ask for less of it${dropped > 0 ? `; ${dropped} image(s) were left out` : ""}]`;
-  return { content: [{ type: "text", text: `${head}\n${note}` }], text: `${head}\n${note}`, images: [], truncated: true, ...(artifactId !== undefined ? { artifactId } : {}) };
+  const head = !inline && text.length > 8192 ? `${text.slice(0, 8192)}\n[...]` : text;
+  const over = [...(inline ? [] : ["the result is larger than a cell receives inline"]), ...(dropped > 0 ? [`${dropped} image(s) were left out`] : [])].join("; ");
+  const note = artifactId !== undefined ? `[${over}; read all of it with artifact_read ${artifactId}]` : `[${over}; the rest could not be stored, ask for less of it]`;
+  const said = `${head}\n${note}`;
+  return { content: [{ type: "text", text: said }, ...images.map((i) => ({ type: "image", mimeType: i.mime, data: i.data }))], ...(inline && structured ? { structured } : {}), text: said, images, truncated: true, ...(artifactId !== undefined ? { artifactId } : {}) };
 }

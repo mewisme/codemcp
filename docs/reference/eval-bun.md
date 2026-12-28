@@ -58,7 +58,7 @@ present in Bun 1.4.4 and 1.4.5, the versions this backend was tested with; a Bun
   influences the runtime and Bun never downloads a missing package at import time.
 - Output is limited to 16 MiB per cell (stdout and stderr together). The rest is dropped and a status `output-truncated` says so.
   `process.stdout.write` returns `false` under pressure and emits `drain`, so producers that honour it are paced by the channel.
-  A display larger than half of the frame limit is dropped with a note on stderr.
+  A display larger than half of the frame limit (an image: larger than nearly the whole frame) is dropped with a note on stderr.
 
 ## Control channel
 
@@ -90,7 +90,9 @@ What this does and does not stop:
   within the grace period (a synchronous `while (true) {}`), the worker and all its descendants are killed
   with the shared process-tree killer. The result is then `cancelled` or `timedOut` with `stateLost: true` and the termination
   report (`gone`, `survivors` or `unknown`); the next cell starts a fresh worker. Promises that a cancelled cell left pending keep
-  running in the surviving worker, as they would in any JavaScript process.
+  running in the surviving worker, as they would in any JavaScript process, until the session is reset. Work that an ended cell left
+  behind can no longer call CodeMCP tools or install packages: such a request fails with `Cancelled` and is never sent under the cell
+  that runs by then.
 - A worker that exits on its own, or is killed from outside, ends the running cell as `died` (`stateLost: true`) and the handle's
   `exited` promise settles; the cell is never replayed. On Linux and macOS the processes it left in its process group are stopped first
   and the result says what became of them (`termination`). On Windows they cannot be found once the worker is gone and keep running.

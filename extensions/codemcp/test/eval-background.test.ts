@@ -167,6 +167,15 @@ for (const L of LANGS) {
       await r.m.jobStatus(e, a.jobId!, 20_000, new AbortController().signal);
     }, T);
 
+    it("counts calls that are still in their foreground period, and frees the place of one that ends there", async () => {
+      const r = rig({ limits: { maxJobsPerOwner: 2 } });
+      const e = envelope();
+      const calls = ["a", "b", "c"].map((sessionId) => r.run(L.language, L.sleepThenDone(50), { env: e, sessionId, background: true, foregroundMs: 30_000 }));
+      const codes = (await Promise.allSettled(calls)).map((c) => (c.status === "fulfilled" ? c.value.state : (c.reason as { code: string }).code));
+      expect(codes).toEqual(["completed", "completed", "RateLimited"]);
+      expect((await r.run(L.language, L.sleepThenDone(50), { env: e, sessionId: "a", background: true, foregroundMs: 30_000 })).state).toBe("completed");
+    }, T);
+
     it("ends the job and its processes when the activation ends, and forgets it", async () => {
       const r = rig({ limits: { graceMs: 700 } });
       const e = envelope();

@@ -117,7 +117,7 @@ function narrateJob(j: JobView): string {
 function stopText(what: string, r: { found: boolean; stopped: boolean; outcome: string }): string {
   if (!r.found) return `No such session; nothing to ${what}.`;
   if (!r.stopped) return `The session has no running cell.`;
-  return r.outcome === "ended" ? `The cell stopped on request.` : r.outcome === "killed" ? `The cell did not stop in time; the kernel's process tree was killed (confirmed) and the session's state is gone.` : `The cell was asked to stop and the kernel was killed, but it could not be confirmed that every process ended (${r.outcome}).`;
+  return r.outcome === "ended" ? `The cell stopped on request. Asynchronous work that a js or ts cell started may go on until the session is reset; it can no longer call CodeMCP tools.` : r.outcome === "killed" ? `The cell did not stop in time; the kernel's process tree was killed (confirmed) and the session's state is gone.` : `The cell was asked to stop and the kernel was killed, but it could not be confirmed that every process ended (${r.outcome}).`;
 }
 
 /** `execute_interrupt`: cancels the running cell of one of the caller's sessions. */

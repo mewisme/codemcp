@@ -25,7 +25,7 @@ A cell is ARBITRARY CODE with the operating-system rights of the user who runs t
 
 | `language` | Runtime | Source |
 | --- | --- | --- |
-| `py` | CPython 3.9 to 3.14 | the interpreter CodeMCP finds; never installed by CodeMCP |
+| `py` | CPython 3.9 to 3.14 | the interpreter CodeMCP finds, or a verified CPython the editor downloads when the machine has no usable one |
 | `js`, `ts` | Bun | the Bun release the editor downloads and verifies into private storage; `js` and `ts` cells of one session share a kernel |
 
 `execute_status` reports each runtime as `ready`, `provisioning` (being downloaded, retry later), `unavailable`, `unsupported` (no build for this platform) or `disabled` (turned off in settings), with a version and a path-free reason. A cell for a runtime still being downloaded waits up to 90 seconds for it, and the download goes on afterwards; a runtime that cannot be used makes `execute` fail with `UnsupportedCapability` and the reason. The other runtime is unaffected. Check `execute_status` before choosing a language when unsure.
@@ -44,7 +44,7 @@ A cell is ARBITRARY CODE with the operating-system rights of the user who runs t
 
 ## Interrupt, timeout, reset
 
-- `timeoutMs` expiry and `execute_interrupt` ask the cell to stop. If it does not end within 3 seconds the kernel's whole process tree is killed. The result then says `stateLost: true` and `termination.outcome`: `gone` (demonstrably gone), `survivors` (with a count) or `unknown`. An unproven stop is never reported as confirmed. If the cell unwound in time, globals are kept (`stateLost: false`). A cell whose kernel is still starting, or that waits for a place to run, is stopped too: it fails with `Cancelled` and never runs. Cells waiting in the queue still run after an interrupt.
+- `timeoutMs` expiry and `execute_interrupt` ask the cell to stop. If it does not end within 2 seconds (Python) or 1.5 seconds (Bun), 3 at the latest, the kernel's whole process tree is killed. The result then says `stateLost: true` and `termination.outcome`: `gone` (demonstrably gone), `survivors` (with a count) or `unknown`. An unproven stop is never reported as confirmed. If the cell unwound in time, globals are kept (`stateLost: false`). A cell whose kernel is still starting, or that waits for a place to run, is stopped too: it fails with `Cancelled` and never runs. Cells waiting in the queue still run after an interrupt.
 - `execute_reset {language, sessionId}` stops a running cell, drops waiting cells and restarts that session empty; other sessions and the other runtime are untouched. `execute_interrupt` and `execute_reset` only end your own work and never ask. They cannot be called from a cell, and a managed child cannot call them (it has `timeoutMs` and `reset` on `execute`).
 - `execute_sessions` lists your kernels (runtime, `sessionId`, root, `kernelId`, state, queued cells, age, idle time).
 

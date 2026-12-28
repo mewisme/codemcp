@@ -229,6 +229,25 @@ try:
 except ToolError as e:
     late = e.code
 J({"started": started, "states": [r["state"] for r in rows], "late": late})`,
+      hugePool: `ran = []
+async def noop():
+    pass
+async def note(name):
+    ran.append(name)
+pool = workpool(4, max_queue=256)
+for _ in range(5):
+    for _ in range(256):
+        pool.submit(noop)
+    await pool.join()
+y = pool.submit(lambda: note("y"))
+x = pool.submit(lambda: note("x"), after=[y])
+await x.wait()
+await pool.join()
+J([ran, x.state, pool.stats()["running"]])`,
+      eightWaits: `hs = [await subagent("ms900") for _ in range(8)]
+J([v["state"] for v in await asyncio.gather(*[h.wait() for h in hs])])`,
+      stoppedWaits: `hs = [await subagent("slow") for _ in range(8)]
+await asyncio.gather(*[h.wait() for h in hs])`,
       bigPool: `async def work(n):
     await asyncio.sleep(0)
     return n
@@ -404,6 +423,30 @@ const rows = await pool.join({ timeoutMs: 3000 });
 let late;
 try { pool.submit(() => long(3)); late = "accepted"; } catch (e) { late = e.code; }
 J({ started, states: rows.map((r) => r.state), late });`,
+      hugePool: `const ran = [];
+const pool = workpool({ concurrency: 4, maxQueue: 256 });
+for (let i = 0; i < 5; i++) {
+  for (let n = 0; n < 256; n++) pool.submit(async () => {});
+  await pool.join();
+}
+const y = pool.submit(() => ran.push("y"));
+const x = pool.submit(() => ran.push("x"), { after: [y] });
+await x.wait();
+await pool.join();
+J([ran, x.state, pool.stats().running]);`,
+      failsAtOnce: `const ran = [];
+const pool = workpool({ concurrency: 2 });
+const gate = pool.submit(() => sleep(20));
+pool.submit(() => { ran.push("bad"); throw new Error("no"); }, { after: [gate] });
+pool.submit(async () => { ran.push("next"); await sleep(20); }, { after: [gate] });
+await pool.join();
+J([ran, pool.stats().running]);`,
+      eightWaits: `const hs = [];
+for (let i = 0; i < 8; i++) hs.push(await subagent("ms900"));
+J((await Promise.all(hs.map((h) => h.wait()))).map((v) => v.state));`,
+      stoppedWaits: `const hs = [];
+for (let i = 0; i < 8; i++) hs.push(await subagent("slow"));
+await Promise.all(hs.map((h) => h.wait()));`,
       bigPool: `const pool = workpool({ concurrency: 8, maxQueue: 256 });
 for (let n = 0; n < 200; n++) pool.submit(async () => n);
 let rows = await pool.join();
@@ -599,6 +642,42 @@ for (const L of LANGS) {
     it("joins a pool of any size, one row per job in submission order", async () => {
       const { run } = rig();
       expect(await run(L.s["bigPool"]!)).toEqual([Array.from({ length: 200 }, (_, n) => n), true]);
+    }, T);
+
+    it("runs a dependent job once in a pool that has seen more than a thousand jobs", async () => {
+      const { run } = rig();
+      expect(await run(L.s["hugePool"]!)).toEqual([[["y", "x"], "done", 0]]);
+    }, T);
+
+    it.skipIf(L.s["failsAtOnce"] === undefined)("runs a job once although one that became ready with it failed at once", async () => {
+      const { run } = rig();
+      expect(await run(L.s["failsAtOnce"]!)).toEqual([[["bad", "next"], 0]]);
+    }, T);
+
+    it("keeps to 3 waits at a time in the cell after one that was stopped while it waited", async () => {
+      const { fake, r, run } = rig();
+      const inner = r.gw.handler;
+      let stoppedCell = true;
+      let waiting = 0;
+      let most = 0;
+      r.gw.handler = async (method, payload) => {
+        if (payload["tool"] !== "subagent_wait" || stoppedCell) return inner(method, payload);
+        most = Math.max(most, ++waiting);
+        try {
+          return await inner(method, payload);
+        } finally {
+          waiting--;
+        }
+      };
+      const e = envelope();
+      const ac = new AbortController();
+      const stopped = r.run(L.language, L.head + L.s["stoppedWaits"]!, { env: e, sessionId: "s", signal: ac.signal });
+      await until(() => fake.waits.length === 3, 30_000);
+      ac.abort();
+      expect(await stopped).toMatchObject({ state: "cancelled", stateLost: false });
+      stoppedCell = false;
+      expect(await run(L.s["eightWaits"]!, { env: e, sessionId: "s" })).toEqual([Array.from({ length: 8 }, () => "completed")]);
+      expect(most).toBe(3);
     }, T);
 
     it("passes every option of a pool's subagent on to the gateway and refuses the ones it does not know", async () => {

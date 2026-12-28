@@ -10,7 +10,7 @@ guides:
 ---
 # Execute: the Python kernel
 
-`execute {language: "py"}` runs cells in one retained CPython process per session (3.9 to 3.14; PyPy is unavailable). The interpreter is chosen from: an explicitly configured one, the active `VIRTUAL_ENV`/`CONDA_PREFIX`, the project's `.venv` or `venv`, then `python3`, `python`, the Windows `py -3` launcher. CodeMCP never installs Python. A cell is arbitrary code with the editor user's rights (see `codemcp://help/execute/overview`).
+`execute {language: "py"}` runs cells in one retained CPython process per session (3.9 to 3.14; PyPy is unavailable). The interpreter is chosen from: an explicitly configured one, the active `VIRTUAL_ENV`/`CONDA_PREFIX`, the project's `.venv` or `venv`, then `python3`, `python`, the Windows `py -3` launcher. When none of these is usable, the editor downloads and verifies its own CPython. A cell is arbitrary code with the editor user's rights (see `codemcp://help/execute/overview`).
 
 ## Cells
 

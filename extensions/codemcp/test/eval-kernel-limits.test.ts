@@ -60,10 +60,10 @@ for (const L of LANGS) {
         expect(out.state, out.error?.message).toBe("completed");
         expect(out.notes).toEqual([note]);
       }
-      for (const code of [L.logData, L.deepData]) {
+      for (const code of [L.logData, L.deepData]) { // the data is cut with its message at 500 characters
         const out = await r.run(L.language, code);
         expect(out.state, out.error?.message).toBe("completed");
-        expect(out.notes?.[0]?.message).toMatch(/^(big|deep) data$/);
+        expect(out.notes?.[0]?.message).toMatch(/^(big|deep) data( .{1,491})?$/);
       }
       const failed = await r.run(L.language, L.error);
       expect(failed).toMatchObject({ state: "failed", stateLost: false, error: { name: L.errorName } });

@@ -90,6 +90,17 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     expect(out.displays[0]).toEqual({ type: "text", data: "undefined" });
   });
 
+  it("leaves no worker behind when it is disposed while it resets, and starts none for a call that has ended", async () => {
+    const r = rig();
+    const k = await r.start();
+    const first = k.pid!;
+    const [reset] = await Promise.allSettled([k.reset(), k.dispose()]);
+    expect(reset).toMatchObject({ status: "rejected", reason: { code: "Cancelled" } });
+    expect(k.pid).toBe(first); // no other worker was started
+    expect(await waitGone(first)).toBe(true);
+    await expect(createBunBackend(r.backendDeps).start({ runtime: "bun", cwd: r.workspace, dir: join(r.dir, "late"), env: kernelEnv(), nonce: "n".repeat(32), maxFrameBytes: 65536 }, AbortSignal.abort())).rejects.toMatchObject({ code: "Cancelled" });
+  });
+
   it("reports errors with the cell's own file name and line numbers and keeps globals after a failure", async () => {
     const r = rig();
     const k = await r.start();

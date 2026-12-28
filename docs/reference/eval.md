@@ -65,7 +65,7 @@ is checked by both test suites).
 
 | Language | Runtime | Provided by |
 | --- | --- | --- |
-| `py` | CPython | The interpreter CodeMCP finds (never installed by CodeMCP) |
+| `py` | CPython | The interpreter CodeMCP finds; when the machine has no usable one, a CPython the Asset Manager downloads, verifies and keeps in private storage |
 | `js`, `ts` | Bun | The Bun release the Asset Manager downloads, verifies and keeps in private storage |
 
 `execute_status` reports each runtime as `ready`, `provisioning`, `unavailable`, `unsupported` or `disabled` (turned off in `codemcp.eval.<runtime>.enabled`), with a version and a short reason
@@ -93,8 +93,9 @@ activation or another root never sees, reaches or resets the kernel; a foreign s
   run again**, and the cells that were waiting behind it fail with `Conflict`. The next cell starts a fresh kernel and says that
   the earlier one ended and its globals are gone. The same message is given after an idle stop, an eviction to make room, a kill
   after an interrupt, or a kernel killed from outside.
-- **Interrupt and timeout.** The cell is asked to stop. If its backend does not end it within 3 seconds, the kernel's whole
-  process tree is killed. The result says whether the kernel survived (`stateLost: false`, globals kept) or was killed, and what
+- **Interrupt and timeout.** The cell is asked to stop. When it does not end in time, the kernel's whole process tree is
+  killed: the kernels do that themselves after 2 seconds (Python) or 1.5 seconds (Bun), and CodeMCP does it after 3 seconds at the
+  latest. The result says whether the kernel survived (`stateLost: false`, globals kept) or was killed, and what
   the kill left behind: `termination.outcome` is `gone` (every process is demonstrably gone), `survivors` (with a count) or
   `unknown`. A stop that cannot be proved is never reported as confirmed.
 - **Limits.** 8 kernels per caller and 16 in the editor. At a limit the least recently used idle kernel is stopped (its session
@@ -120,7 +121,8 @@ expects a long cell can opt in with `background: true`:
 - The original `timeoutMs` counts from the start of the cell and is **not** extended. The cell stays one `eval_cell` in the
   operations list, can be stopped there, and ends with the activation (so does its job record: nothing survives a handoff).
 - A job belongs to the caller that started it (principal, subagent run, activation). Another caller sees a job id
-  exactly like an unknown one. At most 4 jobs per caller and 8 in the editor run at once (`RateLimited` beyond that); a finished
+  exactly like an unknown one. At most 4 jobs per caller and 8 in the editor run at once (`RateLimited` beyond that). A
+  `background: true` call takes one of these places as soon as it is accepted and gives it back when its cell ends; a finished
   job's result stays readable for ten minutes (at most 40 finished jobs).
 - The approval of a `background` cell says that the code keeps running in the background.
 - Once the `execute` call has returned, the cell **can no longer call CodeMCP tools** (`ToolError` with code `UnsupportedCapability`):
@@ -139,7 +141,7 @@ Both languages have the same helpers, written as thin wrappers over the tools th
 | run a command | `sh(command)` runs `run_command` | `await sh(command)` |
 | the tools | `tool.list()`, `tool.help()`, `tool.help("write_file")` | the same, awaited |
 | rich output | `output(x)` and `display(x)` | `output(x)` and `display.json(x)`, `display.table(rows)`, ... |
-| progress | `phase(title)`, `log(message, data=None)` (shown with the result as notes) | the same |
+| progress | `phase(title)`, `log(message, data=None)` (shown with the result as notes; the data follows the message as JSON) | the same |
 | facts | `runtime()` | `runtime()` |
 
 `read`, `write` and `sh` are not shortcuts around anything: they call `read_file`, `write_file` and `run_command` and are decided
@@ -169,16 +171,18 @@ dispatch to the workspace host and the audit trail. Consequences:
   commands, network and control tools ask exactly as they do for a direct call. Full Control and Trusted Workspace skip the
   prompt exactly where they skip it for a direct call, and Read-only refuses what it refuses. A prompt that finds no window to
   show it denies. A permission-mode change while a prompt is open beats an earlier "allow".
-- `execute`, `execute_sessions`, `execute_status`, `execute_interrupt` and `execute_reset` are **refused** from a cell (`InvalidRequest`): a cell
-  waiting for a cell of the same kernel would never end, and a cell could end its own kernel. The depth of nesting is therefore
+- `execute`, `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset` and `wait` (the tool; the helper `wait` below is
+  something else) are **refused** from a cell (`InvalidRequest`): a cell waiting for a cell of the same kernel, or for its own call, would
+  never end, and a cell could end its own kernel. The depth of nesting is therefore
   one.
 - A nested call never outlives its `execute` call: it is bounded by the parent's deadline, cancelled when the parent is stopped,
   times out or loses its window, and refused when the parent is not running, belongs to another window or the workspace
   activation changed. A prompt still open for a cancelled call is taken down. The host rechecks the activation after every wait and
   drops an answer that arrives too late; nothing waits for another call while holding a lock.
-- Limits: 4 calls in flight per kernel, 16 per host, 200 per cell (the gateway also allows 8 in flight and 1000 in total per `execute` call), arguments up to 256 KiB and 20 levels deep, results up to
-  256 KiB inline (a larger result is stored whole in an artifact that only the caller can read, and the cell gets the beginning and
-  the id; images over 2 MiB in total are left out and said so). Bad requests fail inside the host with a typed error before the
+- Limits: 4 calls in flight per kernel, 16 per host, 200 per cell (the gateway also allows 8 in flight and 1000 in total per `execute` call), arguments up to 256 KiB and 20 levels deep, text and
+  structured data of a result up to 256 KiB inline, and next to them at most 8 images with 900 KiB of base64 in total. A result over
+  either limit is stored whole in an artifact that only the caller can read: the cell gets the beginning of a long text, the images that
+  fit, the number of images left out and the id. An answer over about 1 MiB does not reach the cell at all (`PayloadTooLarge`). Bad requests fail inside the host with a typed error before the
   gateway sees them.
 - A file written through `write_file` (or `edit_file`) from a cell is journalled by the editor adapter and attributed to the caller
   like a direct call. A file the cell writes with `open()` or `Bun.write` is **not** attributed to anybody: `changes_list` does not list
@@ -291,9 +295,9 @@ installs (`install`), each cut at 500 characters.
   storage the result says that the rest is not kept.
 - **Rich values.** Both kernels detect, never require, optional libraries. Python: pandas and polars frames and Series become `table` displays (at most 200 rows and 50 columns, with `shape`, `truncated` and a `summary` sentence; a table too big for one display loses rows, never the end of its JSON), numpy arrays become `json` (`dtype`, `shape`, at most 1000 elements, NaN as null), PIL images and matplotlib figures become PNG `image` displays (scaled down until one control frame holds them), `display_table`, `display_markdown`, `display_json` and `display_image` are always there; without the libraries values show as JSON or their repr. Bun: arrays of records become `table`s (same bounds), `Uint8Array`/`ArrayBuffer` with a PNG, JPEG, GIF or WebP signature and `Blob`s with an image type (`await output(blob)`) become images, `display.markdown` and `display.json` exist. The model-readable text of a result carries only the summary and the first rows of a table or the type and size of an image; the structured `displays` carry the full views. Markdown is delivered as data: nothing in CodeMCP renders eval output as HTML (the Control Center never shows output).
 - An image over 256 KiB of base64 (up to 8 MiB, at most 4 per cell) is stored as an `artifact` display (`mime`, `bytes`, base64 text read with `artifact_read`); a larger one, or one that cannot be stored completely, is left out and said so.
-- Output a kernel drops beyond its own per-cell limit (32 MiB) is reported in `warnings`; the stored copy is capped at 8 MiB and marked `[incomplete: ...]`; an artifact is readable only by the same caller and activation, and a producer faster than the disk ends the stored copy early (a prefix, counted as dropped) instead of growing memory.
-- Displays are `text`, `json`, `markdown`, `table`, `image` or `artifact`. Text-like displays are cut at 16 KiB, images over
-  256 KiB of base64 or in a type other than png, jpeg, gif, webp or svg are left out (and said so), at most 50 displays and
+- Output a kernel drops beyond its own per-cell limit (32 MiB for Python, 16 MiB for Bun) is reported in `warnings`; the stored copy is capped at 8 MiB and marked `[incomplete: ...]`; an artifact is readable only by the same caller and activation, and a producer faster than the disk ends the stored copy early (a prefix, counted as dropped) instead of growing memory.
+- Displays are `text`, `json`, `markdown`, `table`, `image` or `artifact`. Text-like displays are cut at 16 KiB, images in a
+  type other than png, jpeg, gif, webp or svg are left out (and said so), at most 50 displays and
   512 KiB of display data are returned per cell.
 
 ## Operations

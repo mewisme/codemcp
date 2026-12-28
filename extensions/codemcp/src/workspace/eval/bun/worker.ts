@@ -89,6 +89,8 @@ let active: ActiveCell | undefined;
 const sources = new Map<number, { src: string; out: string; ext: string }>();
 let sourceBytes = 0;
 const lineMaps = new Map<number, (line: number) => number>();
+/** The cell whose code is running, also across its awaits and timers: work a cell left behind is not the work of the next one. */
+const cellContext = new AsyncLocalStorage<ActiveCell>();
 const waiters = new Set<() => void>();
 const toolPending = new Map<string, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
 let toolCounter = 0;
@@ -489,14 +491,22 @@ function reply(id: string): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => toolPending.set(id, { resolve, reject }));
 }
 
+/** The running cell, for a request it makes to the host. Work that an ended cell left behind may not ask under the cell that runs now. */
+function askingCell(): ActiveCell {
+  const cell = cellContext.getStore() ?? active;
+  if (cell === undefined || cell !== active) throw new ToolError("Cancelled", "the cell that started this work has ended; the request was not sent");
+  return cell;
+}
+
 /** Installs packages into the managed environment (host side, gated by policy) and makes sure this worker can see them. */
 async function installPackages(specs: unknown, opts: unknown): Promise<unknown> {
   const list = Array.isArray(specs) ? specs : [specs];
   if (list.length === 0 || !list.every((s) => typeof s === "string")) throw new TypeError("bun.install needs a package spec or an array of package specs such as 'zod@3'");
   const scripts = typeof opts === "object" && opts !== null && (opts as { scripts?: unknown }).scripts === true;
+  const cell = askingCell();
   const id = `t${++toolCounter}`;
   const pending = reply(id);
-  if (!frame("tool_request", { c: active?.id ?? null, id, tool: "package.install", args: { specs: list, scripts } })) {
+  if (!frame("tool_request", { c: cell.id, id, tool: "package.install", args: { specs: list, scripts } })) {
     toolPending.delete(id);
     throw new TypeError("bun.install was given too many or too long package specs");
   }
@@ -663,12 +673,13 @@ async function bridgeRequest(kind: "call" | "list" | "register" | "unregister", 
   } catch {
     throw new ToolError("InvalidRequest", "tool arguments must be plain JSON (no circular references, no bigint)");
   }
+  const cell = askingCell();
   if (Buffer.byteLength(text) > bridgeInfo.maxArgsBytes) throw new ToolError("PayloadTooLarge", `the tool arguments are larger than ${bridgeInfo.maxArgsBytes} bytes`);
   if (nestsDeeperThan(body, bridgeInfo.maxArgsDepth)) throw new ToolError("InvalidRequest", `the tool arguments nest deeper than ${bridgeInfo.maxArgsDepth - 1} levels`);
   if (kind === "call" && ++callsInCell > bridgeInfo.maxCallsPerCell) throw new ToolError("RateLimited", `a cell may make at most ${bridgeInfo.maxCallsPerCell} tool calls`);
   const id = `t${++toolCounter}`;
   const pending = reply(id);
-  if (!frame("tool_request", { c: active?.id ?? null, id, bridge: true, kind, ...(JSON.parse(text) as Record<string, unknown>) })) {
+  if (!frame("tool_request", { c: cell.id, id, bridge: true, kind, ...(JSON.parse(text) as Record<string, unknown>) })) {
     toolPending.delete(id);
     throw new ToolError("PayloadTooLarge", "the request is larger than the control channel accepts");
   }
@@ -678,7 +689,7 @@ async function bridgeRequest(kind: "call" | "list" | "register" | "unregister", 
   const gone = new Promise<never>((_, reject) => {
     onAbort = () => {
       toolPending.delete(id);
-      frame("tool_request", { c: active?.id ?? null, id: `x${id}`, bridge: true, kind: "cancel", target: id });
+      frame("tool_request", { c: cell.id, id: `x${id}`, bridge: true, kind: "cancel", target: id });
       reject(new ToolError("Cancelled", "the wait was aborted"));
     };
     if (signal.aborted) onAbort();
@@ -1285,6 +1296,7 @@ class WorkPool {
     }
     const ready = this.jobs.filter((j) => j.state === "queued" && j.after.every((d) => d.state === "done")).sort((a, b) => b.priority - a.priority);
     for (const j of ready) {
+      if (j.state !== "queued") continue; // a job that failed at once pumped the pool itself and started this one
       if (this.running() >= this.concurrency) break;
       if (j.kind === "subagent" && this.running("subagent") >= (this.#runLimit ?? 1)) continue;
       j.state = "running";
@@ -1484,7 +1496,7 @@ async function runCell(f: HostFrame): Promise<void> {
   remember(number, code, outText, language);
   try {
     const filename = path.join(limits?.pkgDir ?? cwd, `__cell_${number}.${language}`);
-    const result = vm.runInThisContext(outText, { filename, importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER }) as unknown;
+    const result = cellContext.run(cell, () => vm.runInThisContext(outText, { filename, importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER }) as unknown);
     const wrapped = (await Promise.race([Promise.resolve(result), aborted, failed])) as { value?: unknown } | undefined;
     if (finished) return;
     const shown = await toDisplayAsync(wrapped?.value);

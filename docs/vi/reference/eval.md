@@ -52,7 +52,7 @@ Gateway và workspace host validate cùng fixture `crates/gateway/tests/fixtures
 
 | Language | Runtime | Nguồn |
 | --- | --- | --- |
-| `py` | CPython | Interpreter có sẵn trong máy, CodeMCP không cài |
+| `py` | CPython | Interpreter CodeMCP tìm thấy trong máy; nếu máy không có bản dùng được, Asset Manager tải và xác minh một bản CPython, giữ ở private storage |
 | `js`, `ts` | Bun | Asset Manager tự tải và xác minh SHA-256, giữ ở private storage |
 
 `execute_status` báo `ready`, `provisioning`, `unavailable`, `unsupported`, `disabled` (theo `codemcp.eval.<runtime>.enabled`); có version và lý do không lộ path. Cell cần một runtime chưa tải sẽ bắt đầu tải, hoặc chờ lượt tải đang diễn ra, tối đa 90 giây. Lượt tải vẫn tiếp tục khi lần chờ đó hoặc cell kết thúc, nên lần gọi sau không phải tải lại từ đầu. Kiểm tra trạng thái không bao giờ tải gì. Runtime không dùng được → `UnsupportedCapability` kèm lý do, không ảnh hưởng runtime khác. UI **Control Center → Runtimes & Assets** dùng cùng trạng thái ([Hướng dẫn](../guides/runtimes-and-assets.md)).
@@ -66,7 +66,7 @@ Kernel gắn với **workspace identity/activation, principal đã xác thực, 
 - **Reset:** `reset:true` hoặc `execute_reset` xóa globals của **một runtime/session**; execute_reset còn dừng cell đang chạy và drop hàng đợi, không ảnh hưởng session/runtime khác.
 - **Cell chưa bắt đầu:** interrupt hoặc reset cũng tác động tới cell có kernel đang khởi động hoặc đang chờ một trong 4 chỗ chạy: cell đó báo `Cancelled` và không bao giờ chạy. Sau interrupt, các cell phía sau vẫn chạy.
 - **Kernel chết:** result `died`, `stateLost:true`, cell **không replay**, cell đang đợi cùng kernel fail `Conflict`. Cell tiếp theo tạo kernel mới và báo state cũ đã mất. Tương tự sau idle stop, LRU eviction, kill timeout hoặc kill ngoài.
-- **Interrupt/timeout:** yêu cầu cooperative stop, nếu backend không kết thúc trong khoảng **3 giây**, kill cả process tree; result phân biệt state vẫn còn hay mất và `termination.outcome=gone/survivors/unknown`. Không báo confirmed nếu không chứng minh được.
+- **Interrupt/timeout:** yêu cầu cooperative stop; nếu cell không kết thúc kịp, cả process tree bị kill: kernel tự làm việc này sau **2 giây** (Python) hoặc **1,5 giây** (Bun), và chậm nhất sau **3 giây** CodeMCP sẽ làm; result phân biệt state vẫn còn hay mất và `termination.outcome=gone/survivors/unknown`. Không báo confirmed nếu không chứng minh được.
 - **Quota:** tối đa **8 kernel/caller**, **16/editor**. Khi full, LRU idle kernel bị stop; nếu tất cả busy thì `RateLimited`. Idle **30 phút** sẽ stop.
 - **Lifetime:** dừng toàn bộ kernel/process tree khi activation kết thúc (handoff, mất lease, deactivate, đóng window/remote disconnect); khi đóng window, CodeMCP đợi vài giây cho việc này. Không chuyển kernel sang workspace khác. Activation đổi khi cell đang đợi/chạy → `WorkspaceChanged`.
 
@@ -79,7 +79,7 @@ Mặc định `execute` call đồng bộ: trả khi cell xong; cell không đư
 3. `execute_status {jobId}` hiển thị `queued`/`running`/`stopping` hoặc trạng thái cuối `completed`/`failed`/`cancelled`/`timedOut`/`died` và kết quả hoàn chỉnh. `waitMs` 0–30000 đợi hoàn tất.
 4. `execute_interrupt {jobId}` interrupt như cell thường; queued job được drop.
 
-`timeoutMs` gốc tính từ lúc **cell bắt đầu**, không kéo dài. Cell vẫn là một operation `eval_cell`, dừng được trên Operations, kết thúc khi activation hết. Job thuộc principal/lượt chạy subagent/activation của caller; ID ngoại lai như unknown. Tối đa **4 job/caller**, **8/editor** đồng thời; kết quả đã xong đọc được **10 phút**, tối đa 40 completed jobs. Approval cảnh báo code tiếp tục chạy nền.
+`timeoutMs` gốc tính từ lúc **cell bắt đầu**, không kéo dài. Cell vẫn là một operation `eval_cell`, dừng được trên Operations, kết thúc khi activation hết. Job thuộc principal/lượt chạy subagent/activation của caller; ID ngoại lai như unknown. Tối đa **4 job/caller**, **8/editor** đồng thời. Call `background:true` chiếm một chỗ ngay khi được nhận và trả lại khi cell kết thúc; kết quả đã xong đọc được **10 phút**, tối đa 40 completed jobs. Approval cảnh báo code tiếp tục chạy nền.
 
 **Quan trọng:** Sau khi `execute` call trả về background job, cell **không còn gọi CodeMCP tools được**: nested call trả `ToolError UnsupportedCapability` vì bridge cần parent `execute` call đang chạy. Nested call còn dở lúc chuyển sang nền bị cancel.
 
@@ -95,7 +95,7 @@ Hai runtime có wrapper mỏng trên danh mục tool gateway công bố:
 | Command | `sh(command)` | `await sh(command)` |
 | Help/list | `tool.list()`, `tool.help()`, `tool.help("write_file")` | Tương ứng với await |
 | Rich output | `output(x)`, `display(x)` | `output(x)`, `display.json(x)`, `display.table(rows)`… |
-| Tiến trình | `phase(title)`, `log(message,data=None)` | Cùng ý nghĩa |
+| Tiến trình | `phase(title)`, `log(message,data=None)` (hiện trong `notes` của result; data nối sau message dưới dạng JSON) | Cùng ý nghĩa |
 | Runtime facts | `runtime()` | `runtime()` |
 
 `read`/`write`/`sh` **không bypass policy**: tương ứng `read_file`/`write_file`/`run_command` và có approval riêng. `tool.list`/`tool.help` lấy danh sách caller có quyền sử dụng, không liệt kê tool cấm trong cell.
@@ -110,9 +110,9 @@ Cell → host → gateway qua authenticated window connection (`eval.toolCall`) 
 
 - Nested call là **con của operation `execute`**. Principal/lượt chạy subagent/window/workspace/generation được lấy từ **parent `execute` đang chạy**, không tin cell tự khai; envelope mang `parentOperationId`.
 - Duyệt `execute` không duyệt tool mà cell gọi. Read thường không hỏi; write/command/network/control hỏi theo mode. Nếu không mở được approval window thì deny. Mode đổi có thể vô hiệu hóa Allow đang tới.
-- Từ cell **cấm** `execute`, `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset` (`InvalidRequest`): tránh deadlock và kernel tự hủy. Độ sâu nested bằng **1**.
+- Từ cell **cấm** `execute`, `execute_sessions`, `execute_status`, `execute_interrupt`, `execute_reset` và tool `wait` (khác với helper `wait` bên dưới) (`InvalidRequest`): tránh deadlock và kernel tự hủy. Độ sâu nested bằng **1**.
 - Nested call không vượt lifetime/deadline của `execute` cha; cancel khi parent dừng, timeout hoặc đổi window/activation. Prompt chưa xong bị thu hồi; late result bị drop; không đợi call khác khi giữ lock.
-- Limit: **4 in-flight/kernel**, **16/host**, **200/cell** (gateway thêm tối đa 8 inflight và 1000 tổng mỗi `execute` call); argument ≤256 KiB/20 level; inline result ≤256 KiB, lớn hơn lưu artifact thuộc caller; ảnh tổng >2 MiB bị bỏ và báo.
+- Limit: **4 in-flight/kernel**, **16/host**, **200/cell** (gateway thêm tối đa 8 inflight và 1000 tổng mỗi `execute` call); argument ≤256 KiB/20 level; text và dữ liệu có cấu trúc của result ≤256 KiB inline, kèm tối đa 8 ảnh với tổng 900 KiB base64. Vượt một trong hai mức thì toàn bộ result được lưu vào artifact thuộc caller: cell nhận phần đầu của text dài, các ảnh còn vừa, số ảnh bị bỏ và id. Câu trả lời lớn hơn khoảng 1 MiB không đến được cell (`PayloadTooLarge`).
 - File edit/ghi qua bridge được journal/attributed như call trực tiếp. File ghi trực tiếp bằng `open()` hoặc `Bun.write` **không** được ghi provenance trong `changes_list`/`git_draft`. Bản thân `execute` là observation, không claim file.
 
 ### Subagent, `wait` và `workpool`
@@ -162,7 +162,7 @@ Result `structuredContent` gồm `runtime`, `language`, `sessionId`, `kernelId`,
 - stdout/stderr được mask secrets theo stream, kể cả split secret xuyên chunk. `chunks` mô tả thứ tự arrival của stdout/stderr/displays; interleave chính xác ở ranh giới dòng.
 - Dưới **64 KiB**, trả full. Vượt ngưỡng, transcript lưu vào private `artifactId` (đọc bằng `artifact_read`), result giữ **24 KiB đầu + 8 KiB cuối** mỗi stream kèm marker `…[N characters omitted; complete output: artifact …]…` và `stdoutTruncated`/`stderrTruncated`. Artifact thuộc caller/activation, hết hạn **1 giờ**, tối đa **8 MiB**, warning nếu bị cắt. Không có private storage → báo phần còn lại không được giữ.
 - **Rich values:** Python pandas/polars Series/DataFrame → table ≤200 row/50 column, có `shape`, `truncated`, `summary`; NumPy array → JSON ≤1000 elements, NaN null; PIL/Matplotlib → PNG image, có scale; `display_table`/`display_markdown`/`display_json`/`display_image` luôn có. Bun arrays records → table, PNG/JPEG/GIF/WebP buffer hoặc Blob image → image; `display.markdown`/`display.json`. Model-readable text chỉ có summary/vài dòng đầu hoặc image type/size; structured displays giữ view đầy đủ.
-- Image >256 KiB base64 (tối đa 8 MiB và 4/cell) có thể lưu như artifact display; quá lớn hoặc lưu không đủ thì bỏ và nêu rõ. Kernel per-cell output cap **32 MiB**, store cap 8 MiB, phần drop ghi `warnings`/`[incomplete: ...]`; producer nhanh hơn disk dừng lưu prefix thay vì tăng memory.
+- Image >256 KiB base64 (tối đa 8 MiB và 4/cell) có thể lưu như artifact display; quá lớn hoặc lưu không đủ thì bỏ và nêu rõ. Kernel per-cell output cap **32 MiB** với Python, **16 MiB** với Bun, store cap 8 MiB, phần drop ghi `warnings`/`[incomplete: ...]`; producer nhanh hơn disk dừng lưu prefix thay vì tăng memory.
 - Display type: `text`, `json`, `markdown`, `table`, `image`, `artifact`; text ≤16 KiB, image chỉ PNG/JPEG/GIF/WebP/SVG, max 50 displays và 512 KiB dữ liệu display trả trực tiếp/cell. Không render HTML từ output eval trong CodeMCP.
 
 ## Operations

@@ -1,11 +1,13 @@
 // The capability bridge with REAL Python and REAL Bun kernels, the real manager and the real broker. The gateway connection is a
 // labelled double (the gateway's own decisions are tested in crates/gateway/tests/eval_bridge.rs).
+import { getEventListeners } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
+import { createToolBridge, type CellBridge, type ToolBridge } from "../src/workspace/eval/bridge.js";
 import { parseSelector } from "../src/workspace/eval/sessions.js";
-import { alive, answer, BUN_PATH, envelope, realRig, until, waitGone, type RealRig } from "./support/eval-real.js";
+import { alive, answer, BUN_PATH, envelope, gatewayDouble, realRig, until, waitGone, type RealRig } from "./support/eval-real.js";
 
 const T = 90_000;
 const tools = [
@@ -302,6 +304,24 @@ for (const L of LANGS) {
       await expect(r.artifacts.read(envelope({ callerId: "mallory" }), id!, 0, 100)).rejects.toMatchObject({ code: "InvalidRequest" });
     }, T);
 
+    it("hands over images up to their own limit and says how many were left out", async () => {
+      const r = rig();
+      const image = (kib: number) => ({ type: "image", data: "A".repeat(kib * 1024), mimeType: "image/png" });
+      const code = L.language === "py" ? "r = await tool.read_file(path='x')\nprint(len(r.images), sum(len(i['data']) for i in r.images), r.truncated)\nprint(r.text)" : "const r = await tool.read_file({ path: 'x' });\nconsole.log(r.images.length, r.images.reduce((n, i) => n + i.data.length, 0), r.truncated === true);\nconsole.log(r.text);";
+      r.gw.handler = () => Promise.resolve({ content: [{ type: "text", text: "pic" }, image(500)], structuredContent: null });
+      const one = await r.run(L.language, code);
+      expect(one.stdout.toLowerCase()).toBe(`1 ${500 * 1024} false\npic\n`);
+      r.gw.handler = () => Promise.resolve({ content: [{ type: "text", text: "pics" }, image(950), image(20)], structuredContent: null });
+      const some = await r.run(L.language, code);
+      expect(some.stdout.toLowerCase()).toMatch(new RegExp(`^1 ${20 * 1024} true\\npics\\n\\[1 image\\(s\\) were left out; read all of it with artifact_read art-`));
+    }, T);
+
+    it("shows the data of a log line with the result, masked and bounded", async () => {
+      const r = rig();
+      const out = await r.run(L.language, L.language === "py" ? "log('step', {'rows': 3})\nlog('long', 'x' * 5000)\nlog('plain')" : "log('step', { rows: 3 });\nlog('long', 'x'.repeat(5000));\nlog('plain');");
+      expect(out.notes?.map((n) => n.message)).toEqual(['step {"rows":3}', expect.stringMatching(/^long "x{494}$/), "plain"]);
+    }, T);
+
     it("keeps a kernel's own tools to itself: another session, another caller and the gateway never see them", async () => {
       const r = rig();
       const alice = envelope();
@@ -380,3 +400,70 @@ for (const L of LANGS) {
     }, T);
   });
 }
+
+describe.skipIf(!BUN_PATH)("work that an ended js cell left behind", () => {
+  it("cannot call tools or install packages under the cell that runs next", async () => {
+    const r = realRig({ runtimes: ["bun"] });
+    try {
+      standard(r);
+      const e = envelope();
+      const ac = new AbortController();
+      const first = r.run("js", "const fs = require('node:fs');\nglobalThis.go = Promise.withResolvers();\nglobalThis.late = go.promise.then(() => Promise.all([tool.read_file({ path: 'late' }).then(() => 'called', (x) => x.code), bun.install('left-pad').then(() => 'installed', (x) => x.code)]));\nfs.writeFileSync('ready', '1');\nawait new Promise(() => {});", { env: e, sessionId: "s", signal: ac.signal });
+      await until(() => existsSync(join(r.work, "ready")), 30_000);
+      ac.abort();
+      const stopped = await first;
+      expect(stopped).toMatchObject({ state: "cancelled", stateLost: false });
+      expect(stopped.warnings.join(" ")).toMatch(/asynchronous work it started may go on/);
+      const second = await r.run("js", "go.resolve();\nconsole.log(JSON.stringify(await late));\nawait tool.read_file({ path: 'mine' });\nawait new Promise((r) => setTimeout(r, 1));\nawait tool.read_file({ path: 'mine too' });", { env: e, sessionId: "s" });
+      expect(second.state, second.error?.message).toBe("completed");
+      expect(second.stdout).toBe('["Cancelled","Cancelled"]\n');
+      expect(r.gw.calls().map((c) => (c.payload["args"] as { path: string }).path)).toEqual(["mine", "mine too"]);
+    } finally {
+      await r.cleanup();
+    }
+  }, T);
+});
+
+describe("the broker", () => {
+  const broker = (limits: { maxKernelTools?: number } = {}): { bridge: ToolBridge; cell: CellBridge; call: AbortSignal; gw: ReturnType<typeof gatewayDouble> } => {
+    const gw = gatewayDouble();
+    gw.handler = (method) => Promise.resolve(method === "eval.toolList" ? { tools } : answer("ok"));
+    const bridge = createToolBridge({ link: () => gw.link, limits });
+    const call = new AbortController().signal;
+    return { bridge, gw, call, cell: bridge.forCell({ env: envelope(), kernelId: "k", cellId: "c", signal: call, isCurrent: () => true, artifacts: undefined }) };
+  };
+  const spec = (name: string) => ({ name, description: "", parameters: { type: "object", properties: {} } });
+  const signal = new AbortController().signal;
+
+  it("records every tool of a new kernel that is defined at the same time, up to the limit", async () => {
+    const { bridge, cell } = broker({ maxKernelTools: 2 });
+    const made = await Promise.allSettled(["one", "two", "three"].map((n) => cell.toolRegister(spec(n), signal)));
+    expect(made.map((m) => (m.status === "fulfilled" ? "ok" : (m.reason as ProtocolError).code))).toEqual(["ok", "ok", "RateLimited"]);
+    expect(bridge.definedTools("k").map((d) => d.name)).toEqual(["one", "two"]);
+  });
+
+  it("leaves no listener behind on the signals of the kernel and of the call", async () => {
+    const { cell, call } = broker();
+    const seen = new Set<EventTarget>();
+    const original = EventTarget.prototype.addEventListener;
+    const add = vi.spyOn(EventTarget.prototype, "addEventListener").mockImplementation(function (this: EventTarget, ...a) {
+      seen.add(this);
+      return original.apply(this, a);
+    });
+    try {
+      for (let i = 0; i < 100; i++) await cell.toolCall({ requestId: "r", tool: "read_file", args: {} }, signal);
+      await cell.toolList(signal);
+      await cell.toolRegister(spec("one"), signal);
+    } finally {
+      add.mockRestore();
+    }
+    expect(seen).toContain(call);
+    expect([...seen].reduce((n, s) => n + getEventListeners(s, "abort").length, 0)).toBe(0);
+  });
+
+  it("refuses the wait tool like the tools of execute, before the gateway is asked", async () => {
+    const { cell, gw } = broker();
+    for (const tool of ["wait", "execute", "execute_status"]) await expect(cell.toolCall({ requestId: "r", tool, args: {} }, signal)).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(gw.seen).toEqual([]);
+  });
+});

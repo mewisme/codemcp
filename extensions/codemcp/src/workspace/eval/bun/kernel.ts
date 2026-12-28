@@ -98,6 +98,8 @@ export class BunKernel implements KernelHandle {
   private lateBytes = 0;
   private firstNonce: string | undefined;
   private readonly pkgDir: string;
+  /** Set as soon as `dispose` is asked for: a reset that is under way must not bring a worker back. */
+  private disposing = false;
 
   private constructor(
     private readonly spec: KernelSpec,
@@ -136,7 +138,14 @@ export class BunKernel implements KernelHandle {
     };
   }
 
+  /** Refuses a worker nobody waits for any more: asked before one is started and again once it is ready. */
+  private checkWanted(signal: AbortSignal): void {
+    if (this.disposing || this.dead) throw new ProtocolError("Cancelled", "the kernel was stopped");
+    if (signal.aborted) throw new ProtocolError("Cancelled", "the kernel start was cancelled");
+  }
+
   private async spawnWorker(signal: AbortSignal): Promise<Worker> {
+    this.checkWanted(signal);
     const nonce = this.firstNonce ?? randomBytes(24).toString("hex");
     this.firstNonce = undefined;
     // `--no-install` keeps Bun's runtime auto-install off, so an import of a missing package fails instead of downloading it.
@@ -178,6 +187,7 @@ export class BunKernel implements KernelHandle {
     signal.addEventListener("abort", onAbort, { once: true });
     try {
       await ready.promise;
+      this.checkWanted(signal);
     } catch (e) {
       w.expected = true;
       if (w.root !== undefined) await terminateTree(w.root, 3000);
@@ -288,7 +298,8 @@ export class BunKernel implements KernelHandle {
   private onFrame(w: Worker, f: Frame): void {
     const run = this.run;
     const c = f["c"];
-    if (!run || run.worker !== w || (c !== null && c !== run.cell.cellId)) {
+    // Output may name no cell; a request always names the one whose code makes it.
+    if (!run || run.worker !== w || (c !== run.cell.cellId && (c !== null || f.t === "tool_request"))) {
       // Output of an earlier cell that was still running (timers, streams): kept briefly and shown with the next cell.
       if ((f.t === "stdout" || f.t === "stderr") && typeof f["text"] === "string") this.keepLate(f.t, f["text"]);
       return;
@@ -550,6 +561,7 @@ export class BunKernel implements KernelHandle {
 
   async dispose(): Promise<Termination | undefined> {
     if (this.ending) return this.ending;
+    this.disposing = true;
     const w = this.worker;
     const run = this.run;
     let termination: Termination | undefined;

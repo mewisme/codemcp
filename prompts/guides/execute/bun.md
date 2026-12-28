@@ -37,7 +37,7 @@ Installs go to a managed per-kernel environment (`bun add --ignore-scripts`); th
 
 ## Interrupt and timeout
 
-An async cell (awaiting a promise, timer or fetch) ends `cancelled` or `timedOut` and the worker and its globals stay; promises it left pending keep running. A synchronous `while (true) {}` cannot be interrupted cooperatively: after the grace period the worker's process tree is killed (`stateLost: true`, `termination` outcome) and the next cell starts a new worker. A worker that exits or is killed ends the cell as `died`; it is never replayed.
+An async cell (awaiting a promise, timer or fetch) ends `cancelled` or `timedOut` and the worker and its globals stay; promises it left pending keep running until a reset, but can no longer call CodeMCP tools or install packages (`Cancelled`). A synchronous `while (true) {}` cannot be interrupted cooperatively: after the grace period the worker's process tree is killed (`stateLost: true`, `termination` outcome) and the next cell starts a new worker. A worker that exits or is killed ends the cell as `died`; it is never replayed.
 
 ## Example
 

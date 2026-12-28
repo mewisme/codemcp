@@ -356,6 +356,22 @@ describe("reset and dead kernels", () => {
     expect(py.kernels[1]!.resets).toBe(0);
   });
 
+  it("a call that is cancelled while reset:true restarts the kernel never runs its cell", async () => {
+    const m = manager();
+    const e = env();
+    await py1(m, e, { set: ["a", 1] });
+    const k = py.live[0]!;
+    let finish: (() => void) | undefined;
+    k.reset = () => new Promise<void>((r) => (finish = r));
+    const ac = new AbortController();
+    const second = run(m, e, { language: "py", code: cell({ out: "ran\n" }), reset: true }, { signal: ac.signal });
+    await until(() => finish !== undefined, "the reset to be under way");
+    ac.abort();
+    finish!();
+    await expect(second).rejects.toMatchObject({ code: "Cancelled" });
+    expect(k.executed).toHaveLength(1);
+  });
+
   it("a reset stops the running cell and drops the cells that waited, then the session starts empty", async () => {
     const m = manager();
     const e = env();
