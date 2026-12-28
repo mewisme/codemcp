@@ -1873,6 +1873,26 @@ pub(super) fn resolve(
 	})
 }
 
+/// zsh's own `chmod`, `rmdir` and the like (zsh/files), for a shell that has
+/// not loaded the module, once neither the host nor `PATH` has a program of
+/// that name: `None` for any other name and for one `disable` took.
+pub(super) fn file_builtin(
+	cx: &mut Cx<'_>,
+	vp: &Vproc,
+	name: &[u8],
+) -> Result<Option<IntrinsicId>, StoreError> {
+	let id = IntrinsicId::lookup(name, vp.mode)
+		.filter(|&id| builtins::zsh_module::module_of(id) == Some("zsh/files"));
+	if id.is_none() {
+		return Ok(None);
+	}
+	let disabled = matches!(
+		state::record(cx.store, vp, Key::Misc(MiscKey::DisabledBuiltins))?,
+		Some(Record::Words(names)) if names.iter().any(|n| n == name)
+	);
+	Ok(id.filter(|_| !disabled))
+}
+
 /// Resolve the command name: `command`/`builtin` prefixes, functions,
 /// the host's table, then a PATH search through the pollable `Fs`.
 fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool) -> Option<Flow> {
@@ -2194,6 +2214,10 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 					// zsh `command NAME` runs a program: the host's utility
 					// stands in for the one `PATH` lacks.
 					found.into()
+				} else if exec.exec_as.is_none()
+					&& let Ok(Some(id)) = file_builtin(cx, vp, &name)
+				{
+					Target::Intrinsic(id)
 				} else if exec.exec_as.is_none()
 					&& !has_not_found_hook(cx, vp)
 					&& let Some(native) = cx.host.fallback(BStr::new(&name))

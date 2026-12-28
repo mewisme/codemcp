@@ -8,9 +8,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use codemcp_shell_worker::frame::{Kind, read_frame, write_frame};
-use common::{Dir, run};
 #[cfg(windows)]
 use common::Out;
+use common::{Dir, run};
 use serde_json::json;
 
 fn text(s: &str) -> String {
@@ -142,8 +142,8 @@ fn zsh_name_lookups_find_the_bundled_utilities() {
     zsh("which jq", "jq: shell built-in command\n");
     zsh("type jq", "jq is a shell builtin\n");
     gives(
-        "PATH=/nonexistent zsh -fc 'command -v jq && print 1 | command jq . && which -a jq'",
-        "jq\n1\njq: shell built-in command\n",
+        "PATH=/nonexistent zsh -fc 'command -v jq rmdir && print 1 | command jq . && which -a jq'",
+        "jq\nrmdir\n1\njq: shell built-in command\n",
         0,
     );
     zsh(
@@ -156,7 +156,10 @@ fn zsh_name_lookups_find_the_bundled_utilities() {
 #[test]
 fn zsh_trap_functions_run_in_every_kind_of_shell() {
     zsh("TRAPEXIT() { print bye }; print hi", "hi\nbye\n");
-    zsh("( TRAPEXIT() { print sub }; print in ); print out", "in\nsub\nout\n");
+    zsh(
+        "( TRAPEXIT() { print sub }; print in ); print out",
+        "in\nsub\nout\n",
+    );
     zsh(
         "x=$(TRAPEXIT() { print sub }; print in); print -r -- ${(j:,:)${(f)x}}",
         "in,sub\n",
@@ -187,7 +190,7 @@ fn zsh_trap_functions_catch_signals() {
         "got\nafter\n",
     );
     gives(
-        "emulate zsh; TRAPUSR1() { print got }; kill -USR1 $$; print after",
+        "emulate zsh\nTRAPUSR1() { print got }\nkill -USR1 $$; print after",
         "got\nafter\n",
         0,
     );
@@ -251,7 +254,10 @@ fn a_script_runs_with_the_interpreter_its_first_line_names() {
     std::fs::create_dir(&bin).unwrap();
     helper(&dir, "bin/interp.exe");
     let trap = "\nprintf `touch pwned`\n";
-    dir.write("env", format!("#!/usr/bin/env -S interp {HELPER_ARGS}{trap}"));
+    dir.write(
+        "env",
+        format!("#!/usr/bin/env -S interp {HELPER_ARGS}{trap}"),
+    );
     // An absolute interpreter that does not exist here is looked up by name.
     dir.write("abs", format!("#!/opt/tools/interp {HELPER_ARGS}{trap}"));
     let path = bin.to_str().unwrap();
@@ -293,8 +299,7 @@ fn a_script_without_its_interpreter_runs_nothing() {
     let out = dir.sh("./noenv");
     assert_eq!(out.code, Some(127), "{out:?}");
     assert!(
-        out.stderr
-            .contains("'nosuch': No such file or directory"),
+        out.stderr.contains("'nosuch': No such file or directory"),
         "{out:?}"
     );
     let out = dir.sh("zsh -fc ./bad");
@@ -313,7 +318,10 @@ fn a_shell_script_gets_the_shell_and_options_of_its_first_line() {
     let dir = Dir::new();
     dir.write("strict", "#!/bin/bash -e\nfalse\necho no\n");
     dir.write("args", "#!/usr/bin/env bash\necho \"$0:$#:$2\"\n");
-    dir.write("posix", "#!/bin/sh\necho \"$POSIXLY_CORRECT${SHELLOPTS##*posix*}.\"\n");
+    dir.write(
+        "posix",
+        "#!/bin/sh\necho \"$POSIXLY_CORRECT${SHELLOPTS##*posix*}.\"\n",
+    );
     dir.write("zsh", "#!/usr/bin/env zsh\nprint -r -- ${(U):-ok}\n");
     dir.write("plain", "echo plain $1\n");
     let out = dir.sh("./strict");
@@ -339,16 +347,14 @@ fn a_shell_script_gets_the_shell_and_options_of_its_first_line() {
 fn a_posix_path_list_is_searched_and_handed_on_as_a_windows_one() {
     let dir = Dir::new();
     for name in ["new", "old", "base"] {
-        dir.write(&format!("{name}/{name}-tool"), format!("echo {name}\n"));
-        dir.write(&format!("{name}/{name}-tool"), format!("#!/bin/sh\necho {name}\n"));
+        dir.write(
+            &format!("{name}/{name}-tool"),
+            format!("#!/bin/sh\necho {name}\n"),
+        );
     }
     let base = dir.path().join("base").to_str().unwrap().to_owned();
     let slashes = dir.path().to_str().unwrap().replace('\\', "/");
-    let msys = format!(
-        "/{}{}",
-        slashes[..1].to_lowercase(),
-        &slashes[2..]
-    );
+    let msys = format!("/{}{}", slashes[..1].to_lowercase(), &slashes[2..]);
     let all = "; new-tool; old-tool; base-tool";
     for assign in [
         "export PATH=\"$PWD/new:$PWD/old:$PATH\"".to_owned(),
@@ -364,7 +370,8 @@ fn a_posix_path_list_is_searched_and_handed_on_as_a_windows_one() {
         }
     }
     // What a program sees, and a utility that searches for one.
-    let child = "C:/Windows/System32/cmd.exe /d /c 'echo %PATH%'";
+    helper(&dir, "native.exe");
+    let child = format!("./native.exe {HELPER_ARGS}");
     let out = with_path(
         &dir,
         &format!("PATH=\"{msys}/new:$PATH:C:/x\"; {child}; PATH=\"$PWD/new:$PATH\" {child}"),
@@ -375,11 +382,15 @@ fn a_posix_path_list_is_searched_and_handed_on_as_a_windows_one() {
     let lines: Vec<String> = out
         .stdout
         .lines()
-        .map(|l| l.trim().replace('/', "\\"))
+        .filter_map(|l| Some(l.trim().strip_prefix("path ")?.replace('/', "\\")))
         .collect();
+    assert_eq!(lines.len(), 2, "{out:?}");
     assert!(lines[0].starts_with(&format!("{new};{base}")), "{out:?}");
     assert!(lines[0].ends_with(";C:\\x"), "{out:?}");
-    assert!(lines[1].starts_with(&format!("{new};{new};{base}")), "{out:?}");
+    assert!(
+        lines[1].starts_with(&format!("{new};{new};{base}")),
+        "{out:?}"
+    );
     let out = with_path(&dir, "env PATH=\"$PWD/new:$PATH\" new-tool", &base, "");
     assert_eq!(text(&out.stdout), "new\n", "{out:?}");
 }
@@ -388,7 +399,11 @@ fn a_posix_path_list_is_searched_and_handed_on_as_a_windows_one() {
 #[test]
 fn cd_reaches_the_posix_directories_the_rest_of_the_shell_uses() {
     let temp = std::env::temp_dir();
-    let temp = temp.to_str().unwrap().trim_end_matches('\\').replace('\\', "/");
+    let temp = temp
+        .to_str()
+        .unwrap()
+        .trim_end_matches('\\')
+        .replace('\\', "/");
     let same = |script: &str| {
         let out = Dir::new().sh(script);
         assert_eq!(
@@ -467,8 +482,16 @@ fn utilities_take_the_null_device_as_an_operand() {
         ("comm f /dev/null", "a\nb\n", 0),
         ("comm /dev/null f", "\ta\n\tb\n", 0),
         ("sort f /dev/null", "a\nb\n", 0),
-        ("head -n1 /dev/null; tail -n1 /dev/null; tac /dev/null", "", 0),
-        ("sed p /dev/null; awk 1 /dev/null; nl /dev/null; uniq /dev/null", "", 0),
+        (
+            "head -n1 /dev/null; tail -n1 /dev/null; tac /dev/null",
+            "",
+            0,
+        ),
+        (
+            "sed p /dev/null; awk 1 /dev/null; nl /dev/null; uniq /dev/null",
+            "",
+            0,
+        ),
         ("cp /dev/null c && wc -c <c | tr -d ' '", "0\n", 0),
         ("cat f | tee /dev/null", "a\nb\n", 0),
         ("[ -c /dev/null ] && echo device", "device\n", 0),
@@ -552,8 +575,14 @@ fn nothing_a_cancelled_run_started_is_left_when_the_worker_ends() {
     let exe = std::env::current_exe().unwrap();
     let exe = exe.to_str().unwrap().replace('\\', "/");
     for (then, script) in [
-        ("hold", format!("'{exe}' helper_process --exact >/dev/null 2>&1")),
-        ("leave", format!("'{exe}' helper_process --exact >/dev/null 2>&1; sleep 30")),
+        (
+            "hold",
+            format!("'{exe}' helper_process --exact >/dev/null 2>&1"),
+        ),
+        (
+            "leave",
+            format!("'{exe}' helper_process --exact >/dev/null 2>&1; sleep 30"),
+        ),
     ] {
         let dir = Dir::new();
         cancelled(&dir, &script, json!({ "HELPER": then }));

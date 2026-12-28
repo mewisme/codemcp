@@ -1691,8 +1691,12 @@ fn whence_one(
 		}
 		informed = true;
 	}
-	if !informed && host == Some(false) && !ops.isset(b'p') {
-		// No program of the shell's name: the engine runs it.
+	if !informed
+		&& !ops.isset(b'p')
+		&& (host == Some(false)
+			|| crate::bash::vm::command::file_builtin(ctx.cx, ctx.vp, name)?.is_some())
+	{
+		// No program of a shell's or a file command's name: the engine runs it.
 		print_builtin(name, printflags, out);
 		informed = true;
 	}

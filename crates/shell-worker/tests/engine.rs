@@ -527,7 +527,8 @@ fn programs_get_the_path_of_their_command() {
     assert_eq!(out.stdout, "[bash]\n[q]\n", "{out:?}");
     // At the start: the inherited value, else the shell's name.
     let start = "echo \"[$_]\"";
-    assert_eq!(dir.sh(start).stdout, "[bash]\n");
+    let inherited = std::env::var("_").unwrap_or_else(|_| "bash".into());
+    assert_eq!(dir.sh(start).stdout, format!("[{inherited}]\n"));
     assert_eq!(
         run(dir.path(), start, json!({"_": "/bin/foo"}), 20_000).stdout,
         "[/bin/foo]\n"

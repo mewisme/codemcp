@@ -1694,6 +1694,8 @@ for details about the options it supports.";
 	const S_IFREG: u32 = 0o100000;
 	#[cfg(windows)]
 	const S_IFLNK: u32 = 0o120000;
+	#[cfg(windows)]
+	const S_IFCHR: u32 = 0o020000;
 
 	/// `%F` for the types a synthesized Windows mode carries, mirroring
 	/// uucore's Unix-only `pretty_filetype`.
@@ -1702,6 +1704,7 @@ for details about the options it supports.";
 		match mode & 0o170000 {
 			S_IFDIR => "directory",
 			S_IFLNK => "symbolic link",
+			S_IFCHR => "character special file",
 			_ if size == 0 => "regular empty file",
 			_ => "regular file",
 		}
