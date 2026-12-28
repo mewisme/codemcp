@@ -18,7 +18,7 @@
 
 Kết nối ChatGPT, Claude hoặc MCP client khác với dự án đang mở trong VS Code. AI có thể đọc và tìm kiếm code, chỉnh sửa, chạy lệnh/test, dùng Git và debug **trực tiếp thông qua editor**, với mọi thay đổi cần bạn phê duyệt theo chế độ mặc định.
 
-![Tổng quan CodeMCP Control Center trong VS Code](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/control-center-overview-dark.png)
+![CodeMCP: cho AI vào, giữ chìa khóa. Một thay đổi file từ AI client đang chờ phê duyệt trước khi được áp dụng](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/codemcp-cover.jpg)
 
 Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insiders), local/WSL/SSH/Dev Container.
 

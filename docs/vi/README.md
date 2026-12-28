@@ -18,7 +18,7 @@
 
 CodeMCP cho phép các MCP client làm việc trực tiếp với workspace bạn đang mở trong VS Code. Client có thể đọc, tìm kiếm, chỉnh sửa file và chạy lệnh thông qua API của chính editor. Theo mặc định, những thao tác thay đổi trạng thái phải được bạn xác nhận trong VS Code.
 
-![Tổng quan Control Center và thanh bên của CodeMCP](../images/control-center-overview-dark.png)
+![CodeMCP: cho AI vào, giữ chìa khóa. Một thay đổi file từ AI client đang chờ phê duyệt trước khi được áp dụng](../images/codemcp-cover.jpg)
 
 CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt động tại nơi chứa dự án (máy local, WSL, SSH hoặc Dev Container) và quản lý Rust gateway chạy cùng môi trường đó. CodeMCP hoạt động với **Microsoft Visual Studio Code** (Stable và Insiders).
 

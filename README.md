@@ -19,7 +19,7 @@
 Connect ChatGPT, Claude or any other AI client to the project you have open in VS Code. It can read and search your code, make
 edits, run commands and tests, use Git and debug, all through your editor, and every change waits for your approval first.
 
-![The CodeMCP Control Center overview next to the sidebar in VS Code](docs/images/control-center-overview-dark.png)
+![CodeMCP: let AI in, keep the keys. A file edit from an AI client waits for approval before it is applied](docs/images/codemcp-cover.jpg)
 
 Works with **Microsoft Visual Studio Code** (Stable and Insiders), on your machine, WSL, SSH or a Dev Container.
 
