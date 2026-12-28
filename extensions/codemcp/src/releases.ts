@@ -2,6 +2,7 @@
 // written in every shipped language, and an action is one of a closed set of types (`parseRelease` rejects anything else, and
 // `test/releases.test.ts` runs it over every file).
 import r050 from "../releases/0.5.0.json";
+import r060 from "../releases/0.6.0.json";
 
 export interface Localized { en: string; vi: string }
 export const CONNECTIONS = ["openai-tunnel", "cloudflare", "local-http"] as const;
@@ -76,4 +77,4 @@ export function parseRelease(v: unknown): Release {
 }
 
 /** Every release with notes, oldest first. */
-export const RELEASES: readonly Release[] = [r050].map(parseRelease).sort((a, b) => compareVersions(a.version, b.version));
+export const RELEASES: readonly Release[] = [r050, r060].map(parseRelease).sort((a, b) => compareVersions(a.version, b.version));

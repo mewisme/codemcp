@@ -1,7 +1,7 @@
 {
   "name": "codemcp-vscode",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "CodeMCP for VS Code: MCP-first, Rust-powered, editor-native",
   "license": "MIT",
   "repository": {

@@ -1,0 +1,111 @@
+{
+  "version": "0.6.0",
+  "highlights": [
+    {
+      "en": "Subagent: MCP clients can give one bounded job to a model you configured, within your permission ceiling and budget, and every step that needs approval still asks you. It is off until you turn it on. subagent() does the same inside execute cells.",
+      "vi": "Subagent: client MCP có thể giao một tác vụ có giới hạn cho model bạn đã cấu hình, trong phạm vi quyền tối đa và ngân sách của bạn, và mọi bước cần phê duyệt vẫn hỏi bạn. Tính năng này tắt cho đến khi bạn bật. subagent() làm việc tương tự trong cell execute."
+    },
+    {
+      "en": "Breaking: the agent_* tools are now subagent_*, approval_wait is now wait, and code mode lists only search and execute. Refresh the tool list of your client. Commands codemcp.managed.* and codemcp.backends.* are now codemcp.subagent.* and codemcp.models.*, and codemcp://eval resources are now codemcp://execute.",
+      "vi": "Thay đổi không tương thích: công cụ agent_* đổi thành subagent_*, approval_wait đổi thành wait, và code mode chỉ còn liệt kê search và execute. Hãy làm mới danh sách công cụ của client. Lệnh codemcp.managed.* và codemcp.backends.* đổi thành codemcp.subagent.* và codemcp.models.*, resource codemcp://eval đổi thành codemcp://execute."
+    },
+    {
+      "en": "Removed: ChatGPT Web and Gemini Web agents with account sign-in, chat tasks and the Agents page. The old sign-in profile stays on disk until you delete it on the Browser page.",
+      "vi": "Đã gỡ: agent ChatGPT Web và Gemini Web cùng đăng nhập tài khoản, tác vụ chat và trang Agents. Profile đăng nhập cũ vẫn nằm trên đĩa cho đến khi bạn xóa trong trang Browser."
+    },
+    {
+      "en": "VS Code Insiders is no longer supported; use Stable 1.82.0 or newer.",
+      "vi": "Không còn hỗ trợ VS Code Insiders; hãy dùng bản Stable 1.82.0 trở lên."
+    },
+    {
+      "en": "New packages for Linux arm64 and Intel Macs. The Linux x64 package now runs with glibc 2.17 or newer, and the Windows package no longer needs the Visual C++ Redistributable.",
+      "vi": "Thêm gói cho Linux arm64 và Mac Intel. Gói Linux x64 nay chạy được từ glibc 2.17, và gói Windows không còn cần Visual C++ Redistributable."
+    },
+    {
+      "en": "Long commands, tests and cells go on in the background after 45 seconds instead of being cut off by the client; follow them with wait and stop them from Operations.",
+      "vi": "Lệnh, test và cell chạy lâu sẽ tiếp tục ở chế độ nền sau 45 giây thay vì bị client cắt ngang; theo dõi bằng wait và dừng từ trang Operations."
+    },
+    {
+      "en": "Handing the workspace to another window now waits up to 2 minutes for running work instead of aborting it, and names what the switch will stop. One new setting, codemcp.timeouts.waitSeconds, replaces the approval timeout.",
+      "vi": "Chuyển workspace sang cửa sổ khác nay chờ tối đa 2 phút cho việc đang chạy thay vì hủy ngang, và nêu rõ những gì sẽ bị dừng. Một cài đặt mới, codemcp.timeouts.waitSeconds, thay cho thời gian chờ phê duyệt."
+    },
+    {
+      "en": "Safer edits: files that are not UTF-8 are not edited, write_file keeps unsaved editor changes, rename and delete refuse .ssh, .gnupg, .aws and .git, and an edit never lands on text that changed since it was planned.",
+      "vi": "Sửa file an toàn hơn: không sửa file không phải UTF-8, write_file không ghi đè thay đổi chưa lưu trong editor, đổi tên và xóa từ chối .ssh, .gnupg, .aws và .git, và chỉnh sửa không bao giờ áp vào nội dung đã đổi sau khi được lên kế hoạch."
+    },
+    {
+      "en": "Git tools show and commit more exactly: committing by hunk keeps bytes and places changes correctly, credential files are withheld from diffs, and read-only tools no longer run programs named by repository settings.",
+      "vi": "Công cụ Git hiển thị và commit chính xác hơn: commit theo hunk giữ nguyên byte và đặt thay đổi đúng chỗ, diff không lộ nội dung file credential, và công cụ chỉ đọc không còn chạy chương trình do cấu hình repository chỉ định."
+    },
+    {
+      "en": "Behavior changes in commands: experiments run on the bundled bash shell, shell: native refuses commands with several lines on Windows, and rg follows ripgrep's ignore rules.",
+      "vi": "Thay đổi hành vi khi chạy lệnh: experiment chạy trên shell bash đi kèm, shell: native từ chối lệnh nhiều dòng trên Windows, và rg theo đúng quy tắc ignore của ripgrep."
+    },
+    {
+      "en": "OpenAI tunnel settings are now user settings only, OAuth no longer leaves your Named Tunnel address by itself, and tunnels come back after the gateway restarts.",
+      "vi": "Cài đặt OpenAI tunnel nay chỉ đặt được ở mức người dùng, OAuth không còn tự rời địa chỉ Named Tunnel của bạn, và tunnel tự kết nối lại sau khi gateway khởi động lại."
+    },
+    {
+      "en": "New: Delete Local Data, licence texts in every package, a list of older memories, and downloads of Bun, Python and Camoufox that resume where they stopped.",
+      "vi": "Mới: Delete Local Data, văn bản giấy phép trong mọi gói, xem được các memory cũ hơn, và tải Bun, Python, Camoufox tiếp tục từ chỗ đã dừng."
+    },
+    {
+      "en": "Many fixes across the embedded shell, command output, approvals, browser live view, Telegram, activity history and the Control Center.",
+      "vi": "Sửa nhiều lỗi ở shell tích hợp, output của lệnh, phê duyệt, live view của trình duyệt, Telegram, lịch sử hoạt động và Control Center."
+    }
+  ],
+  "actions": [
+    {
+      "id": "refresh-tools",
+      "type": "note",
+      "title": {
+        "en": "Refresh the tool list of every client, so it sees wait and the subagent_* tools",
+        "vi": "Làm mới danh sách công cụ của mọi client để thấy wait và các công cụ subagent_*"
+      }
+    },
+    {
+      "id": "subagent",
+      "type": "openRoute",
+      "params": {
+        "route": "subagent"
+      },
+      "title": {
+        "en": "Optional: turn on Subagent and choose its models, permissions and limits",
+        "vi": "Tùy chọn: bật Subagent và chọn model, quyền, giới hạn"
+      }
+    },
+    {
+      "id": "subagent-guide",
+      "type": "openDoc",
+      "params": {
+        "path": "docs/guides/subagent.md"
+      },
+      "title": {
+        "en": "Read how subagent runs work",
+        "vi": "Đọc cách lượt chạy subagent hoạt động"
+      }
+    },
+    {
+      "id": "old-sign-in-profile",
+      "type": "openRoute",
+      "params": {
+        "route": "browser"
+      },
+      "title": {
+        "en": "If you used ChatGPT or Gemini sign-in: delete the old profile on the Browser page",
+        "vi": "Nếu bạn từng đăng nhập ChatGPT hoặc Gemini: xóa profile cũ trong trang Browser"
+      }
+    },
+    {
+      "id": "wait-setting",
+      "type": "openSetting",
+      "params": {
+        "setting": "codemcp.timeouts.waitSeconds"
+      },
+      "title": {
+        "en": "Check how long CodeMCP waits for approvals and handoffs",
+        "vi": "Kiểm tra thời gian CodeMCP chờ phê duyệt và chuyển workspace"
+      }
+    }
+  ]
+}

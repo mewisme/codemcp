@@ -4,6 +4,8 @@ All notable changes to CodeMCP for VS Code (the default branch; `legacy` holds a
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-29
+
 ### Added
 
 - **Packages for Linux arm64 and Intel Macs** (`linux-arm64`, `darwin-x64`), next to Windows x64, Linux x64 and Apple silicon.
@@ -122,7 +124,7 @@ All notable changes to CodeMCP for VS Code (the default branch; `legacy` holds a
 
 - Processes, debug sessions and kernels of the active workspace keep running when the window that started the gateway is closed or reloaded, and when the gateway is restarted. They stop if the workspace is not active again afterwards, or if no gateway is back after 20 seconds.
 - `codemcp.openai.enabled` is now a user setting. A workspace's `.vscode/settings.json` can no longer turn the OpenAI tunnel on or off; a value set there is ignored.
-- VS Code Stable, Insiders and VS Code profiles that share the gateway no longer overwrite each other. A window that connects sends only what you set in that editor, and it does not replace what another open editor set. The Connections page shows a connection that is on because of another editor, with a button to turn it off.
+- VS Code windows and profiles that share the gateway no longer overwrite each other. A window that connects sends only what you set in that editor, and it does not replace what another open editor set. The Connections page shows a connection that is on because of another editor, with a button to turn it off.
 - OAuth no longer leaves the address of your Named Tunnel by itself while clients are authorized for it. When the tunnel is stopped, refused or gets another hostname, OAuth waits and says so; **Use another address…** moves it after you confirm that every client must connect again.
 - The reminder to refresh a client's tool list says only what CodeMCP saw: that the client has not fetched the current list, or that it connected without asking for it.
 
