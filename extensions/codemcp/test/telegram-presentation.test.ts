@@ -9,7 +9,7 @@ import { activityTypeFor, telegramTopics, TELEGRAM_TABS } from "../src/ui/presen
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
 import type { UiState } from "../src/ui/models.js";
 import { parseAccounts, parseActivity, parseFeatures, parseNotifications, parsePairingView, parsePending, parseStatus, TelegramClient, type PairingView } from "../src/ui/telegram.js";
-import { localToUtcMin, utcToLocalMin } from "../src/ui/telegram.js";
+import { localToUtcMin, POLLING_ERRORS, utcToLocalMin } from "../src/ui/telegram.js";
 import { setQuietHours, parseQuietHours, revokeAccount, setRole, toggleCapability, toggleFeature, generateCode, openTelegram, type TelegramFlowDeps, type TelegramFlowUi } from "../src/ui/telegram-flow.js";
 import { NOW, snap, state } from "./support/ui-state.js";
 import { ACCOUNT, ACTIVITY, BOT_TOKEN, CODE, FEATURES, IDENTITY, NOTIFICATIONS, PAIRING, REQUEST, STATUS, gatewayDouble } from "./support/telegram.js";
@@ -74,6 +74,20 @@ describe("what the page says", () => {
     const authFailed = JSON.stringify(page(full({ telegram: parseStatus({ ...STATUS, state: "auth_failed", polling: { lastErrorCode: "unauthorized" } })! }), "overview"));
     expect(authFailed).toContain("Auth failed");
     expect(authFailed).toContain("rejected the bot token");
+  });
+
+  it("explains every error of a lost connection in words", () => {
+    const shown = POLLING_ERRORS.map((code) => JSON.stringify(page(full({ telegram: parseStatus({ ...STATUS, state: "reconnecting", polling: { lastErrorCode: code } })! }), "overview")));
+    expect(shown[POLLING_ERRORS.indexOf("forbidden")]).toContain("a proxy on the way to it, refused");
+    for (const [i, code] of POLLING_ERRORS.entries()) if (code.includes("_")) expect(shown[i], code).not.toContain(code);
+    expect(JSON.stringify(page(full({ telegram: parseStatus({ ...STATUS, state: "reconnecting", polling: { lastErrorCode: "mystery" } })! }), "overview"))).toContain("does not know");
+  });
+
+  it("says why the private storage cannot be used and what to do", () => {
+    const at = (storageReason: string) => JSON.stringify(page(full({ telegram: parseStatus({ ...STATUS, state: "unavailable", enabled: false, hasCredential: false, bot: null, storage: "unavailable", storageReason })! }), "overview"));
+    expect(at("corrupt")).toContain("telegram.db is damaged");
+    expect(at("newer_version")).toContain("Update CodeMCP");
+    expect(at("io")).toContain("tries again by itself");
   });
 
   it("sets up in order: one primary for the next step, no disabled buttons, removal only once a token exists", () => {

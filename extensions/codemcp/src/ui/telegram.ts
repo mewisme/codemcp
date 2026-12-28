@@ -9,8 +9,12 @@ import { visible } from "./approval-detail.js";
 
 export const TELEGRAM_STATES = ["disabled", "needs_token", "starting", "connected", "reconnecting", "auth_failed", "conflict", "unavailable"] as const;
 export type TelegramState = (typeof TELEGRAM_STATES)[number];
-export const POLLING_ERRORS = ["unauthorized", "conflict", "rate_limited", "network", "server", "webhook_active", "bot_changed"] as const;
-export type PollingError = (typeof POLLING_ERRORS)[number];
+export const POLLING_ERRORS = ["unauthorized", "forbidden", "conflict", "rate_limited", "network", "server", "bad_request", "invalid_config", "webhook_active", "bot_changed", "storage", "handler_retry"] as const;
+/** `unknown` stands for a code this editor has no words for, as a newer gateway may send. */
+export type PollingError = (typeof POLLING_ERRORS)[number] | "unknown";
+export const STORAGE_REASONS = ["corrupt", "newer_version", "unsafe_path", "io", "database"] as const;
+/** Why the gateway could not open Telegram's private storage. */
+export type StorageReason = (typeof STORAGE_REASONS)[number];
 export const ROLES = ["owner", "operator", "viewer"] as const;
 export type Role = (typeof ROLES)[number];
 export const isRole = (v: unknown): v is Role => typeof v === "string" && (ROLES as readonly string[]).includes(v);
@@ -45,6 +49,7 @@ export interface TelegramStatus {
   counts: { accounts: number; pending: number };
   queue: { depth: number; sent: number; failed: number; unknown: number };
   storage: "ok" | "unavailable";
+  storageReason?: StorageReason;
   webhookActive: boolean;
   reviewWindow?: string;
 }
@@ -139,6 +144,11 @@ const botOf = (v: unknown, what: string): BotView => {
   return { id: matching(field(o, "id"), USER_ID, `${what}.id`), username: matching(field(o, "username"), BOT_USERNAME, `${what}.username`), name: str(field(o, "name"), 128, `${what}.name`) };
 };
 
+const pollingErrorOf = (v: unknown): PollingError => {
+  const code = str(v, 64, "lastErrorCode");
+  return POLLING_ERRORS.find((c) => c === code) ?? "unknown";
+};
+
 /** Runs a parser; a rejected shape becomes `undefined`, any other failure is a bug and propagates. */
 function parseOr<T>(raw: unknown, f: (raw: unknown) => T): T | undefined {
   try { return f(raw); } catch (e) { if (e instanceof Bad) return undefined; throw e; }
@@ -166,7 +176,7 @@ export function parseStatus(raw: unknown): TelegramStatus | undefined {
       bot: botRaw === null || botRaw === undefined ? null : botOf(botRaw, "bot"),
       polling: {
         ...(lastSuccess !== undefined ? { lastSuccessAtMs: lastSuccess } : {}),
-        ...(lastError !== undefined && lastError !== null ? { lastErrorCode: oneOf(lastError, POLLING_ERRORS, "lastErrorCode") } : {}),
+        ...(lastError !== undefined && lastError !== null ? { lastErrorCode: pollingErrorOf(lastError) } : {}),
         ...(retry !== undefined ? { retryAtMs: retry } : {}),
       },
       counts: { accounts: count(field(countsRaw, "accounts"), "counts.accounts"), pending: count(field(countsRaw, "pending"), "counts.pending") },
@@ -175,6 +185,8 @@ export function parseStatus(raw: unknown): TelegramStatus | undefined {
       webhookActive: bool(field(o, "webhookActive"), "webhookActive"),
     };
     if (review !== undefined && review !== "") status.reviewWindow = matching(review, OPAQUE, "reviewWindow");
+    const storageReason = STORAGE_REASONS.find((s) => s === field(o, "storageReason"));
+    if (storageReason !== undefined) status.storageReason = storageReason;
     const language = field(o, "language");
     if (language !== undefined && language !== null) status.language = oneOf(language, BOT_LANGUAGES, "language");
     return status;
@@ -204,7 +216,8 @@ function identityOf(raw: unknown): Identity {
   };
   if (username !== undefined && username !== "") id.username = username;
   if (last !== undefined && last !== "") id.lastName = last;
-  if (lang !== undefined && lang !== "") id.languageCode = matching(lang, LANG, "languageCode");
+  // Telegram passes on whatever the person's app reports: an odd code is left out and the account stays usable.
+  if (lang !== undefined && LANG.test(lang)) id.languageCode = lang;
   return id;
 }
 

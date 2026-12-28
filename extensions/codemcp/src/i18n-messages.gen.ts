@@ -2180,6 +2180,7 @@ export interface Messages {
   "presentation.telegram_page.a_ci_run_finished": undefined;
   "presentation.telegram_page.a_code_works_for_five_minutes": undefined;
   "presentation.telegram_page.a_feature_must_be_on_here": undefined;
+  "presentation.telegram_page.a_message_could_not_be_processed": undefined;
   "presentation.telegram_page.a_new_code_makes_the_old": undefined;
   "presentation.telegram_page.a_role_is_a_ceiling_not": undefined;
   "presentation.telegram_page.a_run_is_started_by_a_client": undefined;
@@ -2361,6 +2362,7 @@ export interface Messages {
   "presentation.telegram_page.telegram_asked_codemcp_to_slow_down": undefined;
   "presentation.telegram_page.telegram_could_not_be_reached": undefined;
   "presentation.telegram_page.telegram_delivers_a_bot_s_messages": undefined;
+  "presentation.telegram_page.telegram_did_not_accept_the_request": undefined;
   "presentation.telegram_page.telegram_features": undefined;
   "presentation.telegram_page.telegram_is_off_codemcp_does_not": undefined;
   "presentation.telegram_page.telegram_is_run_by_the_gateway": undefined;
@@ -2368,11 +2370,17 @@ export interface Messages {
   "presentation.telegram_page.telegram_is_unavailable_right_now": undefined;
   "presentation.telegram_page.telegram_must_be_connected_first": undefined;
   "presentation.telegram_page.telegram_notifications": undefined;
+  "presentation.telegram_page.telegram_or_a_proxy_refused_the_request": undefined;
   "presentation.telegram_page.telegram_rejected_the_bot_token": undefined;
   "presentation.telegram_page.telegram_rejected_the_bot_token_replace": undefined;
   "presentation.telegram_page.telegram_reports_that_something_else_is": undefined;
   "presentation.telegram_page.telegram_sections": undefined;
   "presentation.telegram_page.telegram_state": undefined;
+  "presentation.telegram_page.telegram_storage_cannot_be_opened": undefined;
+  "presentation.telegram_page.telegram_storage_could_not_be_read": undefined;
+  "presentation.telegram_page.telegram_storage_is_damaged": undefined;
+  "presentation.telegram_page.telegram_storage_is_from_a_newer_version": undefined;
+  "presentation.telegram_page.telegram_storage_is_not_a_plain_file": undefined;
   "presentation.telegram_page.telegram_switches": undefined;
   "presentation.telegram_page.telegram_user_id": { value: Arg };
   "presentation.telegram_page.test_the_browser_and_close_its": undefined;
@@ -2386,6 +2394,8 @@ export interface Messages {
   "presentation.telegram_page.the_gateway_has_not_reported_the_4": undefined;
   "presentation.telegram_page.the_gateway_has_not_reported_the_5": undefined;
   "presentation.telegram_page.the_gateway_is_not_attached": undefined;
+  "presentation.telegram_page.the_gateway_reported_an_unknown_error": undefined;
+  "presentation.telegram_page.the_telegram_client_could_not_start": undefined;
   "presentation.telegram_page.the_token_belongs_to_a_different": undefined;
   "presentation.telegram_page.this_bot_has_a_webhook": undefined;
   "presentation.telegram_page.token_needed": undefined;

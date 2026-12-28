@@ -26,7 +26,7 @@ describe("telegram answers are validated strictly", () => {
     expect(parseStatus({ ...STATUS, enabled: "yes" })).toBeUndefined();
     expect(parseStatus({ ...STATUS, bot: { id: 9000001, username: "codemcp_test_bot", name: "x" } })).toBeUndefined();
     expect(parseStatus({ ...STATUS, counts: { accounts: -1, pending: 0 } })).toBeUndefined();
-    expect(parseStatus({ ...STATUS, polling: { lastErrorCode: "mystery" } })).toBeUndefined();
+    expect(parseStatus({ ...STATUS, polling: { lastErrorCode: 5 } })).toBeUndefined();
     expect(parseStatus(null)).toBeUndefined();
     expect(parseStatus([])).toBeUndefined();
     expect(parsePending({ requests: [{ ...REQUEST, identity: { ...IDENTITY, userId: 7000001 } }] })).toBeUndefined();
@@ -41,6 +41,30 @@ describe("telegram answers are validated strictly", () => {
     expect(parseActivity({ entries: [{ id: "a", atMs: 1, type: "x", result: "y", summary: "s", userId: 5 }] })).toBeUndefined();
     expect(parseReview({ request: REQUEST, decisionToken: "has spaces!" })).toBeUndefined();
     expect(parseChanged({ revision: "1", pending: 0 })).toBeUndefined();
+  });
+
+  it("reads every error code the gateway sends, and one it does not know as an unknown error", () => {
+    // `ApiError::safe_code`, the poller's own codes, and the codes the manager sets.
+    for (const code of ["unauthorized", "forbidden", "webhook_active", "conflict", "rate_limited", "server", "network", "bad_request", "invalid_config", "storage", "handler_retry"]) {
+      expect(parseStatus({ ...STATUS, state: "reconnecting", polling: { lastErrorCode: code } })?.polling.lastErrorCode, code).toBe(code);
+    }
+    expect(parseStatus({ ...STATUS, state: "reconnecting", polling: { lastErrorCode: "mystery" } })?.polling.lastErrorCode).toBe("unknown");
+  });
+
+  it("reads why the storage is unavailable and ignores a reason it does not know", () => {
+    expect(parseStatus({ ...STATUS, state: "unavailable", storage: "unavailable", storageReason: "corrupt" })?.storageReason).toBe("corrupt");
+    const odd = parseStatus({ ...STATUS, state: "unavailable", storage: "unavailable", storageReason: "gremlins" });
+    expect(odd).toMatchObject({ storage: "unavailable" });
+    expect(odd).not.toHaveProperty("storageReason");
+  });
+
+  it("keeps a list readable when one account reports an odd language code", () => {
+    const odd = "xx-custom-pack!";
+    const requests = parsePending({ requests: [REQUEST, { ...REQUEST, requestId: "req-2", identity: { ...IDENTITY, languageCode: odd } }] });
+    expect(requests).toHaveLength(2);
+    expect(requests?.[1]?.identity).not.toHaveProperty("languageCode");
+    const accounts = parseAccounts({ accounts: [{ ...ACCOUNT, languageCode: odd }, { ...ACCOUNT, languageCode: "pt-br" }] });
+    expect(accounts?.map((a) => a.languageCode)).toEqual([undefined, "pt-br"]);
   });
 
   it("only believes a pairing view whose link carries exactly its own code and whose picture is a plain svg", () => {

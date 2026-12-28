@@ -8,7 +8,7 @@ import { t } from "../../i18n.js";
 import type { UiState } from "../models.js";
 import {
   clockText, displayName, isPlainQrSvg, shownText, utcToLocalMin,
-  type AccountView, type ActivityEntry, type FeatureView, type NotifyLevel, type NotifyMode, type PairingRequest, type PairingView, type Role, type TelegramState, type TelegramStatus,
+  type AccountView, type ActivityEntry, type FeatureView, type NotifyLevel, type NotifyMode, type PairingRequest, type PairingView, type PollingError, type Role, type StorageReason, type TelegramState, type TelegramStatus,
 } from "../telegram.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, Item, PageHead, Row, Tone } from "./blocks.js";
@@ -67,14 +67,32 @@ const STATE_WORDS: Record<TelegramState, () => { label: string; tone: Tone; icon
   unavailable: () => ({ label: t("common.unavailable"), tone: "error", icon: "error" }),
 };
 
-const POLLING_WORDS: Record<string, () => string> = {
+const POLLING_WORDS: Record<PollingError, () => string> = {
   unauthorized: () => t("presentation.telegram_page.telegram_rejected_the_bot_token"),
+  forbidden: () => t("presentation.telegram_page.telegram_or_a_proxy_refused_the_request"),
   conflict: () => t("presentation.telegram_page.another_program_is_receiving_this_bot"),
   rate_limited: () => t("presentation.telegram_page.telegram_asked_codemcp_to_slow_down"),
   network: () => t("presentation.telegram_page.telegram_could_not_be_reached"),
   server: () => t("presentation.telegram_page.telegram_answered_with_a_server_error"),
   webhook_active: () => t("presentation.telegram_page.a_webhook_is_set_for_this"),
   bot_changed: () => t("presentation.telegram_page.the_token_belongs_to_a_different"),
+  bad_request: () => t("presentation.telegram_page.telegram_did_not_accept_the_request"),
+  invalid_config: () => t("presentation.telegram_page.the_telegram_client_could_not_start"),
+  storage: () => t("presentation.telegram_page.telegram_storage_could_not_be_read"),
+  handler_retry: () => t("presentation.telegram_page.a_message_could_not_be_processed"),
+  unknown: () => t("presentation.telegram_page.the_gateway_reported_an_unknown_error"),
+};
+
+const STORAGE_WORDS: Record<StorageReason, () => string> = {
+  corrupt: () => t("presentation.telegram_page.telegram_storage_is_damaged"),
+  newer_version: () => t("presentation.telegram_page.telegram_storage_is_from_a_newer_version"),
+  unsafe_path: () => t("presentation.telegram_page.telegram_storage_is_not_a_plain_file"),
+  io: () => t("presentation.telegram_page.telegram_storage_cannot_be_opened"),
+  database: () => t("presentation.telegram_page.telegram_storage_cannot_be_opened"),
+};
+const storageSentence = (s: TelegramStatus): string => {
+  const general = t("presentation.telegram_page.telegram_is_unavailable_its_private_storage");
+  return s.storageReason === undefined ? general : `${general} ${STORAGE_WORDS[s.storageReason]()}`;
 };
 
 export function telegramBadge(s: TelegramStatus | undefined): Badge {
@@ -93,7 +111,7 @@ function stateSentence(s: TelegramStatus): string {
     case "reconnecting": return t("presentation.telegram_page.the_connection_to_telegram_was_lost");
     case "auth_failed": return t("presentation.telegram_page.telegram_rejected_the_bot_token_replace");
     case "conflict": return t("presentation.telegram_page.telegram_reports_that_something_else_is");
-    case "unavailable": return s.storage === "unavailable" ? t("presentation.telegram_page.telegram_is_unavailable_its_private_storage") : t("presentation.telegram_page.telegram_is_unavailable_right_now");
+    case "unavailable": return s.storage === "unavailable" ? storageSentence(s) : t("presentation.telegram_page.telegram_is_unavailable_right_now");
   }
 }
 
@@ -232,7 +250,7 @@ function pollingText(s: TelegramStatus, now: number): string {
   const p = s.polling;
   const bits: string[] = [];
   if (p.lastSuccessAtMs !== undefined) bits.push(t("presentation.telegram_page.last_success", { success: ago(now - p.lastSuccessAtMs) })); else bits.push(t("presentation.telegram_page.no_success_yet"));
-  if (p.lastErrorCode !== undefined) bits.push(POLLING_WORDS[p.lastErrorCode]?.() ?? plain(p.lastErrorCode, 40));
+  if (p.lastErrorCode !== undefined) bits.push(POLLING_WORDS[p.lastErrorCode]());
   if (p.retryAtMs !== undefined && p.retryAtMs > now) bits.push(t("presentation.telegram_page.next_try", { try: until(p.retryAtMs, now) }));
   return bits.join(" · ");
 }
