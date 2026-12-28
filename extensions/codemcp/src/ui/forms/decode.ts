@@ -2,7 +2,7 @@
 // error text, the message is dropped); whether a value is acceptable (a hostname, a port) is decided by the host at save time
 // with a message the person can read. Field ids must be listed by the form in the registry, with the declared kind.
 import { FORM_BY_ID, fieldsOf, type FieldDef } from "./registry.js";
-import type { FieldValue, FormCancel, FormChange, FormPick, FormSubmit } from "./types.js";
+import { NUMBER_LIMIT, type FieldValue, type FormCancel, type FormChange, type FormPick, type FormSubmit } from "./types.js";
 
 /** The most the page may send for one form message, serialised. */
 export const MAX_FORM_BYTES = 64 * 1024;
@@ -16,7 +16,7 @@ export function shapedValue(f: FieldDef, v: unknown): FieldValue | undefined {
   switch (f.kind) {
     case "text": case "url": case "textarea": return typeof v === "string" && v.length <= max ? v : undefined;
     case "select": return typeof v === "string" && (f.options ?? []).some((o) => o.value === v) ? v : undefined;
-    case "number": return typeof v === "number" && Number.isFinite(v) && v >= -1e9 && v <= 1e9 ? v : undefined;
+    case "number": return typeof v === "number" && Number.isFinite(v) && v >= -NUMBER_LIMIT && v <= NUMBER_LIMIT ? v : undefined;
     case "boolean": return typeof v === "boolean" ? v : undefined;
     case "tags": return Array.isArray(v) && v.length <= (f.maxItems ?? 100) && v.every((x) => typeof x === "string" && x.length <= max) ? (v as string[]) : undefined;
     case "multiselect": return Array.isArray(v) && v.length <= (f.options?.length ?? 0) && new Set(v).size === v.length && v.every((x) => typeof x === "string" && (f.options ?? []).some((o) => o.value === x)) ? (v as string[]) : undefined;
@@ -49,6 +49,13 @@ export function decodeFormSubmit(raw: object): FormSubmit | undefined {
   }
   if (Object.keys(outChanges).length === 0) return undefined;
   return { type: "form.submit", formId: form.id, schemaVersion, revision, mode, changes: outChanges };
+}
+
+/** The known form a refused save names, so the page can be told; nothing else of the message is used. */
+export function refusedFormId(raw: unknown): string | undefined {
+  if (typeof raw !== "object" || raw === null || Reflect.get(raw, "type") !== "form.submit") return undefined;
+  const formId: unknown = Reflect.get(raw, "formId");
+  return typeof formId === "string" ? FORM_BY_ID.get(formId)?.id : undefined;
 }
 
 export function decodeFormCancel(raw: object): FormCancel | undefined {

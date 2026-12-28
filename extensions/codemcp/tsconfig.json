@@ -28,6 +28,8 @@
     "src/lib",
     "src/theme",
     "src/webview",
+    "test/*-dom.test.ts",
+    "test/support/dom.ts",
     "test/webview-forms-logic.test.ts",
     "test/webview-grid-logic.test.ts",
     "test/webview-settings-editor.test.ts",

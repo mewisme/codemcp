@@ -7,7 +7,7 @@
 // Nothing is saved on typing: Save sends the dirty fields, and success is shown only after the host's answer. A secret the
 // person typed lives only in this store's memory (never in the saved page state, never drawn back as text) and is dropped on
 // save, cancel, leaving the section and closing the page.
-import type { FieldValue, FormResult, FormSubmit, ResolvedField, ResolvedForm } from "../../../ui/forms/types";
+import { NUMBER_LIMIT, type FieldValue, type FormResult, type FormSubmit, type ResolvedField, type ResolvedForm } from "../../../ui/forms/types";
 import { t } from "../../../lib/i18n";
 
 export interface Draft {
@@ -47,6 +47,15 @@ export const shownValue = (v: FieldValue | undefined): string =>
 
 export const impactText = (i: ResolvedField["impact"]): string =>
   i === "live" ? t("web.legacy.forms.applies_at_once") : i === "reconnect" ? t("web.legacy.forms.reconnects_the_connection") : t("web.legacy.forms.applies_when_the_gateway_next_starts");
+
+/** What is wrong with a number the host would refuse, or nothing. */
+function numberProblem(f: ResolvedField, v: FieldValue | undefined): string | undefined {
+  if (f.kind !== "number" || typeof v !== "number") return undefined;
+  const from = f.min ?? -NUMBER_LIMIT;
+  const to = f.max ?? NUMBER_LIMIT;
+  if (v >= from && v <= to && (f.integer !== true || Number.isInteger(v))) return undefined;
+  return f.integer === true ? t("web.forms.fields.whole_number_range", { from, to }) : t("web.forms.fields.number_range", { from, to });
+}
 
 export class FormsStore {
   private readonly drafts = new Map<string, Draft>();
@@ -128,6 +137,11 @@ export class FormsStore {
       if (!match && !this.dirtyField(form.formId, f)) return false;
       return this.visible(form, f) || (match && f.showWhen !== undefined && !matches.includes(f.showWhen.field));
     });
+  }
+
+  /** The edits a save would act on: listed, writable fields that differ (a half-typed one counts, its problem blocks the save). */
+  savable(form: ResolvedForm): ResolvedField[] {
+    return this.shown(form).filter((f) => f.kind !== "readonly" && f.readonlyReason === undefined && this.dirtyField(form.formId, f));
   }
 
   /** What the page keeps in its saved state: the edited values and the revisions they started from. */
@@ -223,11 +237,11 @@ export class FormsStore {
     const d = this.drafts.get(formId);
     const form = d?.server;
     if (!d || !form || d.pending || !form.canSave) return { kind: "idle" };
-    const shown = this.shown(form);
-    if (shown.some((f) => d.bad.has(f.id))) { d.formError = t("web.legacy.forms.fix_the_marked_fields_first"); this.emit(false); return { kind: "blocked" }; }
+    const edited = this.savable(form);
+    for (const f of edited) { const problem = numberProblem(f, d.values[f.id]); if (problem !== undefined) { d.bad.add(f.id); d.errors[f.id] = problem; } }
+    if (edited.some((f) => d.bad.has(f.id))) { d.formError = t("web.legacy.forms.fix_the_marked_fields_first"); this.emit(false); return { kind: "blocked" }; }
     const changes: FormSubmit["changes"] = {};
-    for (const f of shown) {
-      if (f.readonlyReason !== undefined || f.kind === "readonly") continue;
+    for (const f of edited) {
       const v = d.values[f.id];
       if (v !== undefined) changes[f.id] = { base: d.base[f.id] ?? f.rev, value: v };
     }

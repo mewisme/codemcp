@@ -42,7 +42,7 @@ import type { FormPick, FormSubmit, ResolvedForm } from "./forms/types.js";
 import { draftBlocks, placeDrafts } from "./editors/drafts-block.js";
 import { savedRow, type SavedObject } from "./presentation/saved-row.js";
 import type { EditorService } from "./editors/service.js";
-import { pickKindOf } from "./forms/decode.js";
+import { pickKindOf, refusedFormId } from "./forms/decode.js";
 import { nativeDialogs } from "./flow-vscode.js";
 import { askEach, currentSurface, PageDialogs, runWithSurface, type DialogSurface, type FieldsRequest, type InputRequest } from "./page-dialogs.js";
 
@@ -378,7 +378,14 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   private async onMessage(raw: unknown): Promise<void> {
     const m = decodeWebviewMessage(raw);
-    if (!m) { this.dropped++; this.d.log("control center: a malformed page message was dropped"); return; }
+    if (!m) {
+      this.dropped++;
+      this.d.log("control center: a malformed page message was dropped");
+      // The form waits for an answer to its save; without one it stays locked.
+      const formId = refusedFormId(raw);
+      if (formId !== undefined) void this.panel?.webview.postMessage({ type: "form.result", formId, ok: false, message: t("forms.host.could_not_save_something_went_wrong"), applied: [], failed: {}, conflicts: [], fieldErrors: {} } satisfies HostMessage);
+      return;
+    }
     this.handled++;
     // Something the person did: the just-saved row is no longer what they are after.
     if (m.type === "navigate" || m.type === "filter" || m.type === "action" || m.type === "form.submit") this.saved = undefined;

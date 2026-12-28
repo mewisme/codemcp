@@ -5,6 +5,9 @@
 
 export type FieldValue = string | number | boolean | string[];
 
+/** The largest number, either way, a form message may carry; the page refuses more before it sends. */
+export const NUMBER_LIMIT = 1e9;
+
 export type FieldKind = "text" | "url" | "number" | "boolean" | "select" | "multiselect" | "tags" | "textarea" | "readonly";
 
 /** What saving a change does to the running product: nothing more (live), a reconnect of one transport, or it applies when the gateway next starts. */

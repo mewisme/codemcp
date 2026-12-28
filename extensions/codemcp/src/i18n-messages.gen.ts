@@ -4089,9 +4089,12 @@ export interface Messages {
   "web.forms.fields.details_for": { label: Arg };
   "web.forms.fields.effect": undefined;
   "web.forms.fields.increase": { label: Arg };
+  "web.forms.fields.number_range": { from: Arg; to: Arg };
   "web.forms.fields.remove_item": { item: Arg };
   "web.forms.fields.source": undefined;
   "web.forms.fields.type_an_entry_and_press_enter": undefined;
+  "web.forms.fields.whole_number_range": { from: Arg; to: Arg };
+  "web.forms.form_block.hidden_edit_kept": undefined;
   "web.forms.sections.browser_network": undefined;
   "web.forms.sections.browser_sessions": undefined;
   "web.forms.sections.bun": undefined;

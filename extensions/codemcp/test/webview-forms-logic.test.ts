@@ -51,6 +51,22 @@ describe("form submit message", () => {
     expect(s.draftOf(f.formId).formError).toBeDefined();
   });
 
+  it("refuses a number the host would refuse, says which range it takes, and stays editable", () => {
+    const cases: [Partial<ResolvedField>, number][] = [[{}, 1e10], [{}, -1e10], [{ min: 5 }, 4], [{ max: 9 }, 10], [{ integer: true, min: 1, max: 9 }, 1.5]];
+    for (const [patch, value] of cases) {
+      const { s, f } = setup([field("n", { kind: "number", value: 7, ...patch })]);
+      s.setValue(f.formId, f.fields[0]!, value, String(value));
+      expect(s.prepareSubmit(f.formId, "all"), String(value)).toEqual({ kind: "blocked" });
+      expect(s.draftOf(f.formId).pending).toBe(false);
+      expect(s.draftOf(f.formId).errors["n"]).toContain(String(patch.max ?? 1e9));
+      s.setValue(f.formId, f.fields[0]!, 8, "8");
+      expect(s.prepareSubmit(f.formId, "all").kind).toBe("submit");
+    }
+    const { s, f } = setup([field("n", { kind: "number", value: 7, min: 1, max: 9, integer: true })]);
+    s.setValue(f.formId, f.fields[0]!, 9, "9");
+    expect(s.prepareSubmit(f.formId, "all").kind).toBe("submit");
+  });
+
   it("skips read-only fields", () => {
     const { s, f } = setup([field("a", { value: "x", readonlyReason: "managed" })]);
     s.setValue(f.formId, f.fields[0]!, "y", "y");
@@ -74,6 +90,21 @@ describe("visibility", () => {
     expect(s.visible(f, f.fields[1]!)).toBe(false);
     const out = s.prepareSubmit(f.formId, "all");
     expect(out.kind === "submit" && Object.keys(out.message.changes)).toEqual(["mode"]);
+  });
+
+  it("has nothing to save while the only edit is in a hidden field, and keeps that edit", () => {
+    const { s, f } = setup([field("mode", { kind: "boolean", value: false }), field("dep", { value: "x", showWhen: { field: "mode", equals: true } })]);
+    s.setValue(f.formId, f.fields[1]!, "y", "y");
+    expect(s.savable(f)).toEqual([]);
+    expect(s.dirtyIds(f)).toEqual(["dep"]);
+    s.setValue(f.formId, f.fields[0]!, true);
+    expect(s.savable(f).map((x) => x.id)).toEqual(["mode", "dep"]);
+  });
+
+  it("still offers a save for a half-typed value, whose problem the save explains", () => {
+    const { s, f } = setup([field("n", { kind: "number", value: 1 })]);
+    s.setBad(f.formId, f.fields[0]!, "", "Enter a number.");
+    expect(s.savable(f).map((x) => x.id)).toEqual(["n"]);
   });
 });
 

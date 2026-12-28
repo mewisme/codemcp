@@ -28,7 +28,8 @@ export function FormBlock({ form, settings, bare }: { form: ResolvedForm; settin
   const sections = sectionsForForm(form, shown);
   const dirty = formsStore.dirtyIds(form).length > 0;
   const editable = form.fields.some((f) => f.kind !== "readonly" && f.readonlyReason === undefined);
-  const canSave = form.canSave && dirty && !d.pending;
+  const savable = formsStore.savable(form).length > 0;
+  const canSave = form.canSave && savable && !d.pending;
   const canCancel = dirty && !d.pending;
   const impacts = new Set(shown.filter((f) => f.kind !== "readonly").map((f) => f.impact));
   const sharedImpact = impacts.size === 1 ? impactText(shown.find((f) => f.kind !== "readonly")!.impact) : undefined;
@@ -42,6 +43,7 @@ export function FormBlock({ form, settings, bare }: { form: ResolvedForm; settin
           <span>{d.status.text}</span>
         </p>
       ) : null}
+      {dirty && !savable && !d.pending ? <p role="status" className="cc-settings-feedback text-muted-foreground">{t("web.forms.form_block.hidden_edit_kept")}</p> : null}
       <div className="cc-settings-action-row">
         {settings && slot ? <span className="cc-form-actions-title">{settings.title}</span> : null}
         {d.conflicts.size > 0 && canSave ? (
