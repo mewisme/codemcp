@@ -101,16 +101,18 @@ fn grep_runs_back_references() {
 #[test]
 fn grep_reads_utf8_where_no_variable_names_a_locale() {
     let dir = Dir::new();
+    // The shell inherits the variables of the process that runs the tests.
+    let unnamed = |script: &str| format!("unset LC_ALL LC_CTYPE LANG; {script}");
     dir.write("f", "Tiếng VIỆT\nđường\nệ\n");
-    assert_eq!(lines(&dir, "grep -i 'tiếng việt' f", 0), ["Tiếng VIỆT"]);
-    assert_eq!(lines(&dir, "grep -i 'ĐƯỜNG' f", 0), ["đường"]);
-    assert_eq!(lines(&dir, "grep -x . f", 0), ["ệ"]);
-    assert_eq!(lines(&dir, "grep -x '[aệ]' f", 0), ["ệ"]);
+    assert_eq!(lines(&dir, &unnamed("grep -i 'tiếng việt' f"), 0), ["Tiếng VIỆT"]);
+    assert_eq!(lines(&dir, &unnamed("grep -i 'ĐƯỜNG' f"), 0), ["đường"]);
+    assert_eq!(lines(&dir, &unnamed("grep -x . f"), 0), ["ệ"]);
+    assert_eq!(lines(&dir, &unnamed("grep -x '[aệ]' f"), 0), ["ệ"]);
     // `ng` ends a word that starts with letters outside ASCII.
-    assert!(lines(&dir, "grep -w 'ng' f", 1).is_empty());
+    assert!(lines(&dir, &unnamed("grep -w 'ng' f"), 1).is_empty());
     // The C locale, asked for, still reads bytes.
-    assert_eq!(lines(&dir, "LC_ALL=C grep -x ... f", 0), ["ệ"]);
-    assert!(lines(&dir, "LC_ALL=C grep -x . f", 1).is_empty());
+    assert_eq!(lines(&dir, &unnamed("LC_ALL=C grep -x ... f"), 0), ["ệ"]);
+    assert!(lines(&dir, &unnamed("LC_ALL=C grep -x . f"), 1).is_empty());
 }
 
 #[test]
