@@ -73,7 +73,7 @@ syntax has no meaning.
 Benchmark (debug build, 20 000 entries, one rare term): FTS5 0.5 ms vs 15.7 ms for a full scan.
 
 User control: **CodeMCP: Manage Memory…** lists, adds, edits (an edit by the user makes it a verified fact), verifies, deletes,
-exports and imports. Export/import are explicit file actions; imports are re-validated (secrets skipped), marked unverified imports
+exports and imports. It loads the newest 100 entries of each store; **Show older memories** at the end of the list loads the next ones. Export/import are explicit file actions; imports are re-validated (secrets skipped), marked unverified imports
 and additive; **adopt** copies durable entries from another database file to carry memory over when a project moves.
 Adopted entries are unverified imports too, also those you had verified: verify again what should stay a rule. An import that does not
 fit into the store (5000 entries) adds nothing.

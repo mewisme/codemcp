@@ -19,6 +19,10 @@ editor set up. If two open editors set the same thing differently, the first one
 Turning telemetry or `codemcp.browser.allowPrivateNetwork` off always applies, and either ends when the last window of the editors
 that allowed it closes while another editor stays connected.
 
+An on/off setting whose value is not `true` or `false` (text in quotes, `null`, a number) counts as off, and the settings page says so.
+Exceptions: `codemcp.eval.bun.enabled`, `codemcp.eval.python.enabled`, the Bun and Python downloads of `codemcp.assets.autoDownload`, and
+the on/off settings under `codemcp.terminal.cleanup` use their default, which is on.
+
 | Setting | Type | Default | Scope | Purpose |
 | --- | --- | --- | --- | --- |
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Language of CodeMCP's own pages and messages. `auto` follows the VS Code display language. Command and setting names always follow VS Code; open pages change when reopened |

@@ -12,6 +12,8 @@ Cấu hình CodeMCP ngay trong VS Code: **Control Center → Settings** sửa m�
 
 VS Code Stable, Insiders và mỗi profile VS Code có settings riêng nhưng dùng chung một gateway. Khi kết nối, một cửa sổ chỉ gửi những gì bạn đã đặt trong editor đó, không bao giờ gửi giá trị mặc định: nó không tắt kết nối, chương trình trình duyệt hay telemetry mà editor khác đã thiết lập. Nếu hai editor đang mở đặt cùng một mục khác nhau, giá trị đặt trước vẫn có hiệu lực cho đến khi bạn đổi nó trong editor kia. Việc tắt telemetry hoặc `codemcp.browser.allowPrivateNetwork` luôn được áp dụng; mỗi quyền này cũng kết thúc khi cửa sổ cuối cùng của những editor đã cho phép nó đóng lại mà editor khác vẫn còn kết nối.
 
+Setting bật/tắt có giá trị không phải `true` hay `false` (chữ trong dấu nháy, `null`, số) được coi là tắt, và trang Settings nói rõ điều đó. Ngoại lệ: `codemcp.eval.bun.enabled`, `codemcp.eval.python.enabled`, việc tải Bun và Python của `codemcp.assets.autoDownload`, và các setting bật/tắt trong `codemcp.terminal.cleanup` dùng giá trị mặc định, tức là bật.
+
 | Setting | Kiểu | Mặc định | Phạm vi | Ý nghĩa |
 | --- | --- | --- | --- | --- |
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Ngôn ngữ trang và thông báo của extension. `auto` theo ngôn ngữ VS Code; tên command/setting vẫn theo editor và trang đã mở đổi khi mở lại. |
