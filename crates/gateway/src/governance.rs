@@ -81,11 +81,11 @@ pub fn bound_fingerprint(env: &ExecutionEnvelope, route: &str) -> String {
         .collect()
 }
 
-fn args_hash(args: &Value) -> String {
+/// SHA-256 of the canonical JSON of `args`, whole: what a decision is compared by.
+pub(crate) fn args_digest(args: &Value) -> String {
     let bytes = serde_json::to_vec(args).unwrap_or_default();
     Sha256::digest(bytes)
         .iter()
-        .take(8)
         .map(|b| format!("{b:02x}"))
         .collect()
 }
@@ -541,6 +541,9 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         {
             None
         }
+        "delete_path" if args.get("recursive").and_then(Value::as_bool) == Some(true) => {
+            Some("Allow deleting this path and everything in it for the session")
+        }
         "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
             Some("Allow changes to this path for the session")
         }
@@ -567,14 +570,18 @@ fn grant_scope(tool: &str, args: &Value) -> String {
     let g = |k: &str| args.get(k).cloned().unwrap_or(Value::Null);
     match tool {
         "run_command" | "process_start" | "test_run" | "browser_type" | "execute" => {
-            args_hash(args)
+            args_digest(args)
         }
-        "debug_control" => args_hash(&json!([g("sessionId")])),
-        "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
-            args_hash(&json!([g("path"), g("root")]))
-        }
-        "rename_path" => args_hash(&json!([g("from"), g("to"), g("root")])),
-        "browser_click" => args_hash(&json!([g("sessionId")])),
+        "debug_control" => args_digest(&json!([g("sessionId")])),
+        "write_file" | "edit_file" | "edit_lines" => args_digest(&json!([g("path"), g("root")])),
+        // Removing one file and removing a whole tree are different decisions.
+        "delete_path" => args_digest(&json!([
+            g("path"),
+            g("root"),
+            g("recursive").as_bool() == Some(true)
+        ])),
+        "rename_path" => args_digest(&json!([g("from"), g("to"), g("root")])),
+        "browser_click" => args_digest(&json!([g("sessionId")])),
         "browser_open" | "browser_navigate" | "browser_new_tab" => {
             let url = args
                 .get("url")
@@ -596,16 +603,16 @@ fn grant_scope(tool: &str, args: &Value) -> String {
                 )
             });
             if tool == "browser_open" {
-                return args_hash(&json!([
+                return args_digest(&json!([
                     origin,
                     g("profileId"),
                     g("headless"),
                     g("mainWorld")
                 ]));
             }
-            args_hash(&json!(origin))
+            args_digest(&json!(origin))
         }
-        t if t.starts_with("browser_") => args_hash(&json!([g("sessionId")])),
+        t if t.starts_with("browser_") => args_digest(&json!([g("sessionId")])),
         _ => String::from("*"),
     }
 }
@@ -1241,7 +1248,9 @@ impl Audit {
 
 /// Argument fingerprint for audit correlation.
 pub fn audit_args_fingerprint(args: &Value) -> String {
-    args_hash(args)
+    let mut digest = args_digest(args);
+    digest.truncate(16);
+    digest
 }
 
 #[cfg(test)]
@@ -1503,6 +1512,47 @@ mod tests {
             )),
             "a shell grant never covers a different command"
         );
+    }
+
+    #[test]
+    fn a_grant_to_delete_one_path_never_covers_deleting_its_tree() {
+        let delete = |args: Value| env("delete_path", Category::Write, args, 1);
+        let plain = delete(json!({"path": "build"}));
+        let explicit = delete(json!({"path": "build", "recursive": false}));
+        let tree = delete(json!({"path": "build", "recursive": true}));
+        let g = Grants::default();
+        g.grant(&plain);
+        assert!(g.covers(&plain) && g.covers(&explicit));
+        assert!(!g.covers(&tree));
+        let g = Grants::default();
+        g.grant(&tree);
+        assert!(g.covers(&tree) && !g.covers(&plain));
+        assert_ne!(
+            grant_label("delete_path", &plain.args),
+            grant_label("delete_path", &tree.args),
+            "the offer says that everything inside is included"
+        );
+    }
+
+    #[test]
+    fn a_grant_compares_the_whole_digest_and_the_audit_keeps_a_short_one() {
+        let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+        for (tool, args) in [
+            ("run_command", json!({"command": "ls"})),
+            ("execute", json!({"language": "py", "code": "1"})),
+            ("write_file", json!({"path": "a"})),
+            ("delete_path", json!({"path": "a"})),
+            ("rename_path", json!({"from": "a", "to": "b"})),
+            ("debug_control", json!({"sessionId": "d"})),
+            ("browser_click", json!({"sessionId": "s"})),
+            ("browser_open", json!({"url": "https://a.example/"})),
+            ("browser_navigate", json!({"url": "https://a.example/"})),
+        ] {
+            assert!(hex(&grant_scope(tool, &args), 64), "{tool}");
+        }
+        let args = json!({"command": "ls"});
+        assert!(hex(&audit_args_fingerprint(&args), 16));
+        assert!(args_digest(&args).starts_with(&audit_args_fingerprint(&args)));
     }
 
     #[test]

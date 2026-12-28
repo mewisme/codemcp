@@ -3,8 +3,9 @@
 
 use crate::capabilities::Route;
 use crate::governance::{
-    AuditEvent, Decision, RateLimiter, approval_preview, approval_subject, audit_args_fingerprint,
-    bound_fingerprint, fingerprint, grant_label, needs_approval, parse_answer, review, summary,
+    AuditEvent, Decision, RateLimiter, approval_preview, approval_subject, args_digest,
+    audit_args_fingerprint, bound_fingerprint, fingerprint, grant_label, needs_approval,
+    parse_answer, review, summary,
 };
 use crate::hub::Hub;
 use crate::nested::{LiveEval, is_bridge_refused, parent_gone};
@@ -576,7 +577,7 @@ impl HubBackend {
                 .then(|| self.hub.capabilities.route(&tool).ok())
                 .flatten()
                 .map(|r| r.identity()),
-            args: audit_args_fingerprint(&same),
+            args: args_digest(&same),
             workspace: lease.as_ref().and_then(|l| l.workspace_identity.clone()),
             generation: lease.map_or(0, |l| l.generation),
         };
