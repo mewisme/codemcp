@@ -78,7 +78,7 @@ Everything from a page (visible text, element names, titles, links, console line
 - Dialogs never block the page: by default alerts are accepted and confirms dismissed; `browser_console` lists them.
 
 ## Scripts and credentials (privileged)
-- `browser_evaluate` and `browser_init_script` run your JavaScript. By default they run in an isolated world that sees the DOM but not variables the page defined; `mainWorld` (only for a session opened with it) runs where the page can observe and tamper with the script. Every call asks for approval and shows the complete script.
+- `browser_evaluate` and `browser_init_script` run your JavaScript. By default they run in an isolated world that sees the DOM but not variables the page defined; `mainWorld` (only for a session opened with it) runs where the page can observe and tamper with the script. The permission mode decides whether the user is asked; a prompt shows the complete script and covers that one call only.
 - `browser_export_storage_state` writes cookies and localStorage to a file in the user's exports folder and returns counts only. `browser_import_cookies` and `browser_upload` read plain file names from the user's cookies and uploads folders, never paths. `browser_import_local_storage` takes values from you. None of these ever returns a cookie or storage value.
 
 ## Login

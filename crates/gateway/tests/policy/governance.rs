@@ -484,6 +484,75 @@ async fn each_permission_mode_decides_each_category_and_nothing_else() {
     g.shutdown().await;
 }
 
+/// The security page promises exactly this: a browser tool that runs a script or moves files, cookies or settings is asked
+/// about when the mode asks for its category, then on every call, and runs without a prompt when the mode does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn privileged_browser_tools_ask_only_in_the_modes_that_ask_and_then_every_time() {
+    let defs = codemcp_gateway::browser_tools::defs();
+    let category = |name: &str| defs.iter().find(|d| d.name == name).unwrap().category;
+    for name in [
+        "browser_evaluate",
+        "browser_init_script",
+        "browser_import_cookies",
+        "browser_export_storage_state",
+        "browser_import_local_storage",
+    ] {
+        assert_eq!(
+            category(name),
+            codemcp_protocol::Category::Execute,
+            "{name}"
+        );
+    }
+    let evaluate = || json!({"sessionId": "s1", "expression": "document.title"});
+    // Evaluate comes twice: the window answers every prompt with "allow for this session", which must not cover a second call.
+    let calls = [
+        ("browser_evaluate", evaluate()),
+        ("browser_evaluate", evaluate()),
+        ("browser_export_har", json!({"sessionId": "s1"})),
+        (
+            "browser_upload",
+            json!({"sessionId": "s1", "selector": "#f", "files": ["a.txt"]}),
+        ),
+        (
+            "browser_emulate",
+            json!({"sessionId": "s1", "colorScheme": "dark"}),
+        ),
+    ];
+    // Written out independently of the code under test, in the order of `calls`.
+    let table = [
+        ("read_only", ["deny", "deny", "deny", "deny", "deny"]),
+        ("ask", ["ask", "ask", "ask", "ask", "ask"]),
+        ("auto_execute", ["auto", "auto", "ask", "ask", "ask"]),
+        ("trusted_workspace", ["auto", "auto", "auto", "ask", "ask"]),
+        ("full_control", ["auto", "auto", "auto", "auto", "auto"]),
+    ];
+    let (g, dir, w, prompts, count) = setup("gov-browser-modes", Ui::Allow("allowSession")).await;
+    let m = mcp(&dir);
+    for (mode, row) in table {
+        let set = set_mode(&w, mode).await;
+        assert_eq!(set.payload["mode"], mode, "{set:?}");
+        for ((tool, args), verdict) in calls.iter().zip(row) {
+            // Pace the calls so the rate limit never decides.
+            tokio::time::sleep(Duration::from_millis(520)).await;
+            let before = count.load(Relaxed);
+            let r = call(&m, tool, args.clone()).await;
+            let asked = count.load(Relaxed) - before;
+            assert_eq!(asked, u64::from(verdict == "ask"), "{mode}/{tool}: {r}");
+            assert_eq!(
+                code(&r) == "ApprovalDenied",
+                verdict == "deny",
+                "{mode}/{tool}: {r}"
+            );
+            if verdict == "ask" {
+                let p = prompts.lock().unwrap().last().unwrap().clone();
+                assert_eq!(p["tool"], *tool);
+                assert_eq!(p["sessionScope"], Value::Null, "{mode}/{tool}: {p}");
+            }
+        }
+    }
+    g.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn full_control_still_applies_review_audit_and_the_stop_exemptions() {
     let (g, dir, w, _p, count) = setup("gov-full", Ui::Deny).await;

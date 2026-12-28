@@ -92,6 +92,8 @@ Admission, Stop, Deactivate và activation mới được đồng bộ bằng tr
 | Trusted Workspace | allow | auto | auto | ask | ask |
 | Full Control | allow | auto | auto | auto | auto |
 
+*Execute* không chỉ là lệnh shell: còn có code cell, test run, evaluate trong debugger, và trong trình duyệt là script chạy trong trang (`browser_evaluate`, `browser_init_script`) cùng việc import/export cookie và storage. Auto Execute và Trusted Workspace chạy tất cả mà không hỏi, kể cả trong trang bạn đã đăng nhập.
+
 Mode được áp dụng **sau** xác thực, scopes, Workspace Trust, ownership, argument validation, path guards, rate limit và review mỗi call. **Full Control không bypass bất kỳ bước nào**: tunnel/key chỉ được cấp ít scope vẫn bị giới hạn; command quá dài để hiển thị vẫn từ chối; credential file vẫn được bảo vệ; call vẫn được audit (`approval:auto` và mode). Dừng công việc của chính mình không hỏi ở bất cứ mode nào.
 
 Mode lưu theo workspace identity trong `permissions.json` của state dir, mặc định Ask for Approval, không suy ra từ grant trước. Đổi mode hủy tất cả session grant; approval đang mở không tự được duyệt, mode mới có thể deny dù quyết định allow vừa gửi đến. Chọn Full Control phải xác nhận rõ ràng.

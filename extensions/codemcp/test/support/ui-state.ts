@@ -33,8 +33,8 @@ export const operation = (over: Partial<OperationView> = {}): OperationView => (
 const MODES = [
   { id: "read_only", label: "Read Only", description: "MCP clients can read and search. Anything that changes something is refused." },
   { id: "ask", label: "Ask for Approval", description: "Reads run. Every change, command, web action and control asks you first." },
-  { id: "auto_execute", label: "Auto Execute", description: "Commands and test runs start without asking. Edits, web actions and control still ask." },
-  { id: "trusted_workspace", label: "Trusted Workspace", description: "Reads, edits, commands and test runs start without asking. Web actions and control still ask." },
+  { id: "auto_execute", label: "Auto Execute", description: "Commands, test runs, code cells and page scripts start without asking. Edits, other web actions and control still ask." },
+  { id: "trusted_workspace", label: "Trusted Workspace", description: "Reads, edits, commands, test runs, code cells and page scripts start without asking. Other web actions and control still ask." },
   { id: "full_control", label: "Full Control", description: "Nothing asks first." },
 ];
 const MATRIX: Record<string, Record<string, string>> = {

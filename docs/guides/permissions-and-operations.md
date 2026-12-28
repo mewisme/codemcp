@@ -109,6 +109,10 @@ for an older generation fails with `NotActive`/`WorkspaceChanged`; a new activat
 | Trusted Workspace | allow | auto | auto | ask | ask |
 | Full Control | allow | auto | auto | auto | auto |
 
+*Execute* is more than shell commands: code cells, test runs, debugger evaluation, and in the browser page scripts
+(`browser_evaluate`, `browser_init_script`) and the import or export of cookies and storage. Auto Execute and Trusted Workspace run
+all of them without asking, also in a page you are signed in to.
+
 It applies after sign-in, the scopes of the connection, Workspace Trust, ownership, argument validation, path guards,
 rate limits and the per-call review. **Full Control never bypasses any of those**: a limited tunnel or key stays limited, a
 command too long to ever be shown is still refused, credential files stay protected, calls are still audited (`approval:

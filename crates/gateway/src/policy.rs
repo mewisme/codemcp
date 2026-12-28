@@ -17,9 +17,9 @@ pub enum Mode {
     ReadOnly,
     /// Every effectful call asks (the default).
     Ask,
-    /// Commands run without a prompt; writes, network and control still ask.
+    /// Commands and scripts (in a page too) run without a prompt; writes, network and control still ask.
     AutoExecute,
-    /// Writes and commands run without a prompt; network and control still ask.
+    /// Writes, commands and scripts (in a page too) run without a prompt; network and control still ask.
     TrustedWorkspace,
     /// Nothing asks (everything that is otherwise authorized).
     FullControl,
@@ -104,10 +104,10 @@ impl Mode {
             }
             Mode::Ask => "Reads run. Every change, command, web action and control asks you first.",
             Mode::AutoExecute => {
-                "Commands and test runs start without asking. Edits, web actions and control still ask."
+                "Commands, test runs, code cells and page scripts start without asking. Edits, other web actions and control still ask."
             }
             Mode::TrustedWorkspace => {
-                "Edits and commands run without asking. Web actions and control still ask."
+                "Edits, commands, code cells and page scripts run without asking. Other web actions and control still ask."
             }
             Mode::FullControl => "Nothing asks. Only for a workspace and clients you fully trust.",
         }
