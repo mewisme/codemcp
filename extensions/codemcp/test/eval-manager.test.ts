@@ -640,7 +640,7 @@ describe("activation, lease and disposal", () => {
     const p = run(m, env(), { language: "py", code: cell({ sleep: 200 }, { out: "done" }) }, { isCurrent: () => current });
     await busy(m);
     current = false;
-    await expect(p).rejects.toMatchObject({ code: "WorkspaceChanged" });
+    await expect(p).rejects.toMatchObject({ code: "WorkspaceChanged", message: expect.stringContaining("may have changed files") });
   });
 
   it("a call started with a lost lease never touches a kernel", async () => {

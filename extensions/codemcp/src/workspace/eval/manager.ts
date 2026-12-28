@@ -378,7 +378,7 @@ export class EvalManager {
   private guard(call: EvalCall): () => void {
     const epoch = this.epoch;
     return () => {
-      if (this.disposed || epoch !== this.epoch || !call.isCurrent()) throw new ProtocolError("WorkspaceChanged", "the workspace activation ended; the eval call was dropped");
+      if (this.disposed || epoch !== this.epoch || !call.isCurrent()) throw new ProtocolError("WorkspaceChanged", "the workspace activation ended; the eval call was dropped. Code that had already started may have changed files or called tools");
     };
   }
 
