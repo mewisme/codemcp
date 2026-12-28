@@ -3,7 +3,7 @@
 #![allow(missing_docs)]
 
 use codemcp_browser::ScreencastOptions;
-use codemcp_browser::{BrowserError, Config, Manager, OpenSpec, Tgt, ViewerInput};
+use codemcp_browser::{BrowserError, Config, Manager, OpenSpec, Tgt, ViewerInput, ViewerStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +38,29 @@ const OPTS: ScreencastOptions = ScreencastOptions {
     height: 480,
     quality: 60,
 };
+
+async fn click(v: &mut ViewerStream, x: f64, y: f64) {
+    let (button, modifiers) = (0, 0);
+    v.input(ViewerInput::Move { x, y, modifiers })
+        .await
+        .expect("move");
+    v.input(ViewerInput::Down {
+        x,
+        y,
+        button,
+        modifiers,
+    })
+    .await
+    .expect("down");
+    v.input(ViewerInput::Up {
+        x,
+        y,
+        button,
+        modifiers,
+    })
+    .await
+    .expect("up");
+}
 
 #[tokio::test]
 async fn a_person_watches_and_controls_a_headless_session() {
@@ -84,7 +107,12 @@ async fn a_person_watches_and_controls_a_headless_session() {
 
     // Input needs control; a second viewer cannot take it while the first holds it.
     assert!(matches!(
-        v.input(ViewerInput::Move { x: 5.0, y: 5.0 }).await,
+        v.input(ViewerInput::Move {
+            x: 5.0,
+            y: 5.0,
+            modifiers: 0
+        })
+        .await,
         Err(BrowserError::Denied(_))
     ));
     v.take_control().expect("control");
@@ -92,10 +120,7 @@ async fn a_person_watches_and_controls_a_headless_session() {
         .viewer_open(&id, None, "s2", OPTS)
         .await
         .expect("second viewer");
-    assert!(matches!(
-        other.take_control(),
-        Err(BrowserError::Capacity(_))
-    ));
+    assert!(matches!(other.take_control(), Err(BrowserError::Denied(_))));
     other.stop().await;
 
     // The agent is refused while the person controls the browser.
@@ -104,13 +129,19 @@ async fn a_person_watches_and_controls_a_headless_session() {
     // A click at the frame position of the button reaches the page at the viewport position (scaled by the frame).
     let scale = f64::from(first.width) / 1280.0;
     let (x, y) = (60.0 * scale, 40.0 * scale);
-    v.input(ViewerInput::Move { x, y }).await.expect("move");
-    v.input(ViewerInput::Down { x, y, button: 0 })
+    click(&mut v, x, y).await;
+    v.release_control().await;
+    assert_eq!(eval("document.title").await.expect("title"), "clicked");
+
+    // The agent changes to a viewport of the same shape: the frames keep their size, the mapping must not.
+    m.set_viewport(&Tgt::new("agent", Some(1), &id), 960, 600)
         .await
-        .expect("down");
-    v.input(ViewerInput::Up { x, y, button: 0 })
-        .await
-        .expect("up");
+        .expect("viewport");
+    eval("document.title = 't'").await.expect("reset");
+    v.take_control().expect("control again");
+    // Near the far corner of the button, so the old scale would miss it.
+    let scale = f64::from(first.width) / 960.0;
+    click(&mut v, 190.0 * scale, 70.0 * scale).await;
     v.release_control().await;
     assert_eq!(eval("document.title").await.expect("title"), "clicked");
 

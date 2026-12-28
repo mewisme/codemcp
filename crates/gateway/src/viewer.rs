@@ -183,6 +183,8 @@ fn num(p: &Value, key: &str) -> Result<Option<u32>, ProtocolError> {
 fn browser_err(e: &BrowserError) -> ProtocolError {
     let code = match e {
         BrowserError::Capacity(_) => ErrorCode::RateLimited,
+        // Of the calls a window makes here, only taking a control that another viewer holds is denied.
+        BrowserError::Denied(_) => ErrorCode::Conflict,
         BrowserError::Unavailable(_) => ErrorCode::UnsupportedCapability,
         _ => ErrorCode::InvalidRequest,
     };
@@ -197,32 +199,39 @@ fn parse_input(v: &Value) -> Result<ViewerInput, ProtocolError> {
             .filter(|n| n.is_finite())
             .ok_or_else(|| bad(&format!("{k} must be a number")))
     };
-    let button = || -> u32 {
-        v.get("button")
-            .and_then(Value::as_u64)
-            .map_or(0, |b| u32::try_from(b.min(2)).unwrap_or(0))
+    let small = |k: &str, max: u32| -> Result<u32, ProtocolError> {
+        num(v, k).and_then(|n| match n.unwrap_or(0) {
+            n if n <= max => Ok(n),
+            _ => Err(bad(&format!("{k} is out of range"))),
+        })
     };
+    // Alt, Control, Shift and Meta, one bit each.
+    let modifiers = || small("modifiers", 15);
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     match v.get("type").and_then(Value::as_str).unwrap_or("") {
         "move" => Ok(ViewerInput::Move {
             x: f("x")?,
             y: f("y")?,
+            modifiers: modifiers()?,
         }),
         "down" => Ok(ViewerInput::Down {
             x: f("x")?,
             y: f("y")?,
-            button: button(),
+            button: small("button", 2)?,
+            modifiers: modifiers()?,
         }),
         "up" => Ok(ViewerInput::Up {
             x: f("x")?,
             y: f("y")?,
-            button: button(),
+            button: small("button", 2)?,
+            modifiers: modifiers()?,
         }),
         "wheel" => Ok(ViewerInput::Wheel {
             x: f("x")?,
             y: f("y")?,
             dx: f("dx")?,
             dy: f("dy")?,
+            modifiers: modifiers()?,
         }),
         "key" => Ok(ViewerInput::Key {
             down: v.get("down").and_then(Value::as_bool).unwrap_or(true),
@@ -603,7 +612,11 @@ mod tests {
     use super::*;
 
     fn at(x: f64) -> Cmd {
-        Cmd::Input(ViewerInput::Move { x, y: 0.0 })
+        Cmd::Input(ViewerInput::Move {
+            x,
+            y: 0.0,
+            modifiers: 0,
+        })
     }
 
     #[test]
@@ -639,11 +652,16 @@ mod tests {
             x: 3.0,
             y: 0.0,
             button: 0,
+            modifiers: 0,
         });
         for c in [at(2.0), at(3.0), up, at(4.0)] {
             assert!(out.tx.try_send(c).is_ok());
         }
-        let first = ViewerInput::Move { x: 1.0, y: 0.0 };
+        let first = ViewerInput::Move {
+            x: 1.0,
+            y: 0.0,
+            modifiers: 0,
+        };
         let (ev, after) = newest_move(first, &mut inbox.rx);
         assert!(matches!(ev, ViewerInput::Move { x, .. } if x == 3.0));
         assert!(matches!(after, Some(Cmd::Input(ViewerInput::Up { .. }))));
@@ -654,11 +672,25 @@ mod tests {
     }
 
     #[test]
+    fn a_control_held_by_another_viewer_is_a_conflict() {
+        let denied = BrowserError::Denied("another viewer already controls this browser".into());
+        assert_eq!(browser_err(&denied).code, ErrorCode::Conflict);
+        let busy = BrowserError::Capacity("the agent is acting".into());
+        assert_eq!(browser_err(&busy).code, ErrorCode::RateLimited);
+    }
+
+    #[test]
     fn input_is_validated_field_by_field() {
         assert!(matches!(
-            parse_input(&json!({"type": "down", "x": 1.5, "y": 2, "button": 9})),
-            Ok(ViewerInput::Down { button: 2, .. })
+            parse_input(&json!({"type": "down", "x": 1.5, "y": 2, "button": 2, "modifiers": 6})),
+            Ok(ViewerInput::Down {
+                button: 2,
+                modifiers: 6,
+                ..
+            })
         ));
+        assert!(parse_input(&json!({"type": "down", "x": 1, "y": 2, "button": 3})).is_err());
+        assert!(parse_input(&json!({"type": "move", "x": 1, "y": 2, "modifiers": 16})).is_err());
         assert!(parse_input(&json!({"type": "move", "x": "1", "y": 2})).is_err());
         assert!(parse_input(&json!({"type": "teleport"})).is_err());
         assert!(parse_input(&json!({"type": "wheel", "x": 1, "y": 1, "dx": 0})).is_err());

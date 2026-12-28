@@ -30,6 +30,8 @@ pub enum ViewerInput {
         x: f64,
         /// Frame y.
         y: f64,
+        /// Modifier keys down (`1` Alt, `2` Control, `4` Shift, `8` Meta), as in every pointer event.
+        modifiers: u32,
     },
     /// A button went down (`0` left, `1` middle, `2` right).
     Down {
@@ -39,6 +41,8 @@ pub enum ViewerInput {
         y: f64,
         /// Button.
         button: u32,
+        /// Modifier keys down.
+        modifiers: u32,
     },
     /// A button went up.
     Up {
@@ -48,6 +52,8 @@ pub enum ViewerInput {
         y: f64,
         /// Button.
         button: u32,
+        /// Modifier keys down.
+        modifiers: u32,
     },
     /// Wheel scroll at a point.
     Wheel {
@@ -59,6 +65,8 @@ pub enum ViewerInput {
         dx: f64,
         /// Vertical delta.
         dy: f64,
+        /// Modifier keys down.
+        modifiers: u32,
     },
     /// A key went down or up.
     Key {
@@ -258,12 +266,14 @@ impl ViewerStream {
         };
         let mut holder = lock(&self.session.human);
         match holder.as_deref() {
-            Some(h) if h != self.holder => Err(BrowserError::Capacity(
+            Some(h) if h != self.holder => Err(BrowserError::Denied(
                 "another viewer already controls this browser".to_owned(),
             )),
             _ => {
                 *holder = Some(self.holder.clone());
                 self.controlling = true;
+                // The agent may have changed the viewport since the person last held control.
+                self.viewport = None;
                 Ok(())
             }
         }
@@ -427,29 +437,48 @@ impl ViewerStream {
             )
         };
         match ev {
-            ViewerInput::Move { x, y } => {
+            ViewerInput::Move { x, y, modifiers } => {
                 let (x, y) = map(x, y);
                 self.pointer = (x, y);
-                page.mouse_button("mousemove", x, y, 0, self.buttons).await
+                page.mouse_button_with("mousemove", x, y, 0, self.buttons, modifiers)
+                    .await
             }
-            ViewerInput::Down { x, y, button } => {
+            ViewerInput::Down {
+                x,
+                y,
+                button,
+                modifiers,
+            } => {
                 let (x, y) = map(x, y);
                 let (button, held) = (button.min(2), self.buttons);
                 self.pointer = (x, y);
                 self.buttons |= button_bit(button);
-                page.mouse_button("mousedown", x, y, button, held).await
+                page.mouse_button_with("mousedown", x, y, button, held, modifiers)
+                    .await
             }
-            ViewerInput::Up { x, y, button } => {
+            ViewerInput::Up {
+                x,
+                y,
+                button,
+                modifiers,
+            } => {
                 let (x, y) = map(x, y);
                 let (button, held) = (button.min(2), self.buttons);
                 self.pointer = (x, y);
                 self.buttons &= !button_bit(button);
-                page.mouse_button("mouseup", x, y, button, held).await
-            }
-            ViewerInput::Wheel { x, y, dx, dy } => {
-                let (x, y) = map(x, y);
-                page.wheel(x, y, dx.clamp(-2000.0, 2000.0), dy.clamp(-2000.0, 2000.0))
+                page.mouse_button_with("mouseup", x, y, button, held, modifiers)
                     .await
+            }
+            ViewerInput::Wheel {
+                x,
+                y,
+                dx,
+                dy,
+                modifiers,
+            } => {
+                let (x, y) = map(x, y);
+                let (dx, dy) = (dx.clamp(-2000.0, 2000.0), dy.clamp(-2000.0, 2000.0));
+                page.wheel_with(x, y, dx, dy, modifiers).await
             }
             ViewerInput::Key { .. } | ViewerInput::Text(_) => Ok(()),
         }
