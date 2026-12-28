@@ -33,6 +33,9 @@ pub const MAX_PLANS: i64 = 200;
 pub const MAX_COMMENTS: i64 = 500;
 /// Longest comment, in characters.
 pub const MAX_COMMENT: usize = 4000;
+/// Most events per plan that only record a change of state (submitted, withdrawn, archived, restored); older ones are
+/// dropped. Revisions, approvals and rejections are always kept.
+pub const MAX_STATE_EVENTS: i64 = 100;
 /// Longest title, in characters.
 pub const MAX_TITLE: usize = 200;
 /// Soft cap on the database size in bytes; writes are refused beyond it.

@@ -3,7 +3,7 @@
 use crate::ledger::{Finding, Ledger, Step, lint, sha256_hex};
 use crate::{
     MAX_BODY_BYTES, MAX_COMMENT, MAX_COMMENTS, MAX_DB_BYTES, MAX_LEDGER_VERSIONS, MAX_PLANS,
-    MAX_REVISIONS, MAX_TITLE, PlanError, Store,
+    MAX_REVISIONS, MAX_STATE_EVENTS, MAX_TITLE, PlanError, Store,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,8 @@ use std::collections::HashMap;
 type R<T> = Result<T, PlanError>;
 
 const CHANGED: &str = "the plan changed since it was submitted; review again";
+/// Events that only record a change of state; [`log`] keeps the newest [`MAX_STATE_EVENTS`] of them per plan.
+const STATE_EVENTS: [&str; 4] = ["submitted", "withdrawn", "archived", "restored_archive"];
 const NEXT_STEP: &str =
     "A person must approve this in the Control Center (Plans). Poll plan_status or plan_read.";
 
@@ -46,6 +48,9 @@ impl Who<'_> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Approved {
+    /// Absent in approvals recorded before the title was part of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
     revision: i64,
     ledger_version: i64,
     body_hash: String,
@@ -135,9 +140,9 @@ fn flag(a: &Value, k: &str) -> bool {
 
 fn check_title(t: &str) -> R<String> {
     let t = t.trim();
-    if t.is_empty() || t.chars().count() > MAX_TITLE || t.contains('\0') {
+    if t.is_empty() || t.chars().count() > MAX_TITLE || t.chars().any(char::is_control) {
         return Err(PlanError::Invalid(format!(
-            "title must be 1-{MAX_TITLE} characters"
+            "title must be one line of 1-{MAX_TITLE} characters"
         )));
     }
     Ok(t.to_owned())
@@ -319,6 +324,17 @@ fn log(c: &Connection, plan: &str, kind: &str, who: &Who, detail: &str) -> R<()>
         "INSERT INTO events(plan_id,kind,at,actor,detail) VALUES (?1,?2,?3,?4,?5)",
         params![plan, kind, now_ms(), who.author(), detail],
     )?;
+    // Nothing else limits how often a client changes the state back and forth.
+    if STATE_EVENTS.contains(&kind) {
+        let kinds = STATE_EVENTS.map(|k| format!("'{k}'")).join(",");
+        c.execute(
+            &format!(
+                "DELETE FROM events WHERE plan_id=?1 AND kind IN ({kinds}) AND id NOT IN \
+                 (SELECT id FROM events WHERE plan_id=?1 AND kind IN ({kinds}) ORDER BY id DESC LIMIT ?2)"
+            ),
+            params![plan, MAX_STATE_EVENTS],
+        )?;
+    }
     Ok(())
 }
 
@@ -694,6 +710,7 @@ impl Store {
             return Err(PlanError::Conflict(CHANGED.into()));
         }
         let snap = Approved {
+            title: Some(p.title.clone()),
             revision: br,
             ledger_version: lv,
             body_hash: bh.to_owned(),
@@ -895,21 +912,22 @@ impl Store {
     }
 
     fn list(&self, a: &Value) -> R<Value> {
-        let status = s(a, "status");
-        if let Some(st) = status
-            && !["draft", "in_review", "approved"].contains(&st)
-        {
-            return Err(PlanError::Invalid(
-                "status must be draft, in_review or approved".into(),
-            ));
-        }
+        // Archived is a flag beside the status, but a caller asks for it like for one.
+        let (status, archived) = match s(a, "status") {
+            Some("archived") => (None, Some(true)),
+            Some(st) if !["draft", "in_review", "approved"].contains(&st) => {
+                return Err(PlanError::Invalid(
+                    "status must be draft, in_review, approved or archived".into(),
+                ));
+            }
+            st => (st, (!flag(a, "includeArchived")).then_some(false)),
+        };
         let limit = opt_i(a, "limit")?.unwrap_or(100);
         if !(1..=200).contains(&limit) {
             return Err(PlanError::Invalid("limit must be 1-200".into()));
         }
-        let archived = flag(a, "includeArchived");
         let mut st = self.conn.prepare(
-            "SELECT plan_id FROM plans WHERE (?1 IS NULL OR status=?1) AND (?2 OR archived=0) \
+            "SELECT plan_id FROM plans WHERE (?1 IS NULL OR status=?1) AND (?2 IS NULL OR archived=?2) \
              ORDER BY updated_at DESC, rowid DESC LIMIT ?3",
         )?;
         let ids: Vec<String> = st
@@ -1065,9 +1083,14 @@ impl Store {
         };
         let uri = format!("codemcp://plans/{id}/revisions/{}", ap.revision);
         let mut t = String::new();
+        // The current title may be one nobody approved. One line only: older approvals allowed line breaks.
+        let title = ap
+            .title
+            .as_deref()
+            .filter(|t| !t.chars().any(char::is_control))
+            .map_or(String::new(), |t| format!("\"{t}\" "));
         t.push_str(&format!(
-            "Implement the approved CodeMCP work plan \"{}\" ({id}).\n\n",
-            p.title
+            "Implement the approved CodeMCP work plan {title}({id}).\n\n"
         ));
         t.push_str(&format!("Pinned revision: {uri}\n"));
         t.push_str(&format!("Body hash: {}\n", ap.body_hash));
