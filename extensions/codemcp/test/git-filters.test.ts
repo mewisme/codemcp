@@ -176,7 +176,9 @@ describe.skipIf(resolveGit() === undefined)("programs a prepared repository name
     writeFileSync(join(source, "s.txt"), "0\n");
     git(source, "add", ".");
     git(source, "commit", "-q", "-m", "first");
-    git(repo, "submodule", "--quiet", "add", slash(source), "sub");
+    // The clone does not have the repository's `core.autocrlf`: a CRLF checkout changes the size of `s.txt`, and Git then
+    // calls it changed without reading it through the filter.
+    git(repo, "-c", "core.autocrlf=false", "submodule", "--quiet", "add", slash(source), "sub");
     git(repo, "commit", "-q", "-m", "submodule", "--", ".gitmodules", "sub");
     git(join(repo, "sub"), "config", "filter.x.clean", `touch '${slash(marker)}'; cat`);
     let n = 0;

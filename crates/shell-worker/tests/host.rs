@@ -403,19 +403,12 @@ fn a_posix_path_list_is_searched_and_handed_on_as_a_windows_one() {
 #[cfg(windows)]
 #[test]
 fn cd_reaches_the_posix_directories_the_rest_of_the_shell_uses() {
-    let temp = common::temp_dir();
-    let temp = temp
-        .to_str()
-        .unwrap()
-        .trim_end_matches('\\')
-        .replace('\\', "/");
+    // Compared as directories: `pwd` keeps the 8.3 spelling `TEMP` may have, `pwd -P` expands it.
+    let temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let same = |script: &str| {
         let out = Dir::new().sh(script);
-        assert_eq!(
-            text(&out.stdout).trim().replace('\\', "/").to_lowercase(),
-            temp.to_lowercase(),
-            "{script}: {out:?}"
-        );
+        let printed = std::fs::canonicalize(text(&out.stdout).trim());
+        assert_eq!(printed.ok().as_ref(), Some(&temp), "{script}: {out:?}");
     };
     same("cd /tmp && pwd");
     same("cd /tmp/. && pwd");
