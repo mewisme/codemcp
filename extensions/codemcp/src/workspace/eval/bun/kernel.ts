@@ -13,7 +13,7 @@ import { StringDecoder } from "node:string_decoder";
 import { ProtocolError } from "@codemcp/protocol";
 import { terminateTree, trackRoot, type Termination, type TreeRoot } from "../../proctree.js";
 import { encodeFrame, FrameDecoder, FrameError, type Frame, type HostFrameType } from "../frames.js";
-import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec, KernelToolSpec } from "../types.js";
+import { ToolFailedError, type EvalCell, type EvalCellResult, type EvalDisplay, type KernelEvents, type KernelHandle, type KernelSpec, type KernelToolSpec } from "../types.js";
 import { ensureEnvironment, installPackages, InstallError, type InstallOutcome } from "./packages.js";
 import { anySignal } from "../../abort-any.js";
 
@@ -91,6 +91,8 @@ export class BunKernel implements KernelHandle {
   private worker: Worker | undefined;
   private run: Run | undefined;
   private dead = false;
+  /** Set when the worker ended on its own: resolves with what stopping the processes it left behind came to. */
+  private ending: Promise<Termination | undefined> | undefined;
   private lastRoot: TreeRoot | undefined;
   private late: { stream: "stdout" | "stderr"; text: string }[] = [];
   private lateBytes = 0;
@@ -197,23 +199,32 @@ export class BunKernel implements KernelHandle {
     if (this.worker === w) this.worker = undefined;
     if (w.expected) return;
     const run = this.run;
+    // On POSIX anything the worker left in its process group is stopped; on Windows the tree cannot be found once its root is gone.
+    const swept = process.platform === "win32" || w.root === undefined ? Promise.resolve(undefined) : terminateTree(w.root);
     if (run && run.worker === w) {
-      run.settle({
-        state: "died",
-        exitCode: w.exitCode ?? null,
-        error: { name: "KernelDied", message: `the Bun worker exited unexpectedly (code ${w.exitCode ?? "none"}${w.exitSignal ? `, signal ${w.exitSignal}` : ""}); globals are lost` },
-        stateLost: true,
-        elapsedMs: Date.now() - run.startedAt,
-      });
+      void swept.then((termination) =>
+        run.settle({
+          state: "died",
+          exitCode: w.exitCode ?? null,
+          error: { name: "KernelDied", message: `the Bun worker exited unexpectedly (code ${w.exitCode ?? "none"}${w.exitSignal ? `, signal ${w.exitSignal}` : ""}); globals are lost` },
+          stateLost: true,
+          ...(termination ? { termination } : {}),
+          elapsedMs: Date.now() - run.startedAt,
+        }),
+      );
     }
-    this.markDead(w);
+    this.markDead(w, swept);
   }
 
-  private markDead(w: Worker): void {
+  /** The kernel is over: nothing runs in it any more, and its end is reported once `swept` is known. */
+  private markDead(w: Worker, swept: Promise<Termination | undefined>): void {
     if (this.dead) return;
     this.dead = true;
-    this.resolveExited({ code: w.exitCode ?? null, signal: w.exitSignal });
-    void this.opt.release?.();
+    this.ending = swept.then((termination) => {
+      this.resolveExited({ code: w.exitCode ?? null, signal: w.exitSignal });
+      void this.opt.release?.();
+      return termination;
+    });
   }
 
   /** Stops a worker we decided to stop (reset, timeout, restart, dispose) and proves the tree is gone. */
@@ -268,7 +279,7 @@ export class BunKernel implements KernelHandle {
       }
       // The worker is gone for good and its exit was not reported as unexpected (it was expected from here on), so the kernel
       // ends here too: otherwise `exited` never settles and whoever waits for the kernel's end waits forever.
-      if (w.ready) this.markDead(w);
+      if (w.ready) this.markDead(w, Promise.resolve(termination));
     })();
   }
 
@@ -406,7 +417,7 @@ export class BunKernel implements KernelHandle {
       this.send(w, "tool_reply", { id, ok: true, result });
     } catch (e) {
       if (signal.aborted || run.settled || this.run !== run) return;
-      const err = e instanceof ProtocolError ? e : new ProtocolError("Internal", "the tool call failed");
+      const err = e instanceof ProtocolError || e instanceof ToolFailedError ? e : new ProtocolError("Internal", "the tool call failed");
       this.send(w, "tool_reply", { id, ok: false, error: { code: err.code, message: err.message.slice(0, 2000) } });
     } finally {
       run.requests.delete(id);
@@ -536,6 +547,7 @@ export class BunKernel implements KernelHandle {
   }
 
   async dispose(): Promise<Termination | undefined> {
+    if (this.ending) return this.ending;
     const w = this.worker;
     const run = this.run;
     let termination: Termination | undefined;

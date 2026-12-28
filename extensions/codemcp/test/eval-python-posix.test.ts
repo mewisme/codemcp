@@ -33,7 +33,7 @@ describe("python runner on POSIX", () => {
       }
       expect(r.stdout + r.stderr).not.toMatch(/^FAIL /m);
       expect(r.status).toBe(0);
-      expect((r.stdout.match(/^ok /gm) ?? []).length).toBeGreaterThanOrEqual(16);
+      expect((r.stdout.match(/^ok /gm) ?? []).length).toBeGreaterThanOrEqual(21);
     },
     180_000,
   );

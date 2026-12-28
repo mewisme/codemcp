@@ -1006,6 +1006,35 @@ async fn configuration_that_cannot_be_honoured_offers_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cell_is_told_that_an_upstream_tool_reported_an_error() {
+    let r = rig("cap-nested-fail").await;
+    let fake = FakeHttp::start(Scenario::Modern).await.unwrap();
+    r.ready("fake", http(&fake.url)).await;
+    let (execute, ()) = tokio::join!(
+        r.call("execute", json!({"language": "py", "code": "pass"})),
+        async {
+            let running = || {
+                let execs = r.host.execs.lock().unwrap();
+                execs.iter().any(|e| e["tool"] == "execute")
+            };
+            eventually(running, "the eval call").await;
+            let op = r.host.execs.lock().unwrap()[0]["operationId"].clone();
+            for (tool, failed) in [("mcp__fake_fail", true), ("mcp__fake_echo", false)] {
+                let nested = ok(
+                    &r.w,
+                    "eval.toolCall",
+                    json!({"parentOperationId": op, "requestId": tool, "tool": tool, "args": {}}),
+                )
+                .await;
+                assert_eq!(nested["isError"], failed, "{tool}: {nested}");
+            }
+            *r.host.ended.lock().unwrap() = true;
+        }
+    );
+    assert_eq!(execute["isError"], false, "{execute}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn direct_code_and_eval_callers_meet_the_same_tool_and_the_same_gates() {
     let r = rig("cap-parity").await;
     let url = shadcn().await;

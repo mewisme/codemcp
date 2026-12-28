@@ -148,7 +148,7 @@ describe("python kernel: %pip", () => {
     expect((await run(k, "import cmtestpkg\ncmtestpkg.VALUE", { cwd: sb.root })).displays).toEqual([{ type: "text", data: "'managed'" }]);
     expect(existsSync(join(sb.dir, "site", "cmtestpkg", "__init__.py"))).toBe(true);
     const listed = await run(k, "%pip list", { cwd: sb.root });
-    expect(listed.statuses.map((s) => s.message).join("\n")).toContain("cmtestpkg");
+    expect(listed.stdout).toContain("cmtestpkg");
     // The interpreter's own environment never saw it.
     const base = await sb.backend.resolve(sb.root);
     expect(base.ok).toBe(true);

@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
 import { terminateTree, trackRoot, type Termination, type TreeRoot } from "../../proctree.js";
 import { FrameDecoder, FrameError, encodeFrame, type Frame, type HostFrameType } from "../frames.js";
-import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec, KernelToolSpec } from "../types.js";
+import { ToolFailedError, type EvalCell, type EvalCellResult, type EvalDisplay, type KernelEvents, type KernelHandle, type KernelSpec, type KernelToolSpec } from "../types.js";
 import type { Interpreter } from "./resolver.js";
 import { anySignal } from "../../abort-any.js";
 
@@ -366,7 +366,7 @@ export class PythonKernel implements KernelHandle {
       this.replyTool(f, { ok: true, result });
     } catch (e) {
       if (signal.aborted || this.active !== a) return;
-      const err = e instanceof ProtocolError ? e : new ProtocolError("Internal", "the tool call failed");
+      const err = e instanceof ProtocolError || e instanceof ToolFailedError ? e : new ProtocolError("Internal", "the tool call failed");
       this.replyTool(f, { ok: false, error: { code: err.code, message: err.message.slice(0, 2000) } });
     } finally {
       a.requests.delete(rid);

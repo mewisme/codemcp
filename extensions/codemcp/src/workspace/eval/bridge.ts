@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ArtifactStore } from "../artifacts.js";
 import { checkSchema, kernelToolNameProblem } from "./schema.js";
-import type { BridgeLimits, BridgeResult, BridgeToolInfo, KernelEvents, KernelToolSpec } from "./types.js";
+import { ToolFailedError, type BridgeLimits, type BridgeResult, type BridgeToolInfo, type KernelEvents, type KernelToolSpec } from "./types.js";
 
 /** The one connection to the gateway this window has (`Coordination.request`). Absent while detached. */
 export interface GatewayLink {
@@ -197,6 +197,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
       const payload = await slot(() => ask("eval.toolCall", { tool: req.tool, args: req.args }, requestId, anySignal(stop, life.signal)));
       // The answer may have come after the end of whatever asked: it is then dropped, whatever it says.
       alive(stop);
+      if (payload["isError"] === true) throw await failed(req.tool, payload, call);
       return shape(payload, call, limits);
     };
 
@@ -288,6 +289,30 @@ function gatewayTools(payload: Record<string, unknown>): BridgeToolInfo[] {
   return out;
 }
 
+/** Keeps a complete answer as an artifact only the caller can read; its id, or undefined when it could not be stored. */
+async function store(payload: Record<string, unknown>, call: BridgeCall): Promise<string | undefined> {
+  const w = call.artifacts?.writer(call.env, "eval-tool", 0);
+  if (!w) return undefined;
+  w.write(JSON.stringify(payload));
+  await w.end();
+  const info = w.describe();
+  return info && info.state !== "failed" ? info.id : undefined;
+}
+
+/** Of a failed tool's own text, what its error carries (a kernel receives at most 2000 characters of an error). */
+const FAILED_TEXT_CHARS = 1500;
+
+/** The error of a tool that answered with `isError`. An answer that says more than the message holds is stored whole. */
+async function failed(tool: string, payload: Record<string, unknown>, call: BridgeCall): Promise<ToolFailedError> {
+  const blocks = Array.isArray(payload["content"]) ? (payload["content"] as unknown[]).filter(isObject) : [];
+  const texts = blocks.flatMap((b) => (b["type"] === "text" && typeof b["text"] === "string" ? [b["text"]] : []));
+  const text = texts.join("\n").trim();
+  const whole = text.length <= FAILED_TEXT_CHARS && texts.length === blocks.length && !isObject(payload["structuredContent"]);
+  const id = whole ? undefined : await store(payload, call);
+  const head = text.length > FAILED_TEXT_CHARS ? `${text.slice(0, FAILED_TEXT_CHARS)}\n[...]` : text;
+  return new ToolFailedError(`${tool} reported an error: ${head || "(it gave no text)"}${id !== undefined ? `\n[read the complete answer with artifact_read ${id}]` : ""}`);
+}
+
 /**
  * The gateway's answer as what a cell receives: text, images and structured data, bounded. A result larger than a cell should hold
  * inline is stored whole as an owner-scoped artifact and the cell gets the beginning and its id (never a silently cut result).
@@ -320,14 +345,7 @@ async function shape(payload: Record<string, unknown>, call: BridgeCall, limits:
   const size = Buffer.byteLength(JSON.stringify({ kept, structured }), "utf8");
   if (size <= limits.maxResultBytes && dropped === 0) return { content: kept, ...(structured ? { structured } : {}), text, images };
   // Too much for a cell: the complete answer goes to an artifact only the caller can read; the cell gets the head and the id.
-  const w = call.artifacts?.writer(call.env, "eval-tool", 0);
-  let artifactId: string | undefined;
-  if (w) {
-    w.write(JSON.stringify(payload));
-    await w.end();
-    const info = w.describe();
-    if (info && info.state !== "failed") artifactId = info.id;
-  }
+  const artifactId = await store(payload, call);
   const head = text.length > 8192 ? `${text.slice(0, 8192)}\n[...]` : text;
   const note = artifactId !== undefined ? `[the result is larger than a cell receives inline; read all of it with artifact_read ${artifactId}]` : `[the result is larger than a cell receives inline and could not be stored; ask for less of it${dropped > 0 ? `; ${dropped} image(s) were left out` : ""}]`;
   return { content: [{ type: "text", text: `${head}\n${note}` }], text: `${head}\n${note}`, images: [], truncated: true, ...(artifactId !== undefined ? { artifactId } : {}) };

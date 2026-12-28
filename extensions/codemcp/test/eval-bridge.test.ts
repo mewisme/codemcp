@@ -158,6 +158,25 @@ for (const L of LANGS) {
       if (L.language === "js") expect(out.stdout).toContain("true");
     }, T);
 
+    it("raises ToolFailed for a tool that ran and reported an error, with its text and the way to the rest", async () => {
+      const r = rig();
+      const e = envelope();
+      const long = `first problem\n${"x".repeat(5000)}`;
+      r.gw.handler = (_method, payload) => Promise.resolve(payload["tool"] === "mcp__ci_check" ? { content: [{ type: "text", text: "3 tests failed" }], structuredContent: null, isError: true } : { content: [{ type: "text", text: long }], structuredContent: { status: "failed" }, isError: true });
+      const code = L.language === "py"
+        ? "for n in ('mcp__ci_check', 'workflow__deploy'):\n    try:\n        await tool.call(n)\n        print('SUCCESS')\n    except ToolError as e:\n        print(e.code, '|', e.message)"
+        : "for (const n of ['mcp__ci_check', 'workflow__deploy']) {\n  try { await tool.call(n); console.log('SUCCESS'); } catch (e) { console.log(e.code, '|', e.message, e instanceof ToolError ? '' : 'WRONG'); }\n}";
+      const out = await r.run(L.language, code, { env: e });
+      expect(out.state, out.error?.message).toBe("completed");
+      expect(out.stdout).not.toMatch(/SUCCESS|WRONG/);
+      expect(out.stdout).toContain("ToolFailed | mcp__ci_check reported an error: 3 tests failed");
+      expect(out.stdout).toContain("ToolFailed | workflow__deploy reported an error: first problem");
+      const id = /artifact_read (art-[\w-]+)\]/.exec(out.stdout)?.[1];
+      expect(id, out.stdout.slice(-300)).toBeDefined();
+      const whole = JSON.parse((await r.artifacts.read(e, id!, 0, 65_536)).text) as Record<string, unknown>;
+      expect(whole).toMatchObject({ content: [{ text: long }], structuredContent: { status: "failed" } });
+    }, T);
+
     it("read, write and sh are thin wrappers of read_file, write_file and run_command with the same semantics", async () => {
       const r = rig();
       const out = await r.run(L.language, L.syncHelpers);

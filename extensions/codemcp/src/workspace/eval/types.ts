@@ -59,6 +59,11 @@ export interface BridgeResult {
   truncated?: boolean;
 }
 
+/** The tool ran and reported an error itself (an MCP server's or a workflow's `isError` result): for the cell it is a failed call like any other. */
+export class ToolFailedError extends Error {
+  readonly code = "ToolFailed";
+}
+
 /** One tool a cell may call. */
 export interface BridgeToolInfo {
   name: string;

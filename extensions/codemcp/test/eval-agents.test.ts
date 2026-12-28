@@ -229,6 +229,30 @@ try:
 except ToolError as e:
     late = e.code
 J({"started": started, "states": [r["state"] for r in rows], "late": late})`,
+      bigPool: `async def work(n):
+    await asyncio.sleep(0)
+    return n
+pool = workpool(8, max_queue=256)
+for n in range(200):
+    pool.submit(lambda n=n: work(n))
+rows = await pool.join()
+J([r["value"] for r in rows if r["ok"]])
+async def none():
+    return 0
+for _ in range(4):
+    for n in range(250):
+        pool.submit(none)
+    rows = await pool.join()
+J(len(rows) == len({r["id"] for r in rows}))`,
+      poolOptions: `pool = workpool(1)
+for bad in ({"backend": "web"}, {"signal": Abort()}):
+    try:
+        pool.subagent("x", **bad)
+        J("accepted")
+    except TypeError:
+        J("refused")
+pool.subagent("task", label="l", priority=1, title="T", workload="light", model="ep/m", effort="low", scopes=["read"], policy={"paths": {"deny": ["secret/**"]}, "tools": {"deny": ["x"]}}, capabilities=["srv"], agent="writer", budget={"maxTurns": 3})
+J([r["ok"] for r in await pool.join()])`,
       selfWait: `pool = workpool(1)
 box = []
 async def me():
@@ -380,6 +404,21 @@ const rows = await pool.join({ timeoutMs: 3000 });
 let late;
 try { pool.submit(() => long(3)); late = "accepted"; } catch (e) { late = e.code; }
 J({ started, states: rows.map((r) => r.state), late });`,
+      bigPool: `const pool = workpool({ concurrency: 8, maxQueue: 256 });
+for (let n = 0; n < 200; n++) pool.submit(async () => n);
+let rows = await pool.join();
+J(rows.filter((r) => r.ok).map((r) => r.value));
+for (let i = 0; i < 4; i++) {
+  for (let n = 0; n < 250; n++) pool.submit(async () => 0);
+  rows = await pool.join();
+}
+J(rows.length === new Set(rows.map((r) => r.id)).size);`,
+      poolOptions: `const pool = workpool({ concurrency: 1 });
+for (const bad of [{ backend: "web" }, { signal: new AbortController().signal }]) {
+  try { pool.subagent("x", bad); J("accepted"); } catch (e) { J("refused"); }
+}
+pool.subagent("task", { label: "l", priority: 1, title: "T", workload: "light", model: "ep/m", effort: "low", scopes: ["read"], policy: { paths: { deny: ["secret/**"] }, tools: { deny: ["x"] } }, capabilities: ["srv"], agent: "writer", budget: { maxTurns: 3 } });
+J((await pool.join()).map((r) => r.ok));`,
       selfWait: `const pool = workpool({ concurrency: 1 });
 let me;
 me = pool.submit(async () => { await sleep(10); return await me.wait(); });
@@ -555,6 +594,17 @@ for (const L of LANGS) {
       const { run } = rig();
       const [v] = (await run(L.s["pool"]!)) as Record<string, unknown>[];
       expect(v).toEqual({ peak: 2, values: [0, 2, 4, 6, 8], labels: ["job0", "job1", "job2", "job3", "job4"], ok: true });
+    }, T);
+
+    it("joins a pool of any size, one row per job in submission order", async () => {
+      const { run } = rig();
+      expect(await run(L.s["bigPool"]!)).toEqual([Array.from({ length: 200 }, (_, n) => n), true]);
+    }, T);
+
+    it("passes every option of a pool's subagent on to the gateway and refuses the ones it does not know", async () => {
+      const { fake, run } = rig();
+      expect(await run(L.s["poolOptions"]!)).toEqual(["refused", "refused", [true]]);
+      expect(fake.starts).toEqual([{ task: "task", title: "T", workload: "light", model: "ep/m", effort: "low", scopes: ["read"], policy: { paths: { deny: ["secret/**"] }, tools: { deny: ["x"] } }, capabilities: ["srv"], agent: "writer", budget: { maxTurns: 3 } }]);
     }, T);
 
     it("orders dependency waves and skips what depends on a failure", async () => {

@@ -84,8 +84,17 @@ class _Control:
         self.seq = 0
         self.max_frame = 65536
 
+    def forked(self):
+        """In a forked child: the channel belongs to the parent, whose sequence numbers a second writer would break."""
+        self.lock = threading.Lock()
+        fd, self.fd = self.fd, None
+        if fd is not None:
+            os.close(fd)
+
     def send(self, ftype, **body):
         with self.lock:
+            if self.fd is None:
+                return
             body["v"] = FRAME_VERSION
             body["n"] = self.nonce
             body["q"] = self.seq + 1
@@ -112,6 +121,14 @@ class _Output:
         self.budget = None
         self.dropped = 0
         self.chunk = 16384
+        self.child = None  # in a forked child process: the text of each stream that is not written yet
+
+    def forked(self):
+        """In a forked child: what the parent had not sent stays the parent's, and text goes to the plain pipes like that of any
+        other child process. The lock may have been held by a thread that does not exist here."""
+        self.lock = threading.Lock()
+        self.parts, self.size = [], 0
+        self.child = {"stdout": [], "stderr": []}
 
     def begin(self, cell, budget):
         with self.lock:
@@ -130,6 +147,9 @@ class _Output:
         if not text:
             return
         with self.lock:
+            if self.child is not None:
+                self._child_write(stream, text)
+                return
             if self.cell is None:
                 return
             if self.budget is not None:
@@ -151,7 +171,35 @@ class _Output:
             if self.size >= 32768:
                 self._flush()
 
+    def _child_write(self, stream, text):
+        self.child[stream].append(text)
+        if "\n" in text:
+            self._child_flush(stream)
+
+    def _child_flush(self, stream):
+        text = "".join(self.child[stream])
+        self.child[stream] = []
+        try:
+            _write_all(1 if stream == "stdout" else 2, text.encode("utf-8", "replace"))
+        except OSError:
+            pass  # nobody reads it any more
+
+    def _child_emit(self, ftype, body):
+        """A child has no channel for notes and displays: their text is printed."""
+        if ftype == "status":
+            self._child_write("stderr", "[%s] %s\n" % (body.get("op"), body.get("message", "")))
+        elif ftype == "display":
+            d = body["display"]
+            data = d.get("data")
+            if d.get("type") == "image" or not isinstance(data, str):
+                data = d.get("summary") or ("[image]" if d.get("type") == "image" else json.dumps(data, ensure_ascii=False))
+            self._child_write("stdout", data + "\n")
+
     def _flush(self):
+        if self.child is not None:
+            for stream in self.child:
+                self._child_flush(stream)
+            return
         parts, self.parts, self.size = self.parts, [], 0
         for stream, chunks in parts:
             text = "".join(chunks)
@@ -165,6 +213,9 @@ class _Output:
     def emit(self, ftype, **body):
         """Sends one non-text frame after everything printed before it."""
         with self.lock:
+            if self.child is not None:
+                self._child_emit(ftype, body)
+                return
             self._flush()
             if "id" not in body:
                 body["id"] = self.cell
@@ -271,10 +322,39 @@ def _depth_ok(obj, limit):
     return True
 
 
+_SAFE_INT = 2**53 - 1  # beyond it the host's JSON numbers are doubles that round
+_LONG_DIGITS = re.compile(r"\d{16}")
+
+
+class _InexactInt(ValueError):
+    pass
+
+
+def _shown_int(v):
+    """An integer as display data (an int, or the digits of one in JSON text): one the host would round is shown as its digits."""
+    n = int(v)
+    if -_SAFE_INT <= n <= _SAFE_INT:
+        return n
+    try:
+        return str(n)
+    except ValueError:
+        return hex(n)  # longer than Python writes in decimal
+
+
+def _exact_int(digits):
+    n = int(digits)
+    if not -_SAFE_INT <= n <= _SAFE_INT:
+        raise _InexactInt()
+    return n
+
+
 def _plain(v, depth=0):
-    """A JSON-safe copy of v: non-finite numbers become null, anything that is not plain data becomes its (short) text."""
-    if v is None or isinstance(v, (bool, str, int)):
+    """A JSON-safe copy of v: non-finite numbers become null, integers too large for a JSON number become their digits, anything that
+    is not plain data becomes its (short) text."""
+    if v is None or isinstance(v, (bool, str)):
         return v
+    if isinstance(v, int):
+        return _shown_int(v)
     if isinstance(v, float):
         return v if v - v == 0 else None
     if depth > 8:
@@ -501,12 +581,21 @@ class _Kernel:
             state, error = "failed", self.describe(e)
         finally:
             self.running = False
+        if self.out.child is not None:
+            self._leave_child(error, exit_code)
         try:
             if state != "interrupted":
                 self.show_figures()
         except BaseException:
             pass
         self.finish(cell_id, state, error, exit_code)
+
+    def _leave_child(self, error, exit_code):
+        """A forked child that ran on to the end of the cell: the cell is the parent's to report, so the child ends as a script would."""
+        if error is not None:
+            self.out.write("stderr", (error.get("traceback") or error["message"]) + "\n")
+        self.out.flush()
+        os._exit(exit_code if exit_code is not None else 0 if error is None else 1)
 
     def ctl_started(self):
         self.out.emit("started", id=self.cell_id)
@@ -543,7 +632,7 @@ class _Kernel:
         text = "".join(te.format())
         if len(text) > 65536:
             text = "... [traceback shortened]\n" + text[-65536:]
-        return {"name": type(e).__name__, "message": _clip(str(e), 8000), "traceback": text}
+        return {"name": type(e).__name__[:200], "message": _clip(str(e), 8000), "traceback": text}
 
     def _scrub(self, te, seen):
         if id(te) in seen:
@@ -584,8 +673,8 @@ class _Kernel:
             if root == "pandas" and hasattr(obj, "to_json") and hasattr(obj, "columns"):
                 n, m = int(obj.shape[0]), int(obj.shape[1])
                 head = obj.iloc[:_TABLE_ROWS, :_TABLE_COLS]
-                parsed = json.loads(head.to_json(orient="split", date_format="iso", default_handler=str))
-                return self._table("pandas DataFrame", [str(c) for c in parsed["columns"]], parsed["data"], n, m)
+                parsed = json.loads(head.to_json(orient="split", date_format="iso", default_handler=str), parse_int=_shown_int)
+                return self._table("pandas DataFrame", [str(c) for c in parsed["columns"]], _plain(parsed["data"]), n, m)
             if root == "polars" and t.__name__ == "Series":
                 obj = obj.to_frame()
                 t = type(obj)
@@ -608,7 +697,7 @@ class _Kernel:
                 if _depth_ok(obj, 20):
                     text = json.dumps(obj, allow_nan=False, ensure_ascii=False)
                     if len(text) < self.ctl.max_frame // 8:
-                        return {"type": "json", "data": obj}
+                        return {"type": "json", "data": json.loads(text, parse_int=_shown_int) if _LONG_DIGITS.search(text) else obj}
             except (TypeError, ValueError, RecursionError):
                 pass
         try:
@@ -979,6 +1068,13 @@ class _Kernel:
         env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
         env["PIP_NO_INPUT"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        argv = [sys.executable, "-m", "pip", cmd] + extra + rest_args
+        if cmd not in ("install", "uninstall"):
+            # What a query prints is its result.
+            code = self._run_process(argv, shell=False, env=env)
+            if code:
+                raise RuntimeError("pip %s failed with exit status %d" % (cmd, code))
+            return
         lines = []
         count = [0]
 
@@ -992,7 +1088,7 @@ class _Kernel:
                 elif count[0] == _PIP_STATUS_LINES + 1:
                     self.out.emit("status", op="pip", message="[pip output continues but is not shown]")
 
-        code = self._run_process([sys.executable, "-m", "pip", cmd] + extra + rest_args, shell=False, env=env, on_line=status)
+        code = self._run_process(argv, shell=False, env=env, on_line=status)
         importlib.invalidate_caches()
         if code:
             raise RuntimeError("pip %s failed with exit status %d\n%s" % (cmd, code, "\n".join(lines[-20:])))
@@ -1036,7 +1132,7 @@ def _helpers(kernel):
         text = json.dumps(obj, allow_nan=False, ensure_ascii=False)
         if not _depth_ok(obj, 20):
             raise ValueError("display_json: nested too deeply")
-        kernel.emit_display({"type": "json", "data": json.loads(text)})
+        kernel.emit_display({"type": "json", "data": json.loads(text, parse_int=_shown_int)})
 
     def display_image(data, mime="image/png"):
         """Shows image bytes, or a file path, as an image."""
@@ -1317,12 +1413,16 @@ class _Bridge:
             raise ToolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host")
         try:
             text = json.dumps(body, allow_nan=False, ensure_ascii=False)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             raise ToolError("InvalidRequest", "tool arguments must be plain JSON (no NaN, no objects)")
         if len(text.encode("utf-8")) > self.max_args:
             raise ToolError("PayloadTooLarge", "the tool arguments are larger than %d bytes" % self.max_args)
         if not _depth_ok(body, self.max_depth):
             raise ToolError("InvalidRequest", "the tool arguments nest deeper than %d levels" % (self.max_depth - 1))
+        try:
+            body = json.loads(text, parse_int=_exact_int)
+        except _InexactInt:
+            raise ToolError("InvalidRequest", "an integer beyond +/-(2**53 - 1) would lose digits as a JSON number; pass it as a string if the tool takes one")
         if kind == "call":
             self.calls += 1
             if self.calls > self.max_calls:
@@ -1333,7 +1433,7 @@ class _Bridge:
             slot = _Slot()
             self.pending[rid] = slot
         try:
-            self.kernel.out.emit("tool_request", rid=rid, kind=kind, **json.loads(text))
+            self.kernel.out.emit("tool_request", rid=rid, kind=kind, **body)
         except _FrameTooLarge:
             self.drop(rid)
             raise ToolError("PayloadTooLarge", "the request is larger than the control channel accepts")
@@ -1533,13 +1633,25 @@ def _install_bridge(kernel):
         """Runs a command through the `run_command` tool (approved like a direct call) and returns the tool's result."""
         return tool.call("run_command", {"command": command, **options}).result()
 
+    def log_data(data):
+        """The data of a log line as JSON the control channel takes, else the start of its repr: nested or large data never costs the kernel."""
+        try:
+            text = json.dumps(data, default=str, allow_nan=False)
+            if len(text) <= kernel.ctl.max_frame // 2:
+                value = json.loads(text, parse_int=_shown_int)
+                if _depth_ok(value, 20):
+                    return value
+        except (TypeError, ValueError, RecursionError):
+            pass
+        try:
+            return repr(data)[:2000]
+        except Exception as e:
+            return "<%s: repr failed with %s>" % (type(data).__name__, type(e).__name__)
+
     def log(message, data=None):
         body = {"op": "log", "message": str(message)[:2000]}
         if data is not None:
-            try:
-                body["data"] = json.loads(json.dumps(data, default=str, allow_nan=False))
-            except (TypeError, ValueError):
-                body["data"] = repr(data)[:2000]
+            body["data"] = log_data(data)
         kernel.out.emit("status", **body)
 
     def phase(title):
@@ -2044,7 +2156,8 @@ def _install_subagents(kernel, bridge, tool):
             if job.done is not None:
                 job.done.set()
             if len(self.jobs) > 1024:
-                self.jobs = [j for j in self.jobs if j.state in ("queued", "running")] + self.jobs[-512:]
+                recent = len(self.jobs) - 512
+                self.jobs = [j for i, j in enumerate(self.jobs) if i >= recent or j.state in ("queued", "running")]
             self._pump()
 
         def _cancel_job(self, job, why):
@@ -2122,7 +2235,7 @@ def _install_subagents(kernel, bridge, tool):
             """Waits for every job and returns their rows in submission order. Timeout and abort leave the jobs running and mark the
             unfinished rows with the error; they never raise."""
 
-            return _Op(lambda: _wait_all(list(self.jobs), timeout_ms, signal), False)
+            return _Op(lambda: _wait_items(list(self.jobs), timeout_ms, signal), False)
 
         async def __aenter__(self):
             return self
@@ -2147,6 +2260,9 @@ def _install_subagents(kernel, bridge, tool):
         for h in items:
             if not isinstance(h, (Subagent, _Job)):
                 raise TypeError("wait takes subagent handles and work pool jobs")
+        return await _wait_items(items, timeout_ms, signal)
+
+    async def _wait_items(items, timeout_ms, signal):
         rows = [None] * len(items)
         errors = {}
 
@@ -2344,6 +2460,16 @@ def main():
     _helpers(kernel)
     kernel.bridge.configure(hello.get("bridge"))
     kernel._new_loop()
+
+    def in_forked_child():
+        if ctl.fd is not None:  # not in a child of a child, where these numbers may name other files by now
+            os.close(in_fd)
+        ctl.forked()
+        out.forked()
+        kernel.bridge.enabled = False
+
+    if hasattr(os, "register_at_fork"):
+        os.register_at_fork(after_in_child=in_forked_child)
 
     def flusher():
         while True:

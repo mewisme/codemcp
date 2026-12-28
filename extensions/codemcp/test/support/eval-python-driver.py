@@ -168,6 +168,44 @@ check("globals survive interrupts", h.cell("x")["displays"] == [{"type": "text",
 big = h.cell("line = 'q' * 1023\nfor _ in range(20000):\n    print(line)", timeout=60)
 check("20 MB of output flows in bounded frames", len(big["stdout"]) == 20000 * 1024 and big["done"]["state"] == "completed", len(big["stdout"]))
 
+# A forked child inherits the runner's streams and its control channel, but must never write to that channel.
+r = h.cell("""import logging, multiprocessing, os, sys
+ctx = multiprocessing.get_context('fork')
+logging.basicConfig(stream=sys.stderr, force=True)
+def job(n):
+    print('proc-out', n)
+    print('proc-err', n, file=sys.stderr)
+    logging.warning('proc-log %d', n)
+    log('proc-note')
+    display({'proc': n})
+    try:
+        tool.list()
+    except ToolError as e:
+        print('proc-tool', e.code)
+    return n * n
+print('parent buffered', end='')
+ps = [ctx.Process(target=job, args=(i,)) for i in range(4)]
+[p.start() for p in ps]
+[p.join() for p in ps]
+with ctx.Pool(3) as pool:
+    print(pool.map(job, range(6)))
+[p.exitcode for p in ps]""", timeout=60)
+time.sleep(0.3)
+out, err = bytes(h.raw["out"]).decode(), bytes(h.raw["err"]).decode()
+check("forked processes and pools that print leave the kernel alone", r["done"]["state"] == "completed" and "[0, 1, 4, 9, 16, 25]" in r["stdout"] and r["displays"] == [{"type": "json", "data": [0, 0, 0, 0]}], r)
+check("the text of forked children arrives on the plain pipes", all(("proc-out %d\n" % i) in out and ("proc-err %d\n" % i) in err and ("proc-log %d" % i) in err for i in range(6)) and "proc-note" in err and "proc-tool UnsupportedCapability" in out, (out[-600:], err[-600:]))
+check("what the parent had not sent yet is not repeated by its children", "parent buffered" not in out and r["stdout"].count("parent buffered") == 1, (out[-600:], r))
+
+r = h.cell("""import os
+pid = os.fork()
+if pid == 0:
+    print('fell through')
+    raise ValueError('child failed')
+os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])""")
+time.sleep(0.3)
+check("a forked child that runs on to the end of the cell ends as a script would", r["done"]["state"] == "completed" and r["displays"] == [{"type": "text", "data": "1"}] and b"fell through" in bytes(h.raw["out"]) and b"child failed" in bytes(h.raw["err"]), r)
+check("kernel still answers after forks", h.cell("1+1")["displays"] == [{"type": "text", "data": "2"}])
+
 # Escalation: the kernel ignores the interrupt and has a SIGTERM-proof grandchild; killing the process group removes both.
 code = "\n".join(
     [

@@ -96,15 +96,29 @@ let toolCounter = 0;
 const HIGH_WATER = 1024 * 1024;
 const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 
-function frame(type: string, body: Record<string, unknown>, done?: () => void): void {
-  if (nonce === undefined) return;
-  const text = JSON.stringify({ ...body, v: FRAME_VERSION, n: nonce, q: ++outSeq, t: type });
+/** Sends one frame. False, and nothing sent, when it is larger than the host accepts: an oversized frame would end the kernel. */
+function frame(type: string, body: Record<string, unknown>, done?: () => void): boolean {
+  if (nonce === undefined) return true;
+  const text = JSON.stringify({ ...body, v: FRAME_VERSION, n: nonce, q: outSeq + 1, t: type });
+  const max = limits?.maxFrameBytes ?? Infinity;
+  if (text.length * 3 > max && Buffer.byteLength(text) > max) return false;
+  outSeq++;
   outstanding += text.length;
   send(text, () => {
     outstanding -= text.length;
     if (outstanding < HIGH_WATER) for (const w of [...waiters]) w();
     done?.();
   });
+  return true;
+}
+
+const MAX_LOG_CHARS = 2000;
+const MAX_PHASE_CHARS = 500;
+const MAX_ERROR_CHARS = 8000;
+const MAX_TRACEBACK_CHARS = 64 * 1024;
+
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}\n... [${text.length - max} more characters not shown]`;
 }
 
 // ---- output ----------------------------------------------------------------------------------------------------------------
@@ -290,11 +304,7 @@ function sendDisplay(d: Display): void {
   const text = JSON.stringify({ c: cell?.id ?? null, d });
   // An image may use nearly a whole frame (the host stores what does not fit inline as an artifact); other displays are cut by the host long before that.
   const room = limits ? (d.type === "image" ? limits.maxFrameBytes - 8192 : limits.maxFrameBytes / 2) : Infinity;
-  if (text.length > room) {
-    emit("stderr", `[display of type ${d.type} dropped: ${text.length} bytes exceeds the ${Math.floor(room)} byte limit; write it to a file instead]\n`);
-    return;
-  }
-  frame("display", { c: cell?.id ?? null, d });
+  if (text.length > room || !frame("display", { c: cell?.id ?? null, d })) emit("stderr", `[display of type ${d.type} dropped: ${Buffer.byteLength(text)} bytes exceeds the ${Math.floor(room)} byte limit; write it to a file instead]\n`);
 }
 
 const display = {
@@ -446,7 +456,13 @@ interface Described {
   traceback: string;
 }
 
+/** An error as the host receives it. The full text of a huge one (a whole response body, say) does not travel: it is cut and says so. */
 function describe(e: unknown, cell?: ActiveCell, ext = "ts"): Described {
+  const d = describeWhole(e, cell, ext);
+  return { name: d.name.slice(0, 200), message: clip(d.message, MAX_ERROR_CHARS), traceback: clip(d.traceback, MAX_TRACEBACK_CHARS) };
+}
+
+function describeWhole(e: unknown, cell: ActiveCell | undefined, ext: string): Described {
   if (e instanceof Error || (typeof e === "object" && e !== null && "message" in e)) {
     const err = e as { name?: unknown; message?: unknown; stack?: unknown; position?: { line?: number; column?: number; lineText?: string } | null };
     let name = typeof err.name === "string" ? err.name : "Error";
@@ -480,7 +496,10 @@ async function installPackages(specs: unknown, opts: unknown): Promise<unknown> 
   const scripts = typeof opts === "object" && opts !== null && (opts as { scripts?: unknown }).scripts === true;
   const id = `t${++toolCounter}`;
   const pending = reply(id);
-  frame("tool_request", { c: active?.id ?? null, id, tool: "package.install", args: { specs: list, scripts } });
+  if (!frame("tool_request", { c: active?.id ?? null, id, tool: "package.install", args: { specs: list, scripts } })) {
+    toolPending.delete(id);
+    throw new TypeError("bun.install was given too many or too long package specs");
+  }
   const r = await pending;
   if (r["ok"] !== true) {
     const err = r["error"] as { code?: string; message?: string } | undefined;
@@ -649,7 +668,10 @@ async function bridgeRequest(kind: "call" | "list" | "register" | "unregister", 
   if (kind === "call" && ++callsInCell > bridgeInfo.maxCallsPerCell) throw new ToolError("RateLimited", `a cell may make at most ${bridgeInfo.maxCallsPerCell} tool calls`);
   const id = `t${++toolCounter}`;
   const pending = reply(id);
-  frame("tool_request", { c: active?.id ?? null, id, bridge: true, kind, ...(JSON.parse(text) as Record<string, unknown>) });
+  if (!frame("tool_request", { c: active?.id ?? null, id, bridge: true, kind, ...(JSON.parse(text) as Record<string, unknown>) })) {
+    toolPending.delete(id);
+    throw new ToolError("PayloadTooLarge", "the request is larger than the control channel accepts");
+  }
   if (!signal) return finishRequest(await pending);
   // The cell may give up on this call: the host is told, so the call ends over there too (a prompt still open is taken down).
   let onAbort = (): void => undefined;
@@ -1062,12 +1084,17 @@ interface SubagentOptions {
   signal?: AbortSignal;
 }
 
+/** Refuses an option that would otherwise be dropped without a word. */
+function checkStartOptions(what: string, options: object): void {
+  for (const key of Object.keys(options)) if (!(START_OPTIONS as readonly string[]).includes(key)) throw new ToolError("InvalidRequest", `${what} has no option ${key}`);
+}
+
 /** Starts a subagent run and returns its handle once the run was admitted; a refused start rejects with the gateway's ToolError. */
 async function subagent(task: unknown, options: SubagentOptions = {}): Promise<Subagent> {
   if (bridgeInfo.agentDepth >= 1) throw new ToolError("InvalidRequest", "a subagent's own code cannot start subagents");
   if (typeof task !== "string" || task.trim() === "") throw new ToolError("InvalidRequest", "subagent() needs a task");
   const { signal, ...rest } = options;
-  for (const key of Object.keys(rest)) if (!(START_OPTIONS as readonly string[]).includes(key)) throw new ToolError("InvalidRequest", `subagent() has no option ${key}`);
+  checkStartOptions("subagent()", rest);
   if (signal?.aborted) throw new ToolError("Cancelled", "the start was aborted");
   subagentsStarted++;
   let s: Record<string, unknown>;
@@ -1187,6 +1214,8 @@ class WorkPool {
   /** Queues a job that starts a subagent, waits for it and returns the text it reported; any outcome but completed fails the job. */
   subagent(task: string, options: Omit<SubagentOptions, "signal"> & { label?: string; after?: Job[]; priority?: number } = {}): Job {
     const { label, after, priority, ...start } = options;
+    if ("signal" in start) throw new ToolError("InvalidRequest", "a pool job has no signal; cancel the job instead");
+    checkStartOptions("pool.subagent()", start);
     const run = async (signal: AbortSignal): Promise<unknown> => {
       const h = await subagent(task, { ...start, signal });
       job.subagent = h;
@@ -1224,7 +1253,10 @@ class WorkPool {
     job.error = error;
     job.running = false;
     job.resolve();
-    if (this.jobs.length > 1024) this.jobs = [...this.jobs.filter((j) => j.state === "queued" || j.state === "running"), ...this.jobs.slice(-512)];
+    if (this.jobs.length > 1024) {
+      const recent = this.jobs.length - 512;
+      this.jobs = this.jobs.filter((j, i) => i >= recent || j.state === "queued" || j.state === "running");
+    }
     this.pump();
   }
 
@@ -1301,7 +1333,7 @@ class WorkPool {
 
   /** Waits for every job and returns their rows in submission order. Timeout and abort leave the jobs running and mark the unfinished rows with the error; they never reject. */
   join(options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Row[]> {
-    return waitAll([...this.jobs], options);
+    return waitItems([...this.jobs], options);
   }
 }
 
@@ -1314,6 +1346,10 @@ async function waitAll(handles: unknown, options: { timeoutMs?: number; signal?:
   const items = (Array.isArray(handles) ? handles : [handles]) as (Subagent | Job)[];
   if (items.length > MAX_BARRIER) throw new ToolError("InvalidRequest", `wait takes at most ${MAX_BARRIER} handles`);
   for (const h of items) if (!(h instanceof Subagent) && !(h instanceof Job)) throw new TypeError("wait takes subagent handles and work pool jobs");
+  return waitItems(items, options);
+}
+
+async function waitItems(items: readonly (Subagent | Job)[], options: { timeoutMs?: number; signal?: AbortSignal }): Promise<Row[]> {
   const runs = [...new Set(items.filter((h) => h instanceof Subagent))];
   const waits: Promise<Map<Subagent, unknown>>[] = [];
   for (let i = 0; i < runs.length; i += MAX_RUNS_PER_WAIT) waits.push(waitRuns(runs.slice(i, i + MAX_RUNS_PER_WAIT), options.timeoutMs, options.signal));
@@ -1354,8 +1390,11 @@ function installGlobals(): void {
   // eslint-disable-next-line no-console
   const print = (...args: unknown[]): void => void console.log(...args);
   g["print"] = print;
-  g["log"] = (message: unknown, data?: unknown): void => frame("status", { c: active?.id ?? null, op: "log", message: String(message), ...(data === undefined ? {} : { data: jsonOrString(data) }) });
-  g["phase"] = (title: unknown): void => frame("status", { c: active?.id ?? null, op: "phase", message: String(title) });
+  g["log"] = (message: unknown, data?: unknown): void => {
+    const body = { c: active?.id ?? null, op: "log", message: clip(String(message), MAX_LOG_CHARS) };
+    if (data === undefined || !frame("status", { ...body, data: jsonOrString(data) })) frame("status", body);
+  };
+  g["phase"] = (title: unknown): void => void frame("status", { c: active?.id ?? null, op: "phase", message: clip(String(title), MAX_PHASE_CHARS) });
   g["env"] = (key?: string, value?: string): unknown => {
     if (key === undefined) return { ...process.env };
     if (value !== undefined) process.env[key] = value;

@@ -90,6 +90,19 @@ describe("rich output of a Python cell when the libraries are installed", () => 
     expect(d.summary).toContain("the first 1000 of 50000 elements");
   }, T);
 
+  it.skipIf(missing !== undefined)("keeps every digit of 64-bit integers in frames and arrays, and shows nested cells without ending the kernel", async () => {
+    const r = rig();
+    const id = "1152921504606846977"; // 2**60 + 1
+    const frame = await r.run("py", `${WITH_LIBS}import pandas as pd\npd.DataFrame({"id": [2**60 + 1, 7]})`);
+    expect(frame.displays[0]).toMatchObject({ type: "table", data: { rows: [[id], [7]] } });
+    const array = await r.run("py", `${WITH_LIBS}import numpy as np\nnp.array([2**60 + 1, 7])`);
+    expect(array.displays[0]).toMatchObject({ type: "json", data: { data: [id, 7] } });
+    const pl = await r.run("py", `${WITH_LIBS}import polars as pl\npl.DataFrame({"id": [2**60 + 1, 7]})`);
+    expect(pl.displays[0]).toMatchObject({ type: "table", data: { rows: [[id], [7]] } });
+    const nested = await r.run("py", `${WITH_LIBS}import pandas as pd\nv = 1\nfor _ in range(60):\n    v = [v]\npd.DataFrame({"v": [v]})`);
+    expect(nested.state, nested.error?.message).toBe("completed");
+  }, T);
+
   it.skipIf(missing !== undefined)("shows a matplotlib figure and a PIL image as PNG images, small ones inline", async () => {
     const r = rig();
     const fig = await r.run("py", `${WITH_LIBS}import matplotlib\nmatplotlib.use("agg")\nimport matplotlib.pyplot as plt\nfig, ax = plt.subplots(figsize=(3, 2))\nax.plot([1, 2, 3], [3, 1, 2])\nfig`);
