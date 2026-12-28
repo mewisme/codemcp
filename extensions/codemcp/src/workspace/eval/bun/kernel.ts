@@ -11,7 +11,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { ProtocolError } from "@codemcp/protocol";
-import { terminateTree, type Termination } from "../../proctree.js";
+import { terminateTree, trackRoot, type Termination, type TreeRoot } from "../../proctree.js";
 import { encodeFrame, FrameDecoder, FrameError, type Frame, type HostFrameType } from "../frames.js";
 import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec, KernelToolSpec } from "../types.js";
 import { ensureEnvironment, installPackages, InstallError, type InstallOutcome } from "./packages.js";
@@ -35,7 +35,7 @@ export interface KernelOptions {
 
 interface Worker {
   child: ChildProcess;
-  pid: number | undefined;
+  root: TreeRoot | undefined;
   nonce: string;
   decoder: FrameDecoder;
   seq: number;
@@ -91,7 +91,7 @@ export class BunKernel implements KernelHandle {
   private worker: Worker | undefined;
   private run: Run | undefined;
   private dead = false;
-  private lastPid: number | undefined;
+  private lastRoot: TreeRoot | undefined;
   private late: { stream: "stdout" | "stderr"; text: string }[] = [];
   private lateBytes = 0;
   private firstNonce: string | undefined;
@@ -116,7 +116,7 @@ export class BunKernel implements KernelHandle {
   }
 
   get pid(): number | undefined {
-    return this.worker?.pid ?? this.lastPid;
+    return this.lastRoot?.pid;
   }
 
   // ---- process ------------------------------------------------------------------------------------------------------------------
@@ -139,6 +139,7 @@ export class BunKernel implements KernelHandle {
     this.firstNonce = undefined;
     // `--no-install` keeps Bun's runtime auto-install off, so an import of a missing package fails instead of downloading it.
     // `--no-env-file` and the managed cwd keep the workspace's .env and bunfig.toml out of the worker.
+    const spawnedAt = Date.now();
     const child = fork(this.opt.workerPath, [], {
       execPath: this.opt.bunPath,
       execArgv: ["--no-install", "--no-env-file"],
@@ -150,8 +151,8 @@ export class BunKernel implements KernelHandle {
       detached: process.platform !== "win32",
     });
     const exit = deferred<void>();
-    const w: Worker = { child, pid: child.pid, nonce, decoder: new FrameDecoder(nonce, this.spec.maxFrameBytes), seq: 0, expected: false, ready: false, exitCode: undefined, exitSignal: null, exited: exit.promise };
-    this.lastPid = child.pid;
+    const w: Worker = { child, root: trackRoot(child, spawnedAt), nonce, decoder: new FrameDecoder(nonce, this.spec.maxFrameBytes), seq: 0, expected: false, ready: false, exitCode: undefined, exitSignal: null, exited: exit.promise };
+    this.lastRoot = w.root;
     for (const stream of ["stdout", "stderr"] as const) {
       const src = child[stream];
       const dec = new StringDecoder("utf8");
@@ -177,7 +178,7 @@ export class BunKernel implements KernelHandle {
       await ready.promise;
     } catch (e) {
       w.expected = true;
-      if (w.pid !== undefined) await terminateTree(w.pid, 3000);
+      if (w.root !== undefined) await terminateTree(w.root, 3000);
       throw e;
     } finally {
       clearTimeout(timer);
@@ -219,8 +220,8 @@ export class BunKernel implements KernelHandle {
   private async stop(w: Worker): Promise<Termination | undefined> {
     w.expected = true;
     if (this.worker === w) this.worker = undefined;
-    if (w.pid === undefined) return undefined;
-    const t = await terminateTree(w.pid);
+    if (w.root === undefined) return undefined;
+    const t = await terminateTree(w.root);
     await Promise.race([w.exited, new Promise<void>((r) => setTimeout(r, 2000).unref())]);
     return t;
   }
@@ -242,7 +243,7 @@ export class BunKernel implements KernelHandle {
         if (f["repl"] !== true) {
           w.expected = true;
           ready.reject(new ProtocolError("UnsupportedCapability", `this Bun (${str(f["bun"]) ?? "unknown version"}) cannot keep declarations between cells; a newer Bun is needed`));
-          if (w.pid !== undefined) void terminateTree(w.pid, 3000);
+          if (w.root !== undefined) void terminateTree(w.root, 3000);
           return;
         }
         w.ready = true;
@@ -261,7 +262,7 @@ export class BunKernel implements KernelHandle {
     const run = this.run;
     if (this.worker === w) this.worker = undefined;
     void (async () => {
-      const termination = w.pid === undefined ? undefined : await terminateTree(w.pid);
+      const termination = w.root === undefined ? undefined : await terminateTree(w.root);
       if (run && run.worker === w) {
         run.settle({ state: "died", error: { name: "ProtocolViolation", message: `the kernel was stopped: ${message}` }, stateLost: true, ...(termination ? { termination } : {}), elapsedMs: Date.now() - run.startedAt });
       }
@@ -540,8 +541,8 @@ export class BunKernel implements KernelHandle {
     let termination: Termination | undefined;
     if (w) {
       termination = await this.stop(w);
-    } else if (this.lastPid !== undefined && !this.dead) {
-      termination = await terminateTree(this.lastPid);
+    } else if (this.lastRoot !== undefined && !this.dead) {
+      termination = await terminateTree(this.lastRoot);
     }
     if (run) run.settle({ state: "cancelled", error: { name: "Disposed", message: "the kernel was stopped" }, stateLost: true, ...(termination ? { termination } : {}), elapsedMs: Date.now() - run.startedAt });
     if (!this.dead) {

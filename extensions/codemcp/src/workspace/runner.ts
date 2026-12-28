@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
-import { terminateTree, type Termination } from "./proctree.js";
+import { terminateTree, trackRoot, treeMembers, type Termination, type TreeMember } from "./proctree.js";
 import { MaskedWindow } from "./masked-window.js";
 import type { LogHandle } from "./exec-log.js";
 import { StreamMasker, maskSecrets, redactArguments, safeEnv, secretValues } from "./redact.js";
@@ -13,6 +13,10 @@ export type ShellBackend = "native" | "embedded";
 
 /** How long a cancelled embedded run may wind down its own children before the whole tree is terminated. */
 const WORKER_CANCEL_GRACE_MS = 1500;
+/** How long the members of an embedded run may take to be listed before its worker is asked to stop anyway. */
+const MEMBERS_WAIT_MS = 1500;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
 
 export interface RunOptions {
   command: string;
@@ -50,11 +54,18 @@ export interface RunResult {
   backend: ShellBackend;
 }
 
+/** A platform shell: its path, the name shown for it, and the syntax it reads. */
+export interface CommandShell {
+  exe: string;
+  name: string;
+  family: "posix" | "cmd" | "powershell";
+}
+
 /**
  * The shell commands run through: what Node itself picks for `shell: true` (the command processor named by `ComSpec` on
  * Windows, `/bin/sh` elsewhere), made explicit so the approval preview names the shell that really runs the text.
  */
-export function commandShell(): { exe: string; name: string; family: "posix" | "cmd" | "powershell" } {
+export function commandShell(): CommandShell {
   const exe = process.platform === "win32" ? (process.env["ComSpec"] ?? process.env["COMSPEC"] ?? "cmd.exe") : "/bin/sh";
   const name = (exe.split(/[\\/]/).pop() ?? exe).toLowerCase().replace(/\.exe$/, "");
   return { exe, name: exe.split(/[\\/]/).pop() ?? exe, family: name === "cmd" ? "cmd" : name === "powershell" || name === "pwsh" ? "powershell" : "posix" };
@@ -70,7 +81,7 @@ function onPath(names: readonly string[], env: NodeJS.ProcessEnv): string | unde
  * The shell for `shell: "auto"` when the bundled bash engine is not available: on Windows PowerShell 7 (`pwsh`), then
  * Windows PowerShell 5.1, then the command processor; elsewhere `/bin/sh`.
  */
-export function fallbackShell(env: NodeJS.ProcessEnv = process.env): { exe: string; name: string; family: "posix" | "cmd" | "powershell" } {
+export function fallbackShell(env: NodeJS.ProcessEnv = process.env): CommandShell {
   if (process.platform !== "win32") return commandShell();
   const root = env["SystemRoot"] ?? env["SYSTEMROOT"] ?? "C:\\Windows";
   const exe = onPath(["pwsh.exe"], env) ?? onPath(["powershell.exe"], env) ?? (existsSync(join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")) ? join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : undefined);
@@ -80,6 +91,13 @@ export function fallbackShell(env: NodeJS.ProcessEnv = process.env): { exe: stri
 
 /** After a verified kill the pipes normally close at once; a descendant that kept them open must not hold the run forever. */
 const SETTLE_GRACE_MS = 750;
+
+/** cmd.exe reads its command line up to the first line break and reports success, so the lines after it would be skipped silently. */
+export function assertOneLineForCmd(command: string, shell: CommandShell): void {
+  if (shell.family === "cmd" && /[\r\n]/.test(command.trimEnd())) {
+    throw new ProtocolError("InvalidRequest", "cmd.exe runs only the first line of a command; join the lines with && or use shell: embedded");
+  }
+}
 
 /**
  * Runs `command` through the platform shell with an allow-listed environment. The exit status is the child's real
@@ -93,9 +111,15 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     if (o.signal.aborted) return reject(new ProtocolError("Cancelled", "cancelled before start"));
     const embedded = o.backend === "embedded";
     if (embedded && !o.workerBinary) return reject(new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host"));
+    const shell = nativeShell(o.fallback === true, env);
+    if (!embedded) assertOneLineForCmd(o.command, shell); // a throw here rejects the run
+    const spawnedAt = Date.now();
     const child = embedded
       ? spawn(o.workerBinary as string, ["--shell-worker"], { cwd: o.cwd, env: safeEnv(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" })
-      : spawn(o.command, { shell: (o.fallback === true ? fallbackShell(env) : commandShell()).exe, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+      : spawn(o.command, { shell: shell.exe, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+    const root = trackRoot(child, spawnedAt);
+    const exited = new Promise<void>((r) => child.once("exit", () => r()));
+    const closed = new Promise<void>((r) => child.once("close", () => r()));
     if (child.pid !== undefined) o.onSpawn?.(child.pid);
     const kept = new MaskedWindow();
     /** Bytes the command wrote (before masking). */
@@ -169,20 +193,26 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     let exit: { code: number | null; sig: string | null } | undefined;
     let settled = false;
     const kill = (): void => {
-      if (child.pid === undefined || killing) return;
+      if (root === undefined || killing) return;
       killing = true;
-      const pid = child.pid;
       // An embedded run is asked to stop first so the engine ends its own children; the tree is then terminated and verified either way.
-      const begin = embedded ? new Promise<void>((r) => { send(Kind.Cancel, JSON.stringify({ requestId: "cancel" })); setTimeout(r, WORKER_CANCEL_GRACE_MS).unref(); }) : Promise.resolve();
+      // Who belongs to it is asked before that: a process left behind by a worker and parents that have ended cannot be traced any more.
+      const windDown = async (): Promise<readonly TreeMember[]> => {
+        const seen = await Promise.race([treeMembers(root, MEMBERS_WAIT_MS), sleep(MEMBERS_WAIT_MS)]);
+        send(Kind.Cancel, JSON.stringify({ requestId: "cancel" }));
+        await Promise.race([exited, sleep(WORKER_CANCEL_GRACE_MS)]);
+        return seen ?? [];
+      };
       // A termination that itself failed is reported as an unverified end, never as silence: the run must not settle looking clean.
       const failed: Termination = { outcome: "unknown", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" };
-      void begin.then(() => terminateTree(pid)).catch(() => failed).then((t) => {
-        termination = t;
-        o.onTermination?.(t);
-        maybeSettle();
-        // Normally the pipes closed with the tree. When a survivor keeps them open the run is settled anyway, with the
-        // outcome stated, instead of waiting for a process that was not stopped.
-        setTimeout(() => settle(exit?.code ?? null, exit?.sig ?? null), SETTLE_GRACE_MS).unref();
+      const terminate = async (): Promise<Termination> => terminateTree(root, undefined, embedded ? await windDown() : []);
+      void terminate().catch(() => failed).then(async (t) => {
+        // Normally the pipes closed with the tree. When something keeps them open the run is settled anyway, with the outcome
+        // stated, instead of waiting for a process that was not stopped; and a tree whose output is still held is not gone.
+        if (!exit) await Promise.race([closed, sleep(SETTLE_GRACE_MS)]);
+        termination = t.outcome === "gone" && !exit ? { ...t, outcome: "unknown" } : t;
+        o.onTermination?.(termination);
+        settle(exit?.code ?? null, exit?.sig ?? null);
       });
     };
     const timer = setTimeout(() => {
@@ -224,6 +254,11 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       maybeSettle();
     });
   });
+}
+
+/** The platform shell a native run uses. */
+export function nativeShell(fallback: boolean, env: NodeJS.ProcessEnv = process.env): CommandShell {
+  return fallback ? fallbackShell(env) : commandShell();
 }
 
 /** The most input (command text, cell source) one log keeps. */

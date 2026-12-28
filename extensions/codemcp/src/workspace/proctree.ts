@@ -31,20 +31,62 @@ interface Proc {
   start: number;
 }
 
+/** A process of a tree: its pid and, on Windows, the creation time that tells it from a later process with the same pid. */
+export type TreeMember = { pid: number; start?: number };
+
 /**
- * The processes below `root` according to `procs`, plus `known` ones. A process belongs to the tree when its parent is
- * in the tree and it was not created before that parent, which keeps a reused pid from pulling in a stranger.
- * Returns pid → creation time.
+ * The process a tree starts from, with what tells it from a stranger that got the same pid later. Node keeps the process
+ * handle until it reports the exit, and a pid is not reused while a handle is open: until `exitedAt` is set the pid is
+ * certainly this process, and from then on it may be anybody's.
  */
-export function descendantsOf(root: number, procs: readonly Proc[], known: ReadonlyMap<number, number> = new Map()): Map<number, number> {
+export interface TreeRoot {
+  readonly pid: number;
+  /** Taken right before the spawn. */
+  readonly spawnedAt: number;
+  exitedAt: number | undefined;
+}
+
+/** Follows a child from right after its spawn; undefined when it was not started. */
+export function trackRoot(child: ChildProcess, spawnedAt: number): TreeRoot | undefined {
+  if (child.pid === undefined) return undefined;
+  const root: TreeRoot = { pid: child.pid, spawnedAt, exitedAt: undefined };
+  child.once("exit", () => {
+    root.exitedAt = Date.now();
+  });
+  return root;
+}
+
+/** Windows stamps a process with a clock that ticks every 16 ms, so its creation can read slightly earlier than the call that spawned it. */
+const CLOCK_TICK_MS = 20;
+
+/**
+ * The tree of `root` in a listing. When the root has already ended, its remaining children are found by the parent pid they
+ * still carry, as long as they were created while the root ran: anything older or newer belongs to another process that had the pid.
+ */
+export function treeOf(root: TreeRoot, procs: readonly Proc[]): Map<number, number> {
+  const own = (p: Proc): boolean => root.exitedAt === undefined || (p.start >= root.spawnedAt - CLOCK_TICK_MS && p.start <= root.exitedAt);
+  const self = procs.find((p) => p.pid === root.pid && own(p));
+  const seeds = self ? [self] : procs.filter((p) => p.ppid === root.pid && p.pid !== root.pid && p.start >= root.spawnedAt - CLOCK_TICK_MS && own(p));
+  return descendantsOf(root.pid, procs, new Map(seeds.map((p) => [p.pid, p.start])));
+}
+
+/**
+ * The processes below `root` according to `procs`. With `known` the tree is what is already known of it (the root's pid alone
+ * proves nothing any more) and what those processes started. A process belongs to the tree when its parent is in the tree and
+ * it was created while that parent had the pid, which keeps a reused pid from pulling in a stranger. Returns pid → creation time.
+ */
+export function descendantsOf(root: number, procs: readonly Proc[], known?: ReadonlyMap<number, number>): Map<number, number> {
   const tree = new Map<number, number>(known);
-  const rootProc = procs.find((p) => p.pid === root && (tree.get(root) === undefined || tree.get(root) === p.start));
-  if (rootProc) tree.set(root, rootProc.start);
+  const now = new Map(procs.map((p) => [p.pid, p.start]));
+  const rootStart = now.get(root);
+  if (known === undefined && rootStart !== undefined) tree.set(root, rootStart);
   for (let grew = true; grew; ) {
     grew = false;
     for (const p of procs) {
       const parentStart = tree.get(p.ppid);
       if (parentStart === undefined || p.start < parentStart) continue;
+      const holder = now.get(p.ppid);
+      if (holder !== undefined && holder !== parentStart && p.start >= holder) continue; // the child of a stranger that reused the parent's pid
       if (tree.get(p.pid) === p.start) continue;
       if (tree.has(p.pid) && tree.get(p.pid) !== p.start) continue; // a different process reusing a known pid
       tree.set(p.pid, p.start);
@@ -195,23 +237,43 @@ function taskkill(args: string[], timeoutMs: number): Promise<number | undefined
   });
 }
 
-async function terminateWindows(pid: number, deadline: number, seed?: readonly { pid: number; start?: number }[]): Promise<Termination> {
+const membersOf = (tree: ReadonlyMap<number, number>): TreeMember[] => [...tree].map(([pid, start]) => ({ pid, start }));
+
+/**
+ * The members of a tree right now, for a later {@link terminateTree}: asked for before a root is told to wind down, because
+ * a process whose parents have all ended cannot be traced to the root any more. Empty where the listing is unavailable or not needed.
+ */
+export async function treeMembers(root: TreeRoot, timeoutMs: number): Promise<readonly TreeMember[]> {
+  if (process.platform !== "win32") return [];
+  const procs = await listWindowsBatched(timeoutMs);
+  return procs ? membersOf(treeOf(root, procs)) : [];
+}
+
+/** `seen`: members identified earlier. `rootToo` is false for a retry, which looks only at those and never at the root's pid. */
+async function terminateWindows(target: number | TreeRoot, deadline: number, seen: readonly TreeMember[], rootToo: boolean): Promise<Termination> {
   const left = (): number => Math.max(1000, deadline - Date.now());
-  const members = (m: ReadonlyMap<number, number>): { pid: number; start: number }[] => [...m].map(([p, start]) => ({ pid: p, start }));
-  // The tree as it is before the kill: the descendants that the kill must remove, each with its creation time. A retry starts
-  // from the members an earlier attempt identified and kills only those (matched by creation time), never the bare root pid.
+  const root = typeof target === "number" ? undefined : target;
+  const pid = root?.pid ?? (target as number);
+  // The tree as it is before the kill: the descendants that the kill must remove, each with its creation time.
   const before = await listWindowsBatched(left());
-  const known = seed ? new Map(seed.flatMap((m): [number, number][] => (m.start === undefined ? [] : [[m.pid, m.start]]))) : before ? descendantsOf(pid, before) : new Map<number, number>();
-  if (!seed) await taskkill(["/PID", String(pid), "/T", "/F"], left());
-  if (!before) return { outcome: "unknown", survivors: 0, method: "taskkill", members: members(known) };
+  const known = new Map(seen.flatMap((m): [number, number][] => (m.start === undefined ? [] : [[m.pid, m.start]])));
+  if (rootToo) {
+    // A bare pid that no longer runs says nothing about when it ran, so processes that name it as their parent may be anybody's:
+    // they are neither killed nor called gone.
+    if (root === undefined && before && !before.some((p) => p.pid === pid)) return { outcome: before.some((p) => p.ppid === pid) ? "unknown" : "gone", survivors: 0, method: "taskkill" };
+    if (before) for (const [p, start] of root ? treeOf(root, before) : descendantsOf(pid, before)) known.set(p, start);
+    // Asked at the last moment: once the root has ended its pid may be a stranger's, and only identified members are killed below.
+    if (root?.exitedAt === undefined) await taskkill(["/PID", String(pid), "/T", "/F"], left());
+  }
+  if (!before) return { outcome: "unknown", survivors: 0, method: "taskkill", members: membersOf(known) };
   for (;;) {
     const now = await listWindowsBatched(left());
-    if (!now) return { outcome: "unknown", survivors: 0, method: "taskkill", members: members(known) };
+    if (!now) return { outcome: "unknown", survivors: 0, method: "taskkill", members: membersOf(known) };
     // Still running: known members (same pid and creation time) and anything they have started since.
     const grown = descendantsOf(pid, now, known);
     const alive = [...grown].filter(([p, start]) => now.some((q) => q.pid === p && q.start === start));
     if (alive.length === 0) return { outcome: "gone", survivors: 0, method: "taskkill" };
-    if (Date.now() >= deadline) return { outcome: "survivors", survivors: alive.length, method: "taskkill", members: members(new Map(alive)) };
+    if (Date.now() >= deadline) return { outcome: "survivors", survivors: alive.length, method: "taskkill", members: membersOf(new Map(alive)) };
     // Only processes proven to descend from the one CodeMCP started are ever killed here.
     await Promise.all(alive.map(([p]) => taskkill(["/PID", String(p), "/F"], left())));
     await sleep(150);
@@ -321,14 +383,18 @@ async function terminatePosix(pid: number, deadline: number): Promise<Terminatio
 }
 
 /**
- * Kills the process `pid` (which CodeMCP started) and everything it started, then proves the outcome instead of assuming
+ * Kills the process `target` (which CodeMCP started) and everything it started, then proves the outcome instead of assuming
  * it: Unix signals the process group and probes it until it no longer exists; Windows lists the tree before the kill,
  * runs `taskkill /T /F`, and re-lists until none of the known processes (matched by pid and creation time, so a reused
  * pid is never mistaken) nor anything they started is left, retrying the survivors. Bounded by `deadlineMs`.
+ *
+ * Whoever holds the child passes its {@link TreeRoot}: a root that has already ended is then not killed by its pid, and what
+ * it left running is still found. A bare pid is only for a process known to run. `seen` adds members identified earlier.
  */
-export function terminateTree(pid: number, deadlineMs = TERMINATE_DEADLINE_MS): Promise<Termination> {
+export function terminateTree(target: number | TreeRoot, deadlineMs = TERMINATE_DEADLINE_MS, seen: readonly TreeMember[] = []): Promise<Termination> {
   const deadline = Date.now() + deadlineMs;
-  return process.platform === "win32" ? terminateWindows(pid, deadline) : terminatePosix(pid, deadline);
+  if (process.platform === "win32") return terminateWindows(target, deadline, seen, true);
+  return terminatePosix(typeof target === "number" ? target : target.pid, deadline);
 }
 
 /**
@@ -340,7 +406,7 @@ export async function retryTermination(pid: number, prior: Termination, deadline
   // Nothing identified earlier means nothing can be looked at safely: a bare pid may have been reused, so the answer stands.
   if ((prior.members?.length ?? 0) === 0 && (process.platform === "win32" || prior.group === undefined)) return prior;
   const deadline = Date.now() + deadlineMs;
-  if (process.platform === "win32") return terminateWindows(pid, deadline, prior.members ?? []);
+  if (process.platform === "win32") return terminateWindows(pid, deadline, prior.members ?? [], false);
   const known = (prior.members ?? []).map((m) => m.pid);
   const group = prior.group ?? true;
   const s = await probePosix(pid, group, known);

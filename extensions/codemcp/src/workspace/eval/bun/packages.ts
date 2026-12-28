@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { terminateTree } from "../../proctree.js";
+import { terminateTree, trackRoot } from "../../proctree.js";
 
 export type InstallErrorCode = "invalid" | "denied" | "offline" | "timeout" | "cancelled" | "failed";
 
@@ -126,6 +126,7 @@ export async function installPackages(run: InstallRun): Promise<InstallOutcome> 
   const args = ["add", "--no-progress", "--no-env-file", "--cache-dir", join(run.kernelDir, "cache"), ...(run.scripts ? ["--trust"] : ["--ignore-scripts"]), ...run.specs];
   await mkdir(join(run.kernelDir, "tmp"), { recursive: true, mode: 0o700 });
 
+  const spawnedAt = Date.now();
   const child = spawn(run.bunPath, args, {
     cwd: run.pkgDir,
     env: run.env,
@@ -133,6 +134,7 @@ export async function installPackages(run: InstallRun): Promise<InstallOutcome> 
     windowsHide: true,
     detached: process.platform !== "win32",
   });
+  const root = trackRoot(child, spawnedAt);
   let output = "";
   const pump = (stream: NodeJS.ReadableStream): void => {
     const decoder = new StringDecoder("utf8");
@@ -162,7 +164,7 @@ export async function installPackages(run: InstallRun): Promise<InstallOutcome> 
   const kill = (why: "timeout" | "cancelled"): void => {
     if (ended) return;
     ended = why;
-    if (child.pid !== undefined) void terminateTree(child.pid);
+    if (root !== undefined) void terminateTree(root);
   };
   const timer = setTimeout(() => kill("timeout"), run.timeoutMs);
   const onAbort = (): void => kill("cancelled");

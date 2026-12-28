@@ -10,7 +10,7 @@ import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
-import { terminateTree, type Termination } from "../../proctree.js";
+import { terminateTree, trackRoot, type Termination, type TreeRoot } from "../../proctree.js";
 import { FrameDecoder, FrameError, encodeFrame, type Frame, type HostFrameType } from "../frames.js";
 import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec, KernelToolSpec } from "../types.js";
 import type { Interpreter } from "./resolver.js";
@@ -131,7 +131,7 @@ export class PythonKernel implements KernelHandle {
   private resetCount = 0;
   private markerCheck: (() => void) | undefined;
 
-  private constructor(private readonly child: ChildProcess, private readonly cfg: KernelConfig, readonly info: { python: string; features: Record<string, boolean> }, decoder: FrameDecoder, exited: PythonKernel["exited"]) {
+  private constructor(private readonly child: ChildProcess, private readonly root: TreeRoot | undefined, private readonly cfg: KernelConfig, readonly info: { python: string; features: Record<string, boolean> }, decoder: FrameDecoder, exited: PythonKernel["exited"]) {
     this.decoder = decoder;
     this.exited = exited;
   }
@@ -147,6 +147,7 @@ export class PythonKernel implements KernelHandle {
     if (process.platform === "win32") for (const k of ["SystemRoot", "SYSTEMROOT"]) if (env[k] === undefined && process.env[k] !== undefined) env[k] = process.env[k];
     // The interpreter reads its own location, and the runner never needs a startup hook of the user's.
     delete env["PYTHONSTARTUP"];
+    const spawnedAt = Date.now();
     const child = spawn(interpreter.executable, ["-u", "-X", "utf8", cfg.runnerPath], {
       cwd: spec.cwd,
       env,
@@ -154,6 +155,7 @@ export class PythonKernel implements KernelHandle {
       detached: process.platform !== "win32", // its own process group: the whole tree can be signalled without touching the host
       windowsHide: true,
     });
+    const root = trackRoot(child, spawnedAt);
     const exited = new Promise<{ code: number | null; signal: string | null }>((resolve) => {
       child.once("exit", (code, sig) => resolve({ code, signal: sig }));
       child.once("error", () => resolve({ code: null, signal: null }));
@@ -161,7 +163,7 @@ export class PythonKernel implements KernelHandle {
     if (child.pid === undefined || !child.stdio[3] || !child.stdio[4]) {
       throw new ProtocolError("UnsupportedCapability", "the Python interpreter could not be started");
     }
-    const kernel = new PythonKernel(child, cfg, { python: interpreter.version, features: {} }, new FrameDecoder(spec.nonce, spec.maxFrameBytes), exited);
+    const kernel = new PythonKernel(child, root, cfg, { python: interpreter.version, features: {} }, new FrameDecoder(spec.nonce, spec.maxFrameBytes), exited);
     let readyFrame: Frame | undefined;
     const ready = new Promise<void>((resolve, reject) => {
       kernel.onReady = (f) => {
@@ -493,8 +495,7 @@ export class PythonKernel implements KernelHandle {
   }
 
   private kill(): Promise<Termination> {
-    const pid = this.child.pid;
-    this.killing ??= pid === undefined ? Promise.resolve({ outcome: "gone", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" } as Termination) : terminateTree(pid);
+    this.killing ??= this.root === undefined ? Promise.resolve({ outcome: "gone", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" } as Termination) : terminateTree(this.root);
     return this.killing;
   }
 

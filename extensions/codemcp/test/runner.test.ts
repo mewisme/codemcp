@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { descendantsOf, terminateTree, type Termination } from "../src/workspace/proctree.js";
-import { runCommand } from "../src/workspace/runner.js";
+import { commandShell, runCommand } from "../src/workspace/runner.js";
 
 const node = (code: string): string => `"${process.execPath}" -e "${code.replace(/"/g, '\\"')}"`;
 const base = { cwd: tmpdir(), timeoutMs: 20_000, signal: new AbortController().signal };
@@ -30,6 +30,11 @@ describe("runCommand", () => {
     expect(ok.output).toContain("err");
     const bad = await runCommand({ ...base, command: node("process.exit(7)") });
     expect(bad.exitCode).toBe(7);
+  });
+
+  it.skipIf(commandShell().family !== "cmd")("refuses several lines for cmd.exe, which would run only the first", async () => {
+    await expect(runCommand({ ...base, command: "echo one\necho two" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect((await runCommand({ ...base, command: "echo one\r\n" })).output.trim()).toBe("one");
   });
 
   it("times out, kills the whole process tree and says so", async () => {
