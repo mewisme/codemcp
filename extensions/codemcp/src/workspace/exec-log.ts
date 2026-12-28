@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { appendFile, open, readFile, rm, writeFile, type FileHandle } from "node:fs/promises";
+import { charBoundary } from "@codemcp/protocol";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -774,4 +775,12 @@ export class ExecLogStore {
     await Promise.all(chains).catch(() => undefined);
     remove();
   }
+}
+
+/** How much of the last output a call that is still running shows. */
+export const TAIL_CHARS = 4000;
+
+/** The end of `output`, never cut inside a character. */
+export function lastOutput(output: string): string {
+  return output.length <= TAIL_CHARS ? output : output.slice(charBoundary(output, output.length - TAIL_CHARS));
 }

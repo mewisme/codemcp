@@ -1,7 +1,7 @@
 // What a cell's output becomes: ordered, masked, bounded in memory, spilled to a private artifact when it outgrows the inline
 // window, and never marked complete when something was left out.
 import type { ArtifactInfo, ArtifactWriter } from "../artifacts.js";
-import type { LogHandle } from "../exec-log.js";
+import { TAIL_CHARS, lastOutput, type LogHandle } from "../exec-log.js";
 import { StreamMasker, maskSecrets } from "../redact.js";
 import type { EvalDisplay } from "./types.js";
 
@@ -123,6 +123,7 @@ export class OutputCollector {
   private omittedDisplays = 0;
   private last: "stdout" | "stderr" | "display" | undefined;
   private endsWithNewline = true;
+  private recent = "";
   private closed = false;
 
   private readonly spilledImages: { index: number; writer: ArtifactWriter; mime: string; bytes: number }[] = [];
@@ -136,6 +137,11 @@ export class OutputCollector {
     this.maskErr = new StreamMasker(secrets);
   }
 
+  /** The last of the masked output so far, for a cell that is still running. */
+  tail(): string {
+    return lastOutput(this.recent);
+  }
+
   /** Appends to the ordered transcript. The writer and the in-memory windows switch at the same byte count, so output is never cut without an artifact holding it. */
   private transcript(kind: "stdout" | "stderr" | "display", text: string, label = ""): void {
     let piece = text;
@@ -145,6 +151,8 @@ export class OutputCollector {
     }
     if (piece.length > 0) this.endsWithNewline = piece.endsWith("\n");
     this.last = kind;
+    this.recent += piece;
+    if (this.recent.length > 2 * TAIL_CHARS) this.recent = lastOutput(this.recent);
     this.transcriptBytes += Buffer.byteLength(piece);
     this.spill?.write(piece);
     if (this.transcriptBytes > LIMITS.inlineBytes) {

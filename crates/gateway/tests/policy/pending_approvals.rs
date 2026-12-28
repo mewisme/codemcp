@@ -94,14 +94,16 @@ impl Person {
                 let tool = e.payload["tool"].as_str().unwrap_or("").to_owned();
                 me.ran.lock().unwrap().push(tool.clone());
                 let op = e.payload["operationId"].as_str().unwrap_or("").to_owned();
-                if tool == "run_command" {
+                if tool == "run_command" || tool == "execute" {
                     me.commands
                         .lock()
                         .unwrap()
                         .push((e.payload["args"].clone(), op.clone()));
                 }
-                if e.payload["args"]["command"]
+                let args = &e.payload["args"];
+                if args["command"]
                     .as_str()
+                    .or(args["code"].as_str())
                     .is_some_and(|c| c.starts_with("slow"))
                 {
                     let until = Instant::now() + Duration::from_secs(20);
@@ -621,6 +623,92 @@ async fn a_handoff_waits_for_a_long_command_and_then_blocks_without_stopping_it(
     let r = follow(&m, &id, 5_000).await;
     assert_eq!(structured(&r)["status"], "done", "{r}");
     other.close();
+    h.end().await;
+}
+
+fn cell(code: &str) -> Value {
+    json!({"language": "py", "code": code})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cell_answered_because_it_runs_long_keeps_its_tools() {
+    let h = Rig::new("long-cell").await;
+    let m = h.listed().await;
+    h.person.decide("allowOnce");
+    let r = m.call("execute", cell("slow cell")).await;
+    assert_eq!(structured(&r)["status"], "running", "{r}");
+    let id = structured(&r)["callId"].clone();
+    let (args, op) = h.person.commands.lock().unwrap()[0].clone();
+    assert_eq!(args["timeoutMs"], 600_000);
+
+    let nested = |request: &str, tool: &str, args: Value| {
+        h.win.request(
+            "eval.toolCall",
+            json!({"parentOperationId": op, "requestId": request, "tool": tool, "args": args}),
+        )
+    };
+    let read = nested("n1", "read_file", json!({"path": "a.txt"})).await;
+    assert!(read.error.is_none(), "{read:?}");
+    assert_eq!(h.person.runs("read_file"), 1);
+
+    // A call of the cell that needs the owner shows on the ticket of the cell.
+    *h.person.answer.lock().unwrap() = None;
+    let (written, ()) = tokio::join!(
+        nested("n2", "write_file", json!({"path": "b", "content": "x"})),
+        async {
+            eventually(|| h.person.prompts() == 2, "the prompt of the nested call").await;
+            let r = follow(&m, &id, 10).await;
+            assert_eq!(structured(&r)["status"], "pending_approval", "{r}");
+            h.person.decide("allowOnce");
+        }
+    );
+    assert!(written.error.is_none(), "{written:?}");
+    assert_eq!(h.person.runs("write_file"), 1);
+
+    h.person.released.store(true, SeqCst);
+    let r = follow(&m, &id, 5_000).await;
+    assert_eq!(structured(&r)["status"], "done", "{r}");
+    // The cell is over, and so is its right to call tools.
+    let late = nested("n3", "read_file", json!({"path": "a.txt"})).await;
+    assert!(late.error.is_some(), "{late:?}");
+    h.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stopping_a_long_cell_ends_it_and_its_tools_and_background_stays_as_it_was() {
+    let h = Rig::new("long-cell-stop").await;
+    let m = Arc::new(h.listed().await);
+    h.person.decide("allowOnce");
+    let r = m.call("execute", cell("slow one")).await;
+    let id = structured(&r)["callId"].clone();
+    let op = h.person.commands.lock().unwrap()[0].1.clone();
+    let r = m.call("process_cancel", json!({"callId": id})).await;
+    assert_eq!(structured(&r)["status"], "cancelled", "{r}");
+    assert!(h.person.cancelled.lock().unwrap().contains(&op));
+    let late = h
+        .win
+        .request(
+            "eval.toolCall",
+            json!({"parentOperationId": op, "requestId": "n1", "tool": "read_file", "args": {"path": "a"}}),
+        )
+        .await;
+    assert!(late.error.is_some(), "{late:?}");
+
+    // `background: true` is left to the host: no early answer of the gateway and no longer time limit.
+    let caller = Arc::clone(&m);
+    let background = tokio::spawn(async move {
+        caller
+            .call(
+                "execute",
+                json!({"language": "py", "code": "slow two", "background": true}),
+            )
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(!background.is_finished());
+    assert!(h.person.commands.lock().unwrap().last().unwrap().0["timeoutMs"].is_null());
+    h.person.released.store(true, SeqCst);
+    assert_eq!(text(&background.await.unwrap()), "ran execute");
     h.end().await;
 }
 

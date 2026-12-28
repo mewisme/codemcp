@@ -11,7 +11,9 @@ guides:
 ---
 # Execute background jobs
 
-An `execute` call is synchronous by default: it returns when the cell ends, and a cell that outlives its call is stopped. For a cell you expect to be long, opt in with `background: true`.
+A cell that still runs 45 seconds after its call arrived is answered with `status: running` and a `callId`, and goes on: its `tool.*` calls keep working, `wait` (`action: call`) returns its output tail and then its result, `process_cancel` (`callId`) stops it. Do not repeat the call. Such a cell may run 10 minutes unless `timeoutMs` says otherwise. A cell started by another cell or a subagent, or by a client without `wait`, stays in its call (default 120000).
+
+`background: true` is different: the call returns after `foregroundMs` with a job, and the cell LOSES the CodeMCP tools. Use it only for a cell that needs no tools and that you want to leave at once.
 
 ## Flow
 

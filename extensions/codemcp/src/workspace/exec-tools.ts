@@ -7,7 +7,7 @@ import { isSensitivePath, splitRelative } from "./fsguard.js";
 import { requireRootIndex, rootIndexOf } from "./roots.js";
 import { displayCommand, secretValues } from "./redact.js";
 import { assertOneLineForCmd, nativeShell, writeLogInput } from "./runner.js";
-import { NO_LOG } from "./exec-log.js";
+import { NO_LOG, lastOutput } from "./exec-log.js";
 import { describeProcess, type ProcessRecord } from "./processes.js";
 import { optimizeOutput, type OutputMode } from "./output-intel.js";
 import { MAX_CASES, MAX_REPORT_BYTES, parseReport, type ParsedReport, type TestCase } from "./testreport.js";
@@ -27,14 +27,6 @@ export function shellBackendOf(a: Args, workerAvailable: boolean): { backend: "n
   if (s === "embedded") return { backend: "embedded", fallback: false };
   if (s === "native") return { backend: "native", fallback: false };
   return workerAvailable ? { backend: "embedded", fallback: false } : { backend: "native", fallback: true };
-}
-
-/** How much of the last output a call that is still running shows. */
-export const TAIL_CHARS = 4000;
-
-/** The end of `output`, never cut inside a character. */
-export function lastOutput(output: string): string {
-  return output.length <= TAIL_CHARS ? output : output.slice(charBoundary(output, output.length - TAIL_CHARS));
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;

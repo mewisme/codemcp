@@ -1769,8 +1769,14 @@ fn now_ms() -> u64 {
 const LONG_TIMEOUT_MS: u64 = 600_000;
 
 /// Whether a direct call of this tool that still runs after [`crate::Config::run_inline`] is answered and goes on.
-fn detaches_when_long(tool: &str, _args: &Value) -> bool {
-    matches!(tool, "run_command" | "test_run")
+fn detaches_when_long(tool: &str, args: &Value) -> bool {
+    match tool {
+        "run_command" | "test_run" => true,
+        // `background: true` is the caller's own way of detaching, which gives up the CodeMCP tools of the cell. A cell
+        // answered because it ran long keeps them: its call goes on.
+        "execute" => args.get("background").and_then(Value::as_bool) != Some(true),
+        _ => false,
+    }
 }
 
 /// Time budget of a call: the command timeout (plus slack) for `run_command` and `test_run`, a fixed budget otherwise.

@@ -281,6 +281,12 @@ impl Ticket {
                 "expiresAt": self.expires_ms.load(Ordering::Relaxed),
             });
         }
+        // A call of a cell that waits for the owner says so: the ticket itself runs.
+        let status = if status == "pending" {
+            "pending_approval"
+        } else {
+            status
+        };
         let mut v = json!({"callId": self.id, "tool": self.tool, "status": status});
         if let (None, Some(run)) = (&s.outcome, &s.run) {
             v["elapsedMs"] =
@@ -308,9 +314,6 @@ impl Ticket {
             call = spelled(&next),
         );
         let mut v = self.view();
-        if v["status"] == "pending" {
-            v["status"] = json!("pending_approval");
-        }
         v["next"] = next;
         json!({"content": [{"type": "text", "text": text}], "structuredContent": v})
     }
@@ -359,7 +362,7 @@ impl Ticket {
         let content = match &s.outcome {
             None => {
                 view["next"] = next;
-                vec![line(if status == "pending" {
+                vec![line(if status.starts_with("pending") {
                     "Still waiting for the owner. Make this same call again.".to_owned()
                 } else {
                     format!("`{tool}` is running. Make this same call again for its result.")

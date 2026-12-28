@@ -69,6 +69,8 @@ export interface EvalCall {
   artifacts: ArtifactStore | undefined;
   /** Where the masked stdout and stderr of the cell are kept as an execution log; absent, nothing is logged. */
   execLog?: ExecLogStore | undefined;
+  /** Says where the last output of the cell is read while it runs. */
+  live?: ((tail: () => string) => void) | undefined;
 }
 
 /** What a call to `execute` ends in: a cell state, or `background` when the cell keeps running and the call returns a job. */
@@ -503,6 +505,7 @@ export class EvalManager {
     const log = call.execLog?.open({ source: "eval", title: `${k.runtime} cell: ${maskSecrets((args.title ?? firstLine).replace(/\s+/g, " ").trim(), secrets).slice(0, 120)}`, operationId: env.operationId, generation: env.activationGeneration, workspace: env.workspaceIdentity, ref: cellId }) ?? NO_LOG;
     writeLogInput(log, args.code, secrets);
     const collector = new OutputCollector(secrets, spill, call.artifacts ? () => call.artifacts!.writer(env, "eval-image", 0) : undefined, log);
+    call.live?.(() => collector.tail());
     const notes: NonNullable<EvalOutput["notes"]> = [];
     let installNotes = 0;
     const isLive = (): boolean => {
