@@ -12,8 +12,6 @@ export type Tone = "ok" | "warn" | "error" | "neutral";
 
 export interface Badge { label: string; tone: Tone; icon: string }
 
-export interface Card { title: string; status: string; tone: Tone; icon: string; text?: string; route: Route }
-
 /** One line of a list of things: what it is, how it is, and the one thing that can be done with it. */
 export interface Row {
   id: string;
@@ -105,8 +103,6 @@ export type Block =
   /** `wide`: a long paragraph that still uses the whole content width. */
   | { t: "text"; text: string; tone?: Tone; small?: boolean; wide?: boolean }
   | { t: "banner"; tone: Tone; icon: string; title: string; text?: string; actions?: Button[] }
-  | { t: "cards"; label: string; items: Card[] }
-  | { t: "metrics"; label: string; items: { label: string; value: string; icon?: string; tone?: Tone }[] }
   | { t: "list"; label: string; items: Item[]; layout?: "rows" | "tiles"; /** Full-width, responsive action buttons inside attention/workspace cards. */ actionLayout?: "card"; empty?: { title: string; text: string; actions?: Button[] } }
   /**
    * A list (`primary`, whose chosen row is `selected`) and that row's `detail`: side by side when the region is wide, else
@@ -126,7 +122,7 @@ export type Block =
   | { t: "source"; label: string; title: string; language: "javascript" | "typescript" | "python"; text: string; preview?: string; folded: number; copy?: string }
   | { t: "terms"; items: { term: string; text: string }[] }
   | { t: "table"; label: string; head: string[]; rows: (string | Cell)[][] }
-  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; /** Disable pagination for concise reference inventories; all rows are displayed. */ pagination?: boolean; empty?: { title: string; text: string }; /** Density hint for shorter grids; both compact and regular grids keep readable column minimums and horizontal scroll. */ compact?: boolean; /** Prefer roomier one-line columns for log-like data (all table cells remain on one line). */ nowrap?: boolean; /** The rows are only the newest part of a longer list the host keeps: `total` rows exist, and `more` is sent when the person pages past what is loaded. Filtering and sorting belong to the host then (the grid offers neither). */ remote?: { total: number; more: Button }; /** Rows whose cell in column `col` is one of `values` start hidden by that column's filter; the person can show them again. */ hideByDefault?: { col: number; values: string[] } }
+  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; /** Disable pagination for concise reference inventories; all rows are displayed. */ pagination?: boolean; empty?: { title: string; text: string }; /** Density hint for shorter grids; both compact and regular grids keep readable column minimums and horizontal scroll. */ compact?: boolean; /** Prefer roomier one-line columns for log-like data (all table cells remain on one line). */ nowrap?: boolean; /** Rows whose cell in column `col` is one of `values` start hidden by that column's filter; the person can show them again. */ hideByDefault?: { col: number; values: string[] } }
   | { t: "authPolicy"; policy: AuthPolicyModel }
   | ({ t: "search" } & SearchField)
   /** An editable form the host described (values, constraints, where each value comes from); never carries a secret value. */
@@ -136,12 +132,6 @@ export type Block =
   | { t: "pairing"; qr?: string; qrLabel: string; codeLabel: string; code: string; linkLabel: string; link: string; countdownLabel: string; expiresAtMs: number; open: Button; cancel: Button }
   /** A short non-secret value with a Copy button (a hostname, an example address). */
   | { t: "copy"; label: string; text: string; /** A bearer value (a pairing code): drawn but not read aloud by default, copyable with the button. */ concealed?: boolean }
-  /** A picture of a QR code as the host verified it (plain svg only); the page shows it as an image, never as markup. */
-  | { t: "qr"; label: string; svg: string }
-  /** A live "expires in" text counted down by the page from an absolute time. */
-  | { t: "countdown"; label: string; expiresAtMs: number }
-  /** Counts the host computed from what the page lists (never invented): `donut` splits a total into outcomes, `shares` ranks parts of a whole in one stacked bar. `summary` says the same in words. */
-  | { t: "chart"; kind: "donut" | "shares"; label: string; summary: string; items: { label: string; value: number; tone: Tone }[] }
   /** A chronology: one entry per recorded step, oldest first, each with its own time, state and icon. */
   | { t: "timeline"; label: string; items: { title: string; time: string; status?: string; tone: Tone; icon: string }[]; empty?: { title: string; text: string } }
   | { t: "tabs"; label: string; items: { label: string; route: Route; active: boolean; count?: number }[]; actions?: Button[]; menu?: Button[] };

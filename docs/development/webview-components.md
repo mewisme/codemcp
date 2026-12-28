@@ -1,7 +1,7 @@
 # Webview component inventory
 
-Every item of the shadcn core catalogue and of the five registries wired in `extensions/codemcp/components.json` (@dashboardcn, @reui,
-@localmode, @evilcharts, @diceui) was fetched with `shadcn view` and scanned for Base UI or React Aria imports, network calls, remote
+Every item of the shadcn core catalogue, of the three registries wired in `extensions/codemcp/components.json` (@reui, @localmode,
+@diceui) and of two reviewed but not used (@dashboardcn, @evilcharts) was fetched with `shadcn view` and scanned for Base UI or React Aria imports, network calls, remote
 URLs, `eval`, injected HTML or `<style>` elements (CSP), Next.js and analytics code. Status: **used** (imported by a Control
 Center route or by a component a route renders), **applicable-alternative** (clean and fitting, but another component already serves
 or the host does not send the data yet), **not-applicable** (no CodeMCP feature needs it), **blocked** (breaks a rule, is licensed
@@ -97,12 +97,12 @@ sorting/filtering behavior and styling.
 
 | Source | Items | used | applicable-alternative | not-applicable | blocked |
 | --- | --- | --- | --- | --- | --- |
-| @diceui | 277 | 2 | 7 | 231 | 37 |
+| @diceui | 277 | 1 | 8 | 231 | 37 |
 | @reui | 82 | 1 | 16 | 54 | 11 |
-| @dashboardcn | 54 | 2 | 19 | 32 | 1 |
+| @dashboardcn | 54 | 0 | 21 | 32 | 1 |
 | @localmode | 147 | 1 | 12 | 123 | 11 |
-| @evilcharts | 302 | 5 | 6 | 282 | 9 |
-| @shadcn | 219 | 36 | 1 | 181 | 1 |
+| @evilcharts | 302 | 0 | 11 | 282 | 9 |
+| @shadcn | 219 | 35 | 1 | 182 | 1 |
 
 Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github.com/guillermolg00/morphicons (`npm view morphicons license` = MIT, zero runtime dependencies, no network, sets SVG attributes only). **Used**: `components/app/morph-chevron.tsx`, the disclosure chevron of every `disclosure` block (Control Center pages with folded sections); `reducedMotion="user"` swaps without animating when the OS asks for less motion.
 
@@ -117,7 +117,7 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 | used | button | components/app/action-button.tsx: installed (Radix) |
 | used | popover | webview/control-center/tables/grid-toolbar.tsx (the filters disclosure) and the faceted filter: installed (Radix) |
 | used | separator, direction | components/data-table (faceted filter, view options, table) and the Item/Field/Decision page layouts: installed (Radix) |
-| used | collapsible, radio-group, scroll-area | webview/control-center/blocks.tsx (`disclosure`, `radios`, `pre`/`table` blocks): installed (Radix) |
+| used | collapsible, radio-group | webview/control-center/blocks.tsx (`disclosure` blocks) and page-dialog.tsx (a choice): installed (Radix) |
 | used | item, progress | webview/control-center/blocks.tsx: `list` rows are `Item`s (ItemRow); a pending download with a measured size shows `Progress` (host `Item.progress`, runtimes-page.ts pendingItems; never drawn without a real total) |
 | used | tabs | webview/control-center/blocks.tsx: the host `tabs` block (tools and data pages, route navigation) |
 | used | toggle-group, toggle | webview/control-center/blocks.tsx: the host `filters` block is a single-choice group (`ToggleGroup type=single`; items are `role=radio`) |
@@ -133,7 +133,8 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 | used | select | components/data-table/data-table-pagination.tsx: installed (Radix) |
 | used | table | components/data-table/data-table.tsx and the `table` block: installed (Radix) |
 | used | utils | every component: cn() from the `cn` package |
-| applicable-alternative | chart | injects a <style> element (CSP); EvilCharts container (adapted) is used instead |
+| applicable-alternative | chart | injects a <style> element (CSP); no page draws a chart |
+| not-applicable | scroll-area | removed: every scrolling region uses the browser's own scrollbar in the theme's colours |
 | not-applicable | alert-dialog | removed: every confirmation is a host decision (a VS Code modal or an approval page); the Webview never asks twice |
 | not-applicable | avatar | removed: the host sends no images (Telegram accounts have names only; no network image loads in the CSP) |
 | not-applicable | breadcrumb | removed: the pages are flat (tools and data are `tabs`); a trail would repeat the page title |
@@ -168,8 +169,7 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 | Status | Items | Where used / reason |
 | --- | --- | --- |
 | used | faceted | DiceTables tables: used by DiceTables (src/components/ui/faceted.tsx, `@base-ui` utilities replaced by src/lib/headless.ts) |
-| used | status | components/app/tone-status.tsx: header status chips (App.tsx) and Overview cards (`cards` blocks): adopted |
-| applicable-alternative | checkbox-group, circular-progress, combobox, gauge, listbox, stat, tags-input | clean Radix source; a shadcn/native control or an existing block already covers the host feature |
+| applicable-alternative | checkbox-group, circular-progress, combobox, gauge, listbox, stat, status, tags-input | clean Radix source; a shadcn/native control or an existing block already covers the host feature |
 | not-applicable | avatar-group, color-swatch, mask-input, mention, presentation, segmented-input, stack | no feature in the Control Center needs it (editor, media, file, scheduling or marketing widget) |
 | not-applicable | action-bar-demo, action-bar-position-demo, angle-slider-demo, angle-slider-controlled-demo, angle-slider-range-demo, angle-slider-themes-demo, angle-slider-form-demo, avatar-group-demo, avatar-group-truncation-demo, avatar-group-rtl-demo, avatar-group-icons-demo, avatar-group-custom-overflow-demo, badge-overflow-demo, badge-overflow-multiline-demo, … (+201) | example/demo of a catalogue item |
 | not-applicable | utils, compose-refs, direction-provider, hitbox, pending, presence, presentation-zoom-select, skip-nav, form | internal helper, pulled in by the items that need it |
@@ -181,7 +181,7 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 
 | Status | Items | Where used / reason |
 | --- | --- | --- |
-| used | timeline | webview/control-center/chart-blocks.tsx (`timeline` block): Activity page, call details, Timeline tab: adopted |
+| used | timeline | webview/control-center/timeline-block.tsx (`timeline` block): Activity page, call details, Timeline tab: adopted |
 | applicable-alternative | alert, badge, code-block, code-block-highlight, data-grid-cell-selection, data-grid-column-filter, data-grid-column-header, data-grid-column-visibility, data-grid-pagination, data-grid-table, data-grid-table-dnd, data-grid-table-dnd-rows, data-grid-table-virtual, date-selector, … (+2) | duplicates a shadcn item already installed, or the Dice UI data table owns this surface |
 | not-applicable | cascader-async, cascader-context, cascader-i18n, cascader-lib, cascader-types, cascader-virtual, color-picker, data-grid-i18n, event-calendar, event-calendar-agenda-view, event-calendar-content, event-calendar-dnd, event-calendar-event, event-calendar-i18n, … (+40) | no feature in the Control Center needs it (calendar, gantt, kanban, picker or form widget; filters are host-defined) |
 | blocked | autocomplete, cascader, cascader-columns, cascader-footer, cascader-item, cascader-nav, data-grid, data-grid-scroll-area | imports @base-ui (forbidden) |
@@ -193,10 +193,9 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 
 | Status | Items | Where used / reason |
 | --- | --- | --- |
-| used | format | dashboardcn/distribution-bar.tsx (percent formatting): adopted |
-| used | distribution-bar | webview/control-center/chart-blocks.tsx (`chart` shares block): Activity page, tools the loaded calls used: adopted |
-| applicable-alternative | sparkline, kpi-card, bar-list, trend-chart, bar-chart, data-table, delta-badge, metric-value, radial-gauge, donut-chart, segmented-meter, period-tabs, metric-list, tick-bar, … (+5) | needs period-over-period numbers or a series the host does not send today; fits `metrics` once it does |
-| not-applicable | funnel-chart, activity-heatmap, composed-chart, dot-plot, activity-rings, heatmap-chart, radar-chart, scatter-chart, sankey-chart, balance-chart-card, status-gauge-card, ring-kpi-card, tick-kpi-card, allocation-card, … (+18) | analytics product demo; the host composes its own `metrics`, `cards` and `chart` blocks |
+| applicable-alternative | format, distribution-bar | removed: no page draws a share of a whole |
+| applicable-alternative | sparkline, kpi-card, bar-list, trend-chart, bar-chart, data-table, delta-badge, metric-value, radial-gauge, donut-chart, segmented-meter, period-tabs, metric-list, tick-bar, … (+5) | needs period-over-period numbers or a series the host does not send today |
+| not-applicable | funnel-chart, activity-heatmap, composed-chart, dot-plot, activity-rings, heatmap-chart, radar-chart, scatter-chart, sankey-chart, balance-chart-card, status-gauge-card, ring-kpi-card, tick-kpi-card, allocation-card, … (+18) | analytics product demo; the host composes its own blocks |
 | blocked | skill | contains remote URLs |
 
 ## @localmode
@@ -217,11 +216,7 @@ Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github
 
 | Status | Items | Where used / reason |
 | --- | --- | --- |
-| used | recharts-chart | evilcharts/recharts-pie-chart.tsx (container): adopted |
-| used | recharts-tooltip | evilcharts/recharts-pie-chart.tsx (hover tooltip): adopted |
-| used | recharts-legend, recharts-background | evilcharts/recharts-pie-chart.tsx: adopted |
-| used | recharts-pie-chart | webview/control-center/chart-blocks.tsx (`chart` donut block): Activity page, how the loaded calls ended: adopted |
-| applicable-alternative | recharts-dot, recharts-brush, recharts-area-chart, recharts-line-chart, recharts-bar-chart, recharts-radial-chart | same engine as the adopted pie chart; add when the host sends a time series |
+| applicable-alternative | recharts-chart, recharts-tooltip, recharts-legend, recharts-background, recharts-pie-chart, recharts-dot, recharts-brush, recharts-area-chart, recharts-line-chart, recharts-bar-chart, recharts-radial-chart | no page draws a chart, and Recharts adds about 400 KB to a script loaded at every opening; if one is needed, load it only for that page |
 | not-applicable | echarts-chart, echarts-tooltip, echarts-legend, echarts-dot, echarts-brush, recharts-composed-chart, recharts-radar-chart, recharts-sankey-chart, recharts-heatmap-chart | chart variant or demo (`ex-*` block) of the same engine |
 | not-applicable | ex-hover-highlight-echarts-area-chart, ex-echarts-area-chart, ex-svg-renderer-echarts-area-chart, ex-brush-echarts-area-chart, ex-buffer-echarts-area-chart, ex-hover-reveal-echarts-area-chart, ex-animated-dashed-stroke-echarts-area-chart, ex-bump-curve-type-echarts-area-chart, ex-dashed-stroke-echarts-area-chart, ex-default-type-echarts-area-chart, ex-dotted-area-variant-echarts-area-chart, ex-expanded-type-echarts-area-chart, ex-gradient-area-variant-echarts-area-chart, ex-gradient-colors-echarts-area-chart, … (+259) | example/demo of a catalogue item |
 | blocked | echarts-area-chart, echarts-line-chart, echarts-bar-chart, echarts-composed-chart, echarts-radar-chart, echarts-pie-chart, echarts-radial-chart, echarts-sankey-chart, echarts-heatmap-chart | injects HTML/a <style> element (CSP); injects a <style> element (CSP) |

@@ -23,9 +23,8 @@ import { Icon } from "@/components/app/icon";
 import { keyOf, press } from "@/components/app/press";
 import { StatusBadge } from "@/components/app/status-badge";
 import { MorphChevron } from "@/components/app/morph-chevron";
-import { ToneStatus } from "@/components/app/tone-status";
 import { SystemNoticeBanner } from "@/components/registry/localmode/system-notice-banner";
-import { ChartBlock, TimelineBlock } from "@/webview/control-center/chart-blocks";
+import { TimelineBlock } from "@/webview/control-center/timeline-block";
 import { TONE_TEXT, toneOf } from "@/components/app/tone";
 import { FormBlock } from "@/webview/control-center/forms/form-block";
 import { OverflowMenu, TabBar } from "@/webview/control-center/tab-bar";
@@ -197,7 +196,7 @@ function PairingCard({ b }: { b: Extract<Block, { t: "pairing" }> }) {
     <div className="cc-pair">
       {b.qr !== undefined ? <img className="cc-pair-qr" src={`data:image/svg+xml;base64,${btoa(b.qr)}`} alt={b.qrLabel} width={224} height={224} /> : null}
       <div className="cc-pair-fields">
-        <CopyField label={b.codeLabel} value={b.code} concealed extra={<Countdown b={{ t: "countdown", label: b.countdownLabel, expiresAtMs: b.expiresAtMs }} />} />
+        <CopyField label={b.codeLabel} value={b.code} concealed extra={<Countdown label={b.countdownLabel} expiresAtMs={b.expiresAtMs} />} />
         <CopyField label={b.linkLabel} value={b.link} />
         <div className="cc-pair-actions">
           <ActionButton b={b.open} />
@@ -229,10 +228,10 @@ const countdownText = (until: number): string => {
   const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
   return s === 0 ? t("web.legacy.control_center.expired") : s >= 60 ? t("web.common.value_min_min_s", { value: Math.floor(s / 60), min: String(s % 60).padStart(2, "0") }) : t("web.common.value_s", { value: s });
 };
-function Countdown({ b }: { b: Extract<Block, { t: "countdown" }> }) {
+function Countdown({ label, expiresAtMs }: { label: string; expiresAtMs: number }) {
   const [, tick] = React.useReducer((x: number) => x + 1, 0);
   React.useEffect(() => { const item = setInterval(tick, 1000); return () => clearInterval(item); }, []);
-  return <p className="my-1"><span className="text-xs text-muted-foreground">{b.label}</span> <strong role="timer">{countdownText(b.expiresAtMs)}</strong></p>;
+  return <p className="my-1"><span className="text-xs text-muted-foreground">{label}</span> <strong role="timer">{countdownText(expiresAtMs)}</strong></p>;
 }
 
 function SearchBox({ s }: { s: SearchField }) {
@@ -331,41 +330,6 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
           {b.actions?.length ? <div className="cc-alert-actions"><ActionGroup items={b.actions} /></div> : null}
         </Alert>
       );
-    case "metrics":
-      return (
-        <div role="group" aria-label={b.label} className="cc-metric-grid">
-          {b.items.map((m) => (
-            <div key={m.label} className="cc-metric-card">
-              <span className="cc-metric-label">
-                {m.icon ? <Icon name={m.icon} /> : null}
-                <span className="[overflow-wrap:anywhere]">{m.label}</span>
-              </span>
-              <strong className={cn("cc-metric-value", toneClass(m.tone))}>{m.value}</strong>
-            </div>
-          ))}
-        </div>
-      );
-    case "cards":
-      return (
-        <ul aria-label={b.label} className="cc-feature-grid">
-          {b.items.map((c) => (
-            <li key={c.route} className="min-w-0">
-              <button type="button" data-key={`card:${c.route}`}
-                onClick={() => press({ label: c.title, route: c.route })} className="cc-feature-card">
-                <span className="cc-feature-head">
-                  <span className="cc-feature-icon"><Icon name={c.icon} /></span>
-                  <span className="cc-feature-title">{c.title}</span>
-                  <Icon name="chevron-right" className="cc-feature-arrow" />
-                </span>
-                <span className="cc-feature-details">
-                  <ToneStatus tone={c.tone}>{c.status}</ToneStatus>
-                  {c.text ? <span className="cc-feature-description">{c.text}</span> : null}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      );
     case "list":
       if (b.items.length === 0 && b.empty) {
         return (
@@ -429,13 +393,10 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
         </div>
       );
     case "grid": return <GridBlock b={b} />;
-    case "chart": return <ChartBlock b={b} />;
     case "timeline": return <TimelineBlock b={b} />;
     case "form": return <FormBlock form={b.form} bare={b.bare} />;
     case "copy": return <CopyRow b={b} />;
-    case "qr": return <figure className="my-3"><img className="max-w-full rounded-md bg-white p-2" src={`data:image/svg+xml;base64,${btoa(b.svg)}`} alt={b.label} width={224} height={224} /></figure>;
     case "pairing": return <PairingCard b={b} />;
-    case "countdown": return <Countdown b={b} />;
     case "authPolicy": return <AuthPolicyBlock policy={b.policy} />;
     case "search": return <div className="my-2 max-w-md"><SearchBox s={b} /></div>;
     case "tabs":

@@ -107,7 +107,7 @@ export function App() {
   if (!snap) {
     return (
       <div role="status" aria-busy="true" className="@container/app cc-shell grid min-h-screen content-start gap-4 p-5">
-        <p className="m-0 flex items-center gap-2 text-sm"><Spinner />{t("web.evilcharts.recharts_chart.loading")}</p>
+        <p className="m-0 flex items-center gap-2 text-sm"><Spinner />{t("web.control_center.loading")}</p>
         <Skeleton aria-hidden="true" className="h-7 w-48 max-w-full" />
         <Skeleton aria-hidden="true" className="h-24 w-full" />
         <Skeleton aria-hidden="true" className="h-24 w-full" />

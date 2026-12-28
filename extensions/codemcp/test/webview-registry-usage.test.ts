@@ -13,7 +13,9 @@ const code = (f: string): boolean => /\.(tsx?|css)$/.test(f);
 const webviewFiles = walk(src).filter((f) => code(f) && /^(components|lib|hooks|webview|theme)\//.test(rel(f)));
 const read = (f: string): string => readFileSync(f, "utf8");
 
-const VENDOR_REGISTRY: Record<string, string> = { dashboardcn: "@dashboardcn", reui: "@reui", localmode: "@localmode", evilcharts: "@evilcharts", diceui: "@diceui" };
+const VENDOR_REGISTRY: Record<string, string> = { reui: "@reui", localmode: "@localmode" };
+/** Files nothing imports on purpose: the entry of each page, and the helper the shadcn CLI writes imports of (components.json). */
+const ENTRIES = ["webview/approval-detail.tsx", "webview/browser-viewer.tsx", "webview/control-center.tsx", "webview/form-editor.tsx", "webview/sidebar.tsx", "lib/utils.ts"];
 
 describe("webview sources", () => {
   it("never import Base UI (a comment may name it) or the Next.js nuqs adapter", () => {
@@ -45,8 +47,30 @@ describe("webview sources", () => {
   });
 });
 
+describe("what the pages carry", () => {
+  it("has no file that nothing imports", () => {
+    const imported = new Set<string>();
+    for (const f of walk(src).filter(code)) {
+      for (const m of read(f).matchAll(/(?:from\s*|import\s*\(\s*|import\s+)["'](@\/|\.{1,2}\/)([^"']+)["']/g)) {
+        const base = m[1] === "@/" ? join(src, m[2]!) : join(dirname(f), m[1]! + m[2]!);
+        for (const path of [base, `${base}.ts`, `${base}.tsx`, base.replace(/\.js$/, ".ts"), base.replace(/\.js$/, ".tsx"), join(base, "index.ts"), join(base, "index.tsx")]) if (path !== f) imported.add(path);
+      }
+    }
+    const unused = webviewFiles.filter((f) => /\.tsx?$/.test(f) && !imported.has(f)).map(rel);
+    expect(unused.filter((f) => !ENTRIES.includes(f))).toEqual([]);
+  });
+
+  it("draws only kinds of block that some page sends", () => {
+    const blocks = read(join(src, "ui/presentation/blocks.ts"));
+    const kinds = [...blocks.slice(blocks.indexOf("export type Block =")).matchAll(/\bt: "(\w+)"/g)].map((m) => m[1]!);
+    expect(kinds.length).toBeGreaterThan(20);
+    const host = walk(join(src, "ui")).filter((f) => code(f) && rel(f) !== "ui/presentation/blocks.ts").map(read).join("\n");
+    expect(kinds.filter((k) => !host.includes(`t: "${k}"`))).toEqual([]);
+  });
+});
+
 describe("registry adoption", () => {
-  const table = read(join(src, "components/registry/PROVENANCE.md")).split(/\r?\n/).filter((l) => /^\| (dashboardcn|reui|localmode|evilcharts|diceui) \|/.test(l)).map((l) => {
+  const table = read(join(src, "components/registry/PROVENANCE.md")).split(/\r?\n/).filter((l) => /^\| [a-z]+ \| \S+ \| \S+\/\S+ \|/.test(l)).map((l) => {
     const c = l.split("|").map((x) => x.trim());
     return { vendor: c[1] as string, item: c[2] as string, file: c[3] as string };
   });

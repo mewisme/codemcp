@@ -163,17 +163,3 @@ describe("grid model: rows hidden by default", () => {
     expect(none.defaultFilter).toBeUndefined();
   });
 });
-
-describe("grid model: a remote list is only paged", () => {
-  it("offers no filter, sort or search over rows the host filters and orders, and always pages", () => {
-    const rows = many(30, (i) => [`call ${i}`, i % 2 ? "Done" : "Failed"]);
-    const plan = planGrid({ label: "T", head: ["Call", "Status"], rows, remote: { total: 900 } });
-    expect(plan.columns.map((c) => [c.filter, c.sortable])).toEqual([["none", false], ["none", false]]);
-    expect(plan.search).toBe(false);
-    expect(plan.sort).toBe(false);
-    expect(plan.toolbar).toBe(false);
-    expect(plan.pagination).toBe(true);
-    const few = planGrid({ label: "T", head: ["Call"], rows: [row("a", "x")], remote: { total: 1 } });
-    expect(few.pagination).toBe(true);
-  });
-});

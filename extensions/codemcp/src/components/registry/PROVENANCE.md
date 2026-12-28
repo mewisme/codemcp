@@ -10,20 +10,14 @@ Date of every snapshot: 2026-12-15.
 
 | Registry | Item | Local file | Source | Local changes |
 | --- | --- | --- | --- | --- |
-| dashboardcn | format | dashboardcn/format.ts | https://dashboardcn.com/r/format.json | none |
-| dashboardcn | distribution-bar | dashboardcn/distribution-bar.tsx | https://dashboardcn.com/r/distribution-bar.json | `cn` import; bar width transition stops with prefers-reduced-motion |
 | reui | timeline | reui/timeline.tsx | https://reui.io/r/radix-mira/timeline.json | dropped the viewport `max-sm` rule on the date label |
 | localmode | ui/conversation/system-notice-banner | localmode/system-notice-banner.tsx | https://localmode.ai/r/ui/conversation/system-notice-banner.json | rewritten around host-supplied icon and tone; notice kinds, lucide icons, English copy and dismiss button removed; theme tokens |
-| evilcharts | recharts-chart | evilcharts/recharts-chart.tsx | https://evilcharts.com/r/recharts-chart.json | injected `<style>` (innerHTML, refused by the CSP) replaced by colour variables on the container through the style property; loading text through `tr()`; one index guard |
-| evilcharts | recharts-tooltip | evilcharts/recharts-tooltip.tsx | https://evilcharts.com/r/recharts-tooltip.json | import paths only |
-| evilcharts | recharts-legend | evilcharts/recharts-legend.tsx | https://evilcharts.com/r/recharts-legend.json | import paths only |
-| evilcharts | recharts-background | evilcharts/recharts-background.tsx | https://evilcharts.com/r/recharts-background.json | none |
-| evilcharts | recharts-pie-chart | evilcharts/recharts-pie-chart.tsx | https://evilcharts.com/r/recharts-pie-chart.json | `motion` dependency removed (the loading skeleton sector is a static group); import paths |
-| diceui | status | diceui/status.tsx | https://diceui.com/r/radix-mira/status.json | palette colours replaced by the success, warning and foreground tokens; `text-xs` minimum; pulse stops with prefers-reduced-motion |
+
+The table filter (`src/components/ui/faceted.tsx`) and the data table (`src/components/data-table/`) come from Dice UI too; they live
+beside the shadcn components they extend, and `diceui/LICENSE` covers them.
 
 ## npm package, not vendored
 
 | Package | Version | Licence | Used by |
 | --- | --- | --- | --- |
-| morphicons | 2.0.2 | MIT (https://github.com/guillermolg00/morphicons, `npm view morphicons license`) | `components/app/morph-chevron.tsx`: the disclosure chevron morphs from right to down; `reducedMotion="user"` swaps it without animation |
-| recharts | 3.11.3 | MIT | the EvilCharts pie chart |
+| morphicons | 2.0.2 | MIT (https://github.com/guillermolg00/morphicons, `npm view morphicons license`) | `components/app/morph-chevron.tsx`: the disclosure chevron morphs from right to down; it swaps without animation when the system or the editor asks for less motion |

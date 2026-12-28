@@ -39,13 +39,4 @@ describe("current React console design", () => {
     expect(rule('[data-slot="progress"]')).toContain("border: 1px solid var(--ds-line-strong)");
     expect(rule('[data-slot="progress-indicator"]')).toContain("background: var(--ds-text)");
   });
-
-  it("renders semantic host-owned metrics, metrics and cards", () => {
-    const blocks = source("webview/control-center/blocks.tsx");
-    expect(blocks).toContain("cc-metric-grid");
-    expect(blocks).toContain("cc-feature-grid");
-    expect(blocks).toContain("cc-section-title");
-    expect(blocks).toContain("press({ label: c.title, route: c.route })");
-    expect(blocks).not.toContain("dangerouslySetInnerHTML");
-  });
 });

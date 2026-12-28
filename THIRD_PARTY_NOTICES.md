@@ -202,10 +202,8 @@ The Control Center Webview vendors a few shadcn-registry components under `exten
 each next to its licence file, with the item, source and local changes listed in `extensions/codemcp/src/components/registry/PROVENANCE.md`
 and in the inventory. The copyright holders are:
 
-- dashboardcn (NoahGdev/dashboardcn): Copyright (c) 2026 dashboardcn contributors (`extensions/codemcp/src/components/registry/dashboardcn/LICENSE`)
 - reui (keenthemes/reui): Copyright (c) 2025 Keenthemes Inc (`extensions/codemcp/src/components/registry/reui/LICENSE`)
 - LocalMode (LocalMode-AI/LocalMode): Copyright (c) 2025 LocalMode (`extensions/codemcp/src/components/registry/localmode/LICENSE`)
-- EvilCharts (legions-developer/evilcharts): Copyright (c) 2026 Gurbinder (`extensions/codemcp/src/components/registry/evilcharts/LICENSE`)
-- Dice UI (sadmann7/diceui): Copyright (c) 2024 Sadman Sakib (`extensions/codemcp/src/components/registry/diceui/LICENSE`)
+- Dice UI (sadmann7/diceui): Copyright (c) 2024 Sadman Sakib (`extensions/codemcp/src/components/registry/diceui/LICENSE`; its files are `extensions/codemcp/src/components/ui/faceted.tsx` and `extensions/codemcp/src/components/data-table/`)
 
 The npm package `morphicons` (MIT, Copyright (c) 2026 Guillermo, https://github.com/guillermolg00/morphicons) is a normal dependency of the Webview bundle; its licence text is in `THIRD_PARTY_LICENSES.txt`.

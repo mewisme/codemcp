@@ -26,7 +26,6 @@ export interface GridInput {
   compact?: boolean;
   nowrap?: boolean;
   hideByDefault?: { col: number; values: string[] };
-  remote?: { total: number };
 }
 
 export interface SelectOption { label: string; value: string; count: number }
@@ -138,16 +137,14 @@ export function planGrid(input: GridInput): GridPlan {
   const { head, rows } = input;
   const compact = input.compact === true;
   const nowrap = input.nowrap === true;
-  const remote = input.remote !== undefined;
-  // A remote list is filtered and ordered by the host; the grid only pages it.
-  const many = !remote && rows.length >= SEARCH_MIN_ROWS;
+  const many = rows.length >= SEARCH_MIN_ROWS;
   const columns = head.map((label, index): ColumnPlan => {
     const counts = distinctValues(rows, index);
     const values = [...counts.keys()];
     // A column the host hides rows by is always a pick list, so the hidden rows can be brought back.
-    const forced = !remote && input.hideByDefault?.col === index && counts.size >= 2 && counts.size <= SELECT_MAX_VALUES;
+    const forced = input.hideByDefault?.col === index && counts.size >= 2 && counts.size <= SELECT_MAX_VALUES;
     const lowCardinality = forced || (many && counts.size >= 2 && counts.size <= SELECT_MAX_VALUES && counts.size <= rows.length / 2);
-    const filter: FilterKind = remote ? "none" : lowCardinality ? "select" : rows.length >= TEXT_FILTER_MIN_ROWS && counts.size >= 2 ? "text" : "none";
+    const filter: FilterKind = lowCardinality ? "select" : rows.length >= TEXT_FILTER_MIN_ROWS && counts.size >= 2 ? "text" : "none";
     let longest = 0;
     for (const v of values) longest = Math.max(longest, v.length);
     return {
@@ -156,7 +153,7 @@ export function planGrid(input: GridInput): GridPlan {
       label,
       filter,
       options: filter === "select" ? values.map((v) => ({ label: v, value: v, count: counts.get(v) ?? 0 })) : [],
-      sortable: !remote && rows.length >= 2 && counts.size >= 2 && !mixesUnits(values),
+      sortable: rows.length >= 2 && counts.size >= 2 && !mixesUnits(values),
       size: columnSize(label, longest, index === 0, compact, nowrap),
       floor: columnFloor(label, longest, index === 0),
       highlighted: input.highlightCol === index,
@@ -181,9 +178,9 @@ export function planGrid(input: GridInput): GridPlan {
     hasActions: withActions.length > 0,
     actionsSize,
     floor: columns.reduce((n, c) => n + c.floor, actionsSize),
-    sort: !remote && rows.length >= 2,
+    sort: rows.length >= 2,
     search,
-    pagination: remote || rows.length > PAGINATION_MIN_ROWS,
+    pagination: rows.length > PAGINATION_MIN_ROWS,
     ...(defaultFilter ? { defaultFilter } : {}),
     toolbar: search || columns.some((c) => c.filter !== "none"),
   };
@@ -204,9 +201,6 @@ export interface RowSummary {
 }
 
 /** What to tell about the rows: only counts the page really has (rows loaded, rows matching the filters), never a total. */
-/** The most rows a remote list shows as not yet loaded; a longer history is paged to this far. */
-export const REMOTE_MAX_ROWS = 100_000;
-
 export function summarizeRows(loaded: number, matching: number, pageIndex: number, pageSize: number): RowSummary {
   const from = matching === 0 ? 0 : pageIndex * pageSize + 1;
   const to = matching === 0 ? 0 : Math.min(matching, (pageIndex + 1) * pageSize);

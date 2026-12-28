@@ -281,7 +281,7 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     const st = state({ policy: policy("ask"), operations: operations([operation(), operation({ id: "p2" })]),
       gatewayApprovals: [{ approvalId: "a", tool: "edit_apply", principal: "alice", ingress: "http", createdAt: NOW, expiresAt: NOW + 1 }] });
     const blocks = pageOf("overview", st, freshView()).blocks;
-    expect(blocks.some((b) => b.t === "grid" || b.t === "metrics" || b.t === "banner")).toBe(false);
+    expect(blocks.some((b) => b.t === "grid" || b.t === "banner")).toBe(false);
     expect(cards(blocks)).toHaveLength(1);
     expect(cards(blocks)[0]?.button).toMatchObject({ action: "ui.operation.tab", target: "approvals" });
     const all = rows(blocks);

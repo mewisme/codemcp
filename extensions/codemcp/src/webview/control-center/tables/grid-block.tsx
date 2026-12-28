@@ -21,13 +21,11 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/u
 import { t } from "@/lib/i18n";
 import type { ReactTable, Row } from "@tanstack/react-table";
 import type { DataTableFeatures } from "@/lib/data-table-features";
-import type { Button } from "@/ui/presentation/actions";
 import { Button as UiButton } from "@/components/ui/button";
 import type { Block, GridRow } from "@/ui/presentation/blocks";
-import { press } from "@/components/app/press";
 import { GridCards } from "./grid-cards";
 import { buildColumns } from "./grid-columns";
-import { clampPageIndex, DEFAULT_PAGE_SIZE, PAGE_SIZES, placeRow, planGrid, REMOTE_MAX_ROWS, summarizeRows, tableKey } from "./grid-model";
+import { clampPageIndex, DEFAULT_PAGE_SIZE, PAGE_SIZES, placeRow, planGrid, summarizeRows, tableKey } from "./grid-model";
 import { GridToolbar } from "./grid-toolbar";
 import { focusRow, WantedRow } from "../row-focus";
 import { useWidthBand } from "./use-width-band";
@@ -53,28 +51,11 @@ export function GridBlock({ b }: { b: GridBlockData }) {
   return <GridTable key={tableKey(b)} b={b} />;
 }
 
-const PENDING = "__pending:";
-
-/** Asks the host for more rows while the page on screen reaches past the rows it has; asks again as each batch arrives. */
-function LazyRows({ table, loaded, total, more }: { table: ReactTable<DataTableFeatures, GridRow, unknown>; loaded: number; total: number; more: Button }) {
-  return (
-    <table.Subscribe selector={(s) => (s.pagination.pageIndex + 1) * s.pagination.pageSize > loaded && loaded < total}>
-      {(needed) => <AskForRows needed={needed} loaded={loaded} more={more} />}
-    </table.Subscribe>
-  );
-}
-
-function AskForRows({ needed, loaded, more }: { needed: boolean; loaded: number; more: Button }) {
-  React.useEffect(() => { if (needed) press(more); }, [needed, loaded]);
-  return null;
-}
-
-function RowsSummary({ table, loaded, remote }: { table: ReactTable<DataTableFeatures, GridRow, unknown>; loaded: number; remote: boolean }) {
+function RowsSummary({ table, loaded }: { table: ReactTable<DataTableFeatures, GridRow, unknown>; loaded: number }) {
   return (
     <table.Subscribe selector={(s) => ({ pageIndex: s.pagination.pageIndex, pageSize: s.pagination.pageSize, matching: table.getRowCount() })}>
       {({ pageIndex, pageSize, matching }) => {
         const s = summarizeRows(loaded, matching, pageIndex, pageSize);
-        if (remote) return <span>{t("web.tables.grid_block.showing_range_of_total", { from: s.from, value: s.to, total: matching })}</span>;
         const paged = matching > pageSize;
         // Every row shown, nothing filtered: there is nothing to say.
         if (matching > 0 && !paged && !s.filtered) return null;
@@ -97,23 +78,14 @@ function GridTable({ b }: { b: GridBlockData }) {
   // Columns are never squeezed past reading or scrolled sideways: a container too narrow for them gets cards.
   const floors = React.useMemo(() => [plan.floor], [plan.floor]);
   const cards = useWidthBand(wrap, floors) === 0;
-  const loaded = b.rows.length;
   // The columns are rebuilt only when what they show changes (heads, kinds of filters, options, sizes), not on every snapshot.
   const signature = JSON.stringify([plan.columns, plan.hasActions, plan.actionsSize]);
   const columns = React.useMemo(() => buildColumns(plan), [signature]);
 
-  // A remote list is drawn with an empty row for each call not loaded yet, so the pager counts every page that exists.
-  const remote = b.remote;
-  const data = React.useMemo(() => {
-    if (remote === undefined) return b.rows;
-    const missing = Math.max(0, Math.min(remote.total, REMOTE_MAX_ROWS) - b.rows.length);
-    return [...b.rows, ...Array.from({ length: missing }, (_, i): GridRow => ({ id: `${PENDING}${i}`, cells: [{ text: "…" }] }))];
-  }, [b.rows, remote?.total]);
-
   const { table } = useDataTable<GridRow>({
-    data,
+    data: b.rows,
     columns,
-    getRowId: (_row, index) => plan.ids[index] ?? `${PENDING}${index}`,
+    getRowId: (_row, index) => plan.ids[index]!,
     config: { id: tableKey(b), enableGlobalFilter: plan.search, defaultPageSize: b.pagination === false ? Math.max(DEFAULT_PAGE_SIZE, b.rows.length) : DEFAULT_PAGE_SIZE, pageSizeOptions: [...PAGE_SIZES] },
   });
 
@@ -172,7 +144,7 @@ function GridTable({ b }: { b: GridBlockData }) {
     if (next !== pageIndex) table.setPageIndex(next);
   });
 
-  const summary = <RowsSummary table={table} loaded={b.rows.length} remote={remote !== undefined} />;
+  const summary = <RowsSummary table={table} loaded={b.rows.length} />;
   return (
     <div ref={wrap} data-slot="grid-block" className={`cc-grid-block @container/grid flex w-full min-w-0 flex-col gap-2 ${b.compact === true ? "[&_td]:align-top" : ""}`}>
       {hidden !== undefined && place(hidden) === "filtered" ? (
@@ -182,7 +154,6 @@ function GridTable({ b }: { b: GridBlockData }) {
         </div>
       ) : null}
       {plan.toolbar ? <GridToolbar table={table} plan={plan} collapsed={collapsed || cards} label={b.label} /> : null}
-      {remote !== undefined ? <LazyRows table={table} loaded={loaded} total={Math.min(remote.total, REMOTE_MAX_ROWS)} more={remote.more} /> : null}
       {cards ? (
         <>
           <GridCards table={table} label={b.label} emptyText={t("web.tables.grid_block.no_loaded_row_matches")} />

@@ -3980,6 +3980,7 @@ export interface Messages {
   "web.control_center.dialog.hide": undefined;
   "web.control_center.dialog.ok": undefined;
   "web.control_center.dialog.show": undefined;
+  "web.control_center.loading": undefined;
   "web.data_table.column_header.ascending": undefined;
   "web.data_table.column_header.descending": undefined;
   "web.data_table.faceted_filter.clear_filter": undefined;
@@ -4081,7 +4082,6 @@ export interface Messages {
   "web.editor.retry": undefined;
   "web.editor.saving": undefined;
   "web.editor.take_current": undefined;
-  "web.evilcharts.recharts_chart.loading": undefined;
   "web.forms.fields.choose_file": { label: Arg };
   "web.forms.fields.choose_folder": { label: Arg };
   "web.forms.fields.decrease": { label: Arg };
@@ -4212,7 +4212,6 @@ export interface Messages {
   "web.tables.grid_block.showing_of_loaded_rows": { loaded: Arg; matching: Arg };
   "web.tables.grid_block.showing_of_loaded_rows_2": { from: Arg; matching: Arg; value: Arg };
   "web.tables.grid_block.showing_of_matching_rows_loaded": { from: Arg; loaded: Arg; matching: Arg; value: Arg };
-  "web.tables.grid_block.showing_range_of_total": { from: Arg; total: Arg; value: Arg };
   "web.tables.grid_cards.actions_for": { value: Arg };
   "web.tables.grid_columns.current": undefined;
   "web.tables.grid_toolbar.contains": { label: Arg };

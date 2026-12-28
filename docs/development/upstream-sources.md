@@ -96,13 +96,6 @@ incorporated:
     license: MIT
     license_file: crates/shell-engine/NOTICE
     changes: "the output filters of the shell-output minimizer (declarative defs in src/minimizer/defs and the pytest state machine) as ported by oh-my-pi; the extension calls it through the native module (minimize_output) on the finished output of every shell, never inside the engine; the BUSL-1.1 engine/ and proxy/ directories of rtk are not used"
-  - upstream: dashboardcn (NoahGdev/dashboardcn)
-    release: "shadcn registry snapshot of 2026-12-15"
-    paths: ["https://dashboardcn.com/r/{name}.json (repo github.com/NoahGdev/dashboardcn)"]
-    codemcp_path: extensions/codemcp/src/components/registry/dashboardcn/
-    license: MIT
-    license_file: extensions/codemcp/src/components/registry/dashboardcn/LICENSE
-    changes: "the bar takes its segment colours from the caller (host tones) instead of the chart palette; the bar width transition stops with prefers-reduced-motion; import paths point at the local cn and format"
   - upstream: reui (keenthemes/reui)
     release: "shadcn registry snapshot of 2026-12-15"
     paths: ["registry item timeline, free primitive (reui.io/r)"]
@@ -117,20 +110,13 @@ incorporated:
     license: MIT
     license_file: extensions/codemcp/src/components/registry/localmode/LICENSE
     changes: "rewritten around host-supplied icon and tone: the local-first notice kinds, lucide icons, built-in English copy, the dismiss button and its shadcn Button import are removed; theme tokens replace fixed amber colours"
-  - upstream: EvilCharts (legions-developer/evilcharts)
-    release: "shadcn registry snapshot of 2026-12-15"
-    paths: ["registry items recharts-chart, recharts-tooltip, recharts-legend, recharts-background, recharts-pie-chart (evilcharts.com/r)"]
-    codemcp_path: extensions/codemcp/src/components/registry/evilcharts/
-    license: MIT
-    license_file: extensions/codemcp/src/components/registry/evilcharts/LICENSE
-    changes: "the <style> element that the chart injected with innerHTML (refused by the Webview CSP) is replaced by colour variables set on the chart container through the style property; the motion (framer) dependency is removed: the loading skeleton sector is a static group; the loading text goes through tr(); one index guard for noUncheckedIndexedAccess"
   - upstream: Dice UI (sadmann7/diceui)
     release: "shadcn registry snapshot of 2026-12-15"
-    paths: ["registry item status, radix variant (diceui.com/r)"]
-    codemcp_path: extensions/codemcp/src/components/registry/diceui/
+    paths: ["registry items faceted and data-table (diceui.com/r)"]
+    codemcp_path: extensions/codemcp/src/components/data-table/
     license: MIT
     license_file: extensions/codemcp/src/components/registry/diceui/LICENSE
-    changes: "fixed palette colours replaced by the success/warning/foreground tokens; text-xs minimum; the pulsing ring stops with prefers-reduced-motion"
+    changes: "faceted is src/components/ui/faceted.tsx; the @base-ui utilities are replaced by src/lib/headless.ts; texts go through t(); the table state lives in the component instead of the URL; date, number and range filters are left out"
   - upstream: tree-sitter-elisp (Wilfred Hughes)
     release: "crate 1.7.2, as locked in Cargo.lock"
     paths: ["grammar compiled to a wasm module"]
