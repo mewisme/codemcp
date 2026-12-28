@@ -160,7 +160,7 @@ fn filter_pr_checks(input: &str) -> Option<String> {
 	// that every sibling arm ends in). Keep the first FAILED_ROW_CAP failures —
 	// they carry the actionable URLs — and append an omission marker.
 	const FAILED_ROW_CAP: usize = 40;
-	out.push_str(&primitives::head_lines_only(&failed_rows.join("\n"), FAILED_ROW_CAP));
+	out.push_str(&primitives::head_tail_lines(&failed_rows.join("\n"), FAILED_ROW_CAP, 0));
 	Some(out)
 }
 

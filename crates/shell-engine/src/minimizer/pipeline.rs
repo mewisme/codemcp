@@ -10,7 +10,8 @@
 //! 1. `strip_ansi`           — remove ANSI CSI escape codes
 //! 2. `replace`              — ordered regex substitutions, line-by-line
 //! 3. `match_output`         — short-circuit to a one-line summary when the
-//!    full output blob matches, honoring an optional `unless` anti-pattern
+//!    full output blob matches, honoring an optional `unless` anti-pattern;
+//!    exit 0 only
 //! 4. `strip_lines_matching` / `keep_lines_matching` — a line survives iff it
 //!    matches the keep set (when present) and does not match the strip set
 //!    (when present)
@@ -19,10 +20,12 @@
 //!    shorten lines (e.g. path compaction) see the full, untruncated text
 //! 6. `truncate_lines_at`    — per-line Unicode-safe char cap
 //! 7. `head_lines` / `tail_lines` — keep first/last N lines with a marker
-//! 8. `max_lines`            — hard cap after head/tail
+//! 8. `max_lines`            — hard cap after head/tail, split evenly between the
+//!    first and the last lines: tools print the outcome last. In 7 and 8
+//!    `section_header` repeats the last header the cut removed
 //! 9. `preserve_if_empty`    — keep the original input when filtering removes
 //!    every line
-//! 10. `on_empty`            — replace an empty result with a sentinel
+//! 10. `on_empty`            — replace an empty result with a sentinel; exit 0 only
 //!
 //! Pipelines never panic for the caller: regex compilation errors are
 //! surfaced when the pipeline is loaded, and runtime application is total.
@@ -67,6 +70,9 @@ pub struct PipelineDef {
 	pub head_lines:             Option<usize>,
 	pub tail_lines:             Option<usize>,
 	pub max_lines:              Option<usize>,
+	/// Regex for lines that name the group of the lines below them. When a cap
+	/// removes the header of the first line after the cut, it is shown there.
+	pub section_header:         Option<String>,
 	pub on_empty:               Option<String>,
 	/// Return the original input unchanged when all filtering stages remove it.
 	/// Useful for diagnostic filters that must not discard an unrecognized
@@ -155,6 +161,7 @@ pub struct CompiledPipeline {
 	pub head_lines:             Option<usize>,
 	pub tail_lines:             Option<usize>,
 	pub max_lines:              Option<usize>,
+	pub section_header:         Option<Regex>,
 	pub on_empty:               Option<String>,
 	pub preserve_if_empty:      bool,
 	pub only_on_exit:           Vec<i32>,
@@ -184,6 +191,12 @@ pub fn compile(name: String, def: PipelineDef) -> Result<CompiledPipeline, Strin
 		.match_subcommand
 		.as_deref()
 		.map(|p| Regex::new(p).map_err(|e| format!("invalid match_subcommand: {e}")))
+		.transpose()?;
+
+	let section_header = def
+		.section_header
+		.as_deref()
+		.map(|p| Regex::new(p).map_err(|e| format!("invalid section_header: {e}")))
 		.transpose()?;
 
 	let replace = compile_replaces(def.replace, "replace")?;
@@ -236,6 +249,7 @@ pub fn compile(name: String, def: PipelineDef) -> Result<CompiledPipeline, Strin
 		head_lines: def.head_lines,
 		tail_lines: def.tail_lines,
 		max_lines: def.max_lines,
+		section_header,
 		on_empty: def.on_empty,
 		preserve_if_empty: def.preserve_if_empty,
 		only_on_exit: def.only_on_exit,
@@ -290,9 +304,10 @@ impl CompiledPipeline {
 			&& (self.max_lines.is_some() || self.head_lines.is_some() || self.tail_lines.is_some())
 	}
 
-	/// Apply the full 10-stage pipeline to `input`.
+	/// Apply the full 10-stage pipeline to `input`, the output of a run that
+	/// exited with `exit_code`.
 	#[must_use]
-	pub fn apply<'a>(&self, input: &'a str) -> Cow<'a, str> {
+	pub fn apply<'a>(&self, input: &'a str, exit_code: i32) -> Cow<'a, str> {
 		// Stage 1: strip_ansi
 		let stage1: Cow<'_, str> = if self.strip_ansi {
 			Cow::Owned(primitives::strip_ansi(input))
@@ -303,8 +318,8 @@ impl CompiledPipeline {
 		// Stage 2: replace (ordered, line-by-line)
 		let stage2 = apply_replaces(stage1, &self.replace);
 
-		// Stage 3: match_output short-circuit
-		if !self.match_output.is_empty() {
+		// Stage 3: match_output short-circuit. The messages report success.
+		if exit_code == 0 {
 			for rule in &self.match_output {
 				if !rule.pattern.is_match(&stage2) {
 					continue;
@@ -349,15 +364,13 @@ impl CompiledPipeline {
 
 		// Stage 7: head + tail
 		let stage7: Cow<'_, str> = match (self.head_lines, self.tail_lines) {
-			(Some(h), Some(t)) => Cow::Owned(primitives::head_tail_lines(&stage6, h, t)),
-			(Some(h), None) => Cow::Owned(primitives::head_lines_only(&stage6, h)),
-			(None, Some(t)) => Cow::Owned(primitives::tail_lines_only(&stage6, t)),
 			(None, None) => stage6,
+			(h, t) => Cow::Owned(self.cap(&stage6, h.unwrap_or(0), t.unwrap_or(0))),
 		};
 
 		// Stage 8: max_lines
 		let stage8: Cow<'_, str> = if let Some(m) = self.max_lines {
-			Cow::Owned(primitives::max_lines(&stage7, m))
+			Cow::Owned(self.cap(&stage7, m - m / 2, m / 2))
 		} else {
 			stage7
 		};
@@ -370,14 +383,24 @@ impl CompiledPipeline {
 			return Cow::Borrowed(input);
 		}
 
-		// Stage 10: on_empty
-		if let Some(msg) = self.on_empty.as_deref()
+		// Stage 10: on_empty. A failed run that printed nothing known is not "ok".
+		if exit_code == 0
+			&& let Some(msg) = self.on_empty.as_deref()
 			&& stage8.trim().is_empty()
 		{
 			return Cow::Owned(msg.to_string());
 		}
 
 		stage8
+	}
+
+	fn cap(&self, input: &str, head: usize, tail: usize) -> String {
+		match &self.section_header {
+			Some(header) => {
+				primitives::head_tail_sections(input, head, tail, |line| header.is_match(line))
+			},
+			None => primitives::head_tail_lines(input, head, tail),
+		}
 	}
 }
 
@@ -502,7 +525,7 @@ pub fn run_tests(registry: &PipelineRegistry) -> Vec<TestOutcome> {
 				});
 				continue;
 			}
-			let actual = pipeline.apply(&test.input).to_string();
+			let actual = pipeline.apply(&test.input, test.exit.unwrap_or(0)).to_string();
 			let passed = actual == test.expected;
 			out.push(TestOutcome {
 				filter_name: filter_name.clone(),
@@ -544,7 +567,7 @@ expected = "first\nA_really_l\u2026[+15]\n"
 "#;
 		let pipeline = compile_one(src);
 		let out =
-			pipeline.apply("\u{1b}[31mfirst\u{1b}[0m\nDownloading foo\nA_really_long_line_indeed\n");
+			pipeline.apply("\u{1b}[31mfirst\u{1b}[0m\nDownloading foo\nA_really_long_line_indeed\n", 0);
 		assert_eq!(out.as_ref(), "first\nA_really_l\u{2026}[+15]\n");
 	}
 
@@ -559,7 +582,7 @@ pattern = "BUILD SUCCESSFUL"
 message = "build: ok"
 "#;
 		let pipeline = compile_one(src);
-		let out = pipeline.apply("noise\nBUILD SUCCESSFUL in 5s\n");
+		let out = pipeline.apply("noise\nBUILD SUCCESSFUL in 5s\n", 0);
 		assert_eq!(out.as_ref(), "build: ok");
 	}
 
@@ -575,7 +598,7 @@ message = "build: ok"
 unless = "(?i)error|fail"
 "#;
 		let pipeline = compile_one(src);
-		let out = pipeline.apply("BUILD SUCCESSFUL but later ERROR: oops\n");
+		let out = pipeline.apply("BUILD SUCCESSFUL but later ERROR: oops\n", 0);
 		assert!(out.as_ref().contains("ERROR"));
 	}
 
@@ -589,7 +612,7 @@ keep_lines_matching = ["^> Task "]
 strip_lines_matching = ["UP-TO-DATE$"]
 "#;
 		let pipeline = compile_one(src);
-		let out = pipeline.apply("> Task :a UP-TO-DATE\n> Task :b\nDownloading dep\n");
+		let out = pipeline.apply("> Task :a UP-TO-DATE\n> Task :b\nDownloading dep\n", 0);
 		// Only lines matching the keep set AND not the strip set survive.
 		assert_eq!(out.as_ref(), "> Task :b\n");
 	}
@@ -609,7 +632,7 @@ replacement = ".../"
 		// The keep filter matches the ORIGINAL line (`^src/`); if the
 		// substitution ran before filtering, the rewritten `.../main.rs`
 		// would no longer match the keep set and be dropped.
-		let out = pipeline.apply("src/very/long/prefix/main.rs\nnoise line\nsrc/lib.rs\n");
+		let out = pipeline.apply("src/very/long/prefix/main.rs\nnoise line\nsrc/lib.rs\n", 0);
 		assert_eq!(out.as_ref(), ".../main.rs\nsrc/lib.rs\n");
 	}
 
@@ -628,7 +651,7 @@ replacement = ""
 		// The raw line exceeds the 12-char cap; the substitution shortens it
 		// below the cap first, so no truncation marker appears. If truncation
 		// ran first, the pattern would no longer match the clipped line.
-		let out = pipeline.apply("/workspace/project/deep/file.rs\n");
+		let out = pipeline.apply("/workspace/project/deep/file.rs\n", 0);
 		assert_eq!(out.as_ref(), "file.rs\n");
 	}
 
@@ -643,7 +666,7 @@ preserve_if_empty = true
 "#;
 		let pipeline = compile_one(src);
 		let input = "query result\n";
-		assert_eq!(pipeline.apply(input).as_ref(), input);
+		assert_eq!(pipeline.apply(input, 0).as_ref(), input);
 	}
 
 	#[test]
@@ -656,7 +679,7 @@ strip_lines_matching = [".*"]
 on_empty = "silent: ok"
 "#;
 		let pipeline = compile_one(src);
-		let out = pipeline.apply("noise\nmore noise\n");
+		let out = pipeline.apply("noise\nmore noise\n", 0);
 		assert_eq!(out.as_ref(), "silent: ok");
 	}
 

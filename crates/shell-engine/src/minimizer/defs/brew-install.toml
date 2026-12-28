@@ -15,7 +15,7 @@ strip_lines_matching = [
   "^==> Fetching",
 ]
 match_output = [
-  { pattern = "already installed", message = "ok (already installed)" },
+  { pattern = "already installed", message = "ok (already installed)", unless = "(?i)error|failed" },
 ]
 max_lines = 20
 

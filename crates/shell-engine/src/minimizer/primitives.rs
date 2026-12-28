@@ -133,6 +133,36 @@ pub fn head_tail_of_lines(lines: &[&str], head: usize, tail: usize) -> String {
 	out
 }
 
+/// [`head_tail_lines`] for output with sections: when the tail starts inside a
+/// section whose header was cut, the header follows the marker.
+#[must_use]
+pub fn head_tail_sections(
+	input: &str,
+	head: usize,
+	tail: usize,
+	is_header: impl Fn(&str) -> bool,
+) -> String {
+	let lines = collect_lines(input);
+	if lines.len() <= head + tail {
+		return input.to_string();
+	}
+	let cut = lines.len() - tail;
+	let header = if lines.get(cut).is_some_and(|line| !is_header(line)) {
+		lines[head..cut].iter().rposition(|line| is_header(line))
+	} else {
+		None
+	};
+	let Some(header) = header.map(|at| lines[head + at]) else {
+		return head_tail_of_lines(&lines, head, tail);
+	};
+	let mut out = head_tail_of_lines(&lines[..cut], head, 0);
+	push_line(&mut out, header);
+	for line in &lines[cut..] {
+		push_line(&mut out, line);
+	}
+	out
+}
+
 /// Keep head/tail lines using a named cap class.
 #[must_use]
 pub fn head_tail_cap(input: &str, class: CapClass) -> String {
@@ -354,63 +384,6 @@ pub fn truncate_line(line: &str, max_chars: usize) -> String {
 	out
 }
 
-/// Keep only the first `head` lines; append a summary marker when truncated.
-#[must_use]
-pub fn head_lines_only(input: &str, head: usize) -> String {
-	let lines = collect_lines(input);
-	if lines.len() <= head {
-		return input.to_string();
-	}
-	let omitted = lines.len() - head;
-	let mut out = String::new();
-	for line in lines.iter().take(head) {
-		out.push_str(line);
-		out.push('\n');
-	}
-	out.push_str("[…");
-	out.push_str(omitted.format_into(&mut NumBuffer::new()));
-	out.push_str("ln elided…]\n");
-	out
-}
-
-/// Keep only the last `tail` lines; prepend a summary marker when truncated.
-#[must_use]
-pub fn tail_lines_only(input: &str, tail: usize) -> String {
-	let lines = collect_lines(input);
-	if lines.len() <= tail {
-		return input.to_string();
-	}
-	let omitted = lines.len() - tail;
-	let mut out = String::new();
-	out.push_str("[…");
-	out.push_str(omitted.format_into(&mut NumBuffer::new()));
-	out.push_str("ln elided…]\n");
-	for line in lines.iter().skip(omitted) {
-		out.push_str(line);
-		out.push('\n');
-	}
-	out
-}
-
-/// Hard cap: keep at most `max` lines, append a truncation marker otherwise.
-#[must_use]
-pub fn max_lines(input: &str, max: usize) -> String {
-	let lines = collect_lines(input);
-	if lines.len() <= max {
-		return input.to_string();
-	}
-	let dropped = lines.len() - max;
-	let mut out = String::new();
-	for line in lines.iter().take(max) {
-		out.push_str(line);
-		out.push('\n');
-	}
-	out.push_str("[…");
-	out.push_str(dropped.format_into(&mut NumBuffer::new()));
-	out.push_str("ln elided…]\n");
-	out
-}
-
 /// Line filter combining an optional keep set and an optional strip set.
 ///
 /// A line survives iff it matches the keep set (when present) AND does not
@@ -519,9 +492,8 @@ mod tests {
 	fn line_caps_preserve_crlf_and_unterminated_input_semantics() {
 		let input = "a\r\nb\r\nc\r";
 		assert_eq!(head_tail_lines(input, 1, 1), "a\n[…1ln elided…]\nc\r\n");
-		assert_eq!(head_lines_only(input, 1), "a\n[…2ln elided…]\n");
-		assert_eq!(tail_lines_only(input, 1), "[…2ln elided…]\nc\r\n");
-		assert_eq!(max_lines(input, 1), "a\n[…2ln elided…]\n");
+		assert_eq!(head_tail_lines(input, 1, 0), "a\n[…2ln elided…]\n");
+		assert_eq!(head_tail_lines(input, 0, 1), "[…2ln elided…]\nc\r\n");
 		assert_eq!(head_tail_lines(input, 2, 1), input);
 	}
 

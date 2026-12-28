@@ -345,7 +345,7 @@ fn apply_identity(
 		if is_below_minimize_threshold(captured) || pipeline.skipped_by_size(captured.len()) {
 			return MinimizerOutput::passthrough(captured).labeled("too-short");
 		}
-		let text = catch_unwind(AssertUnwindSafe(|| pipeline.apply(captured).into_owned()))
+		let text = catch_unwind(AssertUnwindSafe(|| pipeline.apply(captured, exit_code).into_owned()))
 			.unwrap_or_else(|_| captured.to_string());
 		if text == captured {
 			return MinimizerOutput::passthrough(captured).labeled("pipeline-noop");
@@ -490,7 +490,7 @@ fn apply_pipeline_overlay(
 	if pipeline.skipped_by_exit(exit_code) || pipeline.skipped_by_size(inner.input_bytes) {
 		return inner.labeled(primary_label);
 	}
-	let text = catch_unwind(AssertUnwindSafe(|| pipeline.apply(&inner.text).into_owned()))
+	let text = catch_unwind(AssertUnwindSafe(|| pipeline.apply(&inner.text, exit_code).into_owned()))
 		.unwrap_or_else(|_| inner.text.clone());
 	if text == inner.text {
 		return inner.labeled(primary_label);

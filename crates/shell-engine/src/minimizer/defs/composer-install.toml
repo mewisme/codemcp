@@ -14,7 +14,7 @@ strip_lines_matching = [
   "^Updating dependencies",
 ]
 match_output = [
-  { pattern = "Nothing to install, update or remove", message = "ok (up to date)" },
+  { pattern = "Nothing to install, update or remove", message = "ok (up to date)", unless = "(?i)error|failed" },
 ]
 max_lines = 30
 

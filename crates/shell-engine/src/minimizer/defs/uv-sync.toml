@@ -13,7 +13,7 @@ strip_lines_matching = [
   "^\\s+Preparing ",
 ]
 match_output = [
-  { pattern = "Audited \\d+ package", message = "ok (up to date)" },
+  { pattern = "Audited \\d+ package", message = "ok (up to date)", unless = "(?i)error|failed" },
 ]
 max_lines = 20
 

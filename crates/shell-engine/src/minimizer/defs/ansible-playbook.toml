@@ -7,10 +7,12 @@ match_command = "^ansible-playbook$"
 strip_ansi = true
 strip_lines_matching = [
   "^\\s*$",
-  "^ok: \\[",
-  "^skipping: \\[",
+  # A host line with `=>` heads the values below it and stays.
+  "^ok: \\[[^\\]]*\\]\\s*$",
+  "^skipping: \\[[^\\]]*\\](\\s*=> \\(item=.*\\))?\\s*$",
 ]
 max_lines = 60
+section_header = "^(PLAY|TASK|RUNNING HANDLER) "
 
 [[tests.ansible-playbook]]
 name = "strips ok and skipping lines, keeps changed and failures"

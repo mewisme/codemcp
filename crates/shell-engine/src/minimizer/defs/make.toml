@@ -5,9 +5,10 @@
 description = "Compact make output"
 match_command = "^make$"
 strip_lines_matching = [
-  "^make\\[\\d+\\]:",
+  "^make(\\[\\d+\\])?: (Entering|Leaving) directory ",
+  "^make(\\[\\d+\\])?: Nothing to be done for ",
+  "^make(\\[\\d+\\])?: .* is up to date\\.$",
   "^\\s*$",
-  "^Nothing to be done",
 ]
 max_lines = 50
 on_empty = "make: ok"

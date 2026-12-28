@@ -14,14 +14,12 @@
 # line matches, rather than letting the engine turn the meaningful response into
 # a generic success sentinel.
 #
-# DELIBERATELY no on_empty: that stage is not exit-gated, so a failed compile
-# whose error text happened to miss the keep-set would otherwise collapse to a
-# fake "rustc: ok". The engine's ensure_success_visible prints "OK" only on
-# exit 0, which is the correct, exit-gated success sentinel.
-
+# Exit 0 only: in a failed run the notes and labels can be the cause. A linker
+# error has no `-->` pointer and names the missing symbol in its `= note:`.
 [filters.rustc]
 description = "Compact rustc output — keep diagnostics, ICE/panic, and failure trailers"
 match_command = "^rustc$"
+only_on_exit = [0]
 strip_ansi = true
 preserve_if_empty = true
 keep_lines_matching = [

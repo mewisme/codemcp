@@ -4,6 +4,8 @@
 description = "Compact rails db:migrate / db:rollback output"
 match_command = "^(rails|rake)$"
 match_subcommand = "^db:(migrate|rollback)$"
+# The kept lines are those of migrations that ran; a failure can be any other line.
+only_on_exit = [0]
 strip_ansi = true
 strip_lines_matching = [
 	"^\\s*$",

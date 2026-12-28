@@ -12,7 +12,6 @@ strip_lines_matching = [
 	"^W\\d{4}",
 	"^Hang tight while we grab the latest",
 	"^\\.\\.\\.Successfully got an update from",
-	"^\\.\\.\\.Unable to get an update from",
 	"^Update Complete\\.",
 	"^Happy Helming",
 	"^WARNING: Kubernetes configuration file is",

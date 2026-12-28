@@ -10,6 +10,9 @@ strip_lines_matching = [
 	"^Releasing state lock",
 	"^Acquiring state lock",
 	"^Refreshing Terraform state",
+	"^(\\S.*: )?Refreshing state\\.\\.\\.",
+	"^\\S.*: (Reading|Still reading)\\.\\.\\.",
+	"^\\S.*: Read complete after ",
 	"^\\s*#.*will be (read during apply|refreshed)",
 ]
 truncate_lines_at = 250

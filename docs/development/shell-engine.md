@@ -62,6 +62,9 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
   input with an offset in UTC, and local times and `~` follow the shell's `TZ` and `HOME`.
 - The body of `>(...)` is not an orphaned job. At the end of a script the shell waits up to 5 seconds for such bodies; in a
   one-shot run a body still running after that is ended without a message.
+- Output filters: a failed run is never condensed to nothing and gets back the error lines its filter dropped
+  (`minimizer/failure.rs`). `match_output` and `on_empty` apply to exit 0 only, `max_lines` keeps the head and the tail, and
+  `section_header` repeats the last header a cut removed. Definitions do not drop a header or a journal whose lines stay.
 - `$_` is set in bash mode. Programs started by the shell get their path in `_`; bundled utilities see their bare name.
 - Output filters (tests in `minimizer_filters.rs`): a failed Gradle, pytest, rspec, Cargo, nextest, Go or JavaScript test run
   keeps the lines that name its cause, and falls back to its head and tail when a filter recognizes none. A shortened failure
@@ -122,8 +125,9 @@ cargo, git, docker, package managers, linters, test runners and more, plus the d
 through the native module (`minimizeOutput`, `crates/native-workspace`) on the finished, secret-masked output of a run, so
 it serves every shell (`native`, `embedded`, PowerShell, `cmd`, `/bin/sh`): it reads text only and never runs anything.
 Pipes, chains, commands without a filter and structured output (`--json`, ...) are passed through; a native module older
-than the extension has no minimizer and only the token budget applies. Provenance and licence texts are listed in
-`docs/development/upstream-sources.md` and `THIRD_PARTY_NOTICES.md`; the BUSL-licensed RTK engine and proxy are not used.
+than the extension has no minimizer and only the token budget applies. When the run failed, error lines the filter left out
+follow the condensed text (at most 40, the first and the last); a filter that keeps nothing of a failed run is not applied.
+Provenance and licence texts are listed in `docs/development/upstream-sources.md` and `THIRD_PARTY_NOTICES.md`; the BUSL-licensed RTK engine and proxy are not used.
 `outputMode`/`maxOutputTokens` apply to `run_command`, to `process_output` (default raw; only a finished process read whole
 is condensed) and, remembered from `test_run`, to the output tail of `test_failures`.
 
