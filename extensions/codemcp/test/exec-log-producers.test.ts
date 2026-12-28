@@ -204,6 +204,7 @@ describe("process_start / test_run supervisor log", () => {
     await sup.finished(env(), slow.rec.id, 20_000);
     await new Promise((r) => setTimeout(r, 300));
     await sup.cancel(env(), stopped.rec.id);
+    await sup.finished(env(), stopped.rec.id, 20_000); // a cancel may answer before a loaded machine has proved the end
     expect(exit.log.ends).toEqual(["exit code 5"]);
     expect(slow.log.ends).toEqual(["timed out"]);
     expect(stopped.log.ends).toEqual(["cancelled"]);

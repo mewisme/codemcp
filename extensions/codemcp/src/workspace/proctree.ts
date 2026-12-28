@@ -192,39 +192,54 @@ function listWindowsResident(timeoutMs: number): Promise<Proc[] | undefined> {
   });
 }
 
-/** Every process on this Windows machine (pid, parent, creation time), or undefined when it cannot be listed. */
-async function listWindows(timeoutMs: number): Promise<Proc[] | undefined> {
-  const t0 = Date.now();
-  const r = await listWindowsResident(timeoutMs);
-  if (r) return r;
-  const left = timeoutMs - (Date.now() - t0);
-  return left >= 1500 ? listWindowsOnce(left) : undefined;
+/** A listing gets at least this long, also when its caller's budget is used up. */
+const LIST_MIN_MS = 1000;
+/** Pause before a listing that failed early (PowerShell could not start or died) is tried again. */
+const LIST_RETRY_MS = 250;
+
+/** Every process on this Windows machine (pid, parent, creation time); undefined only when it could not be listed until `deadline`. */
+async function listWindows(deadline: number): Promise<Proc[] | undefined> {
+  for (let left = Math.max(LIST_MIN_MS, deadline - Date.now()); left > 0; left = deadline - Date.now()) {
+    const r = await listWindowsResident(left);
+    if (r) return r;
+    left = deadline - Date.now();
+    const cold = left >= 1500 ? await listWindowsOnce(left) : undefined;
+    if (cold) return cold;
+    await sleep(LIST_RETRY_MS);
+  }
+  return undefined;
 }
 
 let listRunning: Promise<unknown> | undefined;
-let listWaiting: Promise<Proc[] | undefined> | undefined;
+/** The listing that starts when the running one ends; it may take as long as the most patient of its callers allows. */
+let listNext: { deadline: number; result: Promise<Proc[] | undefined> } | undefined;
 
 /**
  * One PowerShell listing at a time. A caller never gets a listing that began before it asked: callers that arrive while one is
  * running share the next one, which starts after they arrived. Many trees stopped together (kernels at deactivation) therefore
  * cost a few listings instead of one slow PowerShell each, which used to push every one of them past its deadline.
  */
-function listWindowsBatched(timeoutMs: number): Promise<Proc[] | undefined> {
-  if (listWaiting) return listWaiting;
-  const run = (): Promise<Proc[] | undefined> => {
-    const p = listWindows(timeoutMs);
+function listWindowsBatched(deadline: number): Promise<Proc[] | undefined> {
+  const run = (until: number): Promise<Proc[] | undefined> => {
+    const p = listWindows(until);
     const tracked: Promise<unknown> = p.finally(() => {
       if (listRunning === tracked) listRunning = undefined;
     });
     listRunning = tracked;
     return p;
   };
-  if (listRunning === undefined) return run();
-  listWaiting = listRunning.then(() => {
-    listWaiting = undefined;
-    return run();
-  });
-  return listWaiting;
+  if (listNext === undefined && listRunning === undefined) return run(deadline);
+  const next: NonNullable<typeof listNext> = listNext ?? {
+    deadline,
+    result: (listRunning ?? Promise.resolve()).then(() => {
+      listNext = undefined;
+      return run(next.deadline);
+    }),
+  };
+  next.deadline = Math.max(next.deadline, deadline);
+  listNext = next;
+  // The shared listing may be allowed to take longer than this caller can wait.
+  return Promise.race([next.result, sleep(Math.max(LIST_MIN_MS, deadline - Date.now())).then(() => undefined)]);
 }
 
 function taskkill(args: string[], timeoutMs: number): Promise<number | undefined> {
@@ -246,42 +261,72 @@ const membersOf = (tree: ReadonlyMap<number, number>): TreeMember[] => [...tree]
  */
 export async function treeMembers(root: TreeRoot, timeoutMs: number): Promise<readonly TreeMember[] | undefined> {
   if (process.platform === "win32") {
-    const procs = await listWindowsBatched(timeoutMs);
+    const procs = await listWindowsBatched(Date.now() + timeoutMs);
     return procs && membersOf(treeOf(root, procs));
   }
   const procs = await listPosixTree(timeoutMs);
   return root.exitedAt === undefined && procs?.some((p) => p.pid === root.pid) ? membersOf(descendantsOf(root.pid, procs)) : undefined;
 }
 
-/** `seen`: members identified earlier. `rootToo` is false for a retry, which looks only at those and never at the root's pid. */
+/** How long killed processes may take to end before the machine is listed again. */
+const EXIT_WAIT_MS = 2000;
+
+/** Whether some process has this pid now; asked in this process, so it costs nothing on a loaded machine. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/** Ends one process without starting another for it; `taskkill` is asked only when this process may not. */
+async function killWindows(pid: number, timeoutMs: number): Promise<void> {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ESRCH") await taskkill(["/PID", String(pid), "/F"], timeoutMs);
+  }
+}
+
+/**
+ * Lists, kills what belongs to the tree, waits for it to end and lists again until nothing of it is found. Killing and waiting
+ * happen in this process: on a loaded machine each helper program takes seconds, and the budget is needed for the listings that
+ * prove the outcome. `seen`: members identified earlier. `rootToo` is false for a retry, which looks only at those and never at the root's pid.
+ */
 async function terminateWindows(target: number | TreeRoot, deadline: number, seen: readonly TreeMember[], rootToo: boolean): Promise<Termination> {
   const left = (): number => Math.max(1000, deadline - Date.now());
   const root = typeof target === "number" ? undefined : target;
   const pid = root?.pid ?? (target as number);
-  // The tree as it is before the kill: the descendants that the kill must remove, each with its creation time.
-  const before = await listWindowsBatched(left());
-  const known = new Map(seen.flatMap((m): [number, number][] => (m.start === undefined ? [] : [[m.pid, m.start]])));
-  if (rootToo) {
-    // A bare pid that no longer runs says nothing about when it ran, so processes that name it as their parent may be anybody's:
-    // they are neither killed nor called gone.
-    if (root === undefined && before && !before.some((p) => p.pid === pid)) return { outcome: before.some((p) => p.ppid === pid) ? "unknown" : "gone", survivors: 0, method: "taskkill" };
-    if (before) for (const [p, start] of root ? treeOf(root, before) : descendantsOf(pid, before)) known.set(p, start);
-    // Asked at the last moment: once the root has ended its pid may be a stranger's, and only identified members are killed below.
-    if (root?.exitedAt === undefined) await taskkill(["/PID", String(pid), "/T", "/F"], left());
-  }
-  if (!before) return { outcome: "unknown", survivors: 0, method: "taskkill", members: membersOf(known) };
-  for (;;) {
-    const now = await listWindowsBatched(left());
-    if (!now) return { outcome: "unknown", survivors: 0, method: "taskkill", members: membersOf(known) };
+  let known = new Map(seen.flatMap((m): [number, number][] => (m.start === undefined ? [] : [[m.pid, m.start]])));
+  /** Members that had ended before the listing being looked at began: a process on its way out may still be listed. */
+  const ended = new Set<number>();
+  for (let first = true; ; first = false) {
+    const now = await listWindowsBatched(deadline);
+    // Asked at the last moment: once the root has ended its pid may be a stranger's, and only identified members are killed.
+    const rootRuns = first && rootToo && (root === undefined || root.exitedAt === undefined);
+    if (!now) {
+      if (rootRuns) await taskkill(["/PID", String(pid), "/T", "/F"], left());
+      return { outcome: "unknown", survivors: 0, method: "taskkill", members: membersOf(known) };
+    }
+    if (first && rootToo) {
+      // A bare pid that no longer runs says nothing about when it ran, so processes that name it as their parent may be anybody's:
+      // they are neither killed nor called gone.
+      if (root === undefined && !now.some((p) => p.pid === pid)) return { outcome: now.some((p) => p.ppid === pid) ? "unknown" : "gone", survivors: 0, method: "taskkill" };
+      for (const [p, start] of root ? treeOf(root, now) : descendantsOf(pid, now)) known.set(p, start);
+    }
     // Still running: known members (same pid and creation time) and anything they have started since.
-    const grown = descendantsOf(pid, now, known);
-    const alive = [...grown].filter(([p, start]) => now.some((q) => q.pid === p && q.start === start));
-    if (alive.length === 0) return { outcome: "gone", survivors: 0, method: "taskkill" };
-    if (Date.now() >= deadline) return { outcome: "survivors", survivors: alive.length, method: "taskkill", members: membersOf(new Map(alive)) };
-    // Only processes proven to descend from the one CodeMCP started are ever killed here.
-    await Promise.all(alive.map(([p]) => taskkill(["/PID", String(p), "/F"], left())));
-    await sleep(150);
-    for (const [p, start] of grown) known.set(p, start);
+    known = descendantsOf(pid, now, known);
+    const starts = new Map(now.map((p) => [p.pid, p.start]));
+    const alive = [...known].filter(([p, start]) => starts.get(p) === start && !ended.has(p));
+    if (alive.length === 0 && !rootRuns) return { outcome: "gone", survivors: 0, method: "taskkill" };
+    if (!first && Date.now() >= deadline) return { outcome: "survivors", survivors: alive.length, method: "taskkill", members: membersOf(new Map(alive)) };
+    // Only the root while its handle is held and processes proven to descend from it are ever killed here, parents first.
+    const targets = [...new Set([...(rootRuns ? [pid] : []), ...alive.map(([p]) => p).filter((p) => p !== pid || root?.exitedAt === undefined)])];
+    await Promise.all(targets.map((p) => killWindows(p, left())));
+    for (const end = Date.now() + Math.min(EXIT_WAIT_MS, left()); targets.some(isRunning) && Date.now() < end; ) await sleep(25);
+    for (const p of targets) if (!isRunning(p)) ended.add(p);
   }
 }
 
@@ -414,8 +459,8 @@ async function terminatePosix(pid: number, deadline: number, seen: readonly Tree
 
 /**
  * Kills the process `target` (which CodeMCP started) and everything it started, then proves the outcome instead of assuming
- * it: Unix signals the process group and probes it until it no longer exists; Windows lists the tree before the kill,
- * runs `taskkill /T /F`, and re-lists until none of the known processes (matched by pid and creation time, so a reused
+ * it: Unix signals the process group and probes it until it no longer exists; Windows lists the tree, kills its members
+ * and re-lists until none of the known processes (matched by pid and creation time, so a reused
  * pid is never mistaken) nor anything they started is left, retrying the survivors. Bounded by `deadlineMs`.
  *
  * Whoever holds the child passes its {@link TreeRoot}: a root that has already ended is then not killed by its pid, and what

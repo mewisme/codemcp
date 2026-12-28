@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
-import { terminateTree, trackRoot, treeMembers, type Termination, type TreeMember } from "./proctree.js";
+import { TERMINATE_DEADLINE_MS, terminateTree, trackRoot, treeMembers, type Termination, type TreeMember } from "./proctree.js";
 import { MaskedWindow } from "./masked-window.js";
 import type { LogHandle } from "./exec-log.js";
 import { StreamMasker, maskSecrets, redactArguments, safeEnv, secretValues } from "./redact.js";
@@ -197,6 +197,7 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     const kill = (): void => {
       if (root === undefined || killing) return;
       killing = true;
+      const killedAt = Date.now();
       // An embedded run is asked to stop first so the engine ends its own children; the tree is then terminated and verified either way.
       // Who belongs to it is asked before that: a process left behind by a worker and parents that have ended cannot be traced any more.
       const windDown = async (): Promise<readonly TreeMember[] | undefined> => {
@@ -218,7 +219,9 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       void terminate().catch(() => failed).then(async (t) => {
         // Normally the pipes closed with the tree. When something keeps them open the run is settled anyway, with the outcome
         // stated, instead of waiting for a process that was not stopped; and a tree whose output is still held is not gone.
-        if (!exit) await Promise.race([closed, sleep(SETTLE_GRACE_MS)]);
+        // Only the pipes can still contradict a tree that was found gone, so they get what is left of the time a termination has.
+        const grace = t.outcome === "gone" ? Math.max(SETTLE_GRACE_MS, killedAt + TERMINATE_DEADLINE_MS - Date.now()) : SETTLE_GRACE_MS;
+        if (!exit) await Promise.race([closed, sleep(grace)]);
         termination = t.outcome === "gone" && !exit ? { ...t, outcome: "unknown" } : t;
         o.onTermination?.(termination);
         settle(exit?.code ?? null, exit?.sig ?? null);
