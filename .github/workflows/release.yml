@@ -75,6 +75,8 @@ jobs:
       - run: pnpm run verify:notices
       - run: pnpm run validate:prompts
 
+  # Linux and Windows are published as soon as they are built. Each macOS package has jobs of its own further down, so that a
+  # queue for the hosted macOS runners holds neither the others nor each other.
   package:
     needs: preflight
     name: Build VSIX (${{ matrix.target }})
@@ -89,13 +91,11 @@ jobs:
             target: linux-x64
           - os: ubuntu-24.04-arm
             target: linux-arm64
-          - os: macos-latest
-            target: darwin-arm64
-          - os: macos-15-intel
-            target: darwin-x64
     permissions:
       contents: read
-    steps:
+    env:
+      TARGET: ${{ matrix.target }}
+    steps: &package
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.preflight.outputs.commit }}
@@ -135,8 +135,8 @@ jobs:
           CODEMCP_DIAGNOSTICS_URL: ${{ secrets.CODEMCP_DIAGNOSTICS_URL }}
       - run: pnpm run build:ts
       - run: pnpm run verify:prompts
-      # Lint, typecheck, the test suites and the host tests already passed in ci at this exact code on every OS (preflight
-      # requires it), so they are not compiled and run again here.
+      # Lint, typecheck, the test suites and the host tests already passed in ci at this exact code on Linux and Windows
+      # (preflight requires it; macOS is tested by ci-macos, which does not gate), so they are not run again here.
       - run: pnpm run package
       - run: pnpm run verify:vsix
       - name: Clean VSIX install (Linux)
@@ -147,7 +147,7 @@ jobs:
         run: node integration-tests/smoke.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: release-vsix-${{ matrix.target }}
+          name: release-vsix-${{ env.TARGET }}
           path: dist-vsix/*.vsix
           if-no-files-found: error
           retention-days: 30
@@ -180,10 +180,8 @@ jobs:
           gh run download "$GITHUB_RUN_ID" -n release-vsix-win32-x64 -D dist-vsix
           gh run download "$GITHUB_RUN_ID" -n release-vsix-linux-x64 -D dist-vsix
           gh run download "$GITHUB_RUN_ID" -n release-vsix-linux-arm64 -D dist-vsix
-          gh run download "$GITHUB_RUN_ID" -n release-vsix-darwin-arm64 -D dist-vsix
-          gh run download "$GITHUB_RUN_ID" -n release-vsix-darwin-x64 -D dist-vsix
       - run: pnpm run verify:vsix
-      - run: node scripts/verify-release-set.mjs
+      - run: node scripts/verify-release-set.mjs dist-vsix win32-x64 linux-x64 linux-arm64
       - name: Aggregate checksums, SBOM, manifest and release notes
         env:
           CODEMCP_RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
@@ -193,7 +191,7 @@ jobs:
           set -euo pipefail
           pnpm run release:manifest
           node scripts/release-notes.mjs "$RELEASE_VERSION" > dist-vsix/RELEASE_NOTES.md
-          node scripts/verify-release-set.mjs
+          node scripts/verify-release-set.mjs dist-vsix win32-x64 linux-x64 linux-arm64
           (cd dist-vsix && sha256sum -c SHA256SUMS.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -324,3 +322,122 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$RELEASE_TAG" dist-vsix/*.vsix dist-vsix/SHA256SUMS.txt dist-vsix/SBOM.cdx.json dist-vsix/release-manifest.json dist-vsix/RELEASE_NOTES.md --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" --notes-file dist-vsix/RELEASE_NOTES.md
+
+  # ---- macOS ----
+  package-darwin-arm64:
+    needs: preflight
+    name: Build VSIX (darwin-arm64)
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    env:
+      TARGET: darwin-arm64
+    steps: *package
+
+  package-darwin-x64:
+    needs: preflight
+    name: Build VSIX (darwin-x64)
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    env:
+      TARGET: darwin-x64
+    steps: *package
+
+  # Adds one macOS package to the release the other packages are already in: both registries, then the GitHub Release with
+  # checksums, SBOM and manifest written again over every package it now holds. Safe to run again.
+  publish-darwin-arm64:
+    if: github.event_name == 'push'
+    needs: [preflight, package-darwin-arm64, github-release]
+    name: Publish (darwin-arm64)
+    runs-on: ubuntu-latest
+    environment: marketplace-production
+    # The two macOS packages rewrite the same release files.
+    concurrency:
+      group: codemcp-release-assets
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    env:
+      TARGET: darwin-arm64
+    steps: &publish-macos
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Require explicit release enablement
+        env:
+          RELEASE_ENABLED: ${{ vars.CODEMCP_RELEASE_ENABLED }}
+        shell: bash
+        run: |
+          test "$RELEASE_ENABLED" = "true" || { echo "::error::Set CODEMCP_RELEASE_ENABLED=true in the protected marketplace-production environment before publishing"; exit 1; }
+      - name: Collect the release and this package, and describe them together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODEMCP_RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download "$CODEMCP_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p '*.vsix' -D dist-vsix
+          gh run download "$GITHUB_RUN_ID" -n "release-vsix-$TARGET" -D dist-vsix/own
+          cp dist-vsix/own/*.vsix dist-vsix/
+          pnpm run verify:vsix
+          pnpm run release:manifest
+          targets=()
+          for file in dist-vsix/*.vsix; do name="${file##*/codemcp-$VERSION-}"; targets+=("${name%.vsix}"); done
+          node scripts/verify-release-set.mjs dist-vsix "${targets[@]}"
+          (cd dist-vsix && sha256sum -c SHA256SUMS.txt)
+          grep " codemcp-$VERSION-$TARGET.vsix$" dist-vsix/SHA256SUMS.txt > dist-vsix/own/SHA256SUMS.txt
+      - name: Publish what the Microsoft Marketplace lacks (OIDC)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/published-vsix.mjs microsoft dist-vsix/own > "$RUNNER_TEMP/missing.txt"
+          mapfile -t FILES < "$RUNNER_TEMP/missing.txt"
+          for file in "${FILES[@]}"; do
+            pnpm exec vsce publish --oidc --packagePath "$file"
+          done
+      - name: Publish what Open VSX lacks (OIDC)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/published-vsix.mjs open-vsx dist-vsix/own > "$RUNNER_TEMP/missing.txt"
+          mapfile -t FILES < "$RUNNER_TEMP/missing.txt"
+          for file in "${FILES[@]}"; do
+            env -u OVSX_PAT pnpm exec ovsx publish "$file" --trusted-publishing
+          done
+      - name: Add the package to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" "dist-vsix/codemcp-$VERSION-$TARGET.vsix" dist-vsix/SHA256SUMS.txt dist-vsix/SBOM.cdx.json dist-vsix/release-manifest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+  publish-darwin-x64:
+    if: github.event_name == 'push'
+    needs: [preflight, package-darwin-x64, github-release]
+    name: Publish (darwin-x64)
+    runs-on: ubuntu-latest
+    environment: marketplace-production
+    concurrency:
+      group: codemcp-release-assets
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    env:
+      TARGET: darwin-x64
+    steps: *publish-macos

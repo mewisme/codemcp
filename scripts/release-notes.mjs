@@ -18,4 +18,4 @@ const tail = log.slice(bodyStart);
 const next = /^## /m.exec(tail);
 const notes = (next ? tail.slice(0, next.index) : tail).trim();
 if (!notes) throw new Error(`CHANGELOG ${version} entry is empty`);
-process.stdout.write(`# CodeMCP for VS Code v${version}\n\n${notes}\n\nSupported builds: Windows x64, Linux x64 and arm64, and macOS arm64 (Apple silicon) and x64 (Intel). Microsoft Visual Studio Code only.\n`);
+process.stdout.write(`# CodeMCP for VS Code v${version}\n\n${notes}\n\nSupported builds: Windows x64 and Linux x64 and arm64. The macOS arm64 (Apple silicon) and x64 (Intel) packages are added when their builds finish. Microsoft Visual Studio Code only.\n`);

@@ -67,4 +67,4 @@ VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và Cyc
 
 ## CI
 
-`.github/workflows/ci.yml` chạy trên Linux, Windows, macOS: kiểm tra version/notices, build, lint, typecheck, tests, host suites trên VS Code 1.82/Stable/Insiders, package, `verify:vsix`, smoke cài sạch, checksum/SBOM, upload artifacts. Job audit riêng chạy `pnpm audit --prod` và `cargo deny check`. **CI kiểm thử không đồng nghĩa publish**; việc phát hành được điều khiển riêng trong workflow release.
+`.github/workflows/ci.yml` chạy kiểm tra version/notices, lint, typecheck một lần, và trên runner Linux (x64, arm64) và Windows: tests, host suites trên VS Code 1.82/Stable/Insiders, package, `verify:vsix`, smoke cài sạch, checksum/SBOM, upload artifacts. Job audit riêng chạy `pnpm audit --prod` và `cargo deny check`. `ci-macos.yml` chạy các job theo gói đó trên runner macOS arm64 và x64; kết quả báo riêng và không chặn release vì runner macOS thường thiếu. Cả hai gọi `platform.yml`. **CI kiểm thử không đồng nghĩa publish**; việc phát hành được điều khiển riêng trong workflow release.
