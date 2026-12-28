@@ -1,7 +1,8 @@
-// The facts every view shows, fetched once and shared. A topic is fetched only while something that shows it is visible; a
-// result is applied only if nothing newer was asked for and the gateway is still the one it was asked of; listeners hear about
-// a topic only when its content really changed. When the gateway detaches, everything fetched from it is dropped at once, so no
-// view can keep showing a state that is no longer true.
+// The facts every view shows, fetched once and shared. A topic is fetched only while something that shows it is visible, and
+// polling keeps one request per topic in flight, so a slow answer is waited for, never replaced by another question. Answers and
+// failures are applied in the order they were asked: one is dropped only if a newer one was applied or the gateway is no longer
+// the one it was asked of. Listeners hear about a topic only when its content really changed. When the gateway detaches,
+// everything fetched from it is dropped at once, so no view can keep showing a state that is no longer true.
 import { parseHub, type BrowserHub } from "../browser-hub.js";
 import { t } from "../../i18n.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
@@ -93,7 +94,10 @@ const OPERATIONS_MAX_PAGES = 10;
 export class PresentationStore {
   private data: Data = {};
   private readonly sig = new Map<Topic, string>();
+  /** The last request of each topic, the newest one whose answer was applied, and the one still waiting for its answer. */
   private readonly ticket = new Map<Topic, number>();
+  private readonly applied = new Map<Topic, number>();
+  private readonly waiting = new Map<Topic, number>();
   private readonly lastAsked = new Map<Topic, number>();
   private readonly listeners = new Set<(changed: ReadonlySet<Topic | "snapshot">) => void>();
   private readonly watchers = new Map<symbol, Set<Topic>>();
@@ -153,13 +157,20 @@ export class PresentationStore {
     const changed = new Set<Topic | "snapshot">(["snapshot"]);
     if (now !== this.epoch) {
       this.epoch = now;
-      for (const item of TOPICS) { this.ticket.set(item, (this.ticket.get(item) ?? 0) + 1); this.lastAsked.delete(item); }
+      for (const item of TOPICS) this.disown(item);
       if (Object.keys(this.data).length > 0) for (const item of TOPICS) this.sig.delete(item);
       this.data = {};
       for (const item of TOPICS) changed.add(item);
       this.kick();
     }
     this.emit(changed);
+  }
+
+  /** What was asked about this topic so far is about something else (another gateway, plan, run or page): no answer to it counts. */
+  private disown(topic: Topic): void {
+    this.applied.set(topic, this.ticket.get(topic) ?? 0);
+    this.waiting.delete(topic);
+    this.lastAsked.delete(topic);
   }
 
   /** Something visible needs these topics now and while the returned handle lives. */
@@ -175,21 +186,26 @@ export class PresentationStore {
 
   /** The first row of the authorized-clients page; the next fetch of `oauthGrants` asks for it. */
   setOAuthOffset(offset: number): void {
-    this.oauthOffset = Math.max(0, Math.trunc(offset));
+    const next = Math.max(0, Math.trunc(offset));
+    if (next !== this.oauthOffset) this.disown("oauthGrants");
+    this.oauthOffset = next;
   }
 
   /** The run whose details are open; the next fetch of `subagentRun` asks for it. */
   setRunSelected(id: string | undefined): void {
+    if (id !== this.runSelected) this.disown("subagentRun");
     this.runSelected = id;
   }
 
   /** The plan whose details are open; the next fetch of `planDetail` reads it. */
   setPlanSelected(id: string | undefined): void {
+    if (id !== this.planSelected) this.disown("planDetail");
     this.planSelected = id;
   }
 
   /** The activity cursor (rows older than this time); the next fetch of `telegramActivity` asks for it. `undefined` is the newest page. */
   setTelegramBefore(before: number | undefined): void {
+    if (before !== this.telegramBefore) this.disown("telegramActivity");
     this.telegramBefore = before;
   }
 
@@ -238,19 +254,21 @@ export class PresentationStore {
     topics.delete("trace"); // live, never polled
     if (topics.size === 0) return;
     const now = this.d.now();
-    const due = [...topics].filter((item) => now - (this.lastAsked.get(item) ?? -Infinity) >= CADENCE[item]);
+    const due = [...topics].filter((item) => !this.waiting.has(item) && now - (this.lastAsked.get(item) ?? -Infinity) >= CADENCE[item]);
     if (due.length > 0) void this.fetch(due).catch((e: unknown) => this.d.log(`view refresh failed: ${err(e)}`));
     this.timer = this.d.setTimeout(() => { this.timer = undefined; this.kick(); }, 1000);
   }
 
-  /** Asks for these topics now (a command just changed something, or a page opened). */
+  /**
+   * Asks for these topics now (a command just changed something, or a page opened), also when an answer is still awaited.
+   * Each is announced when it arrives, so a topic whose source hangs does not hold back the others.
+   */
   async fetch(topics: readonly Topic[]): Promise<void> {
-    const changed = new Set<Topic | "snapshot">();
-    await Promise.all(topics.map((item) => this.one(item, changed)));
-    this.emit(changed);
+    await Promise.all(topics.map(async (item) => { if (await this.one(item)) this.emit(new Set<Topic | "snapshot">([item])); }));
   }
 
-  private async one(topic: Topic, changed: Set<Topic | "snapshot">): Promise<void> {
+  /** Asks once; true when what the topic says changed. */
+  private async one(topic: Topic): Promise<boolean> {
     const s = this.d.snapshot();
     const attached = s.companion.state === "connected" && s.link.state === "attached";
     const identity = this.d.identity();
@@ -259,7 +277,8 @@ export class PresentationStore {
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
     const needsGateway = topic === "info" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "tokens" || topic === "authPolicy" || topic === "subagent" || topic === "subagentRuns" || topic === "subagentRun" || topic === "endpoints" || topic === "planSessions" || topic === "capSnapshot" || topic === "capTools" || topic === "capItems" || TELEGRAM_TOPICS.includes(topic);
-    if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
+    if ((needsGateway && !attached) || (!needsGateway && !identity)) return false;
+    this.waiting.set(topic, ticket);
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
     let patch: Data;
@@ -268,15 +287,19 @@ export class PresentationStore {
     } catch (e) {
       patch = this.failure(topic, err(e));
     }
-    // Newer request issued, or the gateway changed while we waited: this answer describes the past.
-    if (this.ticket.get(topic) !== ticket || this.key() !== epoch) return;
+    if (this.waiting.get(topic) === ticket) this.waiting.delete(topic);
+    // A newer answer is already shown, or the gateway changed while we waited: this answer describes the past.
+    if (ticket <= (this.applied.get(topic) ?? 0) || this.key() !== epoch) return false;
+    this.applied.set(topic, ticket);
     for (const k of this.keys(topic)) delete (this.data as Record<string, unknown>)[k];
     Object.assign(this.data, patch);
     // A running operation's duration and last-update time move on every poll; they are not a change worth redrawing for
     // (the pages show ages coarsely and derive them from the start time).
     const quiet = topic === "operations" ? (k: string, v: unknown): unknown => (k === "durationMs" || k === "updatedAt" ? undefined : v) : topic === "runtimes" ? (k: string, v: unknown): unknown => (k === "ageMs" || k === "idleMs" ? undefined : v) : topic === "telegram" ? (k: string, v: unknown): unknown => (k === "lastSuccessAtMs" ? undefined : v) : topic === "browserHub" ? (k: string, v: unknown): unknown => (k === "lastUsedMs" ? undefined : v) : undefined;
     const next = JSON.stringify(this.keys(topic).map((k) => (this.data as Record<string, unknown>)[k] ?? null), quiet);
-    if (this.sig.get(topic) !== next) { this.sig.set(topic, next); changed.add(topic); }
+    if (this.sig.get(topic) === next) return false;
+    this.sig.set(topic, next);
+    return true;
   }
 
   private keys(topic: Topic): (keyof Data)[] {

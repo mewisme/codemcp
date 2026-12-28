@@ -3,7 +3,7 @@ import { ACTIONS, ACTION_IDS, ROUTES } from "../src/ui/presentation/actions.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { CADENCE, PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
 import type { Snapshot } from "../src/ui/status.js";
-import { RUN, STATUS as SUBAGENT } from "./support/subagent.js";
+import { DETAIL, RUN, STATUS as SUBAGENT } from "./support/subagent.js";
 import { NOW, operation, policy, snap } from "./support/ui-state.js";
 
 describe("webview messages are decoded strictly", () => {
@@ -136,6 +136,76 @@ describe("the presentation store", () => {
     release({ skills: [{ name: "old" }] });
     await slow;
     expect(f.store.state().skills?.list[0]?.name, "the stale answer was dropped").toBe("new");
+  });
+  it("shows an answer that takes longer than the cadence, and asks once at a time", async () => {
+    let open = 0, most = 0;
+    const waiting: { at: number; answer: () => void }[] = [];
+    let now = 0;
+    const f = fixture({ host: () => new Promise((resolve) => { most = Math.max(most, ++open); waiting.push({ at: now + CADENCE.changes + 1500, answer: () => { open--; resolve({ recent: [] }); } }); }) });
+    const run = async (ms: number): Promise<void> => {
+      for (const end = now + ms; now < end;) { now += 500; await f.advance(500); while (waiting[0] && waiting[0].at <= now) waiting.shift()!.answer(); await settle(); }
+    };
+    f.store.noteSnapshot();
+    f.store.watch(["changes"]);
+    await run(CADENCE.changes + 1000);
+    expect(f.store.state().changes).toBeUndefined();
+    await run(1000);
+    expect(f.store.state().changes).toEqual({ recent: [] });
+    await run(30_000);
+    expect(most, "one request at a time").toBe(1);
+    expect(f.host.mock.calls.length, "polling goes on").toBeGreaterThan(5);
+  });
+  it("a source that stops answering replaces the old fact with the error, and holds back no other topic", async () => {
+    let hung = false;
+    let fail: ((e: Error) => void) | undefined;
+    let version = 1;
+    const f = fixture({
+      host: () => (hung ? new Promise((_, reject) => { fail = reject; }) : Promise.resolve({ recent: [] })),
+      gateway: async () => ({ version: String(version) }),
+    });
+    f.store.noteSnapshot();
+    const heard: string[] = [];
+    f.store.onDidChange((c) => heard.push(...c));
+    f.store.watch(["changes", "info"]);
+    await settle();
+    expect(f.store.state().changes).toEqual({ recent: [] });
+    hung = true;
+    version = 2;
+    heard.length = 0;
+    // Both are due and asked together: the answer of one is announced while the other still waits.
+    f.tick(CADENCE.info);
+    await f.advance(1000);
+    await settle();
+    expect(heard).toEqual(["info"]);
+    await f.advance(9000);
+    expect(f.host, "nothing more is sent to a source that has not answered").toHaveBeenCalledTimes(2);
+    fail!(new Error("the workspace host did not answer in time"));
+    await settle();
+    expect(f.store.state()).toMatchObject({ changesError: expect.stringContaining("did not answer") });
+    expect(f.store.state().changes).toBeUndefined();
+  });
+  it("applies answers in the order they were asked: an older one shows until the newer one arrives", async () => {
+    const release: ((v: Record<string, unknown>) => void)[] = [];
+    const f = fixture({ host: () => new Promise((r) => { release.push(r); }) });
+    f.store.noteSnapshot();
+    const both = [f.store.fetch(["skills"]), f.store.fetch(["skills"])];
+    release[0]!({ skills: [{ name: "first" }] });
+    await settle();
+    expect(f.store.state().skills?.list[0]?.name).toBe("first");
+    release[1]!({ skills: [{ name: "second" }] });
+    await Promise.all(both);
+    expect(f.store.state().skills?.list[0]?.name).toBe("second");
+  });
+  it("an answer about the run that was open before is never shown for the one open now", async () => {
+    const release: ((v: Record<string, unknown>) => void)[] = [];
+    const f = fixture({ gateway: () => new Promise((r) => { release.push(r); }) });
+    f.store.noteSnapshot();
+    f.store.setRunSelected(RUN.runId);
+    const old = f.store.fetch(["subagentRun"]);
+    f.store.setRunSelected("sub-" + "b".repeat(32));
+    release[0]!({ ...DETAIL });
+    await old;
+    expect(f.store.state().subagentRun).toBeUndefined();
   });
   it("detaching the gateway drops everything fetched from it at once, and an answer that arrives later is discarded", async () => {
     let release: (v: Record<string, unknown>) => void = () => undefined;
