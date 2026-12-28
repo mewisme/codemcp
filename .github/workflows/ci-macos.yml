@@ -4,7 +4,7 @@ name: ci macOS
 
 on:
   push:
-    branches: [main, vscode]
+    branches: [main]
     paths-ignore:
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
@@ -15,7 +15,7 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/CODEOWNERS"
   pull_request:
-    branches: [main, vscode]
+    branches: [main]
     paths-ignore:
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
