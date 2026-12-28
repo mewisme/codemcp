@@ -208,6 +208,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 
 ### Fixed
 
+- `rename_path` that changes only the letter case of a name (`a.txt` to `A.txt`) now renames it on Windows and macOS; it reported success and left the name as it was.
 - **Workspace handoff waits for running work**: activating another window no longer aborts a command, write or network call that is still running. The call finishes with its result, and MCP server connections, browser sessions and agents of the workspace stay open until the lease really leaves. New calls are refused while the handoff waits, including calls from a running `execute` cell. The wait is 2 minutes (it was 10 seconds). After that the workspace is blocked, but the call goes on and still returns its result; reconciling stops what is left, and the confirmation names it.
 - **No project Python before trust**: in an untrusted workspace CodeMCP no longer starts a Python interpreter that lies in the project (`.venv`, `venv`, or a configured path). It looks again when you trust the workspace.
 - **Edits cannot land in the wrong place**: an edit is applied only when the editor still holds the text it was planned on; otherwise the call answers `Conflict` and changes nothing. A closed file that mixes line endings answers `Conflict` once, because VS Code evens them out when it opens the file.

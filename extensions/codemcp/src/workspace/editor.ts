@@ -360,9 +360,20 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
     async renamePath(from, to) {
       const [source, target] = [vscode.Uri.parse(from), vscode.Uri.parse(to)];
       const wasDirty = unsavedBelow(source);
-      const we = new vscode.WorkspaceEdit();
-      we.renameFile(source, target, { overwrite: false });
-      await applyOrConflict(we);
+      const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
+      if (caseInsensitive && source.path !== target.path && documentKey(source, true) === documentKey(target, true)) {
+        // A workspace edit writes a path the editor knows with the casing it knows, so one that changes only the case of
+        // a name reports success and does nothing. The file system renames it; an open document and its unsaved text stay.
+        try {
+          await vscode.workspace.fs.rename(source, target, { overwrite: false });
+        } catch {
+          throw new ProtocolError("Conflict", "could not rename the path");
+        }
+      } else {
+        const we = new vscode.WorkspaceEdit();
+        we.renameFile(source, target, { overwrite: false });
+        await applyOrConflict(we);
+      }
       // The editor carries unsaved text over to the new name; when it does not show it there, nothing is claimed about it.
       return { dirty: unsavedBelow(target) || (wasDirty ? null : false) };
     },

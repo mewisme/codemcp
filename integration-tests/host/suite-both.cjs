@@ -457,6 +457,8 @@ exports.run = async function run() {
   // The real editor adapter: every tool, executed on the workspace host through the lease-fenced bridge. (Policy and
   // approval live in the gateway and are covered by its tests; these calls start at the host's final fence.)
   {
+    // These calls skip the UI, which holds a call back until the host has the lease; one that takes the gateway's way waits for it.
+    await vscode.commands.executeCommand("_codemcp.workspaceInfo");
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
@@ -668,7 +670,7 @@ exports.run = async function run() {
     const subs = [
       vscode.languages.registerWorkspaceSymbolProvider({ provideWorkspaceSymbols: () => [new vscode.SymbolInformation("suiteSymbol", vscode.SymbolKind.Function, "", target)] }),
       vscode.languages.registerDefinitionProvider(selector, { provideDefinition: () => target }),
-      vscode.languages.registerReferenceProvider(selector, { provideReferences: () => [target] }),
+      vscode.languages.registerReferenceProvider(selector, { provideReferences: () => [target, new vscode.Location(target.uri, new vscode.Position(0, 2))] }),
       vscode.languages.registerImplementationProvider(selector, { provideImplementation: () => target }),
       vscode.languages.registerHoverProvider(selector, { provideHover: () => new vscode.Hover(new vscode.MarkdownString("suite hover text")) }),
       vscode.languages.registerDocumentSymbolProvider(selector, { provideDocumentSymbols: () => [new vscode.DocumentSymbol("outer", "detail", vscode.SymbolKind.Class, new vscode.Range(0, 0, 0, 5), new vscode.Range(0, 0, 0, 5))] }),
@@ -680,7 +682,9 @@ exports.run = async function run() {
       const df = await sc("go_to_definition", { path: "a.txt", line: 1, column: 1 });
       assert.ok(df.locations.some((x) => x.path === "a.txt"), JSON.stringify(df));
       const rr = await sc("find_references", { path: "a.txt", line: 1, column: 1 });
-      assert.ok(rr.locations.length >= 1, JSON.stringify(rr));
+      // The declaration is left out unless asked for.
+      assert.deepEqual(rr.locations.map((x) => x.column), [3], JSON.stringify(rr));
+      assert.equal((await sc("find_references", { path: "a.txt", line: 1, column: 1, includeDeclaration: true })).count, 2);
       const im = await sc("find_implementations", { path: "a.txt", line: 1, column: 1 });
       assert.ok(im.locations.some((x) => x.path === "a.txt"), JSON.stringify(im));
       const hv = await sc("hover", { path: "a.txt", line: 1, column: 1 });
