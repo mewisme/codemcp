@@ -24,6 +24,8 @@ export interface CoordinationDeps {
   /** Answers a gateway request to move an OAuth grant to the active workspace (`ui.oauth.rebind`); absent in a window that cannot show one (a denial). */
   oauthRebind?(payload: unknown): Promise<Record<string, unknown>>;
   log(line: string): void;
+  /** How long work outlives a lost gateway connection; tests shorten it. */
+  detachedHoldMs?: number;
 }
 
 /** What the UI shows. Derived only from the gateway's authoritative snapshot. */
@@ -43,6 +45,12 @@ const SYNC_RETRIES = 5;
 const SYNC_RETRY_MS = 2000;
 
 /**
+ * How long the workspace host keeps its lease, and so the work running under it, while this window has no gateway. A little
+ * longer than a new gateway waits for the holder to come back (15 s), after which the workspace is not this window's any more.
+ */
+const DETACHED_HOLD_MS = 20_000;
+
+/**
  * This window's side of the single-active-workspace protocol: announces its folders, mirrors the gateway's
  * authoritative lease, keeps the workspace host's lease fence in sync (fail-closed), and executes `host.exec`.
  */
@@ -57,6 +65,7 @@ export class Coordination {
   private readonly linkListeners = new Set<(up: boolean) => void>();
   private disposed = false;
   private syncRetry: ReturnType<typeof setTimeout> | undefined;
+  private detachedHold: ReturnType<typeof setTimeout> | undefined;
   private syncAttempts = 0;
   /** The folder list last announced and the root ids the gateway gave it, in order. */
   private announced: { folders: string; ids: string[]; names: string[] } | undefined;
@@ -130,7 +139,7 @@ export class Coordination {
   /** Called after every (re)attach to the gateway. */
   async attach(client: IpcClient, initial: unknown): Promise<void> {
     this.client = client;
-    this.hostLease = undefined; // unknown after a reconnect: re-established from the next snapshot
+    clearTimeout(this.detachedHold);
     client.handle("host.exec", (p) => this.execute(p));
     client.handle("host.cancel", (p) => this.d.bridgeCall("cancel", { operationId: p["operationId"], generation: p["generation"] }, 5000));
     client.handle("ui.approve", (p) => this.d.approve(p));
@@ -150,7 +159,13 @@ export class Coordination {
       if (this.client !== client) return;
       this.client = undefined;
       this.snapshot = undefined;
-      this.enqueue(() => this.syncHost()); // fail closed: drop the host lease while detached
+      // Nothing new can start while detached: calls come over the connection that is gone, and `execute` needs a snapshot. What
+      // runs goes on, because the lease outlives its gateway. It ends when the next snapshot has no lease for this window, or here.
+      clearTimeout(this.detachedHold);
+      this.detachedHold = setTimeout(() => {
+        if (this.client === undefined) this.enqueue(() => this.syncHost());
+      }, this.d.detachedHoldMs ?? DETACHED_HOLD_MS);
+      this.detachedHold.unref();
       for (const l of [...this.linkListeners]) l(false);
       this.emit();
     });
@@ -229,7 +244,7 @@ export class Coordination {
   }
 
   /**
-   * Clears a blocked lease. `acknowledged` is the person's statement that they checked, outside CodeMCP, that nothing the
+   * Clears a blocked lease, or the unknown outcomes of the active workspace. `acknowledged` is the person's statement that they checked, outside CodeMCP, that nothing the
    * unknown operations did is still going on; it is never defaulted, and a caller passes true only after asking them.
    */
   reconcile(acknowledged: boolean): Promise<Record<string, unknown>> {
@@ -283,6 +298,7 @@ export class Coordination {
   dispose(): void {
     this.disposed = true;
     clearTimeout(this.syncRetry);
+    clearTimeout(this.detachedHold);
     this.listeners.clear();
     this.eventListeners.clear();
     this.linkListeners.clear();

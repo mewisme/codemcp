@@ -152,6 +152,8 @@ pub struct Hub {
     info: std::sync::OnceLock<Value>,
     started: std::time::Instant,
     seq: AtomicU64,
+    /// Notified when a window asked this process to end.
+    end: tokio::sync::Notify,
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
     local_http: std::sync::OnceLock<Arc<crate::local_http::LocalHttpService>>,
@@ -253,6 +255,7 @@ impl Hub {
             info: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
             seq: AtomicU64::new(0),
+            end: tokio::sync::Notify::new(),
             tunnels: std::sync::OnceLock::new(),
             cloudflare: std::sync::OnceLock::new(),
             local_http: std::sync::OnceLock::new(),
@@ -274,6 +277,22 @@ impl Hub {
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `gateway.restart`: any window may ask, also one that did not start this process. The process ends as when its owner
+    /// closes, the lease stays in the database, and the windows elect a new gateway.
+    fn request_end(self: &Arc<Self>) {
+        let hub = Arc::clone(self);
+        tokio::spawn(async move {
+            // Lets the answer leave first.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            hub.end.notify_one();
+        });
+    }
+
+    /// Resolves when a window asked this process to end.
+    pub async fn end_requested(&self) {
+        self.end.notified().await;
     }
 
     fn next_id(&self, prefix: &str) -> String {
@@ -418,6 +437,10 @@ impl Hub {
             )),
             m if m.starts_with("trace.") => self.trace_call(window, m, &req.payload).await,
             "gateway.info" => Ok(self.gateway_info()),
+            "gateway.restart" => {
+                self.request_end();
+                Ok(json!({}))
+            }
             "browser.closeAll" => {
                 self.browser.shutdown().await;
                 Ok(json!({}))

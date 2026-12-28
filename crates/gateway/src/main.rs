@@ -58,9 +58,24 @@ fn main() {
         }
         Ok(running) => {
             let extra = json!({ "endpoint": running.endpoint });
-            let served = serve(BufReader::new(stdin().lock()), stdout().lock(), extra);
-            rt.block_on(running.shutdown());
-            std::process::exit(i32::from(served.is_err()));
+            // On its own thread: reading stdin blocks, and a window may ask the process to end meanwhile.
+            let (done, served) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = done.send(serve(
+                    BufReader::new(stdin().lock()),
+                    stdout().lock(),
+                    extra,
+                ));
+            });
+            let failed = rt.block_on(async {
+                let failed = tokio::select! {
+                    r = served => !matches!(r, Ok(Ok(_))),
+                    () = running.hub.end_requested() => false,
+                };
+                running.shutdown().await;
+                failed
+            });
+            std::process::exit(i32::from(failed));
         }
     }
 }

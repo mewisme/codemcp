@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import type { IpcClient } from "../src/ui/ipc-client.js";
 import { Coordination } from "../src/ui/coordination.js";
@@ -11,6 +11,7 @@ function coordination(bridgeCall: (m: string, p: Record<string, unknown>) => Pro
 }
 
 describe("the host lease while the workspace is handed to another window", () => {
+  afterEach(() => { vi.useRealTimers(); });
   const lease = (state: string, windowId: string | null, generation: number, blockedReason: string | null = null) => ({ lease: { state, windowId, generation, workspaceIdentity: windowId === null ? null : "ws", blockedReason }, windows: [] });
 
   async function linked() {
@@ -25,6 +26,7 @@ describe("the host lease while the workspace is handed to another window", () =>
       onClose: (fn: () => void) => { close = fn; },
     } as unknown as IpcClient;
     const c = coordination(async (method, payload) => { calls.push({ method, payload }); return { ran: true }; });
+    onTestFinished(() => c.dispose());
     await c.attach(link, lease("active", "me", 3));
     const settle = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
     await settle();
@@ -32,6 +34,7 @@ describe("the host lease while the workspace is handed to another window", () =>
     calls.length = 0;
     return {
       c, calls, close: async () => { close(); await settle(); },
+      attach: async (s: unknown) => { await c.attach(link, s); await settle(); },
       show: async (s: unknown) => { event("state.changed", { snapshot: s }); await settle(); },
       exec: (generation: number) => handlers.get("host.exec")!({ requestId: "r", operationId: "o", callerId: "alice", windowInstanceId: "me", workspaceIdentity: "ws", activationGeneration: generation, tool: "run_command", category: "execute", args: {}, deadlineUnixMs: Date.now() + 60_000 }),
     };
@@ -64,10 +67,12 @@ describe("the host lease while the workspace is handed to another window", () =>
   });
 
   it("is not given again to a host that lost it while the workspace is blocked", async () => {
+    vi.useFakeTimers();
     const w = await linked();
     await w.close();
+    await vi.advanceTimersByTimeAsync(60_000);
     w.calls.length = 0;
-    await w.show(lease("blocked", "me", 3, "unknownInflight"));
+    await w.attach(lease("blocked", "me", 3, "unknownInflight"));
     expect(w.calls).toEqual([]);
     await expect(w.exec(3)).rejects.toMatchObject({ code: "WorkspaceChanged" });
   });
@@ -79,10 +84,32 @@ describe("the host lease while the workspace is handed to another window", () =>
     expect(w.calls.map((x) => x.method)).toEqual(["lease.clear"]);
   });
 
-  it("is cleared when the gateway goes away while the handoff waits", async () => {
+  it.each(["active", "transferring"])("outlives a gateway that goes away (%s), without running anything new, until the window is attached again", async (state) => {
+    vi.useFakeTimers();
     const w = await linked();
-    await w.show(lease("transferring", "me", 3));
+    await w.show(lease(state, "me", 3));
     await w.close();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(w.exec(3)).rejects.toMatchObject({ code: "WorkspaceChanged" });
+    await w.attach(lease("active", "me", 3));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(w.calls).toEqual([]);
+    await expect(w.exec(3)).resolves.toEqual({ ran: true });
+  });
+
+  it("is cleared when the window is attached again and does not hold the workspace any more", async () => {
+    const w = await linked();
+    await w.close();
+    await w.attach(lease("active", "you", 4));
+    expect(w.calls.map((x) => x.method)).toEqual(["lease.clear"]);
+  });
+
+  it("is cleared when no gateway comes back in time", async () => {
+    vi.useFakeTimers();
+    const w = await linked();
+    await w.close();
+    expect(w.calls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(20_000);
     expect(w.calls.map((x) => x.method)).toEqual(["lease.clear"]);
   });
 

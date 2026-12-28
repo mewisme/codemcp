@@ -6,6 +6,7 @@
 | --- | --- |
 | A window says "inactive" | Another window holds the active workspace. Activate this one; the other window's running operations finish first, or the handoff blocks and asks you to reconcile ([coordination](concepts/coordination.md)) |
 | The workspace is `blocked` | An effectful call had an unknown outcome. Check the workspace, then run **CodeMCP: Reconcile Blocked Workspace** ([coordination](concepts/coordination.md#recovery)) |
+| "Another window still runs a different version of CodeMCP" | An extension update reached this window first. Reload or close the other windows; this one then connects by itself, or at once with **Restart Gateway** ([coordination](concepts/coordination.md#recovery)) |
 | Deactivate is refused | MCP-owned processes, tests, debug or browser sessions or effectful calls are still running. Use the Operations page, or **Stop eligible & Deactivate** ([permissions and operations](guides/permissions-and-operations.md)) |
 | A command or write was refused without a prompt | The prompt must show everything that will run. Split long commands or edit sets and avoid control or bidirectional text characters |
 | A client cannot read `.env` or a key file | Credential files, and links that resolve to them, are never returned by read, search or outline tools ([tools](reference/tools.md)) |

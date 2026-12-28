@@ -35,6 +35,8 @@ interface Win {
   co: Coordination;
   host: WorkspaceHost;
   folder: string;
+  /** Runs a tool on this window's workspace host under the lease it holds. */
+  exec(tool: string, category: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 const dirs: string[] = [];
@@ -50,7 +52,7 @@ function stateEnv(): { env: NodeJS.ProcessEnv; dir: string } {
   return { dir, env: { ...process.env, CODEMCP_STATE_DIR: dir, CODEMCP_LOCAL_HTTP: "1", CODEMCP_MCP_MODE: "direct", CODEMCP_TRANSFER_DEADLINE_MS: "800", CODEMCP_HOLDER_GRACE_MS: "800" } };
 }
 
-async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Promise<Win> {
+async function window(name: string, env: NodeJS.ProcessEnv, folder: string, detachedHoldMs?: number): Promise<Win> {
   const host = new WorkspaceHost({
     identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined,
     facts: { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1,
@@ -66,6 +68,7 @@ async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Pro
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
     folders: () => [{ scheme: "file", authority: "", path: `/${folder}` }], bridgeCall: (m, p) => callHost(m, p), approve: () => Promise.reject(new Error("no approval UI in this test window")), log: () => undefined,
+    ...(detachedHoldMs !== undefined ? { detachedHoldMs } : {}),
   });
   const sup = new GatewaySupervisor({
     stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)),
@@ -73,7 +76,16 @@ async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Pro
   sup.onAttached((c) => void co.attach(c, c.helloInfo.snapshot).catch(() => undefined));
   await sup.start();
   await co.setHostConnected(true);
-  const w = { id, sup, co, host, folder };
+  let ops = 0;
+  const exec: Win["exec"] = async (tool, category, args) => {
+    const v = co.view();
+    const r = await callHost("exec", {
+      requestId: "r", operationId: `op-${id}-${ops += 1}`, callerId: "c", windowInstanceId: id, workspaceIdentity: v.windows.find((x) => x.windowId === id)?.workspaceIdentity ?? "none",
+      activationGeneration: v.generation, tool, category, args, deadlineUnixMs: Date.now() + 10_000,
+    });
+    return r["structuredContent"] as Record<string, unknown>;
+  };
+  const w = { id, sup, co, host, folder, exec };
   wins.push(w);
   await until(() => co.view().state !== "unknown", "initial snapshot");
   return w;
@@ -105,6 +117,51 @@ describe("gateway election across windows", () => {
     expect(b.co.view().generation).toBeGreaterThanOrEqual(g1);
     const info = await b.co.workspaceInfo();
     expect(info["tool"]).toBe("workspace_info");
+  }, 90_000);
+
+  it("work of the active window goes on when the window that owns the gateway closes, and ends when no gateway comes back", async () => {
+    const { env } = stateEnv();
+    const work = mkdtempSync(join(tmpdir(), "cm-e2e-work-"));
+    dirs.push(work);
+    const a = await window("a", env, "projA");
+    const b = await window("b", env, work.replace(/\\/g, "/").replace(/^\//, ""), 3000);
+    await b.co.activate();
+    await until(() => b.co.view().role === "holder", "b to hold the lease");
+    await b.co.request("coordinator.getState", {});
+    const started = await b.exec("process_start", "execute", { shell: "native", command: `"${process.execPath}" -e "setInterval(()=>{},1000)"` });
+    const processId = String(started["processId"]);
+    const pid = Number((await b.exec("process_status", "read", { processId }))["pid"]);
+    expect(pid).toBeGreaterThan(0);
+    const alive = (): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    expect(alive()).toBe(true);
+
+    await a.sup.stop();
+    await until(() => b.sup.link.state === "attached" && b.sup.link.owner, "b to become the new owner", 30_000);
+    await until(() => b.co.view().role === "holder", "b to resume holding", 30_000);
+    await sleep(3500); // past the time work may go on without a gateway
+    expect(alive()).toBe(true);
+    expect((await b.exec("process_status", "read", { processId }))["state"]).toBe("running");
+
+    await b.sup.stop();
+    expect(alive()).toBe(true);
+    await until(() => !alive(), "the process to be stopped", 20_000);
+  }, 90_000);
+
+  it("a window that did not start the gateway can restart it, and keeps the workspace it holds", async () => {
+    const { env } = stateEnv();
+    const a = await window("a", env, "projA");
+    const b = await window("b", env, "projB");
+    await b.co.activate();
+    await until(() => b.co.view().role === "holder", "b to hold the lease");
+    const { generation } = b.co.view();
+    const before = b.sup.link.state === "attached" ? b.sup.link.pid : -1;
+    expect(b.sup.link).toMatchObject({ owner: false });
+    await b.sup.restart();
+    await until(() => b.co.view().role === "holder" && a.sup.link.state === "attached", "both windows to be back", 30_000);
+    const after = [a, b].map((w) => (w.sup.link.state === "attached" ? w.sup.link.pid : -1));
+    expect(after[0]).toBe(after[1]);
+    expect(after[0]).not.toBe(before);
+    expect(b.co.view().generation).toBe(generation);
   }, 90_000);
 
   it("the last window closing ends the gateway", async () => {

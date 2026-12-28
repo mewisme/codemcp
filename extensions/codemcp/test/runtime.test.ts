@@ -19,7 +19,7 @@ function fakes() {
     onLink: () => ({ dispose: () => undefined }),
     start: async () => { log.starts++; (supervisor as { link: Link }).link = { state: "attached", owner: true, gatewayVersion: "0.1.0", pid: 1 }; attachCb?.({ helloInfo: { snapshot: {} } }); },
     stop: async () => { log.stops++; },
-    restartOwned: async () => undefined,
+    restart: async () => undefined,
   };
   const coordination = {
     onDidChange: () => ({ dispose: () => undefined }),

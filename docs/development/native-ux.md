@@ -37,7 +37,7 @@ Legend: **Kept** = non-modal notification; **QP** = confirmation dialog (`confir
 | Choose workspace (`showQuickPick`) | Quick Pick | no (switch happens only after the flow's confirmation Quick Pick) | one line per window | Native |
 | Only the active window can deactivate itself | notification | no | outcome | Kept |
 | Status row detail (`showInformationMessage`) | notification | no | explains a state | Kept |
-| Restart gateway | was modal | yes (interrupts requests, token changes) | tasks marked interrupted, token changes, workspace unchanged | QP: Cancel default, `Restart gateway` |
+| Restart gateway | was modal | yes (interrupts requests, token changes) | tasks marked interrupted, token changes, workspace unchanged; works from any window, a failure is reported | QP: Cancel default, `Restart gateway` |
 | Named Tunnel token (`showInputBox`, password) | Input Box | no | what is stored where | Input |
 | Quick Tunnel start | was modal | exposes the endpoint publicly | public URL, token, who can read files, no uptime guarantee | QP: states the risk at action time |
 | Missing `cloudflaredPath` (`showErrorMessage`) | notification | no | what to set | Kept |

@@ -3671,11 +3671,13 @@ export interface Messages {
   "ui.subagent_flow.what_it_already_did_stays": undefined;
   "ui.subagent_vscode.cancel_the_run": undefined;
   "ui.subagent_vscode.change_the_subagent_settings": undefined;
+  "ui.supervisor.another_version_is_running": { reason: Arg };
   "ui.supervisor.attach_failed": undefined;
   "ui.supervisor.gateway_connection_lost": undefined;
   "ui.supervisor.gateway_did_not_start": undefined;
   "ui.supervisor.gateway_started_without_an_endpoint": undefined;
   "ui.supervisor.gave_up_after_attempts": { max: Arg; reason: Arg };
+  "ui.supervisor.the_gateway_did_not_end": undefined;
   "ui.supervisor.the_gateway_owner_did_not_publish": undefined;
   "ui.telegram.telegram_is_not_running_right_now": undefined;
   "ui.telegram.that_changed_meanwhile_the_request_is": undefined;

@@ -22,7 +22,7 @@ Tài liệu này kiểm kê các lời gọi `showWarningMessage`, `showInformat
 | Chọn workspace | Native | Mỗi window một dòng; thay workspace chỉ sau confirmation |
 | Chỉ window active được deactivate | Kept | Nêu kết quả |
 | Chi tiết trạng thái | Kept | Giải thích trạng thái |
-| Restart gateway | QP | Có thể gián đoạn request, token đổi, workspace không đổi; **Cancel** mặc định |
+| Restart gateway | QP | Có thể gián đoạn request, token đổi, workspace không đổi; dùng được từ mọi cửa sổ, thất bại thì báo lỗi; **Cancel** mặc định |
 | Nhập Named Tunnel token | Input fallback | Command ưu tiên form Cloudflare Named trong Control Center; chỉ dùng password box khi webview lỗi |
 | Start Quick Tunnel | QP | Giải thích URL/token công khai, quyền đọc file, không cam kết uptime |
 | Không tìm thấy `cloudflaredPath` | Kept | Chỉ là thông báo lỗi trong code legacy |

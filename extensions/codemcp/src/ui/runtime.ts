@@ -142,7 +142,7 @@ export class Runtime {
   }
 
   async restartGateway(): Promise<void> {
-    await this.deps.supervisor.restartOwned();
+    await this.deps.supervisor.restart();
   }
 
   async dispose(): Promise<void> {

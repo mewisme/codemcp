@@ -26,6 +26,11 @@ export interface SupervisorOptions {
   maxAttempts?: number;
 }
 
+/** How often a window whose version differs from the running gateway's looks whether that gateway is gone. */
+const MISMATCH_RETRY_MS = 15_000;
+/** How long a gateway may take to end its tunnels, browsers and servers before a restart counts as failed. */
+const RESTART_WAIT_MS = 20_000;
+
 /**
  * Keeps this window attached to the machine's single gateway.
  *
@@ -33,6 +38,9 @@ export interface SupervisorOptions {
  * lock, so concurrent spawns by several windows yield exactly one owner; the losers exit with code 3 and attach.
  * If the connection drops (the owning window closed, crash), the loop runs the election again with bounded,
  * jittered backoff. Closing the owner window ends the gateway; the surviving windows start a new one.
+ *
+ * `failed` is not the end: after a version mismatch the window keeps looking, slowly, for a gateway it can use, and when
+ * the attempts are used up it waits for {@link restart}.
  */
 export class GatewaySupervisor {
   link: Link = { state: "connecting" };
@@ -43,6 +51,8 @@ export class GatewaySupervisor {
   private attachListeners = new Set<(c: IpcClient) => void>();
   private dir: Promise<string> | undefined;
   private firstSettled: (() => void) | undefined;
+  /** Ends the pause the loop is in. */
+  private wake: (() => void) | undefined;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly random: () => number;
 
@@ -83,16 +93,27 @@ export class GatewaySupervisor {
     this.firstSettled = undefined;
   }
 
+  /** Waits `ms`, or without a limit, until {@link wake}. Resolves with whether it was woken. */
+  private async pause(ms?: number): Promise<boolean> {
+    const woken = new Promise<boolean>((resolve) => { this.wake = () => resolve(true); });
+    const result = await (ms === undefined ? woken : Promise.race([woken, this.sleep(ms).then(() => false)]));
+    this.wake = undefined;
+    return result;
+  }
+
   private async loop(): Promise<void> {
     let attempt = 0;
     let reason = "";
     const max = this.o.maxAttempts ?? 40;
+    let mismatched = false;
     while (!this.stopped) {
-      this.setLink(attempt === 0 ? { state: "connecting" } : { state: "reconnecting", attempt, reason });
+      // While another version's gateway runs, looking again is not worth announcing: the window stays `failed`.
+      if (!mismatched) this.setLink(attempt === 0 ? { state: "connecting" } : { state: "reconnecting", attempt, reason });
       try {
         const client = await this.attachOnce();
         if (this.stopped) { client.close(); break; }
         attempt = 0;
+        mismatched = false;
         this.client = client;
         for (const f of this.attachListeners) f(client);
         const owner = this.child?.state.state === "ready";
@@ -106,20 +127,25 @@ export class GatewaySupervisor {
       } catch (e) {
         reason = sanitizeDiagnostic(e instanceof Error ? e.message : t("ui.supervisor.attach_failed"));
         if (e instanceof ProtocolError && e.code === "ProtocolMismatch") {
-          this.setLink({ state: "failed", reason });
+          if (!mismatched) this.setLink({ state: "failed", reason: t("ui.supervisor.another_version_is_running", { reason }) });
           this.settleFirst();
-          return;
+          attempt = 0;
+          mismatched = !(await this.pause(MISMATCH_RETRY_MS));
+          continue;
         }
+        mismatched = false;
         attempt += 1;
         if (attempt > max) {
           this.setLink({ state: "failed", reason: t("ui.supervisor.gave_up_after_attempts", { max, reason }) });
           this.settleFirst();
-          return;
+          await this.pause();
+          attempt = 0;
+          continue;
         }
       }
       if (!this.stopped) {
         attempt = Math.max(attempt, 1);
-        await this.sleep(Math.min(150 * 2 ** (attempt - 1), 2000) + Math.floor(this.random() * 250));
+        if (await this.pause(Math.min(150 * 2 ** (attempt - 1), 2000) + Math.floor(this.random() * 250))) attempt = 0;
       }
     }
   }
@@ -177,15 +203,58 @@ export class GatewaySupervisor {
     throw new ProtocolError("TransportUnavailable", st.state === "failed" ? st.reason : t("ui.supervisor.gateway_did_not_start"));
   }
 
-  /** Restarts the owned gateway child (no effect when attached to another window's gateway). */
-  async restartOwned(): Promise<void> {
-    if (this.child) await this.child.stop();
-    this.client?.close();
+  /** Resolves once the link is `attached` again; rejects when it ends up `failed` or `stopped`. */
+  private nextLink(): { done: Promise<void>; dispose(): void } {
+    let dispose = (): void => undefined;
+    const done = new Promise<void>((resolve, reject) => {
+      const sub = this.onLink((l) => {
+        if (l.state === "connecting" || l.state === "reconnecting") return;
+        sub.dispose();
+        if (l.state === "attached") resolve();
+        else reject(new ProtocolError("TransportUnavailable", l.state === "failed" ? l.reason : t("ui.supervisor.gateway_did_not_start")));
+      });
+      dispose = () => { sub.dispose(); resolve(); };
+    });
+    done.catch(() => undefined); // it may fail before the caller gets to wait for it
+    return { done, dispose };
+  }
+
+  /**
+   * Restarts the gateway, whichever window started it, and attaches to the new one. A gateway of another window is asked to
+   * end: until it does, this window keeps its connection, and with it the workspace it holds. Without a gateway (after a
+   * failure) this starts the election again.
+   */
+  async restart(): Promise<void> {
+    if (this.stopped) return;
+    const client = this.current;
+    const link = this.nextLink();
+    try {
+      if (client && this.child?.state.state !== "ready") {
+        const ended = new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), RESTART_WAIT_MS);
+          timer.unref();
+          client.onClose(() => { clearTimeout(timer); resolve(true); });
+        });
+        await client.request("gateway.restart").catch((e: unknown) => {
+          if (!client.isClosed) throw e; // it may end before its answer is through
+        });
+        if (!(await ended)) throw new ProtocolError("DeadlineExceeded", t("ui.supervisor.the_gateway_did_not_end"));
+      } else {
+        await this.child?.stop();
+        client?.close();
+        this.wake?.();
+      }
+    } catch (e) {
+      link.dispose();
+      throw e;
+    }
+    await link.done;
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
     this.client?.close();
+    this.wake?.();
     await this.child?.stop();
     this.child = undefined;
     this.setLink({ state: "stopped" });
