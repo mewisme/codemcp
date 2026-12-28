@@ -576,7 +576,7 @@ fn tokenize(command: &str) -> Vec<String> {
 	tokens
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

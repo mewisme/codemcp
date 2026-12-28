@@ -140,8 +140,8 @@ pub(crate) fn chain_output(
 	}
 }
 /// Apply the configured filter pipeline to a captured buffer.
-/// Returns the original text unchanged when minimization is disabled, no
-/// filter matches, or a filter panics.
+/// Returns the original text unchanged when minimization is disabled or no
+/// filter matches. A filter must not panic: see [`engine::apply`].
 #[must_use]
 pub fn apply(
 	command: &str,

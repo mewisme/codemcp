@@ -423,7 +423,7 @@ fn push_pytest_summary_line(out: &mut String, trimmed: &str) {
 	out.push('\n');
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::fmt::Write as _;
 
@@ -478,8 +478,9 @@ mod tests {
 
 	#[test]
 	fn pytest_quiet_summary_survives_without_framing() {
-		let input = "................................................................\n5 failed, \
-		             1698 passed, 2 skipped in 108.89s\n";
+		let input = "................................................................\nFAILED \
+		             tests/test_a.py::test_x - assert 1 == 2\n5 failed, 1698 passed, 2 skipped in \
+		             108.89s\n";
 		let out = filter_pytest(input, 1);
 
 		assert!(!out.contains("................................................................"));
@@ -614,7 +615,8 @@ mod tests {
 		             fail but passes\n========================= 1 passed, 1 xfailed, 1 xpassed \
 		             in 0.04s =========================\n";
 
-		let out = filter_pytest(input, 1);
+		// A non-strict xpass does not fail the run.
+		let out = filter_pytest(input, 0);
 
 		assert!(out.contains("XFAIL tests/test_x.py::test_known_bug"), "got: {out}");
 		assert!(out.contains("XPASS tests/test_x.py::test_unexpected_pass"), "got: {out}");

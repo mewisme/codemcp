@@ -2,19 +2,18 @@
 # match_command adapted for the local (program, subcommand) dispatch model.
 
 [filters.stat]
-description = "Compact stat output — strip device/inode/birth noise"
+description = "Compact stat output — strip blank lines"
 match_command = "^stat$"
 strip_ansi = true
 strip_lines_matching = [
   "^\\s*$",
-  "^\\s*Device:",
-  "^\\s*Birth:",
 ]
 truncate_lines_at = 120
-max_lines = 20
+max_lines = 80
+keep_whole_up_to_bytes = 16384
 
 [[tests.stat]]
-name = "linux stat output strips device and birth"
+name = "linux stat keeps every field"
 input = """
   File: main.rs
   Size: 12345           Blocks: 24         IO Block: 4096   regular file
@@ -25,10 +24,10 @@ Modify: 2026-03-10 11:00:00.000000000 +0100
 Change: 2026-03-10 11:00:00.000000000 +0100
  Birth: 2026-03-09 10:00:00.000000000 +0100
 """
-expected = "  File: main.rs\n  Size: 12345           Blocks: 24         IO Block: 4096   regular file\nAccess: (0644/-rw-r--r--)  Uid: ( 1000/ patrick)   Gid: ( 1000/ patrick)\nAccess: 2026-03-10 12:00:00.000000000 +0100\nModify: 2026-03-10 11:00:00.000000000 +0100\nChange: 2026-03-10 11:00:00.000000000 +0100\n"
+expected = "  File: main.rs\n  Size: 12345           Blocks: 24         IO Block: 4096   regular file\nDevice: 801h/2049d      Inode: 1234567     Links: 1\nAccess: (0644/-rw-r--r--)  Uid: ( 1000/ patrick)   Gid: ( 1000/ patrick)\nAccess: 2026-03-10 12:00:00.000000000 +0100\nModify: 2026-03-10 11:00:00.000000000 +0100\nChange: 2026-03-10 11:00:00.000000000 +0100\n Birth: 2026-03-09 10:00:00.000000000 +0100\n"
 
 [[tests.stat]]
-name = "macOS stat -x strips device and birth"
+name = "macOS stat -x keeps every field"
 input = """
   File: "main.rs"
   Size: 82848        FileType: Regular File
@@ -39,7 +38,7 @@ Modify: Wed Mar 18 20:56:11 2026
 Change: Wed Mar 18 20:56:11 2026
  Birth: Wed Mar 18 20:56:11 2026
 """
-expected = "  File: \"main.rs\"\n  Size: 82848        FileType: Regular File\n  Mode: (0644/-rw-r--r--)         Uid: (  501/ patrick)  Gid: (   20/   staff)\nAccess: Wed Mar 18 21:21:15 2026\nModify: Wed Mar 18 20:56:11 2026\nChange: Wed Mar 18 20:56:11 2026\n"
+expected = "  File: \"main.rs\"\n  Size: 82848        FileType: Regular File\n  Mode: (0644/-rw-r--r--)         Uid: (  501/ patrick)  Gid: (   20/   staff)\nDevice: 1,15   Inode: 66302332    Links: 1\nAccess: Wed Mar 18 21:21:15 2026\nModify: Wed Mar 18 20:56:11 2026\nChange: Wed Mar 18 20:56:11 2026\n Birth: Wed Mar 18 20:56:11 2026\n"
 
 [[tests.stat]]
 name = "empty input passes through"

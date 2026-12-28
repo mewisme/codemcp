@@ -2,7 +2,7 @@
 
 use std::fmt::{NumBuffer, Write as _};
 
-use crate::minimizer::{MinimizerCtx, MinimizerOutput, engine, primitives};
+use crate::minimizer::{MinimizerCtx, MinimizerOutput, engine, failure, primitives};
 
 #[must_use]
 pub fn supports(subcommand: Option<&str>) -> bool {
@@ -84,7 +84,12 @@ pub(crate) fn filter_for(
 		},
 		Some("show") => condense_show(&cleaned),
 		Some("log") if is_log_custom_format(ctx.command) => cleaned,
-		Some("log") => condense_log(&cleaned, 32, 16),
+		Some("log")
+			if cleaned.len() <= primitives::WHOLE_OUTPUT_BYTES && log_lists_files(ctx.command) =>
+		{
+			cleaned
+		},
+		Some("log") => condense_log(&cleaned, 32, 16, is_stat_format(ctx.command)),
 		// Non-listing branch formats produce single values or one-liner
 		// confirmations (e.g. `--show-current` → `main`, `--delete` →
 		// `Deleted branch feature (was abc123).`).  `condense_branch`
@@ -236,6 +241,13 @@ fn prints_word_patch(command: &str) -> bool {
 				|| part.starts_with("--dirstat")
 		});
 	!replaces_patch
+}
+
+/// Whether `git log` was asked for the files of each commit.
+fn log_lists_files(command: &str) -> bool {
+	is_stat_format(command)
+		|| diff_listing_mode(command).is_some()
+		|| has_token(command, "--shortstat")
 }
 
 #[derive(Clone, Copy)]
@@ -609,8 +621,9 @@ fn format_status_summary(summary: &StatusSummary) -> String {
 	out
 }
 
-fn condense_log(input: &str, head: usize, tail: usize) -> String {
-	let entries = parse_log_entries(input);
+/// `with_stat` keeps the diffstat of each commit, which `--stat` asked for.
+fn condense_log(input: &str, head: usize, tail: usize, with_stat: bool) -> String {
+	let entries = parse_log_entries(input, with_stat);
 	if !entries.is_empty() {
 		let mut out = String::new();
 		if entries.len() <= head + tail {
@@ -656,7 +669,14 @@ struct LogEntry {
 	/// Body lines dropped past the per-commit body cap, surfaced as an explicit
 	/// `[…Nln elided…]` marker instead of being silently lost.
 	elided:  usize,
+	/// The first [`LOG_STAT_FILES`] rows of the diffstat and its summary line.
+	stat:    Vec<String>,
+	/// Rows of the diffstat past that.
+	files:   usize,
 }
+
+/// Files shown for each commit of a long `git log --stat`.
+const LOG_STAT_FILES: usize = 20;
 
 /// Soft cap on rendered subject/body line width. Long commit subjects and body
 /// lines are truncated through `truncate_line`, which appends a `…[+N]`
@@ -678,9 +698,17 @@ fn push_log_entry(out: &mut String, entry: &LogEntry) {
 	if entry.elided > 0 {
 		let _ = writeln!(out, "  […{}ln elided…]", entry.elided);
 	}
+	for line in &entry.stat {
+		out.push_str("  ");
+		out.push_str(&primitives::truncate_line(line, LOG_LINE_WIDTH));
+		out.push('\n');
+	}
+	if entry.files > 0 {
+		let _ = writeln!(out, "  […{} files elided…]", entry.files);
+	}
 }
 
-fn parse_log_entries(input: &str) -> Vec<LogEntry> {
+fn parse_log_entries(input: &str, with_stat: bool) -> Vec<LogEntry> {
 	let mut entries = Vec::new();
 	let mut current: Option<LogEntry> = None;
 
@@ -698,6 +726,8 @@ fn parse_log_entries(input: &str) -> Vec<LogEntry> {
 				subject: subject.to_string(),
 				body:    Vec::new(),
 				elided:  0,
+				stat:    Vec::new(),
+				files:   0,
 			});
 			continue;
 		}
@@ -706,6 +736,14 @@ fn parse_log_entries(input: &str) -> Vec<LogEntry> {
 			continue;
 		};
 		let trimmed = line.trim();
+		if with_stat && (is_log_stat_line(trimmed) || parse_stat_summary(trimmed).is_some()) {
+			if entry.stat.len() < LOG_STAT_FILES || !is_log_stat_line(trimmed) {
+				entry.stat.push(trimmed.to_string());
+			} else {
+				entry.files += 1;
+			}
+			continue;
+		}
 		if skip_log_line(trimmed) {
 			continue;
 		}
@@ -1343,6 +1381,82 @@ fn condense_noisy_output(input: &str) -> String {
 	primitives::head_tail_cap(&deduped, primitives::CapClass::Errors)
 }
 
+/// Lines shown beside the one-line result of a successful commit or pull.
+const MAX_NOTES: usize = 40;
+
+/// Append the lines of a successful run that ask for attention: warnings of git
+/// or a hook, and an autostash that did not apply. An indented line comes with
+/// the line it stands under, which names its file.
+fn push_notes(out: &mut String, input: &str) {
+	let mut heading = None;
+	let mut shown = 0usize;
+	let mut elided = 0usize;
+	for line in input.lines() {
+		let line = line.trim_end();
+		let trimmed = line.trim_start();
+		if trimmed.is_empty() {
+			continue;
+		}
+		if is_git_result_line(trimmed) {
+			heading = None;
+			continue;
+		}
+		let indented = trimmed.len() < line.len();
+		if !failure::needs_attention(trimmed) && !is_autostash_note(trimmed) {
+			if !indented {
+				heading = Some(line);
+			}
+			continue;
+		}
+		if shown >= MAX_NOTES {
+			elided += 1;
+			continue;
+		}
+		if let Some(heading) = heading.take().filter(|_| indented) {
+			primitives::push_line(out, heading);
+			shown += 1;
+		}
+		primitives::push_line(out, line);
+		shown += 1;
+	}
+	if elided > 0 {
+		let _ = writeln!(out, "[…{elided}ln elided…]");
+	}
+}
+
+/// What follows `Applying autostash resulted in conflicts.`: where the changes
+/// are now.
+fn is_autostash_note(trimmed: &str) -> bool {
+	trimmed.starts_with("Your changes are safe in the stash")
+		|| trimmed.starts_with("You can run \"git stash pop\"")
+}
+
+/// Lines in which git lists commits, refs and files. A name in them can hold any
+/// word.
+fn is_git_result_line(trimmed: &str) -> bool {
+	const PREFIXES: &[&str] = &[
+		"Author: ",
+		"Date: ",
+		"From ",
+		"To ",
+		"Updating ",
+		"Merge made by ",
+		"Auto-merging ",
+		"create mode ",
+		"delete mode ",
+		"mode change ",
+		"rename ",
+		"copy ",
+		"rewrite ",
+	];
+	parse_commit_hash(trimmed).is_some()
+		|| is_log_stat_line(trimmed)
+		|| trimmed.contains(" | Bin ")
+		|| parse_stat_summary(trimmed).is_some()
+		|| trimmed.contains(" -> ") && (trimmed.contains("..") || trimmed.starts_with(['*', '+', '-', '=']))
+		|| PREFIXES.iter().any(|prefix| trimmed.starts_with(prefix))
+}
+
 fn condense_commit(input: &str, exit_code: i32) -> String {
 	if exit_code == 0 {
 		let mut hash = None;
@@ -1363,13 +1477,15 @@ fn condense_commit(input: &str, exit_code: i32) -> String {
 			}
 		}
 		if let Some(hash) = hash {
-			return match stat {
+			let mut out = match stat {
 				Some((files, added, deleted)) => {
 					format!("ok {hash} ({files} files +{added} -{deleted})\n")
 				},
 				// `--quiet` (or otherwise stat-less) success keeps the bare hash.
 				None => format!("ok {hash}\n"),
 			};
+			push_notes(&mut out, input);
+			return out;
 		}
 		// No commit hash found — likely a `--dry-run` invocation that exits 0
 		// but prints a status-style listing instead of a "[branch hash]" line.
@@ -1481,6 +1597,12 @@ fn condense_push(input: &str, exit_code: i32) -> String {
 				}
 				out.push_str(line);
 				out.push('\n');
+				continue;
+			}
+			// Keep what git or a pre-push hook warns about
+			if failure::needs_attention(trimmed) {
+				out.push_str(line);
+				out.push('\n');
 			}
 		}
 
@@ -1511,16 +1633,19 @@ fn condense_push(input: &str, exit_code: i32) -> String {
 }
 fn condense_pull(input: &str, exit_code: i32) -> String {
 	if exit_code == 0 {
-		if input.contains("Already up to date.") || input.contains("Already up-to-date.") {
-			return "ok (up-to-date)\n".to_string();
-		}
-		for line in input.lines() {
-			let trimmed = line.trim();
-			if let Some((files, added, deleted)) = parse_stat_summary(trimmed) {
-				return format!("ok {files} files +{added} -{deleted}\n");
-			}
-		}
-		return "ok\n".to_string();
+		let mut out = if input.contains("Already up to date.") || input.contains("Already up-to-date.")
+		{
+			"ok (up-to-date)\n".to_string()
+		} else if let Some((files, added, deleted)) = input
+			.lines()
+			.find_map(|line| parse_stat_summary(line.trim()))
+		{
+			format!("ok {files} files +{added} -{deleted}\n")
+		} else {
+			"ok\n".to_string()
+		};
+		push_notes(&mut out, input);
+		return out;
 	}
 	condense_noisy_output(input)
 }
@@ -1858,7 +1983,7 @@ fn abbreviate_worktree_home(line: &str, home: &str) -> String {
 	line.to_string()
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;
@@ -2233,11 +2358,48 @@ mod tests {
 	#[test]
 	fn log_supports_subject_on_commit_line() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
-		let ctx = test_ctx(Some("log"), "git log --stat -10", &cfg);
+		let ctx = test_ctx(Some("log"), "git log -10", &cfg);
 		let input = "commit c84fa3c fix: add website URL (rtk-ai.app)\nAuthor: Somebody\nDate: \
 		             today\n\n README.md | 8 ++++++++\n 1 file changed, 8 insertions(+)\n";
 		let out = filter(&ctx, input, 0);
 		assert_eq!(out.text, "c84fa3c fix: add website URL (rtk-ai.app)\n");
+	}
+
+	#[test]
+	fn log_keeps_the_stat_it_was_asked_for() {
+		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
+		let log = |commits: usize, files: usize| {
+			let mut input = String::new();
+			for commit in 0..commits {
+				let _ = writeln!(
+					input,
+					"commit abcdef{commit:034}\nAuthor: Somebody <s@example.com>\nDate:   today\n\n    change \
+					 {commit}\n"
+				);
+				for file in 0..files {
+					let _ = writeln!(input, " src/dir{commit}/file{file}.rs | 3 +--");
+				}
+				let _ = writeln!(input, " {files} files changed, 1 insertion(+), 2 deletions(-)\n");
+			}
+			input
+		};
+		let short = log(3, 3);
+		for command in ["git log --stat", "git log --stat=80", "git log --shortstat", "git log --name-only"] {
+			let ctx = test_ctx(Some("log"), command, &cfg);
+			assert_eq!(filter(&ctx, &short, 0).text, short, "{command}");
+		}
+
+		let long = log(20, 25);
+		assert!(long.len() > primitives::WHOLE_OUTPUT_BYTES);
+		let out = filter(&test_ctx(Some("log"), "git log --stat", &cfg), &long, 0);
+		assert!(out.text.contains("abcdef0 change 0\n  src/dir0/file0.rs | 3 +--\n"), "{}", out.text);
+		assert!(out.text.contains("src/dir19/file19.rs | 3 +--\n"), "{}", out.text);
+		assert!(!out.text.contains("file20.rs"), "{}", out.text);
+		assert_eq!(out.text.matches("[…5 files elided…]").count(), 20, "{}", out.text);
+		assert_eq!(out.text.matches("25 files changed").count(), 20, "{}", out.text);
+		// Without the option the rows are left out.
+		let out = filter(&test_ctx(Some("log"), "git log", &cfg), &long, 0);
+		assert!(!out.text.contains(".rs | 3"), "{}", out.text);
 	}
 
 	#[test]
@@ -2652,7 +2814,7 @@ mod tests {
 	#[test]
 	fn legacy_log_fallback_removes_metadata_when_no_commit_records_parse() {
 		let input = "commitish output\nAuthor: Somebody <s@example.com>\nDate: today\nmessage 0\n";
-		let out = condense_log(input, 32, 16);
+		let out = condense_log(input, 32, 16, false);
 		assert!(out.contains("message 0"));
 		assert!(!out.contains("Author:"));
 		assert!(!out.contains("Date:"));
@@ -2701,6 +2863,48 @@ Checking changed files
 ";
 		let out = filter(&ctx, input, 0);
 		assert_eq!(out.text, "ok 5ad1a685 (4 files +76 -0)\n");
+	}
+
+	#[test]
+	fn commit_success_keeps_warnings_of_git_and_hooks() {
+		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
+		let ctx = test_ctx(Some("commit"), "git commit -m msg", &cfg);
+		let input = "\
+warning: in the working copy of 'a.txt', LF will be replaced by CRLF the next time Git touches it
+[STARTED] Running tasks for staged files...
+/repo/src/a.ts
+  3:5  warning  Unexpected console statement  no-console
+
+✔ no errors in 12 files
+0 errors, 0 warnings
+[main 1a2b3c4] fix: error and warning in the parser
+ 3 files changed, 10 insertions(+), 2 deletions(-)
+ create mode 100644 src/error.rs
+";
+		let out = filter(&ctx, input, 0);
+		assert_eq!(
+			out.text,
+			"ok 1a2b3c4 (3 files +10 -2)\nwarning: in the working copy of 'a.txt', LF will be replaced \
+			 by CRLF the next time Git touches it\n/repo/src/a.ts\n  3:5  warning  Unexpected console \
+			 statement  no-console\n"
+		);
+	}
+
+	#[test]
+	fn push_success_keeps_warnings_of_a_hook() {
+		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
+		let ctx = test_ctx(Some("push"), "git push", &cfg);
+		let input = "\
+> lint
+warning: 2 files are not covered by tests
+To github.com:user/repo.git
+   abc1234..def5678  main -> main
+";
+		assert_eq!(
+			filter(&ctx, input, 0).text,
+			"warning: 2 files are not covered by tests\nTo github.com:user/repo.git\n   \
+			 abc1234..def5678  main -> main\nok main\n"
+		);
 	}
 
 	#[test]
@@ -3028,6 +3232,27 @@ hint: See the 'Note about fast-forwards' in 'git push --help' for details.
 		let out = filter(&ctx, input, 0);
 		assert!(out.changed);
 		assert_eq!(out.text, "ok 1 files +0 -3\n");
+	}
+
+	#[test]
+	fn pull_success_keeps_an_autostash_conflict() {
+		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
+		let ctx = test_ctx(Some("pull"), "git pull --rebase --autostash", &cfg);
+		let conflict = "Applying autostash resulted in conflicts.\nYour changes are safe in the \
+		                stash.\nYou can run \"git stash pop\" or \"git stash drop\" at any time.\n";
+		let update = "From github.com:user/error-reports\n   abc1234..def5678  main -> \
+		              origin/main\nCreated autostash: 9f8e7d6\nUpdating \
+		              abc1234..def5678\nFast-forward\n src/error.rs | 12 ++++++++++++\n 1 file \
+		              changed, 12 insertions(+)\n";
+		assert_eq!(
+			filter(&ctx, &format!("{update}{conflict}"), 0).text,
+			format!("ok 1 files +12 -0\n{conflict}")
+		);
+		assert_eq!(
+			filter(&ctx, &format!("Already up to date.\n{conflict}"), 0).text,
+			format!("ok (up-to-date)\n{conflict}")
+		);
+		assert_eq!(filter(&ctx, update, 0).text, "ok 1 files +12 -0\n");
 	}
 
 	#[test]

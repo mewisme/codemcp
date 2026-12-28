@@ -128,9 +128,7 @@ fn is_lint_noise(program: &str, line: &str, exit_code: i32) -> bool {
 		return true;
 	}
 	// Code-frame / underline / box-drawing / progress chatter is stripped even
-	// at exit!=0: these rows carry no diagnostic of their own, and oxlint's
-	// `Found N warning…` / biome's `Fixed N file…` summaries match the
-	// diagnostic-signal guard below only incidentally (the word "warning"). The
+	// at exit!=0: these rows carry no diagnostic of their own. The
 	// `× message` diagnostic rows are never matched here, so they survive.
 	if is_js_lint_program(program) && is_js_frame_noise(program, line) {
 		return true;
@@ -450,11 +448,10 @@ fn is_js_frame_noise(program: &str, trimmed: &str) -> bool {
 			trimmed.starts_with('│') || trimmed.to_ascii_lowercase().starts_with("fixed ")
 		},
 		"oxlint" => {
-			// Box-drawing closers and progress/summary chatter that carries no
-			// diagnostic. `× rule: message` and `╭─[file:line]` are KEPT.
+			// Box-drawing closers and progress chatter that carries no diagnostic.
+			// `× rule: message`, `╭─[file:line]` and the total are KEPT.
 			trimmed.starts_with('╰')
 				|| trimmed.starts_with("Finished in")
-				|| trimmed.starts_with("Found ") && trimmed.contains("warning")
 		},
 		_ => false,
 	}
@@ -572,7 +569,7 @@ fn split_diagnostic(line: &str) -> Option<(&str, &str)> {
 	if let Some((file, rest)) = split_tsc_diagnostic(line) {
 		return Some((file, rest));
 	}
-	let (file, rest) = line.split_once(':')?;
+	let (file, rest) = primitives::split_after_path(line)?;
 	// A path holding whitespace is prose or a prefixed log row (`dist/a.js
 	// 12.3 kB │ gzip: 4.1 kB`, `@scope/pkg check: …`), not a location.
 	if !looks_like_path(file) || file.contains(char::is_whitespace) || !starts_with_line_number(rest)
@@ -649,7 +646,7 @@ fn contains_diagnostic_signal(line: &str) -> bool {
 		|| lower.contains("exception")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;
@@ -887,6 +884,25 @@ mod tests {
 	}
 
 	#[test]
+	fn eslint_stylish_groups_windows_paths() {
+		let mut input = String::new();
+		for file in ["app", "util"] {
+			input.push_str(&format!("\nC:\\Users\\dev\\project\\src\\{file}.ts\n"));
+			for line in 1..=6 {
+				input.push_str(&format!("  {line}:5  error  'x{line}' is never used  no-unused-vars\n"));
+			}
+		}
+		input.push_str("\n✖ 12 problems (12 errors, 0 warnings)\n");
+		let out = condense_lint_output("eslint", &input, 1);
+		assert!(out.contains("12 diagnostics in 2 files"), "got: {out}");
+		assert!(
+			out.contains("C:\\Users\\dev\\project\\src\\app.ts (6 diagnostics)"),
+			"got: {out}"
+		);
+		assert_eq!(out.matches("C:\\Users").count(), 2, "each path is printed once: {out}");
+	}
+
+	#[test]
 	fn eslint_stylish_single_file_keeps_summary() {
 		// snip's "single file error" fixture.
 		let input = "/app/src/index.js\n  5:3  error  'x' is defined but never used  \
@@ -948,7 +964,7 @@ mod tests {
 	fn oxlint_keeps_rule_and_location_strips_frames() {
 		assert!(supports_program("oxlint", Some("src/")));
 		// oxlint default output: `× rule: message`, `╭─[file:line]` location,
-		// numbered code-frame, `╰────` closer, Finished/Found chatter.
+		// numbered code-frame, `╰────` closer, Finished chatter, the total.
 		let input = "  \u{00d7} eslint(no-console): Unexpected console statement.\n   \
 		             \u{256d}\u{2500}[src/app.ts:5:3]\n 5 \u{2502}   console.log(\"debug\");\n   \
 		             \u{2502}   ^^^^^^^^^^^\n   \u{2570}\u{2500}\u{2500}\u{2500}\u{2500}\n\n  \
@@ -969,7 +985,7 @@ mod tests {
 		assert!(!out.contains("console.log"), "code-frame body must be stripped: {out}");
 		assert!(!out.contains('\u{2570}'), "box closer must be stripped: {out}");
 		assert!(!out.contains("Finished in"), "Finished chatter must be stripped: {out}");
-		assert!(!out.contains("Found 2 warnings"), "Found chatter must be stripped: {out}");
+		assert!(out.contains("Found 2 warnings on 2 files."), "the total must survive: {out}");
 	}
 
 	#[test]

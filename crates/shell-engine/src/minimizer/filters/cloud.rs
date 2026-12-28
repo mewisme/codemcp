@@ -79,10 +79,10 @@ fn is_s3_ls(command: &str) -> bool {
 /// Returns `true` when an AWS CLI invocation streams object content via a
 /// `-` positional (stdout download `aws s3 cp s3://bucket/key -`, or stdin
 /// upload `aws s3 cp - s3://bucket/key`). In that mode the captured text is
-/// the object body, not CLI progress, so `strip_transfer_progress` must not
-/// run. Any bare `-` token triggers passthrough — even when trailing options
-/// follow the positional (`aws s3 cp s3://bucket/key - --request-payer
-/// requester`); a false positive only skips minimization, which is safe.
+/// the object body, which must not be reshaped. Any bare `-` token triggers
+/// passthrough, also when trailing options follow the positional
+/// (`aws s3 cp s3://bucket/key - --request-payer requester`); a false positive
+/// only skips minimization, which is safe.
 fn is_aws_stdout_pipe(command: &str) -> bool {
 	command.split_whitespace().any(|token| token == "-")
 }
@@ -103,9 +103,8 @@ fn filter_aws(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> String {
 		return input.to_string();
 	}
 
-	let without_progress = strip_transfer_progress(input);
 	if is_aws_explicit_output(ctx.command) {
-		return without_progress;
+		return input.to_string();
 	}
 	// Only the `ls` listing form should be reshaped into a bucket/date table;
 	// `aws s3 cp`/`sync`/`rm` emit progress/result lines (`upload: ... to
@@ -113,17 +112,17 @@ fn filter_aws(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> String {
 	if exit_code == 0
 		&& ctx.subcommand == Some("s3")
 		&& is_s3_ls(ctx.command)
-		&& let Some(compacted) = compact_aws_s3_ls_text(&without_progress)
+		&& let Some(compacted) = compact_aws_s3_ls_text(input)
 	{
 		return compacted;
 	}
-	if let Some(compacted) = try_compact_aws_json(ctx, &without_progress) {
+	if let Some(compacted) = try_compact_aws_json(ctx, input) {
 		return compacted;
 	}
-	if looks_like_table(&without_progress) {
-		compact_delimited_table(&without_progress, 40)
+	if looks_like_table(input) {
+		compact_delimited_table(input, 40)
 	} else {
-		without_progress
+		input.to_string()
 	}
 }
 
@@ -869,7 +868,7 @@ fn filter_http_transfer(ctx: &MinimizerCtx<'_>, input: &str, _exit_code: i32) ->
 	if http_transfer_suppresses_progress(ctx) {
 		input.to_string()
 	} else {
-		strip_transfer_progress(input)
+		strip_transfer_progress(ctx.program, input)
 	}
 }
 
@@ -927,8 +926,12 @@ fn filter_psql(input: &str, exit_code: i32) -> String {
 	}
 }
 
-fn strip_transfer_progress(input: &str) -> String {
+/// Drop the progress a transfer reports. It starts at the header of curl's
+/// meter or at wget's `--date--  URL` line; what stands before, or a transfer
+/// without either, is the body.
+fn strip_transfer_progress(program: &str, input: &str) -> String {
 	let mut out = String::new();
+	let mut started = false;
 	for segment in input.split_inclusive('\n') {
 		let line = if let Some(line) = segment.strip_suffix('\n') {
 			line
@@ -940,7 +943,15 @@ fn strip_transfer_progress(input: &str) -> String {
 		} else {
 			line
 		};
-		if is_transfer_progress_line(line) {
+		let progress = if program == "curl" {
+			let header = is_curl_meter_header(line);
+			started |= header;
+			header || started && is_curl_meter_row(line)
+		} else {
+			started |= line.starts_with("--") && line.contains("://");
+			started && is_wget_progress_line(line)
+		};
+		if progress {
 			continue;
 		}
 		out.push_str(segment);
@@ -948,14 +959,39 @@ fn strip_transfer_progress(input: &str) -> String {
 	out
 }
 
-fn is_transfer_progress_line(line: &str) -> bool {
+/// The two lines above curl's progress meter.
+fn is_curl_meter_header(line: &str) -> bool {
+	let trimmed = line.trim();
+	trimmed.starts_with("% Total") && trimmed.contains("% Received")
+		|| trimmed.starts_with("Dload ") && trimmed.contains(" Upload ")
+}
+
+/// A state of curl's meter, or several that carriage returns joined: twelve
+/// columns, with the three times in columns nine to eleven.
+fn is_curl_meter_row(line: &str) -> bool {
+	let is_time = |cell: &str| {
+		cell.contains(':')
+			&& cell
+				.bytes()
+				.all(|byte| byte.is_ascii_digit() || matches!(byte, b':' | b'-'))
+	};
+	let mut states = line
+		.split('\r')
+		.filter(|state| !state.trim().is_empty())
+		.peekable();
+	states.peek().is_some()
+		&& states.all(|state| {
+			let cells: Vec<&str> = state.split_whitespace().collect();
+			cells.len() == 12
+				&& cells[0].bytes().all(|byte| byte.is_ascii_digit())
+				&& cells[8..11].iter().all(|cell| is_time(cell))
+		})
+}
+
+fn is_wget_progress_line(line: &str) -> bool {
 	let trimmed = line.trim();
 	if trimmed.is_empty() {
 		return false;
-	}
-	if trimmed.starts_with("% Total") || trimmed.contains(" Dload ") && trimmed.contains(" Upload ")
-	{
-		return true;
 	}
 	if trimmed.starts_with("--") && trimmed.contains("://") {
 		return true;
@@ -969,10 +1005,7 @@ fn is_transfer_progress_line(line: &str) -> bool {
 	{
 		return true;
 	}
-	if trimmed.contains("--:--:--") || trimmed.contains("100%[") {
-		return true;
-	}
-	if trimmed.contains('%') && trimmed.contains('[') && trimmed.contains(']') {
+	if trimmed.contains("%[") && trimmed.contains(']') {
 		return true;
 	}
 	if trimmed.contains('%') && (trimmed.contains("K/s") || trimmed.contains("M/s")) {
@@ -1305,7 +1338,7 @@ fn is_important_line(line: &str) -> bool {
 		.any(|window| window.eq_ignore_ascii_case(b"EXCEPTION"))
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;
@@ -1370,6 +1403,23 @@ mod tests {
 		let out = filter(&ctx, &input, 0);
 		assert!(!out.text.contains("% Total"));
 		assert!(!out.text.contains("--:--:--"));
+		assert_eq!(out.text, body);
+	}
+
+	#[test]
+	fn a_body_without_a_progress_meter_is_kept() {
+		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
+		let body = "coverage [87%] of lines\nLength: 12 metres\nuptime --:--:-- unknown\n40% at 3 \
+		            M/s\n";
+		for program in ["curl", "wget"] {
+			assert_eq!(filter(&ctx(program, &cfg), body, 0).text, body, "{program}");
+		}
+		let meter = "  % Total    % Received % Xferd  Average Speed   Time    Time     Time  \
+		             Current\n                                 Dload  Upload   Total   Spent    Left  \
+		             Speed\n  0     0    0     0    0     0      0      0 --:--:-- --:--:-- \
+		             --:--:--     0\r100    54  100    54    0     0    310      0 --:--:--  0:00:01 \
+		             --:--:--   312\n";
+		let out = filter(&ctx("curl", &cfg), &format!("{meter}{body}"), 0);
 		assert_eq!(out.text, body);
 	}
 
@@ -1640,10 +1690,9 @@ mod tests {
 	}
 
 	#[test]
-	fn aws_json_parse_failure_falls_back_to_progress_strip() {
+	fn aws_output_that_is_not_json_stays() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
 		let ctx = ctx("aws", &cfg);
-		// Invalid JSON should fall back to existing behavior
 		let input = "{invalid json here}\nsome output\n";
 		let out = filter(&ctx, input, 0);
 		assert_eq!(out.text, input);

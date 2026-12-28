@@ -275,7 +275,7 @@ fn is_low_value_status(line: &str) -> bool {
 		|| lower.starts_with("updating pull request for ")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;

@@ -905,13 +905,12 @@ fn compact_ssh_output(input: &str) -> String {
 	}
 }
 
+/// Banners of the client. What `-v` prints stays: it was asked for.
 fn is_ssh_noise(line: &str) -> bool {
 	let trimmed = line.trim();
 	trimmed.starts_with("Warning: Permanently added")
-		|| trimmed.starts_with("Connection to ") && trimmed.ends_with(" closed.")
-		|| trimmed.starts_with("Authenticated to ")
-		|| trimmed.starts_with("debug1:")
-		|| trimmed.starts_with("OpenSSH_")
+		|| (trimmed.starts_with("Connection to ") || trimmed.starts_with("Shared connection to "))
+			&& trimmed.ends_with(" closed.")
 		|| trimmed.starts_with("Pseudo-terminal")
 }
 
@@ -932,7 +931,7 @@ fn compact_sops_output(input: &str) -> String {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;

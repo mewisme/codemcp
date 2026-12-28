@@ -44,6 +44,8 @@ fn ruby_tool<'a>(program: &'a str, subcommand: Option<&'a str>) -> Option<&'a st
 		("rubocop", _) => Some("rubocop"),
 		("rake" | "rails", Some(sub)) if is_minitest_subcommand(sub) => Some("minitest"),
 		("rake" | "rails", Some(sub)) if is_def_scoped_subcommand(Some(sub)) => None,
+		// What the script prints is the answer.
+		("rails", Some("runner" | "r")) => None,
 		("rake" | "rails", _) => Some("rake"),
 		_ => None,
 	}
@@ -711,7 +713,7 @@ fn is_gem_backtrace(trimmed: &str) -> bool {
 		|| trimmed.contains("vendor/bundle")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::fmt::Write as _;
 
@@ -747,6 +749,19 @@ mod tests {
 		assert_eq!(ruby_tool("rake", Some("db:migrate")), None);
 		assert_eq!(ruby_tool("rails", Some("db:migrate")), None);
 		assert_eq!(ruby_tool("rails", Some("routes")), None);
+	}
+
+	#[test]
+	fn rails_runner_output_is_not_condensed() {
+		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
+		let mut input = String::from("import finished with 1 error\n");
+		for idx in 0..60 {
+			input.push_str(&format!("user {idx}: name and plan\n"));
+		}
+		for command in ["rails runner 'puts User.all'", "bundle exec rails r report.rb"] {
+			let out = crate::minimizer::apply(command, &input, 0, &cfg);
+			assert_eq!(out.text, input, "{command}");
+		}
 	}
 
 	#[test]
@@ -987,11 +1002,12 @@ mod tests {
 
 	#[test]
 	fn rspec_failure_doc_run_keeps_failed_examples_and_summary() {
-		// The donor snip/tests/fixtures/rspec_raw.txt: a 3-failure doc run with
-		// no `Failures:` detail block, only the doc tree + `Failed examples:`
-		// list.
+		// The donor snip/tests/fixtures/rspec_raw.txt, a 3-failure doc run, with
+		// the `Failures:` block rspec prints before `Finished in`.
 		let input = "Randomized with seed 12345\n\nUserController\n  GET /users\n    returns a list \
-		             of users\n\nFinished in 0.45623 seconds (files took 1.23 seconds to load)\n42 \
+		             of users\n\nFailures:\n\n  1) UserController POST /users returns \
+		             errors\n     Failure/Error: expect(response).to have_http_status(422)\n\nFinished \
+		             in 0.45623 seconds (files took 1.23 seconds to load)\n42 \
 		             examples, 3 failures, 2 pending\n\nFailed examples:\n\nrspec \
 		             ./spec/controllers/users_controller_spec.rb:25 # UserController POST /users \
 		             with invalid params returns errors\nrspec \

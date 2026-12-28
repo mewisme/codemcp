@@ -13,9 +13,9 @@ strip_lines_matching = [
 	"^(\\S.*: )?Refreshing state\\.\\.\\.",
 	"^\\S.*: (Reading|Still reading)\\.\\.\\.",
 	"^\\S.*: Read complete after ",
-	"^\\s*#.*will be (read during apply|refreshed)",
+	"^\\s*# \\(\\d+ unchanged .* hidden\\)$",
 ]
-truncate_lines_at = 250
+truncate_lines_at = 1000
 head_lines = 40
 tail_lines = 40
 on_empty = "terraform: no changes"
@@ -24,6 +24,25 @@ on_empty = "terraform: no changes"
 name = "apply complete passes through"
 input = "Apply complete! Resources: 2 added, 0 changed, 0 destroyed.\n"
 expected = "Apply complete! Resources: 2 added, 0 changed, 0 destroyed.\n"
+
+[[tests.terraform_plan]]
+name = "keeps changes and the plan line without refresh and lock noise"
+input = """
+Acquiring state lock. This may take a few moments...
+Refreshing state... [id=vpc-abc]
+Releasing state lock. This may take a few moments...
+
+OpenTofu will perform the following actions:
+
+  # data.aws_ami.web will be read during apply
+ <= data "aws_ami" "web" {
+      + id = (known after apply)
+        # (3 unchanged attributes hidden)
+    }
+
+Plan: 1 to add, 0 to change, 0 to destroy.
+"""
+expected = "OpenTofu will perform the following actions:\n  # data.aws_ami.web will be read during apply\n <= data \"aws_ami\" \"web\" {\n      + id = (known after apply)\n    }\nPlan: 1 to add, 0 to change, 0 to destroy.\n"
 
 [filters.terraform_init]
 description = "Terraform init / validate / fmt"

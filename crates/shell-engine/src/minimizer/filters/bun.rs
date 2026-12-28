@@ -328,7 +328,7 @@ fn is_important(line: &str) -> bool {
 		|| lower.contains("panic")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;

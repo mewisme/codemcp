@@ -507,7 +507,7 @@ fn is_golangci_noise(line: &str) -> bool {
 		|| lower.starts_with("running ") && lower.contains("linters")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;

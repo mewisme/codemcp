@@ -658,7 +658,7 @@ fn is_error_or_summary(line: &str) -> bool {
 		|| lower.contains("complete")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;

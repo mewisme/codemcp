@@ -17,9 +17,12 @@ pub fn supports(program: &str, subcommand: Option<&str>) -> bool {
 
 #[must_use]
 pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerOutput {
-	let cleaned = primitives::strip_ansi(input);
 	let tool = effective_tool(ctx.program, ctx.subcommand)
 		.or_else(|| effective_tool_from_command(ctx.program, ctx.subcommand, ctx.command));
+	if tool == Some("prettier") && !is_prettier_report(ctx.command) {
+		return MinimizerOutput::passthrough(input);
+	}
+	let cleaned = primitives::strip_ansi(input);
 	let text = match tool {
 		Some("next") => filter_next(&cleaned, exit_code),
 		Some("prettier") => filter_prettier(&cleaned, exit_code),
@@ -163,6 +166,19 @@ fn trim_tree_prefix(line: &str) -> &str {
 	line.trim_start_matches(['┌', '├', '└', '─', '│', ' '])
 }
 
+/// Whether prettier reports on files. Without one of these options it prints
+/// the formatted source, the config or the help that was asked for.
+fn is_prettier_report(command: &str) -> bool {
+	primitives::command_has_any_token(command, &[
+		"--check",
+		"-c",
+		"--write",
+		"-w",
+		"--list-different",
+		"-l",
+	])
+}
+
 fn filter_prettier(input: &str, exit_code: i32) -> String {
 	if input.trim().is_empty() {
 		return "Prettier: no output\n".to_string();
@@ -170,6 +186,8 @@ fn filter_prettier(input: &str, exit_code: i32) -> String {
 
 	let mut files = Vec::new();
 	let mut errors = Vec::new();
+	// Warnings about something else than the format of a file.
+	let mut notes = String::new();
 	let mut saw_check = false;
 	let mut saw_write = false;
 	let mut all_matched = false;
@@ -199,6 +217,8 @@ fn filter_prettier(input: &str, exit_code: i32) -> String {
 			let cleaned = trimmed.trim_start_matches("[warn]").trim();
 			if looks_like_file(cleaned) {
 				files.push(cleaned.to_string());
+			} else {
+				primitives::push_line(&mut notes, trimmed);
 			}
 			continue;
 		}
@@ -225,20 +245,22 @@ fn filter_prettier(input: &str, exit_code: i32) -> String {
 			out.push_str((errors.len() - 20).format_into(&mut NumBuffer::new()));
 			out.push_str(" errors elided…]\n");
 		}
+		out.push_str(&notes);
 		return out;
 	}
 
 	if saw_check || exit_code != 0 {
 		if files.is_empty() && all_matched && exit_code == 0 {
-			return "Prettier: all files formatted\n".to_string();
+			return format!("Prettier: all files formatted\n{notes}");
 		}
 		if files.is_empty() && exit_code == 0 {
-			return "Prettier: no formatting issues\n".to_string();
+			return format!("Prettier: no formatting issues\n{notes}");
 		}
 		out.push_str("Prettier: ");
 		out.push_str(files.len().format_into(&mut NumBuffer::new()));
 		out.push_str(" file(s) need formatting\n");
 		push_file_list(&mut out, &files, 30);
+		out.push_str(&notes);
 		return out;
 	}
 
@@ -247,10 +269,11 @@ fn filter_prettier(input: &str, exit_code: i32) -> String {
 		out.push_str(files.len().format_into(&mut NumBuffer::new()));
 		out.push_str(" file(s) written\n");
 		push_file_list(&mut out, &files, 30);
+		out.push_str(&notes);
 		return out;
 	}
 
-	"Prettier: completed\n".to_string()
+	input.to_string()
 }
 
 fn looks_like_prettier_write_line(line: &str) -> bool {
@@ -264,7 +287,7 @@ fn looks_like_file(line: &str) -> bool {
 	if line.starts_with('-') || line.contains(' ') && !line.contains('/') {
 		return false;
 	}
-	let path = line.split(':').next().map_or(line, |value| value);
+	let path = primitives::split_after_path(line).map_or(line, |(path, _)| path);
 	matches!(
 		path.rsplit('.').next(),
 		Some(
@@ -406,7 +429,7 @@ fn push_file_list(out: &mut String, files: &[String], limit: usize) {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::fmt::Write as _;
 
@@ -510,6 +533,34 @@ mod tests {
 		assert!(out.contains("2 file(s) written"));
 		assert!(out.contains("src/app/page.tsx"));
 		assert!(!out.contains("42ms"));
+	}
+
+	#[test]
+	fn prettier_without_a_report_option_prints_what_was_asked_for() {
+		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
+		let mut source = String::from("// error: none of these lines is a report\n");
+		for i in 0..60 {
+			let _ = writeln!(source, "export const value{i} = {i};");
+		}
+		for (program, subcommand, command) in [
+			("prettier", Some("src/values.ts"), "prettier src/values.ts"),
+			("npx", Some("prettier"), "npx prettier src/values.ts"),
+		] {
+			let out = filter(&ctx(program, subcommand, command, &cfg), &source, 0);
+			assert_eq!(out.text, source, "{command}");
+		}
+		// A report of an unknown shape is not called completed either.
+		assert_eq!(filter_prettier("something new\n", 0), "something new\n");
+	}
+
+	#[test]
+	fn prettier_keeps_warnings_about_other_things() {
+		let input = "[warn] Ignored unknown option { semis: true }.\nsrc/app/page.tsx 42ms\n";
+		assert_eq!(
+			filter_prettier(input, 0),
+			"Prettier: 1 file(s) written\nsrc/app/page.tsx\n[warn] Ignored unknown option { semis: \
+			 true }.\n"
+		);
 	}
 
 	#[test]

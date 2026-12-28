@@ -1,5 +1,6 @@
 # ssh: mostly passthrough. Trim login banners / motd noise; leave the remote
-# command output untouched.
+# command output untouched. `debug1:` and version lines are printed only under
+# `-v`, which asks for them; `closed by remote host.` says why a session ended.
 
 [filters.ssh]
 description = "Strip ssh login banner and motd"
@@ -16,10 +17,7 @@ strip_lines_matching = [
 	"^Ubuntu comes with ABSOLUTELY NO WARRANTY",
 	"^This system has been minimized",
 	"^Warning: Permanently added",
-	"^Connection to .+ closed",
-	"^Authenticated to",
-	"^debug1:",
-	"^OpenSSH_",
+	"^(Shared c|C)onnection to \\S+ closed\\.$",
 	"^Pseudo-terminal",
 ]
 
@@ -39,6 +37,6 @@ input = "Warning: Permanently added '192.168.1.10' (ED25519) to the list of know
 expected = "\ntotal 32\ndrwxr-xr-x 4 user user 4096 Mar 10 12:00 app\n-rw-r--r-- 1 user user 1234 Mar 10 11:00 config.yaml\n\n"
 
 [[tests.ssh]]
-name = "verbose debug lines stripped retains blanks"
-input = "debug1: Connecting to host.example.com port 22.\ndebug1: Connection established.\nAuthenticated to host.example.com ([1.2.3.4]:22).\nuptime: 12:00:00 up 42 days, load average: 0.10, 0.15, 0.12\nConnection to host.example.com closed.\n"
-expected = "uptime: 12:00:00 up 42 days, load average: 0.10, 0.15, 0.12\n"
+name = "verbose lines and a dropped session stay"
+input = "debug1: Connecting to host.example.com port 22.\ndebug1: Connection established.\nAuthenticated to host.example.com ([1.2.3.4]:22).\nuptime: 12:00:00 up 42 days, load average: 0.10, 0.15, 0.12\nConnection to host.example.com closed by remote host.\nConnection to host.example.com closed.\n"
+expected = "debug1: Connecting to host.example.com port 22.\ndebug1: Connection established.\nAuthenticated to host.example.com ([1.2.3.4]:22).\nuptime: 12:00:00 up 42 days, load average: 0.10, 0.15, 0.12\nConnection to host.example.com closed by remote host.\n"

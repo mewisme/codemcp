@@ -1,4 +1,4 @@
-# trunk.io check / fmt output.
+# trunk.io check / fmt output, and `trunk build` of the WASM bundler (trunkrs.dev).
 # Strip download / install chatter, keep issues + summary.
 
 [filters.trunk]
@@ -10,6 +10,7 @@ strip_lines_matching = [
 	"^\\s*Downloading ",
 	"^\\s*Installing ",
 	"^\\s*Checking \\.\\.\\.",
+	"^\\s*(Compiling|Fetching|Fresh) ",
 ]
 truncate_lines_at = 250
 max_lines = 80
@@ -19,6 +20,11 @@ on_empty = "trunk: ok"
 name = "keeps issues and summary"
 input = "Checking ...\nIssues:\n  file.py:10:5  message [linter]\n\nChecked 3 files\n"
 expected = "Issues:\n  file.py:10:5  message [linter]\nChecked 3 files\n"
+
+[[tests.trunk]]
+name = "build keeps the result"
+input = "   Compiling tokio v1.35.0\n   Fresh regex v1.10.2\n    Finished release [optimized] target(s) in 45.23s\n"
+expected = "    Finished release [optimized] target(s) in 45.23s\n"
 
 [[tests.trunk]]
 name = "install only"

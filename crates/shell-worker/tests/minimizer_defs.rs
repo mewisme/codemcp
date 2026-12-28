@@ -4,8 +4,10 @@
 use std::{fs, path::Path};
 
 use codemcp_shell_engine::minimizer::{
-    MinimizerConfig, MinimizerOptions, MinimizerOutput, apply, engine,
-    pipeline::{CompiledPipeline, parse_file},
+    MinimizerConfig, MinimizerOptions, MinimizerOutput, apply,
+    detect::detect,
+    engine,
+    pipeline::{CompiledPipeline, PipelineRegistry, parse_file},
 };
 
 fn condense(command: &str, output: &str, exit: i32) -> MinimizerOutput {
@@ -16,7 +18,7 @@ fn condense(command: &str, output: &str, exit: i32) -> MinimizerOutput {
     apply(command, output, exit, &config)
 }
 
-/// Every built-in definition, also those another one shadows.
+/// Every built-in definition, in the order the engine tries them.
 fn definitions() -> Vec<CompiledPipeline> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shell-engine/src/minimizer/defs");
     let mut all = Vec::new();
@@ -25,6 +27,7 @@ fn definitions() -> Vec<CompiledPipeline> {
         let text = fs::read_to_string(&path).expect("definition");
         all.extend(parse_file(&text, &path.to_string_lossy()).expect("valid").0);
     }
+    all.sort_by(|a, b| a.name.cmp(&b.name));
     all
 }
 
@@ -60,6 +63,449 @@ fn the_examples_in_the_definitions_hold() {
     }
 }
 
+/// For every definition: a command it is for, a line of output, and the line that says why the
+/// command failed.
+const FAILED_RUNS: &[(&str, &str, &str, &str)] = &[
+    (
+        "ansible",
+        "ansible-playbook site.yml",
+        "changed: [web] => (item=package)",
+        "fatal: [web02]: UNREACHABLE! => {\"msg\": \"Failed to connect to the host\"}",
+    ),
+    (
+        "apt",
+        "apt-get install gone",
+        "The following package was kept back: lib",
+        "E: Unable to locate package gone",
+    ),
+    (
+        "biome",
+        "biome ci src",
+        "formatted output row",
+        "Some errors were emitted while running checks.",
+    ),
+    (
+        "brew-install",
+        "brew install gone",
+        "==> Caveats of formula",
+        "Error: No available formula with the name \"gone\".",
+    ),
+    (
+        "composer-install",
+        "composer install",
+        "  - Locking symfony/part",
+        "Your requirements could not be resolved to an installable set of packages.",
+    ),
+    (
+        "conda",
+        "conda install gone",
+        "channel row",
+        "PackagesNotFoundError: The following packages are not available from current channels:",
+    ),
+    (
+        "df",
+        "df -h",
+        "/dev/sda 100G 40G 60G 40% /mnt/disk",
+        "df: /mnt/gone: No such file or directory",
+    ),
+    (
+        "du",
+        "du -h src",
+        "4.0K src/dir",
+        "du: cannot read directory 'src/private': Permission denied",
+    ),
+    (
+        "fail2ban",
+        "fail2ban-client status sshd",
+        "jail row",
+        "ERROR   Failed to access socket path: /var/run/fail2ban/fail2ban.sock",
+    ),
+    (
+        "gcc",
+        "gcc -c main.c",
+        "note: candidate function",
+        "main.c:3:10: fatal error: gone.h: No such file or directory",
+    ),
+    (
+        "gcloud",
+        "gcloud run deploy web",
+        "step of the deployment",
+        "ERROR: (gcloud.run.deploy) PERMISSION_DENIED: the caller does not have permission",
+    ),
+    (
+        "hadolint",
+        "hadolint Dockerfile",
+        "rule row",
+        "hadolint: Dockerfile: openBinaryFile: does not exist (No such file or directory)",
+    ),
+    (
+        "helm",
+        "helm list",
+        "web default deployed chart",
+        "Error: Kubernetes cluster unreachable: dial tcp 10.0.0.1:6443: i/o timeout",
+    ),
+    (
+        "iptables",
+        "iptables -L -n",
+        "ACCEPT tcp rule",
+        "iptables v1.8.7 (nf_tables): Could not fetch rule set generation id: Permission denied",
+    ),
+    (
+        "jira",
+        "jira issue list",
+        "PROJ story",
+        "Error: request failed: 401 Unauthorized",
+    ),
+    (
+        "jj",
+        "jj log",
+        "commit description",
+        "Error: Revision `gone` does not exist",
+    ),
+    (
+        "jq",
+        "jq .name rows.json",
+        "{\"id\": 1}",
+        "jq: error (at rows.json:3): Cannot index number with \"name\"",
+    ),
+    (
+        "just",
+        "just test",
+        "step of the recipe",
+        "error: Recipe `test` failed on line 4 with exit code 1",
+    ),
+    (
+        "liquibase",
+        "liquibase update",
+        "Running changeset",
+        "Unexpected error running Liquibase: Table \"users\" already exists",
+    ),
+    (
+        "make",
+        "make all",
+        "built object",
+        "make: *** No rule to make target 'gone.c', needed by 'gone.o'.  Stop.",
+    ),
+    (
+        "markdownlint",
+        "markdownlint docs",
+        "rule row",
+        "Error: Cannot read config file '.markdownlint.json'",
+    ),
+    (
+        "mise",
+        "mise install",
+        "plugin row",
+        "mise ERROR Failed to install node@99",
+    ),
+    (
+        "mix",
+        "mix compile",
+        "module row",
+        "** (Mix) Could not compile dependency :jason",
+    ),
+    (
+        "npx",
+        "npx cowsay hello",
+        "says moo",
+        "npm error could not determine executable to run",
+    ),
+    (
+        "nx",
+        "nx run-many -t build",
+        "target output",
+        "Cannot find configuration for task web:build",
+    ),
+    (
+        "nx-wrapped",
+        "npx nx build",
+        "target output",
+        "Cannot find configuration for task web:build",
+    ),
+    (
+        "ollama",
+        "ollama pull gone",
+        "pulling layer",
+        "Error: pull model manifest: file does not exist",
+    ),
+    (
+        "ollama-run",
+        "ollama run gone hello",
+        "answer line",
+        "Error: pull model manifest: file does not exist",
+    ),
+    (
+        "oxlint",
+        "oxlint src",
+        "rule row",
+        "Failed to parse configuration file .oxlintrc.json",
+    ),
+    (
+        "ping",
+        "ping -c 3 host",
+        "64 bytes from 10.0.0.1: icmp_seq=1 ttl=64 time=1 ms",
+        "ping: sendmsg: Network is unreachable",
+    ),
+    (
+        "pio",
+        "pio run",
+        "size row",
+        "*** [.pio/build/esp32dev/src/main.o] Error 1",
+    ),
+    (
+        "pre_commit",
+        "pre-commit run --all-files",
+        "hook output",
+        "An unexpected error has occurred: CalledProcessError: command: ('git', 'fetch')",
+    ),
+    (
+        "ps",
+        "ps aux",
+        "root 1 0.0 /usr/sbin/daemon",
+        "error: unsupported option (BSD syntax)",
+    ),
+    (
+        "quarto",
+        "quarto render",
+        "chunk output",
+        "ERROR: Quitting from lines 10-12 [setup] (report.qmd)",
+    ),
+    (
+        "rails-migrate",
+        "rails db:migrate",
+        "-- add_column(:users)",
+        "PG::DuplicateColumn: ERROR:  column \"name\" of relation \"users\" already exists",
+    ),
+    (
+        "rails-routes",
+        "rails routes",
+        "users GET /users(.:format) users#index",
+        "NameError: uninitialized constant UsersController",
+    ),
+    (
+        "rsync",
+        "rsync -a src/ host:dst/",
+        "src/file",
+        "rsync error: some files could not be transferred (code 23)",
+    ),
+    (
+        "rustc",
+        "rustc main.rs",
+        "note: required by a bound",
+        "error[E0425]: cannot find value `x` in this scope",
+    ),
+    (
+        "shellcheck",
+        "shellcheck build.sh",
+        "rule row",
+        "build.sh: build.sh: openBinaryFile: does not exist (No such file or directory)",
+    ),
+    (
+        "shopify-theme",
+        "shopify theme push",
+        "uploaded asset",
+        "Error: theme push failed: 422 Unprocessable Entity",
+    ),
+    (
+        "skopeo",
+        "skopeo copy docker://a docker://b",
+        "Copying blob",
+        "FATA[0000] Error parsing image name \"docker://a\": denied",
+    ),
+    (
+        "sops",
+        "sops -d secrets.yaml",
+        "key: value",
+        "Failed to get the data key required to decrypt the SOPS file.",
+    ),
+    (
+        "spring-boot",
+        "spring-boot run",
+        "INFO application log",
+        "APPLICATION FAILED TO START",
+    ),
+    (
+        "ssh",
+        "ssh host ./deploy.sh",
+        "remote output",
+        "ssh: connect to host host port 22: Connection refused",
+    ),
+    (
+        "stat",
+        "stat a.txt gone.txt",
+        "  File: a.txt",
+        "stat: cannot statx 'gone.txt': No such file or directory",
+    ),
+    (
+        "swift-build",
+        "swift build",
+        "note: candidate",
+        "error: no such module 'Vapor'",
+    ),
+    (
+        "systemctl",
+        "systemctl restart app",
+        "journal row",
+        "Job for app.service failed because the control process exited with error code.",
+    ),
+    (
+        "task",
+        "task build",
+        "step output",
+        "task: Failed to run task \"build\": exit status 2",
+    ),
+    (
+        "terraform_init",
+        "tofu init",
+        "- Installed provider",
+        "Error: Failed to query available provider packages",
+    ),
+    (
+        "terraform_plan",
+        "terraform plan",
+        "      + tag",
+        "Error: Reference to undeclared resource: a cycle was not found",
+    ),
+    (
+        "trunk",
+        "trunk build",
+        "asset row",
+        "error: could not compile `web` (bin \"web\") due to 1 previous error",
+    ),
+    (
+        "turbo",
+        "turbo run build",
+        "web:build: output",
+        "ERROR  run failed: command exited (1)",
+    ),
+    (
+        "ty",
+        "ty check",
+        "info: rule row",
+        "error[unresolved-import]: Cannot resolve imported module `gone`",
+    ),
+    (
+        "uv-sync",
+        "uv sync",
+        "package row",
+        "error: Failed to fetch: `https://pypi.org/simple/gone/`",
+    ),
+    (
+        "xcodebuild",
+        "xcodebuild build",
+        "note: using target",
+        "error: Build input file cannot be found: 'App/Gone.swift'",
+    ),
+    (
+        "yadm",
+        "yadm pull",
+        "remote row",
+        "error: cannot pull with rebase: You have unstaged changes.",
+    ),
+    (
+        "yamllint",
+        "yamllint config",
+        "rule row",
+        "yamllint: invalid config: no such rule: \"gone\"",
+    ),
+];
+
+#[test]
+fn every_definition_is_chosen_for_its_command() {
+    let registry = PipelineRegistry {
+        pipelines: definitions(),
+        tests: Vec::new(),
+    };
+    let mut chosen = Vec::new();
+    for (name, command, ..) in FAILED_RUNS {
+        let identity = detect(command).expect("a command");
+        let found = registry
+            .find(&identity.program, identity.subcommand.as_deref())
+            .map(|d| d.name.as_str());
+        assert_eq!(found, Some(*name), "{command}");
+        chosen.push(*name);
+    }
+    for d in &registry.pipelines {
+        assert!(
+            chosen.contains(&d.name.as_str()),
+            "{} has no sample in FAILED_RUNS",
+            d.name
+        );
+    }
+}
+
+#[test]
+fn a_long_failed_run_keeps_its_cause_in_every_definition() {
+    for (name, command, line, cause) in FAILED_RUNS {
+        // Above every line cap and above the size some definitions leave whole.
+        let noise = |from: usize| -> String {
+            (from..from + 200)
+                .map(|i| format!("{line} {i:060}\n"))
+                .collect()
+        };
+        let output = format!("{}{cause}\n{}", noise(0), noise(200));
+        let r = condense(command, &output, 1);
+        assert!(r.text.contains(cause), "{name}: {}", r.text);
+        if definition(name).caps_lines(1, output.len()) {
+            assert!(r.changed, "{name}: not shortened");
+            assert!(r.text.lines().count() <= 170, "{name}: {}", r.text);
+        }
+    }
+}
+
+#[test]
+fn a_dropped_ssh_session_says_why_it_ended() {
+    let banner = filler(40, "Last login: Mon Nov 13 09:00:00 2023 from host");
+    let dropped = "Connection to build-host closed by remote host.\n";
+    let r = condense(
+        "ssh build-host ./deploy.sh",
+        &format!("{banner}{dropped}"),
+        255,
+    );
+    assert!(r.text.contains(dropped), "{}", r.text);
+
+    // Nothing but lines the filter drops: the output comes back as it was.
+    let blank = format!("{banner}Connection to build-host closed.\n");
+    let r = condense("ssh build-host ./deploy.sh", &blank, 255);
+    assert_eq!(r.text, blank);
+    assert!(!r.changed);
+
+    let debug = filler(40, "debug1: Offering public key: /home/dev/.ssh/id number");
+    for exit in [0, 255] {
+        let r = condense("ssh -v build-host true", &format!("{banner}{debug}"), exit);
+        assert!(r.text.contains("id number 17\n"), "{exit}: {}", r.text);
+    }
+}
+
+#[test]
+fn a_successful_run_keeps_the_lines_that_were_asked_for() {
+    let rows = filler(60, "  × eslint(no-console): Unexpected console statement");
+    let r = condense(
+        "oxlint src",
+        &format!("{rows}Found 60 warnings and 0 errors.\nFinished in 12ms on 9 files.\n"),
+        0,
+    );
+    assert!(r.text.contains("Found 60 warnings"), "{}", r.text);
+    assert!(!r.text.contains("Finished in"), "{}", r.text);
+
+    let stat: String = (0..12)
+        .map(|i| {
+            format!(
+                "  File: f{i}\n  Size: 12\nDevice: 801h/2049d\tInode: 77{i}  Links: 1\nAccess: (0644/-rw-r--r--)\nModify: 2026-03-10\n Birth: 2026-03-0{}\n",
+                i % 9 + 1
+            )
+        })
+        .collect();
+    assert_eq!(condense("stat *", &stat, 0).text, stat);
+
+    let apt = format!(
+        "{}Package python is not available, but is referred to by another package.\n",
+        filler(60, "Unpacking lib")
+    );
+    let r = condense("apt-get install python", &apt, 0);
+    assert!(r.text.contains("Package python is not"), "{}", r.text);
+}
+
 #[test]
 fn a_capped_failure_keeps_its_last_line_in_every_definition() {
     let output = format!("{}error: the decisive line\n", filler(200, "ordinary line"));
@@ -82,7 +528,7 @@ fn a_capped_failure_keeps_its_last_line_in_every_definition() {
         );
         checked += 1;
     }
-    assert!(checked > 50, "{checked}");
+    assert!(checked > 40, "{checked}");
 }
 
 #[test]
@@ -94,10 +540,8 @@ fn a_failed_run_is_never_called_ok() {
             "Warning: foo 1.0 is already installed and up-to-date.",
         ),
         ("composer-install", "Nothing to install, update or remove"),
-        ("quarto-render", "Output created: _site/index.html"),
         ("rsync", "total size is 98,765  speedup is 77.31"),
         ("swift-build", "Build complete! (1.23s)"),
-        ("tofu-validate", "Success! The configuration is valid."),
         ("ty", "All checks passed!"),
         ("uv-sync", "Audited 42 packages in 0.05ms"),
         ("yadm", "nothing to commit, working tree clean"),
@@ -200,10 +644,8 @@ fn systemctl_status_keeps_the_journal_of_a_unit() {
             "Jan 15 10:29:59 host app[1234]: starting the application, step"
         )
     );
-    for name in ["systemctl", "systemctl-status"] {
-        let text = definition(name).apply(&output, 3).into_owned();
-        assert!(text.contains("db.url is absent"), "{name}: {text}");
-    }
+    let text = definition("systemctl").apply(&output, 3).into_owned();
+    assert!(text.contains("db.url is absent"), "{text}");
     // A run that exits 0 is not covered by the failure guard.
     for exit in [0, 3] {
         let r = condense("systemctl status app -n 20", &output, exit);
@@ -231,7 +673,6 @@ fn a_plan_survives_a_long_refresh() {
     ] {
         assert_eq!(condense(command, &output, 0).text, plan, "{command}");
     }
-    assert_eq!(definition("tofu-plan").apply(&output, 0), plan);
 
     let long = format!(
         "{output}{}Plan: 1 to add, 0 to change, 1 to destroy.\n",
@@ -306,18 +747,16 @@ fn ansible_values_stay_with_their_host_and_task() {
             "ok: [web{i}] => {{\n    \"msg\": \"version 1.{i}\"\n}}\n"
         ));
     }
-    for name in ["ansible", "ansible-playbook"] {
-        let text = definition(name).apply(&output, 0).into_owned();
-        for i in 0..4 {
-            let host = position(&text, &format!("ok: [web{i}] =>"));
-            assert_eq!(
-                position(&text, &format!("version 1.{i}")),
-                host + 1,
-                "{name}: {text}"
-            );
-        }
-        assert!(!text.contains("web17"), "{name}: {text}");
+    let text = definition("ansible").apply(&output, 0).into_owned();
+    for i in 0..4 {
+        let host = position(&text, &format!("ok: [web{i}] =>"));
+        assert_eq!(
+            position(&text, &format!("version 1.{i}")),
+            host + 1,
+            "{text}"
+        );
     }
+    assert!(!text.contains("web17"), "{text}");
 
     // A cut keeps the task its last hosts belong to.
     let mut long = String::new();

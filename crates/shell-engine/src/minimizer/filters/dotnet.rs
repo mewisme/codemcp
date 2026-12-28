@@ -27,6 +27,23 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerO
 	}
 }
 
+/// Characters kept of one line. An absolute path alone may take 200.
+const LINE_CHARS: usize = 500;
+
+/// Cut a long line. The `[project]` that MSBuild repeats at the end of every
+/// diagnostic goes first: the message stands before it.
+fn shorten_line(line: &str) -> String {
+	if line.len() <= LINE_CHARS {
+		return line.to_owned();
+	}
+	let message = line
+		.strip_suffix(']')
+		.and_then(|rest| rest.rsplit_once(" ["))
+		.filter(|(_, project)| project.contains("proj") || project.contains(".sln"))
+		.map_or(line, |(message, _)| message);
+	primitives::truncate_line(message, LINE_CHARS)
+}
+
 fn filter_build_like(label: &str, input: &str, exit_code: i32) -> String {
 	let mut diagnostics = String::new();
 	let mut summaries = String::new();
@@ -72,7 +89,7 @@ fn filter_build_like(label: &str, input: &str, exit_code: i32) -> String {
 		if trimmed.is_empty() || is_dotnet_boilerplate(trimmed) {
 			continue;
 		}
-		let truncated = primitives::truncate_line(trimmed, primitives::CapClass::Errors.lines());
+		let truncated = shorten_line(trimmed);
 		if is_dotnet_summary(trimmed) {
 			summaries.push_str(&truncated);
 			summaries.push('\n');
@@ -106,7 +123,7 @@ fn filter_test(input: &str, exit_code: i32) -> String {
 		if trimmed.is_empty() || is_dotnet_boilerplate(trimmed) {
 			continue;
 		}
-		let truncated = primitives::truncate_line(trimmed, primitives::CapClass::Errors.lines());
+		let truncated = shorten_line(trimmed);
 
 		if is_failed_test_start(trimmed) {
 			in_failed_test = true;
@@ -152,7 +169,7 @@ fn filter_format(input: &str) -> String {
 		if trimmed.is_empty() || is_dotnet_format_noise(trimmed) {
 			continue;
 		}
-		let truncated = primitives::truncate_line(trimmed, primitives::CapClass::Errors.lines());
+		let truncated = shorten_line(trimmed);
 		if is_msbuild_diagnostic(trimmed)
 			|| looks_like_path(trimmed)
 			|| contains_format_signal(trimmed)
@@ -179,7 +196,7 @@ fn compact_format_json(input: &str) -> Option<String> {
 
 	let mut out = format!("dotnet format: {} diagnostics\n", rows.len());
 	for row in rows.iter().take(40) {
-		out.push_str(&primitives::truncate_line(row, primitives::CapClass::Errors.lines()));
+		out.push_str(&shorten_line(row));
 		out.push('\n');
 	}
 	if rows.len() > 40 {
@@ -367,7 +384,7 @@ fn contains_diagnostic_signal(lower: &str) -> bool {
 		|| lower.contains("exception")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;
@@ -516,6 +533,23 @@ mod tests {
 	}
 
 	#[test]
+	fn a_long_path_does_not_cost_the_message() {
+		let dir = format!("C:\\Users\\developer\\source\\{}", "nested\\".repeat(16));
+		let message = "error CS1503: Argument 1: cannot convert from \
+		               'System.Collections.Generic.List<string>' to 'System.Threading.CancellationToken'";
+		let input = format!(
+			"{dir}Program.cs(10,5): {message} [{dir}{}App.csproj]\nBuild FAILED.\n    0 Warning(s)\n    \
+			 1 Error(s)\n",
+			"deeper\\".repeat(20)
+		);
+		assert!(input.lines().next().is_some_and(|line| line.len() > LINE_CHARS));
+		for text in [filter_build_like("dotnet build", &input, 1), filter_test(&input, 1)] {
+			assert!(text.contains(&format!("Program.cs(10,5): {message}\n")), "{text}");
+			assert!(!text.contains("App.csproj"), "{text}");
+		}
+	}
+
+	#[test]
 	fn truncates_long_lines_in_build_output() {
 		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
 		let ctx = MinimizerCtx {
@@ -524,7 +558,7 @@ mod tests {
 			command:    "dotnet build",
 			config:     &cfg,
 		};
-		let long_tail = "x".repeat(200);
+		let long_tail = "x".repeat(600);
 		let input = format!(
 			"src/Program.cs(1,1): error CS0000: {long_tail}\nBuild FAILED.\n    0 Warning(s)\n    1 \
 			 Error(s)\n"
@@ -537,37 +571,37 @@ mod tests {
 			.unwrap();
 		let prefix_len = "src/Program.cs(1,1): error CS0000: ".chars().count();
 		let dropped = (prefix_len + long_tail.chars().count())
-			.saturating_sub(primitives::CapClass::Errors.lines());
+			.saturating_sub(LINE_CHARS);
 		assert!(line.ends_with(&format!("…[+{dropped}]")));
 	}
 
 	#[test]
 	fn truncates_long_lines_in_test_output() {
-		let long_tail = "x".repeat(200);
+		let long_tail = "x".repeat(600);
 		let input = format!("Failed TestMethod\n  Stack trace: {long_tail}\nTotal tests: 1\n");
 		let out = filter_test(&input, 1);
 		let line = out.lines().find(|l| l.starts_with("Stack trace:")).unwrap();
 		let prefix_len = "Stack trace: ".chars().count();
 		let dropped = (prefix_len + long_tail.chars().count())
-			.saturating_sub(primitives::CapClass::Errors.lines());
+			.saturating_sub(LINE_CHARS);
 		assert!(line.ends_with(&format!("…[+{dropped}]")));
 	}
 
 	#[test]
 	fn truncates_long_lines_in_format_text_output() {
-		let long_tail = "x".repeat(200);
+		let long_tail = "x".repeat(600);
 		let input = format!("src/Program.cs(1,1): warning CS8600: {long_tail}\n");
 		let out = filter_format(&input);
 		let line = out.lines().next().unwrap();
 		let prefix_len = "src/Program.cs(1,1): warning CS8600: ".chars().count();
 		let dropped = (prefix_len + long_tail.chars().count())
-			.saturating_sub(primitives::CapClass::Errors.lines());
+			.saturating_sub(LINE_CHARS);
 		assert!(line.ends_with(&format!("…[+{dropped}]")));
 	}
 
 	#[test]
 	fn truncates_long_lines_in_format_json_output() {
-		let long_tail = "x".repeat(200);
+		let long_tail = "x".repeat(600);
 		let input = format!(
 			r#"{{"FileName":"src/App.cs","Changes":[{{"DiagnosticId":"IDE0055","LineNumber":4,"CharNumber":9,"FormatDescription":"Fix formatting {long_tail}"}}]}}"#
 		);
@@ -575,7 +609,7 @@ mod tests {
 		let line = out.lines().find(|l| l.starts_with("src/App.cs")).unwrap();
 		let prefix_len = "src/App.cs:4:9: IDE0055 - Fix formatting ".chars().count();
 		let dropped = (prefix_len + long_tail.chars().count())
-			.saturating_sub(primitives::CapClass::Errors.lines());
+			.saturating_sub(LINE_CHARS);
 		assert!(line.ends_with(&format!("…[+{dropped}]")));
 	}
 }

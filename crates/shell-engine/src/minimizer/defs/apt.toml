@@ -11,7 +11,7 @@ strip_lines_matching = [
   "^Loaded plugins:",
   "^Loading mirror",
   "^\\s*-->",
-  "^\\s*Package\\s",
+  "^\\s*Package\\s+Arch",
   "^\\s*Marking\\s",
   "^fetch\\s",
   "^\\(\\d+/\\d+\\)",
@@ -40,6 +40,11 @@ Setting up curl (7.68.0-1ubuntu2) ...
 Processing triggers for man-db (2.9.1-1) ...
 """
 expected = "The following NEW packages will be installed:\n  curl\n0 upgraded, 1 newly installed, 0 to remove and 0 not upgraded.\n"
+
+[[tests.apt]]
+name = "a replaced package is named and the table header of yum is not"
+input = "Reading package lists... Done\nPackage python is not available, but is referred to by another package.\n Package    Arch     Version    Repository   Size\nE: Package 'python' has no installation candidate\n"
+expected = "Package python is not available, but is referred to by another package.\nE: Package 'python' has no installation candidate\n"
 
 [[tests.apt]]
 name = "failed install passes through error block"

@@ -349,7 +349,7 @@ fn classify_pipeline(pipeline: Pipeline<'_>, src: &str) -> Option<CommandPlan> {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 

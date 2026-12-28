@@ -225,8 +225,20 @@ pub fn group_by_file(input: &str, max_per_file: usize) -> String {
 	out
 }
 
+/// Split `file:rest` at the first colon that does not belong to a Windows drive
+/// (`C:\src\a.ts:3:5`, `C:/src/a.ts:3`).
+#[must_use]
+pub fn split_after_path(line: &str) -> Option<(&str, &str)> {
+	let drive = match line.as_bytes() {
+		[letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic() => 2,
+		_ => 0,
+	};
+	let colon = drive + line[drive..].find(':')?;
+	Some((&line[..colon], &line[colon + 1..]))
+}
+
 fn split_file_line(line: &str) -> Option<(&str, &str)> {
-	let (file, rest) = line.split_once(':')?;
+	let (file, rest) = split_after_path(line)?;
 	if file.is_empty()
 		|| file.starts_with(' ')
 		|| !rest.chars().next().is_some_and(|c| c.is_ascii_digit())
@@ -406,9 +418,23 @@ pub fn filter_lines_regex(
 	out
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_drive_letter_belongs_to_the_path() {
+		assert_eq!(split_after_path("C:\\src\\a.ts:3:5 bad"), Some(("C:\\src\\a.ts", "3:5 bad")));
+		assert_eq!(split_after_path("d:/src/a.ts:3"), Some(("d:/src/a.ts", "3")));
+		assert_eq!(split_after_path("src/a.ts:3"), Some(("src/a.ts", "3")));
+		assert_eq!(split_after_path("C:\\src\\a.ts"), None);
+		// One letter before a colon alone is a file name.
+		assert_eq!(split_after_path("a:3"), Some(("a", "3")));
+		assert_eq!(
+			group_by_file("C:\\src\\a.cs:3: bad\nC:\\src\\a.cs:9: worse\n", 20),
+			"C:\\src\\a.cs:\n  3: bad\n  9: worse\n"
+		);
+	}
 
 	#[test]
 	fn strips_ansi_sequences() {

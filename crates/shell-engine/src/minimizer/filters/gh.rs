@@ -243,7 +243,7 @@ fn strip_markdown_noise(input: &str) -> String {
 	out
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;

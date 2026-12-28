@@ -145,6 +145,8 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerO
 				}
 			},
 			"cat" | "read" => compact_cat_output(ctx, &cleaned),
+			// The fields of every file named are what was asked for.
+			"stat" if cleaned.len() <= primitives::WHOLE_OUTPUT_BYTES => cleaned,
 			"stat" | "du" | "df" | "wc" => compact_summary_output(&cleaned, ctx.program),
 			"jq" | "json" => cleaned,
 			_ => cleaned,
@@ -290,7 +292,7 @@ fn compact_grep_grouped(
 }
 
 fn split_grep_line(line: &str) -> Option<(&str, &str, &str)> {
-	let (file, rest) = line.split_once(':')?;
+	let (file, rest) = primitives::split_after_path(line)?;
 	// A numeric "file" is a line number of single-file output whose text
 	// holds a colon (`41:12:00:03 request failed`).
 	if file.is_empty() || file.starts_with(' ') || file.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -1100,7 +1102,7 @@ fn is_summary_line(line: &str) -> bool {
 		|| contains(b" files ")
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::fmt::Write as _;
 

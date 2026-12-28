@@ -74,8 +74,11 @@ pub fn should_minimize(command: &str, config: &MinimizerConfig) -> bool {
 
 /// Apply a matching filter to captured output.
 ///
-/// Panics inside filters are caught and converted to pass-through output so
-/// minimization can never be the reason a shell command loses output.
+/// In a build that unwinds, a panic inside a filter is caught and the output
+/// passes through. A release build aborts (`panic = "abort"`), which ends the
+/// process that called: the native module in the extension host. So filters
+/// must not panic; `shell-worker/tests/minimizer_failures.rs` feeds them mixed
+/// input.
 ///
 /// When a filter actually rewrites the text, the returned
 /// [`MinimizerOutput`] carries the original buffer in `original_text` so the
@@ -541,14 +544,14 @@ static UNKNOWN_COMMAND_COUNT: AtomicU64 = AtomicU64::new(0);
 // Per-thread mirror of the counter: integration tests drive `apply` from
 // parallel tokio workers, so equality assertions on the process-wide atomic
 // race. Tests assert on the calling thread's own recordings instead.
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 thread_local! {
 	static THREAD_UNKNOWN_COMMAND_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn record_unknown_command(_command: &str) {
 	UNKNOWN_COMMAND_COUNT.fetch_add(1, Ordering::Relaxed);
-	#[cfg(any())] // upstream test code: not built in CodeMCP
+	#[cfg(test)]
 	THREAD_UNKNOWN_COMMAND_COUNT.update(|count| count + 1);
 }
 
@@ -560,7 +563,7 @@ pub fn unknown_command_count() -> u64 {
 
 /// Unknown-command recordings made by the current thread. Race-free
 /// alternative to [`unknown_command_count`] for test assertions.
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 fn thread_unknown_command_count() -> u64 {
 	THREAD_UNKNOWN_COMMAND_COUNT.with(std::cell::Cell::get)
 }
@@ -586,7 +589,7 @@ pub fn verify_builtin_filters() -> Vec<pipeline::TestOutcome> {
 	pipeline::run_tests(builtin_pipelines())
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 fn minimizable_input(input: &str) -> String {
 	let mut output = input.to_string();
 	while output.chars().count() < MIN_MINIMIZE_CHARS {
@@ -598,12 +601,12 @@ fn minimizable_input(input: &str) -> String {
 /// Pad `input` past
 /// [`WHOLE_OUTPUT_BYTES`](crate::minimizer::primitives::WHOLE_OUTPUT_BYTES)
 /// with blank lines, which no patch parser counts.
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 fn past_whole_budget(input: &str) -> String {
 	format!("{input}{}", "\n".repeat(crate::minimizer::primitives::WHOLE_OUTPUT_BYTES))
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use std::{
 		fmt::Write as _,
@@ -799,7 +802,7 @@ only_on_exit = [0]
 		}
 		let jq = apply("jq -c '.[]' rows.json", &rows, 0, &cfg);
 		assert_eq!(jq.text.lines().count(), 41, "{:?}", jq.text);
-		assert!(jq.text.ends_with("[…960ln elided…]\n"), "{:?}", jq.text);
+		assert!(jq.text.contains("[…960ln elided…]\n"), "{:?}", jq.text);
 		let ssh = apply("ssh host cat log.txt", &remote, 0, &cfg);
 		assert!(ssh.text.contains("ln elided"), "{:?}", ssh.text);
 	}
@@ -838,7 +841,7 @@ only_on_exit = [0]
 		let past_budget = format!("{at_budget}x");
 		let out = apply("jq -r '.[]' rows.json", &past_budget, 0, &cfg);
 		assert_eq!(out.text.lines().count(), 41, "{:?}", out.text);
-		assert!(out.text.ends_with("[…217ln elided…]\n"), "{:?}", out.text);
+		assert!(out.text.contains("[…217ln elided…]\n"), "{:?}", out.text);
 	}
 
 	#[test]
@@ -1025,9 +1028,8 @@ strip_lines_matching = [".*"]
 		let input = "   Compiling app v0.1.0\n".repeat(200);
 		let out = apply("cargo build", &input, 1, &cfg);
 
-		assert!(out.changed);
-		assert_eq!(out.text, "");
-		assert!(out.original_text.is_some());
+		assert!(!out.changed);
+		assert_eq!(out.text, input);
 	}
 
 	#[test]
@@ -1480,7 +1482,7 @@ strip_lines_matching = [".*"]
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod pipeline_integration_tests {
 	use super::*;
 	use crate::minimizer::MinimizerOptions;

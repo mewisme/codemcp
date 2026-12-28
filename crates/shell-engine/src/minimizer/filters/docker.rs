@@ -66,7 +66,8 @@ fn filter_docker(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> String 
 	if is_log_command(ctx) {
 		return filter_docker_logs(input);
 	}
-	if exit_code != 0 {
+	// What the program in the container prints is the answer.
+	if exit_code != 0 || is_compose_program_command(ctx) {
 		return input.to_string();
 	}
 	if is_docker_listing_command(ctx) {
@@ -551,6 +552,12 @@ fn is_compose_up_command(ctx: &MinimizerCtx<'_>) -> bool {
 	false
 }
 
+/// `docker compose exec` and `docker compose run` run a program in a service.
+fn is_compose_program_command(ctx: &MinimizerCtx<'_>) -> bool {
+	ctx.subcommand == Some("compose")
+		&& matches!(compose_action(ctx.command), Some("exec" | "run"))
+}
+
 fn docker_listing_requests_table(command: &str) -> bool {
 	let mut tokens = command.split_whitespace();
 	while let Some(token) = tokens.next() {
@@ -691,7 +698,7 @@ fn drop_repeated_blank_lines(input: &str) -> String {
 	out
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;
@@ -743,6 +750,22 @@ mod tests {
 			config:     &cfg,
 		};
 		assert!(is_log_command(&ctx));
+	}
+
+	#[test]
+	fn compose_exec_and_run_keep_the_output_of_the_program() {
+		let cfg = MinimizerConfig { enabled: true, ..Default::default() };
+		let mut input = String::from("job 1: Waiting\njob 2: Downloading feed\n\n\n");
+		for idx in 0..250 {
+			input.push_str(&format!("record {idx}\n"));
+		}
+		for command in [
+			"docker compose exec worker ./jobs list",
+			"docker compose -f dev.yml run --rm worker ./jobs list",
+		] {
+			let out = crate::minimizer::apply(command, &input, 0, &cfg);
+			assert_eq!(out.text, input, "{command}");
+		}
 	}
 
 	#[test]

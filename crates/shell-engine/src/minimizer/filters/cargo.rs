@@ -812,7 +812,7 @@ fn format_clippy_grouped(warnings: &[ClippyWarning], exit_code: i32) -> String {
 	}
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;
@@ -1003,25 +1003,20 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 	#[test]
 	fn supports_nextest_and_keeps_failures_with_summary() {
 		assert!(supports(Some("nextest")));
-		// nextest re-lists failing tests as a recap AFTER the Summary line.  The
-		// recap `FAIL [...]` row and `error: test run failed` trailer must be
-		// dropped (past_summary), while the in-run FAIL block + verbatim Summary
-		// line survive.
+		// nextest re-lists failing tests as a recap AFTER the Summary line. The
+		// recap row and the `error: test run failed` trailer are dropped, while
+		// the failure in the run and the verbatim Summary line stay.
 		let out = filter_nextest(
-			"Starting 3 tests across 1 binary\nPASS crate::ok\nFAIL crate::bad\nstdout text\nSummary \
-			 [0.2s] 2 tests run: 1 passed, 1 failed\nFAIL [   0.011s] crate::bad\nerror: test run \
-			 failed\n",
+			"Starting 3 tests across 1 binary\nPASS [   0.004s] crate::ok\nFAIL [   0.011s] \
+			 crate::bad\nstdout text\nSummary [0.2s] 2 tests run: 1 passed, 1 failed\nFAIL [   \
+			 0.011s] crate::bad\nerror: test run failed\n",
+			100,
 		);
-		assert!(!out.contains("PASS crate::ok"));
-		assert!(out.contains("FAIL crate::bad"));
+		assert!(!out.contains("crate::ok"), "{out:?}");
+		assert_eq!(out.matches("FAIL [   0.011s] crate::bad").count(), 1, "{out:?}");
 		assert!(out.contains("stdout text"));
 		assert!(out.contains("Summary [0.2s] 2 tests run: 1 passed, 1 failed"));
-		// Post-Summary recap row and trailing noise are dropped.
-		assert!(!out.contains("FAIL [   0.011s]"), "post-Summary recap must be dropped: {out:?}");
-		assert!(
-			!out.contains("error: test run failed"),
-			"post-Summary trailer must be dropped: {out:?}"
-		);
+		assert!(!out.contains("error: test run failed"), "{out:?}");
 	}
 	#[test]
 	fn install_strips_noise_keeps_summary() {

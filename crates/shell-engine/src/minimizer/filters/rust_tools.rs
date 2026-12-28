@@ -108,7 +108,7 @@ fn collect_diff_files(input: &str) -> Vec<&str> {
 	files
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;

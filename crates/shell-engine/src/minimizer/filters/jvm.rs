@@ -286,7 +286,9 @@ fn filter_gradle(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> Minimiz
 	};
 	// The per-task filters keep known shapes only. When none of them held a
 	// cause, the format is unknown.
-	if exit_code != 0 && !shows_gradle_cause(&text) {
+	let shows_cause = shows_gradle_cause(&text)
+		|| task == GradleTask::SpringBootRun && shows_spring_cause(&text);
+	if exit_code != 0 && !shows_cause {
 		text = primitives::head_tail_lines(&stripped, 80, 80);
 	}
 
@@ -1210,6 +1212,11 @@ fn is_gradle_compiler_error(line: &str) -> bool {
 		|| line.contains(": fatal error:")
 }
 
+/// Whether filtered `bootRun` output says why the application did not start.
+fn shows_spring_cause(text: &str) -> bool {
+	text.contains("Application run failed") || text.contains("Caused by:")
+}
+
 /// Whether filtered output still names a cause and not only `BUILD FAILED`.
 fn shows_gradle_cause(text: &str) -> bool {
 	text.contains("No connected devices")
@@ -2081,7 +2088,7 @@ fn is_spring_build(mut line: &str) -> bool {
 	false
 }
 
-#[cfg(any())] // upstream test code: not built in CodeMCP
+#[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::minimizer::MinimizerConfig;

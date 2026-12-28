@@ -45,10 +45,11 @@ static FAILURE: LazyLock<Regex> = LazyLock::new(|| {
 	)
 });
 
-/// Counts that state the absence of failures, such as `0 failed` or `failed=0`.
+/// Counts that state the absence of failures or warnings, such as `0 failed` or
+/// `failed=0`.
 static NO_FAILURE: LazyLock<Regex> = LazyLock::new(|| {
 	regex(
-		r"(?i)\b(?:0|no)\s+(?:errors?|fail(?:ed|ures?)|conflicts?|missing)(?:[,;.)\s]|$)|\b(?:errors?|fail(?:ed|ures?)|unreachable)\s*[=:]\s*0\b",
+		r"(?i)\b(?:0|no)\s+(?:errors?|warnings?|fail(?:ed|ures?)|conflicts?|missing)(?:[,;.)\s]|$)|\b(?:errors?|warnings?|fail(?:ed|ures?)|unreachable)\s*[=:]\s*0\b",
 	)
 });
 
@@ -81,6 +82,15 @@ fn states_failure(line: &str) -> bool {
 	}
 	!PASSED.is_match(&line)
 		&& (!PROGRESS.is_match(&line) || line.contains("failed") || line.contains("error:"))
+}
+
+/// Whether a line of a successful run asks for attention all the same: it warns
+/// or states a failure.
+pub(super) fn needs_attention(line: &str) -> bool {
+	states_failure(line)
+		|| WARNING.is_match(&NO_FAILURE.replace_all(line, " "))
+			&& !PASSED.is_match(line)
+			&& !PROGRESS.is_match(line)
 }
 
 /// What a `go test -json` event says, and whether that states a failure: the
