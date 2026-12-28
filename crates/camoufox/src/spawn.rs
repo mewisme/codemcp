@@ -60,8 +60,11 @@ mod imp {
     };
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
-        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, GetExitCodeProcess,
-        PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOW,
+        CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+        DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
+        InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
+        STARTUPINFOEXW, UpdateProcThreadAttribute,
     };
 
     const FOPEN: u8 = 0x01;
@@ -149,6 +152,61 @@ mod imp {
             )));
         }
         Ok((read, write))
+    }
+
+    /// A start-up attribute list that names the only handles the new process inherits. Without it a process gets every
+    /// inheritable handle there is, also the pipe ends of a browser that starts at the same moment, and the end of that
+    /// browser would never show at its pipe.
+    struct OnlyHandles<'a> {
+        list: Vec<usize>,
+        _handles: std::marker::PhantomData<&'a [HANDLE]>,
+    }
+
+    impl<'a> OnlyHandles<'a> {
+        fn new(handles: &'a [HANDLE]) -> std::io::Result<Self> {
+            let mut size = 0usize;
+            // SAFETY: a null list asks for the size alone.
+            unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
+            let mut list = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
+            // SAFETY: the buffer has the size just asked for.
+            if unsafe {
+                InitializeProcThreadAttributeList(list.as_mut_ptr().cast(), 1, 0, &mut size)
+            } == 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut only = Self {
+                list,
+                _handles: std::marker::PhantomData,
+            };
+            // SAFETY: the list is initialised, and the handles outlive it.
+            let ok = unsafe {
+                UpdateProcThreadAttribute(
+                    only.ptr(),
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                    handles.as_ptr().cast(),
+                    std::mem::size_of_val(handles),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                )
+            };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(only)
+        }
+
+        fn ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+            self.list.as_mut_ptr().cast()
+        }
+    }
+
+    impl Drop for OnlyHandles<'_> {
+        fn drop(&mut self) {
+            // SAFETY: the list was initialised and is deleted once.
+            unsafe { DeleteProcThreadAttributeList(self.ptr()) };
+        }
     }
 
     fn quote(arg: &str) -> String {
@@ -278,15 +336,21 @@ mod imp {
             .collect();
         let env = environment(spec);
 
-        // SAFETY: zeroed STARTUPINFOW is the documented initial state.
-        let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
-        startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-        startup.dwFlags = STARTF_USESTDHANDLES;
-        startup.hStdInput = nul_in;
-        startup.hStdOutput = stdout_w;
-        startup.hStdError = nul_out;
-        startup.cbReserved2 = blob.len() as u16;
-        startup.lpReserved2 = blob.as_mut_ptr();
+        let mut only = OnlyHandles::new(&child_handles).map_err(|e| {
+            close_all(&[stdout_r, cmd_w, rsp_r]);
+            Error::Io(format!("handle list: {e}"))
+        })?;
+
+        // SAFETY: zeroed STARTUPINFOEXW is the documented initial state.
+        let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+        startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = nul_in;
+        startup.StartupInfo.hStdOutput = stdout_w;
+        startup.StartupInfo.hStdError = nul_out;
+        startup.StartupInfo.cbReserved2 = blob.len() as u16;
+        startup.StartupInfo.lpReserved2 = blob.as_mut_ptr();
+        startup.lpAttributeList = only.ptr();
         // SAFETY: zeroed PROCESS_INFORMATION is an out parameter.
         let mut info: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
 
@@ -298,10 +362,10 @@ mod imp {
                 std::ptr::null(),
                 std::ptr::null(),
                 1,
-                CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
+                CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
                 env.as_ptr().cast(),
                 std::ptr::null(),
-                &startup,
+                (&raw const startup).cast(),
                 &mut info,
             )
         };
@@ -494,5 +558,46 @@ mod imp {
 
     pub fn spawn(_: &SpawnSpec<'_>) -> Result<super::Spawned> {
         Err(Error::Unsupported(std::env::consts::OS.into()))
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt;
+
+    /// The end of a browser is seen at the end of its pipe, so no program started at the same moment may hold it open.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_program_started_at_the_same_time_does_not_hold_the_pipe_open() {
+        let cmd = std::path::PathBuf::from(std::env::var_os("ComSpec").unwrap());
+        let start = |line: &'static str, go: std::sync::Arc<std::sync::Barrier>| {
+            let cmd = cmd.clone();
+            tokio::task::spawn_blocking(move || {
+                go.wait();
+                spawn(&SpawnSpec {
+                    executable: &cmd,
+                    args: vec!["/d".into(), "/c".into(), line.into()],
+                    env: BTreeMap::new(),
+                })
+                .unwrap()
+            })
+        };
+        let mut held = 0;
+        for _ in 0..10 {
+            let go = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let long = start("ping -n 60 127.0.0.1", go.clone());
+            let short = start("exit", go);
+            let (long, mut short) = (long.await.unwrap(), short.await.unwrap());
+            let mut rest = Vec::new();
+            if tokio::time::timeout(Duration::from_secs(5), short.read.read_to_end(&mut rest))
+                .await
+                .is_err()
+            {
+                held += 1;
+            }
+            long.process.kill_tree();
+        }
+        assert_eq!(held, 0, "pipes held open by another program");
     }
 }
