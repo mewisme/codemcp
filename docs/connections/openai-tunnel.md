@@ -36,7 +36,10 @@ or why the tunnel is not running.
   a response, a deadline passing mid-call cancels the call and its response. Malformed timeouts fall back to no
   deadline, as specified.
 * Retries: polls and response POSTs back off with jitter and honour `Retry-After`; response POSTs repeat the same
-  body; a `404` on a response POST is terminal. Repeated request IDs are never executed twice.
+  body; a `404` on a response POST is terminal. A request ID delivered again, also after a reconnect, is not executed
+  twice while the gateway runs (a restarted gateway no longer knows it). A result the service refuses as too large or
+  invalid is replaced by a small error saying that the call may have taken effect. At most eight calls run at once;
+  cancellations and session ends are not held up by them.
 * Redial: a tunnel that ends on its own is started again by the gateway, so **Reconnect** is never required to recover.
   `401`/`403` show `credentials rejected` (the key may be wrong or revoked), and the gateway keeps probing with the same
   key: the wait grows by 10 s per failed attempt (10 s, 20 s, 30 s, ...) up to 5 minutes and starts over after the tunnel

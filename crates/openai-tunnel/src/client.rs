@@ -87,7 +87,14 @@ pub struct TunnelConfig {
     pub retry_after_cap: Duration,
     /// Attempts for one response POST.
     pub post_attempts: u32,
+    /// Requests this configuration already ran. A clone shares it, so a connection started again from the same
+    /// settings does not run a redelivered request a second time.
+    pub handled: Handled,
 }
+
+/// The ids of the requests that already ran or are running.
+#[derive(Debug, Clone, Default)]
+pub struct Handled(Arc<Mutex<Recent>>);
 
 impl TunnelConfig {
     /// Production defaults for the given tunnel.
@@ -113,6 +120,7 @@ impl TunnelConfig {
             },
             retry_after_cap: Duration::from_secs(60),
             post_attempts: 5,
+            handled: Handled::default(),
         }
     }
 }
@@ -211,6 +219,8 @@ pub struct Status {
     pub next_retry_ms: Option<u64>,
     /// Commands currently executing.
     pub in_flight: usize,
+    /// Calls received and waiting for a free slot: every slot is taken while this is above zero.
+    pub queued: usize,
     /// Responses delivered (or acknowledged as already fulfilled).
     pub completed: u64,
     /// Commands dropped because their deadline had passed.
@@ -234,6 +244,7 @@ impl Status {
             failures: 0,
             next_retry_ms: None,
             in_flight: 0,
+            queued: 0,
             completed: 0,
             expired: 0,
             duplicates: 0,
@@ -266,6 +277,7 @@ impl TunnelHandle {
     }
 }
 
+#[derive(Debug, Default)]
 struct Recent {
     in_flight: HashSet<String>,
     done: VecDeque<String>,
@@ -300,7 +312,6 @@ struct Inner {
     handler: Arc<dyn CommandHandler>,
     status: watch::Sender<Status>,
     cancel: CancellationToken,
-    recent: Mutex<Recent>,
 }
 
 enum Fail {
@@ -343,11 +354,6 @@ pub fn spawn(
         handler,
         status: tx,
         cancel: cancel.clone(),
-        recent: Mutex::new(Recent {
-            in_flight: HashSet::new(),
-            done: VecDeque::new(),
-            done_set: HashSet::new(),
-        }),
     });
     let join = tokio::spawn(run(inner));
     Ok(TunnelHandle {
@@ -482,7 +488,11 @@ impl Inner {
         ))
     }
 
-    async fn poll_once(self: &Arc<Self>, permits: &Arc<Semaphore>) -> Result<(), Fail> {
+    async fn poll_once(
+        self: &Arc<Self>,
+        permits: &Arc<Semaphore>,
+        waiting: &Arc<Semaphore>,
+    ) -> Result<(), Fail> {
         let started = Instant::now();
         let limit = self.cfg.poll_limit.clamp(1, 25);
         let url = format!(
@@ -517,18 +527,47 @@ impl Inner {
                 self.succeeded();
                 for d in decoded {
                     let Decoded::Command(cmd) = d else { continue };
-                    let Ok(permit) = permits.clone().acquire_owned().await else {
-                        return Ok(());
+                    // Notifications (a cancellation above all) and session ends are what frees a busy slot, so
+                    // they never wait for one.
+                    let needs_slot = matches!(&cmd, Command::JsonRpc(_, m)
+                        if m.get("method").is_none() || m.get("id").is_some());
+                    // The calls waiting for a slot are bounded too: past that, polling waits.
+                    let queued = if needs_slot {
+                        let place = tokio::select! {
+                            p = waiting.clone().acquire_owned() => p,
+                            () = self.cancel.cancelled() => return Ok(()),
+                        };
+                        let Ok(place) = place else {
+                            return Ok(());
+                        };
+                        self.update(|s| s.queued += 1);
+                        Some(place)
+                    } else {
+                        None
                     };
                     let me = Arc::clone(self);
+                    let permits = Arc::clone(permits);
                     tokio::spawn(async move {
-                        me.update(|s| s.in_flight += 1);
+                        let run = async {
+                            let permit = match queued {
+                                Some(place) => {
+                                    let permit = permits.acquire_owned().await;
+                                    me.update(|s| s.queued = s.queued.saturating_sub(1));
+                                    drop(place);
+                                    let Ok(permit) = permit else { return };
+                                    Some(permit)
+                                }
+                                None => None,
+                            };
+                            me.update(|s| s.in_flight += 1);
+                            me.process(cmd, receipt).await;
+                            me.update(|s| s.in_flight = s.in_flight.saturating_sub(1));
+                            drop(permit);
+                        };
                         tokio::select! {
-                            () = me.process(cmd, receipt) => {}
+                            () = run => {}
                             () = me.cancel.cancelled() => {}
                         }
-                        me.update(|s| s.in_flight = s.in_flight.saturating_sub(1));
-                        drop(permit);
                     });
                 }
                 Ok(())
@@ -549,7 +588,9 @@ impl Inner {
             return;
         }
         let claimed = self
-            .recent
+            .cfg
+            .handled
+            .0
             .lock()
             .is_ok_and(|mut r| r.claim(&polled.request_id));
         if !claimed {
@@ -562,7 +603,7 @@ impl Inner {
         } else {
             self.update(|s| s.expired += 1);
         }
-        if let Ok(mut r) = self.recent.lock() {
+        if let Ok(mut r) = self.cfg.handled.0.lock() {
             r.finish(&polled.request_id);
         }
     }
@@ -622,16 +663,43 @@ impl Inner {
         })
     }
 
-    /// Delivers the terminal response with the identical body on every attempt, never past the deadline.
+    /// Delivers the terminal response. A JSON-RPC result the service refuses as too large or invalid is replaced,
+    /// once, by a small error for the same request, so the caller is not left waiting for nothing.
     async fn post(&self, polled: &Polled, payload: &ResponsePayload, deadline: Option<Instant>) {
-        let body = match serde_json::to_vec(payload) {
-            Ok(b) => b,
-            Err(_) => return,
+        let refused = self.deliver(polled, payload, deadline).await;
+        if !matches!(refused, Some(400 | 413)) || payload.resp_type != RespType::JsonrpcResponse {
+            return;
+        }
+        let Some(id) = payload.resp_json.as_ref().and_then(|j| j.get("id")) else {
+            return;
         };
+        let error = ResponsePayload {
+            resp_json: Some(serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {
+                    "code": -32603,
+                    "message": "the result could not be delivered; the call may have taken effect"
+                }
+            })),
+            ..payload.clone()
+        };
+        self.deliver(polled, &error, deadline).await;
+    }
+
+    /// Posts one body, identical on every attempt, never past the deadline. Returns the status of a refusal that
+    /// no retry can change.
+    async fn deliver(
+        &self,
+        polled: &Polled,
+        payload: &ResponsePayload,
+        deadline: Option<Instant>,
+    ) -> Option<u16> {
+        let body = serde_json::to_vec(payload).ok()?;
         let client_request_id = random_hex(8);
         for attempt in 1..=self.cfg.post_attempts.max(1) {
             if deadline.is_some_and(|d| d <= Instant::now()) {
-                return;
+                return None;
             }
             let mut req = self
                 .http
@@ -651,7 +719,7 @@ impl Inner {
                 None => Some(req.send().await),
             };
             let min_delay = match sent {
-                None => return, // deadline passed mid-flight: cancel, never synthesize a late response
+                None => return None, // deadline passed mid-flight: cancel, never synthesize a late response
                 Some(Err(_)) => Duration::ZERO,
                 Some(Ok(r)) => {
                     let st = r.status().as_u16();
@@ -659,34 +727,35 @@ impl Inner {
                         200..=299 | 404 => {
                             // 404: already fulfilled or no longer pending: terminal, never replay the MCP work.
                             self.update(|s| s.completed += 1);
-                            return;
+                            return None;
                         }
                         401 | 403 => {
                             self.auth_failed(st);
-                            return;
+                            return None;
                         }
                         408 | 429 | 502 | 503 | 504 => {
                             retry_after(r.headers(), self.cfg.retry_after_cap)
                         }
                         _ => {
                             self.update(|s| s.last_error = Some("unexpected_status"));
-                            return;
+                            return Some(st);
                         }
                     }
                 }
             };
             if attempt == self.cfg.post_attempts.max(1) {
                 self.update(|s| s.last_error = Some("network"));
-                return;
+                return None;
             }
             let mut d = self.cfg.backoff.delay(attempt).max(min_delay);
             if let Some(dl) = deadline {
                 d = d.min(dl.saturating_duration_since(Instant::now()));
             }
             if !self.sleep(d).await {
-                return;
+                return None;
             }
         }
+        None
     }
 }
 
@@ -712,9 +781,11 @@ async fn run(inner: Arc<Inner>) {
             }
         }
     }
-    let permits = Arc::new(Semaphore::new(inner.cfg.max_concurrency.max(1)));
+    let slots = inner.cfg.max_concurrency.max(1);
+    let permits = Arc::new(Semaphore::new(slots));
+    let waiting = Arc::new(Semaphore::new(slots * 8));
     while !inner.cancel.is_cancelled() {
-        match inner.poll_once(&permits).await {
+        match inner.poll_once(&permits, &waiting).await {
             Ok(()) => {}
             Err(Fail::Auth(code)) => {
                 inner.auth_failed(code);

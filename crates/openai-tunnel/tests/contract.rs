@@ -487,7 +487,7 @@ async fn a_404_on_the_response_post_is_terminal_and_other_4xx_are_not_retried() 
             cmd("bad", json!({}))
         ])));
         g.posts.push_back(status(404));
-        g.posts.push_back(status(400));
+        g.posts.push_back(status(422));
     }
     let h = Echo::new(Duration::ZERO);
     let t = spawn(cfg(&url), h.clone()).unwrap();
@@ -572,6 +572,104 @@ async fn a_403_on_the_response_post_stops_the_tunnel() {
     let t = spawn(cfg(&url), Echo::new(Duration::ZERO)).unwrap();
     until(|| t.is_finished(), "stop").await;
     assert_eq!(t.status.borrow().state, LinkState::AuthFailed);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancellation_is_handled_while_every_slot_is_busy() {
+    let (url, fake) = serve().await;
+    {
+        let mut g = fake.lock().unwrap();
+        g.polls.push_back(ok_commands(json!([
+            cmd("busy", json!({})),
+            cmd("waiting", json!({}))
+        ])));
+        g.polls.push_back(ok_commands(json!([cmd(
+            "cancel",
+            json!({"jsonrpc": {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "rpc-busy"}}})
+        )])));
+    }
+    let mut c = cfg(&url);
+    c.max_concurrency = 1;
+    let h = Echo::new(Duration::from_secs(30));
+    let t = spawn(c, h.clone()).unwrap();
+    until(
+        || {
+            h.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, m)| m["method"] == "notifications/cancelled")
+        },
+        "the cancellation to reach the handler",
+    )
+    .await;
+    until(
+        || t.status.borrow().queued == 1,
+        "the second call to show as waiting",
+    )
+    .await;
+    t.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_result_the_service_refuses_is_replaced_by_one_small_error() {
+    let (url, fake) = serve().await;
+    {
+        let mut g = fake.lock().unwrap();
+        g.polls
+            .push_back(ok_commands(json!([cmd("big", json!({}))])));
+        g.posts.push_back(status(413));
+    }
+    let h = Echo::new(Duration::ZERO);
+    let t = spawn(cfg(&url), h.clone()).unwrap();
+    until(
+        || fake.lock().unwrap().post_bodies.len() == 2,
+        "the error response",
+    )
+    .await;
+    {
+        let g = fake.lock().unwrap();
+        let second = &g.post_bodies[1];
+        assert!(
+            validator("TunnelResponsePayload").is_valid(second),
+            "{second}"
+        );
+        assert_eq!(second["request_id"], "big");
+        assert_eq!(second["resp_json"]["id"], "rpc-big");
+        assert_eq!(second["resp_json"]["error"]["code"], -32603);
+    }
+    assert_eq!(h.seen.lock().unwrap().len(), 1);
+    t.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_started_again_from_the_same_settings_does_not_run_a_request_twice() {
+    let (url, fake) = serve().await;
+    fake.lock()
+        .unwrap()
+        .polls
+        .push_back(ok_commands(json!([cmd("once", json!({}))])));
+    let c = cfg(&url);
+    let h = Echo::new(Duration::ZERO);
+    let first = spawn(c.clone(), h.clone()).unwrap();
+    until(
+        || !fake.lock().unwrap().post_bodies.is_empty(),
+        "the first answer",
+    )
+    .await;
+    first.stop().await;
+    fake.lock()
+        .unwrap()
+        .polls
+        .push_back(ok_commands(json!([cmd("once", json!({}))])));
+    let second = spawn(c, h.clone()).unwrap();
+    until(
+        || second.status.borrow().duplicates == 1,
+        "the redelivery to be dropped",
+    )
+    .await;
+    assert_eq!(h.seen.lock().unwrap().len(), 1);
+    second.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -8,8 +8,8 @@ mod client;
 mod wire;
 
 pub use client::{
-    Backoff, BoxFuture, CommandHandler, ConfigError, HandlerOutput, LinkState, SecretString,
-    Status, TunnelConfig, TunnelHandle, spawn,
+    Backoff, BoxFuture, CommandHandler, ConfigError, Handled, HandlerOutput, LinkState,
+    SecretString, Status, TunnelConfig, TunnelHandle, spawn,
 };
 pub use wire::{
     Command, Decoded, Polled, RESPONSE_HEADER_ALLOWLIST, RespType, ResponsePayload,
