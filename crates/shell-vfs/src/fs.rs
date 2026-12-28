@@ -1236,7 +1236,7 @@ impl Fs {
 	pub async fn read_link(&self, path: impl AsRef<Path>) -> io::Result<PathBuf> {
 		let path = path.as_ref();
 		match self.route(path)? {
-			Route::Native => std::fs::read_link(path),
+			Route::Native => native::read_link(path),
 			Route::Provider(provider) => self.guard(provider.read_link(path)).await,
 			Route::Mounted(_) => Err(invalid_argument()),
 		}
@@ -1278,7 +1278,7 @@ impl Fs {
 		match route {
 			Route::Native => {
 				self.scope.touch(path);
-				std::fs::remove_file(path)
+				native::remove_file(path)
 			},
 			Route::Provider(provider) => self.guard(provider.remove_file(path)).await,
 			Route::Mounted(_) => Err(not_permitted()),
@@ -1922,7 +1922,7 @@ impl BlockingFs {
 	pub fn read_link(&self, path: impl AsRef<Path>) -> io::Result<PathBuf> {
 		let path = path.as_ref();
 		match self.fs.route(path)? {
-			Route::Native => std::fs::read_link(path),
+			Route::Native => native::read_link(path),
 			Route::Provider(provider) => self.run(provider.read_link(path)),
 			Route::Mounted(_) => Err(invalid_argument()),
 		}
@@ -1956,7 +1956,7 @@ impl BlockingFs {
 		match route {
 			Route::Native => {
 				self.fs.scope.touch(path);
-				std::fs::remove_file(path)
+				native::remove_file(path)
 			},
 			Route::Provider(provider) => self.run(provider.remove_file(path)),
 			Route::Mounted(_) => Err(not_permitted()),

@@ -97,11 +97,43 @@ pub(crate) fn symlink(target: &Path, link: &Path, kind: SymlinkKind) -> io::Resu
 			fs::metadata(resolved).is_ok_and(|meta| meta.is_dir())
 		},
 	};
+	// A stored `/` is an ordinary character to Windows, which then cannot
+	// follow a relative link.
+	let target = replace_units(target, b'/', b'\\');
 	if dir {
 		std::os::windows::fs::symlink_dir(target, link)
 	} else {
 		std::os::windows::fs::symlink_file(target, link)
 	}
+}
+
+/// The text of the link `path`; a relative one with the `/` it is spelled
+/// with everywhere else.
+pub(crate) fn read_link(path: &Path) -> io::Result<PathBuf> {
+	let target = fs::read_link(path)?;
+	Ok(if target.has_root() || target.is_absolute() { target } else { replace_units(&target, b'\\', b'/') })
+}
+
+fn replace_units(path: &Path, from: u8, to: u8) -> PathBuf {
+	let units: Vec<u16> = path
+		.as_os_str()
+		.encode_wide()
+		.map(|unit| if unit == u16::from(from) { u16::from(to) } else { unit })
+		.collect();
+	OsString::from_wide(&units).into()
+}
+
+/// Removes a file or any symbolic link, as `unlink(2)` does; Windows itself
+/// removes a link to a directory only like a directory.
+pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
+	use std::os::windows::fs::FileTypeExt;
+	fs::remove_file(path).or_else(|error| {
+		if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink_dir()) {
+			fs::remove_dir(path)
+		} else {
+			Err(error)
+		}
+	})
 }
 
 pub(crate) fn set_permissions(path: &Path, permissions: Permissions) -> io::Result<()> {

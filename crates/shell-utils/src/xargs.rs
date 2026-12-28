@@ -146,20 +146,23 @@ impl Clone for LimiterCollection {
 struct MaxCharsCommandSizeLimiter {
 	current_size: usize,
 	max_chars:    usize,
-	per_arg_overhead: usize,
+	/// What an argument takes of `max_chars`.
+	cost:         fn(&OsStr) -> usize,
 }
 
 impl MaxCharsCommandSizeLimiter {
 	fn new(max_chars: usize) -> Self {
-		Self { current_size: 0, max_chars, per_arg_overhead: 0 }
+		// `-s` counts strings only.
+		Self { current_size: 0, max_chars, cost: exec_line::string_size }
 	}
 
-	fn new_system(env: &HashMap<OsString, OsString>) -> Self {
-		let mut limiter = Self::new(exec_line::system_room(env));
-		// The room covers argv pointers as well as strings; `-s` counts
-		// strings only.
-		limiter.per_arg_overhead = exec_line::ARG_OVERHEAD;
-		limiter
+	/// What the system takes to run `program`.
+	fn new_system(program: &OsStr, env: &HashMap<OsString, OsString>) -> Self {
+		Self {
+			current_size: 0,
+			max_chars:    exec_line::system_room(program, env),
+			cost:         exec_line::cost,
+		}
 	}
 }
 
@@ -169,7 +172,7 @@ impl CommandSizeLimiter for MaxCharsCommandSizeLimiter {
 		arg: Argument,
 		cursor: LimiterCursor<'_>,
 	) -> Result<Argument, ExhaustedCommandSpace> {
-		let chars = exec_line::string_size(&arg.arg) + self.per_arg_overhead;
+		let chars = (self.cost)(&arg.arg);
 		if self.current_size + chars <= self.max_chars {
 			let arg = cursor.try_next(arg)?;
 			self.current_size += chars;
@@ -184,7 +187,7 @@ impl CommandSizeLimiter for MaxCharsCommandSizeLimiter {
 	}
 
 	fn full(&self) -> bool {
-		self.max_chars.saturating_sub(self.current_size) <= self.per_arg_overhead
+		self.max_chars.saturating_sub(self.current_size) < (self.cost)(OsStr::new(""))
 	}
 }
 
@@ -1079,7 +1082,11 @@ fn do_xargs(matches: &ArgMatches, host: &mut Host) -> Result<CommandResult, Xarg
 	if let Some(max_chars) = options.max_chars {
 		limiters.add(MaxCharsCommandSizeLimiter::new(max_chars));
 	}
-	limiters.add(MaxCharsCommandSizeLimiter::new_system(&env));
+	let program = match &action {
+		ExecAction::Command(args) => &*args[0],
+		ExecAction::Echo => OsStr::new("echo"),
+	};
+	limiters.add(MaxCharsCommandSizeLimiter::new_system(program, &env));
 
 	let mut builder_options =
 		CommandBuilderOptions::new(action, limiters, replace.clone()).map_err(|_| {

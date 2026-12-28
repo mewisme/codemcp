@@ -553,6 +553,7 @@ pub fn safe_remove_dir_recursive_impl(host: &mut Host, path: &Path, mut cur_fd: 
 	// its own ancestor (a bind mount inside itself) would otherwise be walked
 	// until memory runs out, since descriptors let the walk pass PATH_MAX.
 	let mut ancestors = HashSet::from([(dev, ino)]);
+	let root_dev = dev;
 
 	loop {
 		if host.is_cancelled() {
@@ -617,6 +618,10 @@ pub fn safe_remove_dir_recursive_impl(host: &mut Host, path: &Path, mut cur_fd: 
 			// st_dev's type varies by platform (i32 on macOS, u64 on Linux).
 			#[allow(clippy::unnecessary_cast)]
 			let entry_id = (entry_stat.st_dev as u64, entry_stat.st_ino as u64);
+			if options.one_fs && entry_id.0 != root_dev {
+				error = show_other_device(host, path_of(&path_buf));
+				break 'entry false;
+			}
 			if ancestors.contains(&entry_id) {
 				show_cycle_error(host, path_of(&path_buf));
 				error = true;
@@ -758,6 +763,13 @@ fn show_removal_error(host: &mut Host, error: io::Error, path: &Path) -> bool {
 /// Helper function for permission denied errors
 fn show_permission_denied_error(host: &mut Host, path: &Path) -> bool {
 	show_error!(host, "cannot remove {}: Permission denied", path.quote());
+	true
+}
+
+/// Reports a directory that `--one-file-system` leaves alone, which like GNU
+/// rm counts as an error.
+fn show_other_device(host: &mut Host, path: &Path) -> bool {
+	show_error!(host, "skipping {}, since it's on a different device", path.quote());
 	true
 }
 
@@ -959,7 +971,6 @@ pub struct Options {
 	/// If no other option sets this mode, [`InteractiveMode::PromptProtected`]
 	/// is used
 	pub interactive:         InteractiveMode,
-	#[allow(dead_code, reason = "--one-file-system is parsed but intentionally unimplemented upstream")]
 	/// `--one-file-system`
 	pub one_fs:              bool,
 	/// `--preserve-root`/`--no-preserve-root`
@@ -1165,8 +1176,7 @@ pub fn uu_app() -> Command {
 				.long(OPT_ONE_FILE_SYSTEM)
 				.help(
 					"when removing a hierarchy recursively, skip any directory that is on a \
-					 file\nsystem different from that of the corresponding command line argument \
-					 (NOT\nIMPLEMENTED)",
+					 file\nsystem different from that of the corresponding command line argument",
 				)
 				.action(ArgAction::SetTrue),
 		)
@@ -1228,8 +1238,6 @@ pub fn uu_app() -> Command {
 		)
 }
 
-// TODO: implement one-file-system (this may get partially implemented in
-// walkdir)
 /// Remove (or unlink) the given files
 ///
 /// Returns true if it has encountered an error.
@@ -1336,9 +1344,12 @@ fn is_writable_metadata(_metadata: &Metadata) -> bool {
 /// directory, remove all of its entries recursively and then remove the
 /// directory itself. In case of an error, print the error message to
 /// `stderr` and return `true`. If there were no errors, return `false`.
+///
+/// `root_dev` is the device of the operand `path` lies below, where known.
 fn remove_dir_recursive(host: &mut Host, 
 	path: &Path,
 	options: &Options,
+	root_dev: Option<u64>,
 ) -> bool {
 	if host.is_cancelled() {
 		return true;
@@ -1358,7 +1369,7 @@ fn remove_dir_recursive(host: &mut Host,
 		if platform::is_dataless_directory(path, &metadata) && host.fs().is_native_local(&fs_path) {
 			return platform::remove_dataless_operand(host, &fs_path, path, &metadata, options);
 		}
-		remove_dir_tree(host, path, options)
+		remove_dir_tree(host, path, options, root_dev)
 	} else {
 		remove_file(host, path, options)
 	}
@@ -1366,7 +1377,21 @@ fn remove_dir_recursive(host: &mut Host,
 
 /// Removes the directory `path`, known not to be a symlink to one, and
 /// everything in it.
-fn remove_dir_tree(host: &mut Host, path: &Path, options: &Options) -> bool {
+fn remove_dir_tree(host: &mut Host, path: &Path, options: &Options, root_dev: Option<u64>) -> bool {
+	let dev = if options.one_fs {
+		let fs_path = host.resolve(path);
+		let dev = host.fs().symlink_metadata(&fs_path).ok().and_then(|metadata| metadata.dev());
+		if dev.is_none() {
+			show_error!(host, "cannot remove {}: its file system is not known", path.quote());
+			return true;
+		}
+		dev
+	} else {
+		None
+	};
+	if root_dev.is_some_and(|root_dev| dev != Some(root_dev)) {
+		return show_other_device(host, path);
+	}
 	// Base case 2: this is a non-empty directory, but the user
 	// doesn't want to descend into it.
 	if options.interactive == InteractiveMode::Always && !is_dir_empty(host, path) && !prompt_descend(host, path)
@@ -1381,7 +1406,7 @@ fn remove_dir_tree(host: &mut Host, path: &Path, options: &Options) -> bool {
 		return safe_remove_dir_recursive(host, path, options);
 	}
 
-	remove_dir_recursive_with_provider(host, path, options)
+	remove_dir_recursive_with_provider(host, path, options, dev)
 }
 
 /// Removes the directory tree at `path` through the injected filesystem.
@@ -1389,17 +1414,20 @@ fn remove_dir_tree(host: &mut Host, path: &Path, options: &Options) -> bool {
 /// `path` must name a directory (not a symlink to one). Children are removed
 /// by the type their listing reports, so prompts and verbose output apply per
 /// entry exactly as for top-level operands.
+///
+/// `root_dev` is the device its directories must be on, if any.
 fn remove_dir_recursive_with_provider(
 	host: &mut Host,
 	path: &Path,
 	options: &Options,
+	root_dev: Option<u64>,
 ) -> bool {
 	let filesystem = host.fs().clone();
 	let fs_path = host.resolve(path);
 
 	// Very long Windows paths are removed in one call.
 	#[cfg(not(unix))]
-	if path.to_str().is_some_and(|s| s.len() > 1000) {
+	if !options.one_fs && path.to_str().is_some_and(|s| s.len() > 1000) {
 		match filesystem.remove_dir_all(&fs_path) {
 			Ok(()) => return false,
 			// Something vanished under the call; the walk below removes
@@ -1440,10 +1468,10 @@ fn remove_dir_recursive_with_provider(
 				// Only a real directory is descended into, never a symlink
 				// or junction to one; an entry of unknown type is looked up.
 				error |= match entry.file_type() {
-					Ok(file_type) if file_type.is_dir() => remove_dir_tree(host, &child, options),
+					Ok(file_type) if file_type.is_dir() => remove_dir_tree(host, &child, options, root_dev),
 					Ok(file_type) if is_symlink_dir(&file_type) => remove_dir(host, &child, options),
 					Ok(_) => remove_file(host, &child, options),
-					Err(_) => remove_dir_recursive(host, &child, options),
+					Err(_) => remove_dir_recursive(host, &child, options, root_dev),
 				};
 			},
 			Err(e) => {
@@ -1532,7 +1560,7 @@ fn handle_dir(host: &mut Host, path: &Path, options: &Options) -> bool {
 	let root = is_root_path(host, path);
 	let is_root = root.is_some();
 	if options.recursive && (!is_root || !options.preserve_root) {
-		had_err = remove_dir_recursive(host, path, options);
+		had_err = remove_dir_recursive(host, path, options, None);
 	} else if options.dir && (!is_root || !options.preserve_root) {
 		had_err = remove_dir(host, path, options).bitor(had_err);
 	} else if let Some(root) = root.filter(|_| options.recursive) {

@@ -241,8 +241,9 @@ fn each_template(args: &[String]) -> Vec<Template> {
 /// One `-X` command, filled with matches up to `--batch-size` and the
 /// system's argument-length limit, then run.
 struct Batch {
-	/// The fixed arguments before the one holding placeholders.
-	head:    Vec<OsString>,
+	/// The command holding only the fixed arguments before the one with
+	/// placeholders, program first.
+	head:    ExecLine,
 	/// The argument holding placeholders, rendered once per match.
 	arg:     Template,
 	/// The fixed arguments after it.
@@ -285,8 +286,16 @@ impl Batch {
 		if head.is_empty() {
 			return Err(invalid("First argument of --exec-batch must be a fixed executable, not a placeholder"));
 		}
-		let command = start_command(&head)?;
-		Ok(Self { head, arg: arg.unwrap_or_else(Template::path), tail, command, count: 0, limit })
+		let mut command = ExecLine::new(&head[0]);
+		command.try_args(&head[1..])?;
+		Ok(Self {
+			head: command.clone(),
+			arg: arg.unwrap_or_else(Template::path),
+			tail,
+			command,
+			count: 0,
+			limit,
+		})
 	}
 
 	/// Whether the batch must run before it can take `arg`.
@@ -319,18 +328,11 @@ impl Batch {
 		if self.count == 0 {
 			return Ok(None);
 		}
-		let mut command = std::mem::replace(&mut self.command, start_command(&self.head)?);
+		let mut command = std::mem::replace(&mut self.command, self.head.clone());
 		self.count = 0;
 		command.try_args(&self.tail)?;
 		Ok(Some(command.into_argv()))
 	}
-}
-
-/// A batch command holding the fixed arguments `head`, program first.
-fn start_command(head: &[OsString]) -> io::Result<ExecLine> {
-	let mut command = ExecLine::new(&head[0]);
-	command.try_args(&head[1..])?;
-	Ok(command)
 }
 
 fn invalid(message: &str) -> io::Error {

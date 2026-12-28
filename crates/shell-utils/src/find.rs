@@ -663,8 +663,9 @@ pub mod matchers {
 
 		pub struct MultiExecMatcher {
 			executable:         String,
-			args:               Vec<OsString>,
 			exec_in_parent_dir: bool,
+			/// The command with its fixed arguments only.
+			empty_command:      ExecLine,
 			/// Command to build while matching.
 			command:            Mutex<Option<ExecLine>>,
 		}
@@ -675,12 +676,13 @@ pub mod matchers {
 				args: &[&str],
 				exec_in_parent_dir: bool,
 			) -> Result<Self, Box<dyn Error>> {
-				let transformed_args = args.iter().map(OsString::from).collect();
+				let mut empty_command = ExecLine::new(executable);
+				empty_command.try_args(args)?;
 
 				Ok(Self {
 					executable: executable.to_string(),
-					args: transformed_args,
 					exec_in_parent_dir,
+					empty_command,
 					command: Mutex::new(None),
 				})
 			}
@@ -688,9 +690,7 @@ pub mod matchers {
 			/// Starts a batch, sized against the system's argument limit;
 			/// [`Self::run_command`] runs it through the shell.
 			fn new_command(&self) -> ExecLine {
-				let mut command = ExecLine::new(&self.executable);
-				command.try_args(&self.args).unwrap();
-				command
+				self.empty_command.clone()
 			}
 
 			/// Runs `command` in `dir`: an `-execdir` batch's directory, else

@@ -5,15 +5,17 @@
 use std::{
 	borrow::Cow,
 	collections::HashSet,
-	ffi::OsString,
+	ffi::{OsStr, OsString},
 	io::{self, Read, Write},
 	path::{Path, PathBuf},
+	sync::atomic::{AtomicU32, Ordering},
 };
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use codemcp_shell_vfs::{
 	BlockingFs, CanonicalizeOptions, MissingHandling, ResolveMode, SymlinkKind, child_path,
 	file_name, is_virtual_path, join_path, normalize_lexically, parent_path, relative_path,
+	with_file_name,
 };
 use thiserror::Error;
 use uucore::{
@@ -369,32 +371,7 @@ fn link_files_in_dir(
 	let mut all_successful = true;
 	for srcpath in files {
 		let targetpath = if settings.no_dereference && filesystem.is_symlink(&target_dir_fs) {
-			let remove_target = |host: &mut Host| {
-				// In that case, we don't want to do link resolution.
-				if filesystem.is_file(&target_dir_fs)
-					&& let Err(e) = filesystem.remove_file(&target_dir_fs)
-				{
-					show_error(host, format_args!("Could not update {}: {e}", target_dir.quote()));
-				}
-				#[cfg(windows)]
-				if filesystem.is_dir(&target_dir_fs) {
-					// On Windows a directory symlink can be considered a directory.
-					if let Err(e) = filesystem.remove_dir(&target_dir_fs) {
-						show_error(host, format_args!("Could not update {}: {e}", target_dir.quote()));
-					}
-				}
-			};
-			match settings.overwrite {
-				OverwriteMode::NoClobber => {},
-				OverwriteMode::Interactive => {
-					if prompt_yes(host, format_args!("replace {}?", target_dir.quote())) {
-						remove_target(host);
-					}
-				},
-				OverwriteMode::Force => {
-					remove_target(host);
-				},
-			}
+			// The link itself is the destination, which `link` replaces.
 			target_dir.to_path_buf()
 		} else if let Some(name) = srcpath.as_os_str().to_str() {
 			match file_name(Path::new(name)) {
@@ -531,43 +508,54 @@ fn link(host: &mut Host, src: &Path, dst: &Path, settings: &Settings) -> LnResul
 	};
 
 	if filesystem.is_symlink(&dst_fs) || filesystem.exists(&dst_fs) {
-		// Probe numbered backups from the resolved destination.
-		backup = backup_path(&filesystem, settings.backup, &dst_fs, &settings.suffix);
+		// Every check comes before the backup, which moves the destination.
 		if settings.backup == BackupMode::Existing && !settings.symbolic {
 			// when ln --backup f f, it should detect that it is the same file
 			if paths_refer_to_same_file(&filesystem, &src_fs, &dst_fs) {
 				return Err(LnError::SameFile(src.to_owned(), dst.to_owned()).into());
 			}
 		}
+		// Verify we are not targeting the same entry and return a SameFile
+		// error if so. As in GNU, `ln -sb a a` is fine: the backup keeps `a`.
+		if settings.overwrite != OverwriteMode::NoClobber
+			&& !(settings.symbolic && settings.backup != BackupMode::None)
+			&& !filesystem.is_symlink(&dst_fs)
+			&& is_same_entry(&filesystem, &src_fs, &dst_fs)
+		{
+			return Err(LnError::SameFile(src.to_owned(), dst.to_owned()).into());
+		}
+		if settings.overwrite == OverwriteMode::Interactive
+			&& !prompt_yes(host, format_args!("replace {}?", dst.quote()))
+		{
+			return Err(LnError::SomeLinksFailed.into());
+		}
+		// Probe numbered backups from the resolved destination.
+		backup = backup_path(&filesystem, settings.backup, &dst_fs, &settings.suffix);
 		if let Some(p) = &backup {
 			filesystem
 				.rename(&dst_fs, p)
 				.map_err(|e| LnError::Message(format!("cannot backup {}: {e}", dst.quote())))?;
 		}
-		match settings.overwrite {
-			OverwriteMode::NoClobber => {},
-			OverwriteMode::Interactive => {
-				if !prompt_yes(host, format_args!("replace {}?", dst.quote())) {
-					return Err(LnError::SomeLinksFailed.into());
-				}
-
-				let _ = filesystem.remove_file(&dst_fs);
-				// In case of error, don't do anything
-			},
-			OverwriteMode::Force => {
-				// Even in force overwrite mode, verify we are not targeting the same entry and
-				// return a SameFile error if so
-				if !filesystem.is_symlink(&dst_fs) && is_same_entry(&filesystem, &src_fs, &dst_fs) {
-					return Err(LnError::SameFile(src.to_owned(), dst.to_owned()).into());
-				}
-				let _ = filesystem.remove_file(&dst_fs);
-				// In case of error, don't do anything
-			},
-		}
 	}
 
+	// Runs `create` for the destination. One to be replaced stays until the
+	// new link exists under a name of its own.
+	let place = |create: &dyn Fn(&Path) -> io::Result<()>| {
+		match filesystem.symlink_metadata(&dst_fs) {
+			Ok(existing) if settings.overwrite != OverwriteMode::NoClobber => {
+				if existing.is_dir() {
+					return Err(io::Error::new(
+						io::ErrorKind::IsADirectory,
+						"cannot overwrite directory",
+					));
+				}
+				replace_entry(&filesystem, &dst_fs, create)
+			},
+			_ => create(&dst_fs),
+		}
+	};
 	let res: LnResult<()> = if settings.symbolic {
-		make_symlink(host, &source, &target, &dst_fs).map_err(|e| {
+		place(&|at| make_symlink(host, &source, &target, at, settings.relative)).map_err(|e| {
 			LnError::Message(format!(
 				"failed to create symbolic link {}: {}",
 				dst.quote(),
@@ -584,7 +572,7 @@ fn link(host: &mut Host, src: &Path, dst: &Path, settings: &Settings) -> LnResul
 		} else {
 			source_fs
 		};
-		match filesystem.hard_link(&p, &dst_fs) {
+		match place(&|at| filesystem.hard_link(&p, at)) {
 			Ok(()) => Ok(()),
 			Err(_) if filesystem.is_dir(&p) => {
 				Err(LnError::FailedToCreateHardLinkDir(source.to_path_buf()).into())
@@ -622,21 +610,83 @@ fn link(host: &mut Host, src: &Path, dst: &Path, settings: &Settings) -> LnResul
 	Ok(())
 }
 
-/// Creates the symbolic link `link` holding the literal text `text`, which
-/// names `target` (the same path before `-r` made it relative).
-fn make_symlink(host: &Host, text: &Path, target: &Path, link: &Path) -> io::Result<()> {
-	// Windows needs the link kind up front; it follows the target as named
-	// from the shell working directory, never the `-r` text, which is
-	// relative to the link's directory.
+/// Replaces the file or link `dst` with what `create` makes at the path it is
+/// given: a fresh name in the same directory, then renamed over `dst`, which
+/// is intact after any failure.
+fn replace_entry(
+	filesystem: &BlockingFs,
+	dst: &Path,
+	create: &dyn Fn(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+	/// Runs `make` with fresh sibling names until one is not taken.
+	fn with_fresh_name(dst: &Path, make: &dyn Fn(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
+		static NEXT: AtomicU32 = AtomicU32::new(0);
+		let mut attempts = 0;
+		loop {
+			let n = NEXT.fetch_add(1, Ordering::Relaxed);
+			let name = format!(".ln.{}.{n}", std::process::id());
+			let path = with_file_name(dst, OsStr::new(&name));
+			match make(&path) {
+				Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempts < 100 => attempts += 1,
+				result => return result.map(|()| path),
+			}
+		}
+	}
+
+	let new = with_fresh_name(dst, create)?;
+	let result = filesystem.rename(&new, dst);
+	// Not every Windows file system renames over a link to a directory: move
+	// it aside for the moment.
 	#[cfg(windows)]
-	let kind = if host.fs().is_dir(host.resolve(target)) {
-		SymlinkKind::Dir
-	} else {
-		SymlinkKind::File
+	let result = result.or_else(|_| {
+		let old = with_fresh_name(dst, &|aside| {
+			if filesystem.symlink_metadata(aside).is_ok() {
+				return Err(io::ErrorKind::AlreadyExists.into());
+			}
+			filesystem.rename(dst, aside)
+		})?;
+		let result = filesystem.rename(&new, dst);
+		if result.is_ok() {
+			let _ = filesystem.for_cleanup().remove_file(&old);
+		} else {
+			filesystem.for_cleanup().rename(&old, dst)?;
+		}
+		result
+	});
+	// Also after success: renaming one hard link of a file over another does
+	// nothing.
+	let _ = filesystem.for_cleanup().remove_file(&new);
+	result
+}
+
+/// Creates the symbolic link `link` holding the literal text `text`, which
+/// names `target` (the same path before `-r` made it relative, as `relative`
+/// says it did).
+fn make_symlink(
+	host: &Host,
+	text: &Path,
+	target: &Path,
+	link: &Path,
+	relative: bool,
+) -> io::Result<()> {
+	// Windows needs the link kind up front. The target is followed from the
+	// link's directory, except with `-r`, which reads it from the shell
+	// working directory.
+	#[cfg(windows)]
+	let kind = {
+		let from_link = parent_path(link).filter(|_| !relative && !target.has_root());
+		let target = match from_link {
+			Some(dir) => {
+				let dir = host.fs().canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+				normalize_lexically(&join_path(&dir, target))
+			},
+			None => host.resolve(target),
+		};
+		if host.fs().is_dir(target) { SymlinkKind::Dir } else { SymlinkKind::File }
 	};
 	// Other platforms pick the kind when the link is followed.
 	#[cfg(not(windows))]
-	let (kind, _) = (SymlinkKind::Auto, target);
+	let (kind, ..) = (SymlinkKind::Auto, target, relative);
 	host.fs().symlink_with(text, link, kind)
 }
 

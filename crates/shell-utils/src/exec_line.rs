@@ -1,18 +1,20 @@
 //! Command lines sized to what one `exec` takes, for `xargs`,
 //! `find -exec … +` and `fd -X`: the system's `ARG_MAX` less the
 //! environment and POSIX's 2048 bytes of headroom (Windows: `CreateProcess`'s
-//! 32767-character command line).
+//! 32767-character command line, or `cmd.exe`'s 8191 for a batch file, less
+//! the same headroom).
 
 use std::{
 	ffi::{OsStr, OsString},
 	io,
 };
 
-/// What an argument takes besides its string: its `argv` pointer on Unix;
-/// nothing on Windows, where the command line is one string.
-pub const ARG_OVERHEAD: usize = if cfg!(unix) { size_of::<*const u8>() } else { 0 };
+/// Left free for what is added to the arguments: the child's own variables
+/// (POSIX), or on Windows the program's resolved path, a script's interpreter
+/// and the `cmd.exe` invocation around a batch file.
+const HEADROOM: usize = 2048;
 
-/// What `arg`'s string takes of the room: its bytes and NUL (Unix), or its
+/// What `arg`'s string takes on its own: its bytes and NUL (Unix), or its
 /// UTF-16 units and the separating space (Windows).
 pub fn string_size(arg: &OsStr) -> usize {
 	#[cfg(unix)]
@@ -22,12 +24,47 @@ pub fn string_size(arg: &OsStr) -> usize {
 	units + 1
 }
 
-/// The room one `exec` leaves its arguments (strings and [`ARG_OVERHEAD`])
-/// when it passes `env`; at least 1.
+/// What `arg` takes of the room [`system_room`] reports: its string and its
+/// `argv` pointer.
 #[cfg(unix)]
-pub fn system_room<K: AsRef<OsStr>, V: AsRef<OsStr>>(env: impl IntoIterator<Item = (K, V)>) -> usize {
-	// POSIX leaves 2048 bytes for the child to set its own variables.
-	const HEADROOM: usize = 2048;
+pub fn cost(arg: &OsStr) -> usize {
+	string_size(arg) + size_of::<*const u8>()
+}
+
+/// What `arg` takes of the room [`system_room`] reports: its string as the
+/// command line spells it, always counting the quotes most arguments with
+/// special characters need.
+///
+/// Covers both ways an argument is escaped: for the C runtime a `"` takes a
+/// backslash and doubles those before it, for a batch file each `%` takes a
+/// seven-character guard.
+#[cfg(windows)]
+pub fn cost(arg: &OsStr) -> usize {
+	let mut size = string_size(arg) + 2;
+	let mut backslashes = 0;
+	for unit in std::os::windows::ffi::OsStrExt::encode_wide(arg) {
+		if unit == u16::from(b'\\') {
+			backslashes += 1;
+			continue;
+		}
+		if unit == u16::from(b'"') {
+			size += backslashes + 1;
+		} else if unit == u16::from(b'%') {
+			size += 7;
+		}
+		backslashes = 0;
+	}
+	// Those before the closing quote are doubled too.
+	size + backslashes
+}
+
+/// The room one `exec` of `program` leaves its arguments, itself included, as
+/// [`cost`] counts them, when it passes `env`; at least 1.
+#[cfg(unix)]
+pub fn system_room<K: AsRef<OsStr>, V: AsRef<OsStr>>(
+	_program: &OsStr,
+	env: impl IntoIterator<Item = (K, V)>,
+) -> usize {
 	// SAFETY: sysconf only reads a configuration value.
 	let arg_max = unsafe { libc::sysconf(libc::_SC_ARG_MAX) };
 	// Indeterminate (-1): Linux's historical 128 KiB.
@@ -39,20 +76,29 @@ pub fn system_room<K: AsRef<OsStr>, V: AsRef<OsStr>>(env: impl IntoIterator<Item
 	// `envp` pointer.
 	let env_size: usize = env
 		.into_iter()
-		.map(|(name, value)| string_size(name.as_ref()) + string_size(value.as_ref()) + ARG_OVERHEAD)
+		.map(|(name, value)| string_size(name.as_ref()) + cost(value.as_ref()))
 		.sum();
 	arg_max.saturating_sub(HEADROOM).saturating_sub(env_size).max(1)
 }
 
-/// The room one `exec` leaves its arguments: `CreateProcess` takes a
-/// command line of up to 32767 characters, whatever the environment.
+/// The room one `exec` of `program` leaves its arguments, itself included, as
+/// [`cost`] counts them: `CreateProcess` takes a command line of up to 32767
+/// characters and `cmd.exe`, which runs batch files, one of 8191, whatever
+/// the environment. A batch file only runs under its full name, so that tells.
 #[cfg(windows)]
-pub fn system_room<K: AsRef<OsStr>, V: AsRef<OsStr>>(_env: impl IntoIterator<Item = (K, V)>) -> usize {
-	32_767
+pub fn system_room<K: AsRef<OsStr>, V: AsRef<OsStr>>(
+	program: &OsStr,
+	_env: impl IntoIterator<Item = (K, V)>,
+) -> usize {
+	let batch = std::path::Path::new(program)
+		.extension()
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"));
+	(if batch { 8191 } else { 32_767 }) - HEADROOM
 }
 
 /// A command line filled argument by argument; it refuses any argument that
 /// would not fit in one `exec` under this process's environment.
+#[derive(Clone)]
 pub struct ExecLine {
 	argv: Vec<OsString>,
 	/// What is left of the room.
@@ -63,7 +109,7 @@ impl ExecLine {
 	/// `program` alone.
 	pub fn new(program: impl Into<OsString>) -> Self {
 		let program = program.into();
-		let room = system_room(std::env::vars_os()).saturating_sub(cost(&program));
+		let room = system_room(&program, std::env::vars_os()).saturating_sub(cost(&program));
 		Self { argv: vec![program], room }
 	}
 
@@ -98,11 +144,6 @@ impl ExecLine {
 	pub fn into_argv(self) -> Vec<OsString> {
 		self.argv
 	}
-}
-
-/// What `arg` takes of the room.
-fn cost(arg: &OsStr) -> usize {
-	string_size(arg) + ARG_OVERHEAD
 }
 
 fn too_long() -> io::Error {

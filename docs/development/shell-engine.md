@@ -41,6 +41,7 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
 
 - Path operands: an empty operand names nothing (`shell-utils/src/host.rs`), and on Windows so does a last name of only dots
   and spaces other than `.` and `..`. `rm` refuses `.` and `..` with either separator, `find` refuses `-delete` with `-prune`
+<<<<<<< HEAD
   unless `-depth` is given, and `ln -f` checks the source before it removes the destination.
 - `cat` refuses an input that is also its output; `sed` closes every kind of range on its last line, and a
   range that starts at a line number starts on the first line checked at or after it.
@@ -50,6 +51,20 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
 - In `awk`, `cmd | getline` binds tighter than comparison, `&&` and `||`; the branches of `? :` in `print` leave out `>`.
 - `jq`: `reduce` and `foreach` keep one accumulator (the last output of an update, `null` without one), `strptime` gives an
   input with an offset in UTC, and local times and `~` follow the shell's `TZ` and `HOME`.
+=======
+  unless `-depth` is given.
+- Replacing and removing: `ln -f`, `-i` and `-n` make the new link under a name of its own and rename it over the
+  destination, which stays when anything fails. `mv` never replaces a file with a directory, and renames a file or directory
+  whose name changes only in case. `cp -a` and `cp -d` report a link they cannot copy. `rm --one-file-system` works.
+- Symbolic links on Windows (`shell-vfs/src/native/windows.rs`): `ln -s` chooses between a file and a directory link by
+  reading a relative target from the link's directory; `/` in a target is stored as `\`, which Windows needs to follow it,
+  and a relative target is read back with `/`; removing a file also removes a link to a directory.
+- `xargs`, `find -exec ... +` and `fd -X` size a Windows command line as it is quoted, and use the 8191 characters of
+  `cmd.exe` for a batch file.
+- `touch -d` reads dates as `date -d` does; `%N` with a width in `date` keeps the first digits; `ls` hides names that start
+  with a dot on every platform and nothing else.
+- `cat` refuses an input that is also its output; `sed` closes every kind of range on its last line.
+>>>>>>> e849ffd7 (wip: keep files in ln, mv, cp and rm, and size Windows command lines as quoted)
 - The body of `>(...)` is not an orphaned job. At the end of a script the shell waits up to 5 seconds for such bodies; in a
   one-shot run a body still running after that is ended without a message.
 - `$_` is set in bash mode. Programs started by the shell get their path in `_`; bundled utilities see their bare name.

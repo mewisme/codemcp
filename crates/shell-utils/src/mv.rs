@@ -464,6 +464,18 @@ fn handle_two_paths(host: &mut Host, source: &Path, target: &Path, opts: &Option
 		)));
 	}
 
+	// Nothing is replaced, so neither the checks nor the options about an
+	// existing destination apply.
+	if is_case_change(&filesystem, &source_fs, &target_fs) {
+		filesystem.rename(&source_fs, &target_fs).map_err(|e| {
+			MvFailure::Message(format!("cannot move {} to {}: {e}", source.quote(), target.quote()))
+		})?;
+		if opts.verbose {
+			let _ = writeln!(host.stdout, "renamed {} -> {}", source.quote(), target.quote());
+		}
+		return Ok(());
+	}
+
 	let source_is_dir = filesystem.is_dir(&source_fs) && !filesystem.is_symlink(&source_fs);
 	// With `-h`, a link is replaced like a file; `link/` still names the
 	// directory, as on the BSDs.
@@ -524,6 +536,31 @@ fn handle_two_paths(host: &mut Host, source: &Path, target: &Path, opts: &Option
 		))),
 		Err(e) => Err(MvFailure::Message(e.to_string())),
 	}
+}
+
+/// Whether `target` is `source`'s own directory entry spelled in another
+/// letter case, as `mv Foo foo` names on a case-insensitive file system.
+///
+/// Where case matters, two such names can be hard links to one file; the
+/// directory then lists the target's exact name too.
+fn is_case_change(filesystem: &BlockingFs, source: &Path, target: &Path) -> bool {
+	let (Some(from), Some(to)) = (file_name(source), file_name(target)) else {
+		return false;
+	};
+	if from == to || from.to_string_lossy().to_lowercase() != to.to_string_lossy().to_lowercase() {
+		return false;
+	}
+	let (Some(from_dir), Some(to_dir)) = (parent_path(source), parent_path(target)) else {
+		return false;
+	};
+	are_hardlinks_to_same_file(filesystem, source, target)
+		&& matches!(
+			(filesystem.canonicalize(from_dir), filesystem.canonicalize(to_dir)),
+			(Ok(from_dir), Ok(to_dir)) if from_dir == to_dir
+		)
+		&& filesystem.read_dir(to_dir).is_ok_and(|mut entries| {
+			entries.all(|entry| entry.is_ok_and(|entry| entry.file_name() != *to))
+		})
 }
 
 fn assert_not_same_file(
@@ -783,6 +820,22 @@ fn rename(
 			// neither reported nor linked to the moved files.
 			rename_with_fallback(host, to, backup, &mut MoveCopier::new(false))?;
 		}
+	}
+
+	// Windows renames a directory over a file, which it thereby deletes, where
+	// `rename(2)` refuses.
+	if filesystem.symlink_metadata(&from_fs)?.is_dir()
+		&& filesystem.symlink_metadata(&to_fs).is_ok_and(|to| {
+			!to.is_dir() && {
+				// On Windows a lookup of a missing `name` finds `name.exe`,
+				// which the rename leaves alone.
+				let mut exe = to_fs.as_os_str().to_owned();
+				exe.push(".exe");
+				!(cfg!(windows) && filesystem.symlink_metadata(exe).is_ok_and(|exe| exe.same_file(&to)))
+			}
+		})
+	{
+		return Err(codemcp_shell_vfs::not_a_directory());
 	}
 
 	// "to" may no longer exist if it was backed up
