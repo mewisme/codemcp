@@ -87,7 +87,7 @@ use uucore::{display::Quotable, safe_traversal::{DirFd, SymlinkBehavior}};
 use super::{
 	Host,
 	InteractiveMode, Options, handle_error_with_force, is_dir_empty, is_missing_under_force, prompt_descend,
-	remove_dir_with_special_cases, remove_file, show_removal_error,
+	remove_dir_with_special_cases, remove_file, show_other_device, show_removal_error,
 	verbose_removed_directory, verbose_removed_file,
 };
 

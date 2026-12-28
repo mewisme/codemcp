@@ -268,7 +268,10 @@ fn cp_archive_reports_links_it_cannot_copy() {
             "rm -rf copy; mkdir -p copy/a/full; cp {options} -T tree copy"
         ));
         assert_eq!(out.code, Some(1), "{options}: {out:?}");
-        assert!(out.stderr.contains("copy/a"), "{options}: {out:?}");
+        assert!(
+            out.stderr.replace('\\', "/").contains("'copy/a'"),
+            "{options}: {out:?}"
+        );
         // The rest is still copied.
         assert_eq!(dir.read("copy/file"), b"content", "{options}");
     }
@@ -546,21 +549,23 @@ fn many_names_all_reach_a_batch_file() {
     let dir = Dir::new();
     dir.write(
         "bin/show.cmd",
-        "@echo off\r\n:next\r\nif \"%~1\"==\"\" exit /b 0\r\necho arg:%~1\r\nshift\r\ngoto next\r\n",
+        // An argument with `&` is echoed in the quotes it comes with: bare, it would be a command.
+        "@echo off\r\n:next\r\nif \"%~1\"==\"\" exit /b 0\r\necho arg:%1\r\nshift\r\ngoto next\r\n",
     );
     let names: Vec<_> = (0..600).map(|n| format!("name {n:04} & 100% b")).collect();
     dir.write("names", names.join("\n"));
+    let quoted: Vec<_> = names.iter().map(|name| format!("\"{name}\"")).collect();
     for script in [
         "xargs -d '\\n' show.cmd < names",
         "xargs -d '\\n' bin/show.cmd < names",
     ] {
-        let (out, seen) = printed(&dir, script, |arg| arg.starts_with("name "));
+        let (out, seen) = printed(&dir, script, |arg| arg.starts_with("\"name "));
         assert_eq!(
             (out.code, out.stderr.as_str()),
             (Some(0), ""),
             "{script}: {}",
             out.stderr
         );
-        assert!(seen == names, "{script}: {} names", seen.len());
+        assert!(seen == quoted, "{script}: {} names", seen.len());
     }
 }
