@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// A published signing key (RSA only; Cloudflare Access signs with RS256).
@@ -184,14 +184,46 @@ impl std::error::Error for AccessError {}
 struct Cache {
     keys: HashMap<String, DecodingKey>,
     fetched_at: Option<Instant>,
+    /// When the last fetch ended, well or not.
     last_attempt: Option<Instant>,
+}
+
+/// The published keys, shared with the task that fetches them.
+struct Keys {
+    source: Box<dyn JwksSource>,
+    cache: Mutex<Cache>,
+}
+
+impl Keys {
+    fn cache(&self) -> MutexGuard<'_, Cache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn fetch(&self) {
+        let fetched = self.source.fetch().await;
+        let mut c = self.cache();
+        c.last_attempt = Some(Instant::now());
+        // A failed fetch keeps the old set, which is used until its time is up.
+        let Ok(keys) = fetched else { return };
+        c.keys = keys
+            .into_iter()
+            .filter(|k| k.kty == "RSA")
+            .filter_map(|k| {
+                DecodingKey::from_rsa_components(&k.n, &k.e)
+                    .ok()
+                    .map(|d| (k.kid, d))
+            })
+            .collect();
+        c.fetched_at = Some(Instant::now());
+    }
 }
 
 /// Verifies `Cf-Access-Jwt-Assertion` values.
 pub struct AccessVerifier {
     cfg: AccessConfig,
-    source: Box<dyn JwksSource>,
-    cache: Mutex<Cache>,
+    keys: Arc<Keys>,
+    /// Held by the one fetch that runs; whoever needs its result waits for it.
+    turn: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AccessVerifier {
@@ -203,8 +235,11 @@ impl AccessVerifier {
         }
         Ok(Self {
             cfg,
-            source,
-            cache: Mutex::default(),
+            keys: Arc::new(Keys {
+                source,
+                cache: Mutex::default(),
+            }),
+            turn: Arc::default(),
         })
     }
 
@@ -216,59 +251,70 @@ impl AccessVerifier {
 
     /// A cached key, only while the key set is fresh: past the TTL, tokens fail closed until a refetch succeeds.
     fn lookup(&self, kid: &str) -> Option<DecodingKey> {
-        let c = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if c.fetched_at.is_some_and(|t| t.elapsed() < self.cfg.key_ttl) {
+        let c = self.keys.cache();
+        if self.fresh(&c) {
             c.keys.get(kid).cloned()
         } else {
             None
         }
     }
 
-    /// Refetches the key set, at most once per `min_refetch` (an unknown `kid` is how rotation shows up, so it may
-    /// trigger this, but a flood of bogus kids cannot turn into a flood of fetches).
-    async fn refresh(&self) -> Result<(), AccessError> {
-        {
-            let mut c = self
-                .cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if c.last_attempt
-                .is_some_and(|t| t.elapsed() < self.cfg.min_refetch)
-            {
-                return if c.keys.is_empty() {
-                    Err(AccessError::KeysUnavailable)
-                } else {
-                    Ok(())
-                };
-            }
-            // Reserve the attempt BEFORE fetching: concurrent requests with an unknown key id must not each start a fetch.
-            c.last_attempt = Some(Instant::now());
+    fn fresh(&self, c: &Cache) -> bool {
+        c.fetched_at.is_some_and(|t| t.elapsed() < self.cfg.key_ttl)
+    }
+
+    /// Whether another fetch may start now.
+    fn may_fetch(&self) -> bool {
+        self.keys
+            .cache()
+            .last_attempt
+            .is_none_or(|t| t.elapsed() >= self.cfg.min_refetch)
+    }
+
+    /// Fetches in a task of its own: a request that is abandoned meanwhile neither ends the fetch nor costs the
+    /// others its result.
+    fn fetch(&self, turn: tokio::sync::OwnedMutexGuard<()>) -> tokio::task::JoinHandle<()> {
+        let keys = Arc::clone(&self.keys);
+        tokio::spawn(async move {
+            keys.fetch().await;
+            drop(turn);
+        })
+    }
+
+    /// The key `kid` after a refetch of the set, which runs once for everyone who waits for it and at most once per
+    /// `min_refetch` (an unknown `kid` is how rotation shows up, so it may trigger this, but a flood of bogus kids
+    /// cannot turn into a flood of fetches).
+    async fn refetched(&self, kid: &str) -> Result<DecodingKey, AccessError> {
+        let turn = Arc::clone(&self.turn).lock_owned().await;
+        // The fetch waited for may have brought it.
+        if let Some(key) = self.lookup(kid) {
+            return Ok(key);
         }
-        let fetched = self.source.fetch().await;
-        let mut c = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        c.last_attempt = Some(Instant::now());
-        match fetched {
-            Ok(keys) => {
-                c.keys = keys
-                    .into_iter()
-                    .filter(|k| k.kty == "RSA")
-                    .filter_map(|k| {
-                        DecodingKey::from_rsa_components(&k.n, &k.e)
-                            .ok()
-                            .map(|d| (k.kid, d))
-                    })
-                    .collect();
-                c.fetched_at = Some(Instant::now());
-                Ok(())
+        if self.may_fetch() {
+            let _ = self.fetch(turn).await;
+        }
+        self.lookup(kid).ok_or_else(|| {
+            let c = self.keys.cache();
+            if self.fresh(&c) && !c.keys.is_empty() {
+                AccessError::UnknownKey
+            } else {
+                AccessError::KeysUnavailable
             }
-            Err(_) if c.keys.is_empty() => Err(AccessError::KeysUnavailable),
-            Err(_) => Ok(()),
+        })
+    }
+
+    /// Fetches the set shortly before its time is up, while the old one still answers, so that nobody has to wait.
+    fn renew(&self) {
+        let due = self
+            .keys
+            .cache()
+            .fetched_at
+            .is_some_and(|t| t.elapsed() >= self.cfg.key_ttl - self.cfg.key_ttl / 10);
+        if due
+            && let Ok(turn) = Arc::clone(&self.turn).try_lock_owned()
+            && self.may_fetch()
+        {
+            drop(self.fetch(turn));
         }
     }
 
@@ -285,12 +331,12 @@ impl AccessVerifier {
             return Err(AccessError::Malformed); // never honour `none`, HS256 key confusion, or any other algorithm
         }
         let kid = header.kid.ok_or(AccessError::Malformed)?;
-        let mut key = self.lookup(&kid);
-        if key.is_none() {
-            self.refresh().await?;
-            key = self.lookup(&kid);
-        }
-        let key = key.ok_or(AccessError::UnknownKey)?;
+        let key = if let Some(key) = self.lookup(&kid) {
+            self.renew();
+            key
+        } else {
+            self.refetched(&kid).await?
+        };
         let mut v = Validation::new(Algorithm::RS256);
         v.set_audience(&[self.cfg.audience.as_str()]);
         v.set_issuer(&[format!("https://{}", self.cfg.team_domain)]);

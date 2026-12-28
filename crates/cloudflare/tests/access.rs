@@ -280,6 +280,105 @@ async fn unavailable_keys_fail_closed_and_stale_keys_expire() {
     assert!(v2.verify(&sign(k1, &claims(json!({})))).await.is_err());
 }
 
+/// A key endpoint that answers when told to.
+struct Slow {
+    jwk: Jwk,
+    fetches: AtomicUsize,
+    gate: tokio::sync::Semaphore,
+}
+struct SlowSource(Arc<Slow>);
+impl JwksSource for SlowSource {
+    fn fetch(&self) -> Pin<Box<dyn Future<Output = Result<Vec<Jwk>, String>> + Send + '_>> {
+        self.0.fetches.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            self.0.gate.acquire().await.unwrap().forget();
+            Ok(vec![self.0.jwk.clone()])
+        })
+    }
+}
+
+/// A verifier over a slow endpoint with the production spacing of fetches.
+fn slow(key_ttl: Duration) -> (Arc<AccessVerifier>, Arc<Slow>) {
+    let src = Arc::new(Slow {
+        jwk: keys().0.jwk.clone(),
+        fetches: AtomicUsize::new(0),
+        gate: tokio::sync::Semaphore::new(0),
+    });
+    let mut cfg = AccessConfig::new(TEAM, AUD, vec!["alice@example.com".into()]);
+    cfg.key_ttl = key_ttl;
+    cfg.min_refetch = cfg.min_refetch.min(key_ttl / 2);
+    let v = AccessVerifier::new(cfg, Box::new(SlowSource(src.clone()))).unwrap();
+    (Arc::new(v), src)
+}
+
+/// Starts `n` requests with a valid assertion and lets the running fetch answer once all of them wait.
+async fn together(
+    v: &Arc<AccessVerifier>,
+    src: &Slow,
+    n: usize,
+) -> Vec<Result<Identity, AccessError>> {
+    let before = src.fetches.load(Ordering::SeqCst);
+    let calls: Vec<_> = (0..n)
+        .map(|_| {
+            let (v, t) = (v.clone(), sign(&keys().0, &claims(json!({}))));
+            tokio::spawn(async move { v.verify(&t).await })
+        })
+        .collect();
+    while src.fetches.load(Ordering::SeqCst) == before {
+        tokio::task::yield_now().await;
+    }
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    src.gate.add_permits(1);
+    let mut out = Vec::new();
+    for c in calls {
+        out.push(c.await.unwrap());
+    }
+    out
+}
+
+#[tokio::test]
+async fn requests_that_need_the_keys_together_share_one_fetch() {
+    let (v, src) = slow(Duration::from_secs(2));
+    for r in together(&v, &src, 5).await {
+        assert!(r.is_ok(), "first use: {r:?}");
+    }
+    assert_eq!(src.fetches.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(2050)).await;
+    for r in together(&v, &src, 5).await {
+        assert!(r.is_ok(), "after the keys expired: {r:?}");
+    }
+    assert_eq!(src.fetches.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_request_abandoned_during_the_fetch_does_not_cost_the_next_one_its_answer() {
+    let (v, src) = slow(Duration::from_secs(600));
+    let t = sign(&keys().0, &claims(json!({})));
+    let gone = tokio::time::timeout(Duration::from_millis(20), v.verify(&t)).await;
+    assert!(gone.is_err(), "the endpoint has not answered yet");
+    src.gate.add_permits(1);
+    assert!(v.verify(&t).await.is_ok());
+    assert_eq!(src.fetches.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn keys_are_renewed_shortly_before_they_expire() {
+    let (v, src) = slow(Duration::from_secs(3));
+    src.gate.add_permits(2);
+    let t = sign(&keys().0, &claims(json!({})));
+    assert!(v.verify(&t).await.is_ok());
+    assert!(v.verify(&t).await.is_ok());
+    assert_eq!(src.fetches.load(Ordering::SeqCst), 1);
+    tokio::time::sleep(Duration::from_millis(2750)).await;
+    assert!(v.verify(&t).await.is_ok());
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(src.fetches.load(Ordering::SeqCst), 2);
+}
+
 #[test]
 fn team_domains_and_audience_are_validated() {
     for ok in ["acme.cloudflareaccess.com", "a-b1.cloudflareaccess.com"] {
