@@ -503,6 +503,8 @@ async fn run_stream(
 ) -> &'static str {
     let min_interval = Duration::from_millis(1000 / u64::from(fps));
     let mut closing = view.closing();
+    let gone = view.tab_gone();
+    tokio::pin!(gone);
     let mut phase = Phase::Frame;
     let mut seq = 0u64;
     let mut next: Option<Cmd> = None;
@@ -517,6 +519,7 @@ async fn run_stream(
             biased;
             reason = ended(&mut inbox.end) => break reason,
             () = closed(&mut closing) => break "session_closed",
+            () = &mut gone => break "tab_closed",
             Ok(()) = inbox.ack.changed() => {
                 let acked = *inbox.ack.borrow_and_update();
                 if let Phase::Ack { seq: s, since, bytes } = phase

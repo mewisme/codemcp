@@ -229,6 +229,16 @@ impl ViewerStream {
         self.session.closing.subscribe()
     }
 
+    /// Resolves when the watched tab or its browser is gone, also while no frame is asked for.
+    pub fn tab_gone(&self) -> impl Future<Output = ()> + Send + use<> {
+        let ended = self.cast.as_ref().map(Screencast::ended);
+        async move {
+            if let Some(ended) = ended {
+                ended.await;
+            }
+        }
+    }
+
     /// Resolves when the session is closing (closed by the person, the agent, a workspace change or a lost lease).
     pub async fn ended(&self) {
         let mut rx = self.session.closing.subscribe();

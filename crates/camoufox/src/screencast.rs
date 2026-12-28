@@ -223,6 +223,12 @@ impl Screencast {
         Some(frame)
     }
 
+    /// Resolves once the tab or the browser is gone, whether or not a frame waits to be taken.
+    pub fn ended(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut newest = self.newest.clone();
+        async move { while newest.changed().await.is_ok() {} }
+    }
+
     /// Says this watcher consumed its last frame, so the browser may capture the next. The capture stays paused until one
     /// of its watchers says so.
     pub async fn ack(&self) -> Result<()> {
@@ -386,7 +392,13 @@ mod tests {
             engine.event("s2", "Page.crashed", json!({})).await;
             engine.frame("one").await;
             assert_eq!(next(&mut cast).await.as_deref(), Some("one"));
+            engine.frame("two").await;
+            let ended = cast.ended();
             engine.event(session, method, params).await;
+            tokio::time::timeout(Duration::from_secs(5), ended)
+                .await
+                .expect("an untaken frame hid the end");
+            assert_eq!(next(&mut cast).await.as_deref(), Some("two"));
             assert_eq!(next(&mut cast).await, None, "{method}");
         }
     }

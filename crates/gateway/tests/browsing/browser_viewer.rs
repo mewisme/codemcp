@@ -450,40 +450,57 @@ impl Rig {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn closing_the_watched_tab_ends_its_stream() {
-    let Some(r) = Rig::new("viewer-tab").await else {
+/// Runs `test` and closes the browser also when it fails: an open one would keep the test process from ending.
+async fn with_rig<F>(tag: &str, test: impl FnOnce(Arc<Rig>) -> F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let Some(r) = Rig::new(tag).await else {
         return;
     };
-    let stream = r.watch().await;
-    let watched = r.ok("viewer.info", json!({"sessionId": r.sid})).await["activeTabId"].clone();
-    let url = format!("{}/", r.base);
-    let t = tool(
-        &r.m,
-        "browser_new_tab",
-        json!({"sessionId": r.sid, "url": url}),
-    )
+    let r = Arc::new(r);
+    let limit = Duration::from_secs(120);
+    let out = tokio::spawn(tokio::time::timeout(limit, test(r.clone()))).await;
+    r.ok("browser.session.close", json!({"sessionId": r.sid}))
+        .await;
+    match out {
+        Ok(done) => done.expect("the test took too long"),
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closing_the_watched_tab_ends_its_stream() {
+    with_rig("viewer-tab", |r| async move {
+        let stream = r.watch().await;
+        let watched = r.ok("viewer.info", json!({"sessionId": r.sid})).await["activeTabId"].clone();
+        let url = format!("{}/", r.base);
+        let t = tool(
+            &r.m,
+            "browser_new_tab",
+            json!({"sessionId": r.sid, "url": url}),
+        )
+        .await;
+        assert_eq!(t["isError"], false, "{t}");
+        // Another tab coming or going leaves the stream alone.
+        assert!(events(&r.wa, "viewer.ended").is_empty());
+        let seq = r.frames(&stream, 1).await;
+        r.ack(&stream, seq).await;
+        let t = tool(
+            &r.m,
+            "browser_close_tab",
+            json!({"sessionId": r.sid, "tabId": watched}),
+        )
+        .await;
+        assert_eq!(t["isError"], false, "{t}");
+        assert_eq!(r.ended(&stream).await, "tab_closed");
+    })
     .await;
-    assert_eq!(t["isError"], false, "{t}");
-    // Another tab coming or going leaves the stream alone.
-    assert!(events(&r.wa, "viewer.ended").is_empty());
-    let seq = r.frames(&stream, 1).await;
-    r.ack(&stream, seq).await;
-    let t = tool(
-        &r.m,
-        "browser_close_tab",
-        json!({"sessionId": r.sid, "tabId": watched}),
-    )
-    .await;
-    assert_eq!(t["isError"], false, "{t}");
-    assert_eq!(r.ended(&stream).await, "tab_closed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn releasing_control_releases_what_the_person_still_holds() {
-    let Some(r) = Rig::new("viewer-held").await else {
-        return;
-    };
+    with_rig("viewer-held", |r| async move {
     r.eval("globalThis.log = []; for (const n of ['keydown', 'keyup', 'mousedown', 'mousemove', 'mouseup']) addEventListener(n, (e) => { if (!e.repeat) log.push([n, e.key ?? e.button, e.shiftKey, e.buttons ?? 0].join()); }, true); 1")
         .await;
     let stream = r.watch().await;
@@ -519,13 +536,13 @@ async fn releasing_control_releases_what_the_person_still_holds() {
         log.contains(&"keydown,Escape,false,0"),
         "the agent's key carries no Shift: {log:?}"
     );
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_busy_page_loses_neither_an_acknowledgement_nor_a_close() {
-    let Some(r) = Rig::new("viewer-busy").await else {
-        return;
-    };
+    with_rig("viewer-busy", |r| async move {
     r.eval("addEventListener('keydown', (e) => { if (e.repeat) return; const t = Date.now(); while (Date.now() - t < 4000); document.body.style.background = e.key === 'a' ? 'blue' : 'green'; }); 1")
         .await;
     let stream = r.watch().await;
@@ -550,26 +567,28 @@ async fn a_busy_page_loses_neither_an_acknowledgement_nor_a_close() {
     assert_eq!(r.ended(&stream).await, "closed");
     // The end handed control back.
     r.eval("1").await;
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn closing_one_view_of_a_tab_leaves_the_other_running() {
-    let Some(r) = Rig::new("viewer-two").await else {
-        return;
-    };
-    let first = r.watch().await;
-    let second = r.watch().await;
-    r.ok("viewer.close", json!({"streamId": second})).await;
-    assert_eq!(r.ended(&second).await, "closed");
-    let mut seen = 1;
-    for colour in ["blue", "green"] {
-        let seq = r.frames(&first, seen).await;
-        r.ack(&first, seq).await;
-        // A frame of the old picture may still have been on its way; the next one shows the change.
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        r.eval(&format!("document.body.style.background = '{colour}'; 1"))
-            .await;
-        seen = seq as usize + 1;
-    }
-    r.frames(&first, seen).await;
+    with_rig("viewer-two", |r| async move {
+        let first = r.watch().await;
+        let second = r.watch().await;
+        r.ok("viewer.close", json!({"streamId": second})).await;
+        assert_eq!(r.ended(&second).await, "closed");
+        let mut seen = 1;
+        for colour in ["blue", "green"] {
+            let seq = r.frames(&first, seen).await;
+            r.ack(&first, seq).await;
+            // A frame of the old picture may still have been on its way; the next one shows the change.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            r.eval(&format!("document.body.style.background = '{colour}'; 1"))
+                .await;
+            seen = seq as usize + 1;
+        }
+        r.frames(&first, seen).await;
+    })
+    .await;
 }
