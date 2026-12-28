@@ -154,6 +154,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - **Subagent permission ceiling**: changing it shows the current, added and removed permissions, what they allow and which runs are cancelled. The ceiling is the most a run may ask for, not a grant.
 - **OAuth consent** shows the comparison code once, marks which permissions the client asked for and which are additional, and keeps a summary of what will be granted next to Approve.
 - **Command and change approvals** show the exact command once with translated facts, keep the raw gateway lines under "Gateway details", and show diffs with old and new line numbers and the +/− sign apart from the code.
+- **Switching the workspace** from another window names both workspaces, lists what will be stopped and which calls are waited for, and the button says what it stops.
 
 #### Documentation
 

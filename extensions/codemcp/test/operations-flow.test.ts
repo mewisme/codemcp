@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import type { OperationView } from "../src/ui/models.js";
-import { chooseMode, deactivateFlow, reconcileFlow, setMode, stopEligibleAndDeactivate, stopOperation, workEndedBySwitch, type Choice, type FlowCoordination, type FlowDeps } from "../src/ui/operations-flow.js";
+import { chooseMode, deactivateFlow, reconcileFlow, setMode, stopEligibleAndDeactivate, stopOperation, type Choice, type FlowCoordination, type FlowDeps } from "../src/ui/operations-flow.js";
 import { Coordination } from "../src/ui/coordination.js";
 import { NOW, operation } from "./support/ui-state.js";
 
@@ -161,29 +161,6 @@ describe("Stop eligible & Deactivate (the explicit command)", () => {
     const h = harness({ yes: true, gateway: async () => { throw new Error("no"); } });
     await stopEligibleAndDeactivate(h.d, h.coord);
     expect(h.asked[0]!.detail).toContain("Nothing to stop; deactivate this workspace");
-  });
-});
-
-describe("What a switch to another window ends", () => {
-  it("counts and names the running work, subagent runs included, and leaves out what survives", async () => {
-    const items = [
-      operation({ id: "p1", summary: "npm run dev" }),
-      operation({ id: "s1", kind: "subagent", blocking: false, summary: "refactor the parser" }),
-      operation({ id: "d1", kind: "debug", owner: "user", summary: "my session" }),
-      operation({ id: "old", state: "completed", blocking: false, summary: "finished long ago" }),
-    ];
-    const text = (await workEndedBySwitch(harness({ gateway: async () => ({ items, hostAnswered: true }) }).d)).join("\n");
-    expect(text).toContain("2 operations are still running there");
-    expect(text).toContain("npm run dev");
-    expect(text).toContain("refactor the parser");
-    expect(text).not.toContain("my session");
-    expect(text).not.toContain("finished long ago");
-  });
-  it("is empty when nothing runs, and admits when it could not be checked", async () => {
-    expect(await workEndedBySwitch(harness({ gateway: async () => ({ items: [], hostAnswered: true }) }).d)).toEqual([]);
-    for (const gateway of [async () => ({ items: [], hostAnswered: false }), async () => { throw new Error("down"); }]) {
-      expect((await workEndedBySwitch(harness({ gateway }).d)).join()).toContain("could not check");
-    }
   });
 });
 

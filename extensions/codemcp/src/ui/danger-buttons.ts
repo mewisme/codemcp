@@ -10,7 +10,6 @@ const dangerous = (): Set<string> => new Set([
   t("common.turn_off"),
   t("ui.activate.delete_key"),
   t("ui.activate.delete_token"),
-  t("ui.activate.end_them_and_activate_here"),
   t("presentation.activity_page.clear_history"),
   t("presentation.telegram_page.remove_webhook"),
   t("ui.model_api_flow.remove_account"),
@@ -53,5 +52,7 @@ const dangerous = (): Set<string> => new Set([
 
 /** Whether the confirming `button` of a question belongs to a destructive action. */
 export function isDangerButton(button: string): boolean {
-  return dangerous().has(button);
+  // The switch button names what it stops, so only the words around that are fixed.
+  const [head = "", tail = ""] = t("ui.switch_confirm.stop_and_switch", { what: "\u0000" }).split("\u0000");
+  return dangerous().has(button) || (button.startsWith(head) && button.endsWith(tail));
 }

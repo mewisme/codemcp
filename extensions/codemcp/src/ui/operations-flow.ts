@@ -7,6 +7,7 @@ import type { OperationView } from "./models.js";
 import { isModeId, MODE_IDS, type ModeId } from "./presentation/actions.js";
 import { fullControlWarning, modeFallbacks } from "./presentation/copy.js";
 import { operationRow, type OperationRow } from "./presentation/selectors.js";
+import type { SwitchWork } from "./switch-confirm.js";
 
 /** One line of a choice. A line without a `value` (or a separator) is information. `selected` marks the line that is current. */
 export interface Choice<T> { label: string; description?: string; detail?: string; value?: T; separator?: boolean; selected?: boolean }
@@ -168,22 +169,37 @@ export async function stopEligibleAndDeactivate(d: FlowDeps, c: FlowCoordination
 // ------------------------------------------------------------------------------------------------ switch windows
 
 /**
- * What taking the workspace from the window that has it would end, as lines for the question. Empty when nothing runs there. Subagent
- * runs count too: they never hold a workspace back, but they do not survive the switch.
+ * What runs in the window that has the workspace. The handoff waits for blocking tool calls; everything else ends when the
+ * workspace moves. Subagent runs count too: they never hold a workspace back, but they do not survive the switch. A cell or
+ * test that belongs to a waited-for call is part of that call, and the person's own sessions are left alone.
  */
-export async function workEndedBySwitch(d: Pick<FlowDeps, "gateway" | "now">): Promise<string[]> {
-  let r: Record<string, unknown>;
+export async function workEndedBySwitch(d: Pick<FlowDeps, "gateway" | "now">): Promise<SwitchWork> {
+  const items: OperationView[] = [];
+  let unknown = false;
   try {
-    r = await d.gateway("operations.list", { limit: 200 });
+    // Every page: a long-running server can be older than hundreds of finished calls.
+    let cursor: unknown;
+    for (let page = 0; page < 10; page++) {
+      const r = await d.gateway("operations.list", { limit: 200, ...(typeof cursor === "string" ? { cursor } : {}) });
+      if (Array.isArray(r["items"])) items.push(...r["items"] as OperationView[]);
+      if (r["hostAnswered"] === false) unknown = true;
+      cursor = r["nextCursor"];
+      if (typeof cursor !== "string") break;
+    }
+    if (typeof cursor === "string") unknown = true;
   } catch {
-    return [t("ui.operations_flow.running_work_is_not_known")];
+    return { waiting: [], uncertain: [], stopped: [], unknown: true };
   }
-  const items = Array.isArray(r["items"]) ? r["items"] as OperationView[] : [];
-  const rows = items.filter((o) => o.owner !== "user" && (o.blocking || o.kind === "subagent")).map((o) => operationRow(o, d.now()));
-  return [
-    ...(rows.length > 0 ? [t("ui.operations_flow.switching_ends_work", { count: rows.length, kinds: byKind(rows) }), ...rows.map(line)] : []),
-    ...(r["hostAnswered"] === false ? [t("ui.operations_flow.running_work_is_not_known")] : []),
-  ];
+  const live = items.filter((o) => o.owner !== "user" && (o.blocking || o.kind === "subagent"));
+  const calls = new Set(live.filter((o) => o.kind === "call").map((o) => o.id));
+  const partOfCall = (o: OperationView): boolean => (o.kind === "eval_cell" || o.kind === "test") && calls.has(o.parentId ?? "");
+  const row = (o: OperationView): OperationRow => operationRow(o, d.now());
+  return {
+    waiting: live.filter((o) => o.kind === "call" && o.state !== "unknown").map(row),
+    uncertain: live.filter((o) => o.kind === "call" && o.state === "unknown").map(row),
+    stopped: live.filter((o) => o.kind !== "call" && !partOfCall(o)).map(row),
+    unknown,
+  };
 }
 
 // ------------------------------------------------------------------------------------------------ reconcile

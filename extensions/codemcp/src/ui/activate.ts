@@ -6,7 +6,7 @@ import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
 import { askInput, confirmPick, pickItem } from "./flow-vscode.js";
-import { mayActivateHere, type SwitchQuestion } from "./switch-confirm.js";
+import { mayActivateHere, switchPrompt, type SwitchQuestion } from "./switch-confirm.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
@@ -583,11 +583,10 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   };
   const flowDeps = panels.ops;
   const activateHere = async (request?: unknown): Promise<void> => {
-    const confirm = ({ holder, work }: SwitchQuestion): Promise<boolean> => confirmPick(
-      t("ui.activate.switch_from_window", { window: holder ?? t("presentation.selectors.another_window") }),
-      [t("ui.activate.switch_from_window_detail"), ...work].join("\n"),
-      work.length > 0 ? t("ui.activate.end_them_and_activate_here") : t("ui.activate.activate_here"),
-    );
+    const confirm = (question: SwitchQuestion): Promise<boolean> => {
+      const { title, detail, button } = switchPrompt(question, vscode.workspace.name ?? t("ui.activate.no_folder"));
+      return confirmPick(title, detail, button);
+    };
     if (!(await mayActivateHere(coordination.view(), request, () => workEndedBySwitch(flowDeps), confirm))) return;
     await run(t("ui.activate.activate_this_window"), () => coordination.activate());
   };
