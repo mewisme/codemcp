@@ -1,7 +1,8 @@
 //! Versioned, bounded message envelope shared by every CodeMCP component.
 //!
 //! The same contract is implemented in TypeScript (`packages/protocol`); both sides are tested against
-//! `packages/protocol/fixtures/cases.json` so they cannot drift.
+//! `packages/protocol/fixtures/cases.json`. An optional field that is null counts as absent in both. JSON numbers differ in one
+//! way no sender uses: `1.0` is not an integer here and is one in TypeScript.
 
 use codemcp_path_policy::{
     MAX_LAYERS, MAX_PATTERN_BYTES, MAX_PATTERNS, MAX_ROOT_KEY_BYTES, MAX_SPEC_BYTES, PolicySpec,
@@ -18,6 +19,10 @@ pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 pub const MAX_ID_LEN: usize = 128;
 /// Maximum length of a method name.
 pub const MAX_METHOD_LEN: usize = 64;
+/// Most levels of objects and arrays in a frame, the frame itself included: beyond it the JSON parser refuses the text.
+pub const MAX_DEPTH: usize = 127;
+/// The largest integer both sides hold exactly (JavaScript's `Number.MAX_SAFE_INTEGER`).
+pub const MAX_INTEGER: u64 = (1 << 53) - 1;
 
 /// Error taxonomy shared by every component. Serialized as its variant name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +161,15 @@ fn has_forbidden_key(v: &Value) -> bool {
     }
 }
 
+/// Whether `v` has more than `levels` levels of objects and arrays.
+fn deeper_than(v: &Value, levels: usize) -> bool {
+    match v {
+        Value::Object(m) => levels == 0 || m.values().any(|v| deeper_than(v, levels - 1)),
+        Value::Array(a) => levels == 0 || a.iter().any(|v| deeper_than(v, levels - 1)),
+        _ => false,
+    }
+}
+
 impl Envelope {
     /// Creates a request.
     pub fn request(id: &str, method: &str, payload: Value) -> Self {
@@ -216,8 +230,15 @@ impl Envelope {
         }
     }
 
-    /// Serializes to a single JSON line (no trailing newline), enforcing the frame bound.
+    /// Serializes to a single JSON line (no trailing newline), enforcing the frame bounds: the other side could not read a
+    /// frame beyond them, so nobody would answer it.
     pub fn encode(&self) -> Result<String, ProtocolError> {
+        if deeper_than(&self.payload, MAX_DEPTH - 1) {
+            return Err(ProtocolError::new(
+                ErrorCode::PayloadTooLarge,
+                "the message is nested too deeply",
+            ));
+        }
         let s = serde_json::to_string(self)
             .map_err(|_| ProtocolError::new(ErrorCode::Internal, "encode failed"))?;
         if s.len() > MAX_FRAME_BYTES {
@@ -264,6 +285,9 @@ pub fn parse_envelope(raw: &[u8]) -> Result<Envelope, ProtocolError> {
         serde_json::from_value(value).map_err(|_| invalid("frame is not a valid envelope"))?;
     if !valid_ident(&env.id, MAX_ID_LEN) {
         return Err(invalid("invalid id"));
+    }
+    if env.deadline_unix_ms.is_some_and(|d| d > MAX_INTEGER) {
+        return Err(invalid("deadline out of range"));
     }
     for s in [
         &env.window_instance_id,
@@ -513,9 +537,7 @@ pub fn parse_execution(payload: &Value) -> Result<ExecutionEnvelope, ProtocolErr
             .source_revision
             .as_deref()
             .is_some_and(|s| !valid_ident(s, MAX_ID_LEN))
-        || env
-            .attempt_generation
-            .is_some_and(|g| i64::try_from(g).is_err())
+        || env.attempt_generation.is_some_and(|g| g > MAX_INTEGER)
         || env.intent.as_deref().is_some_and(|s| {
             s.is_empty() || s.chars().count() > MAX_INTENT_CHARS || s.chars().any(char::is_control)
         })
@@ -539,8 +561,8 @@ pub fn parse_execution(payload: &Value) -> Result<ExecutionEnvelope, ProtocolErr
     if !env.args.is_object() {
         return Err(invalid("args must be an object"));
     }
-    if i64::try_from(env.activation_generation).is_err() {
-        return Err(invalid("generation out of range"));
+    if env.activation_generation > MAX_INTEGER || env.deadline_unix_ms > MAX_INTEGER {
+        return Err(invalid("generation or deadline out of range"));
     }
     Ok(env)
 }
