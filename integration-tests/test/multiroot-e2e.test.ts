@@ -1,4 +1,4 @@
-// MCP client → real gateway binary (target/debug) → real UI-side coordination → real WorkspaceHost → real files, Git and
+// MCP client → real gateway binary (the staged one) → real UI-side coordination → real WorkspaceHost → real files, Git and
 // shell, in a multi-root workspace whose folders are clones of each other (and one nested in another). Substituted: the
 // VS Code command transport, the editor, and the person who answers approvals.
 const PAIR = "0123456789abcdef".repeat(4);
@@ -24,14 +24,14 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 60_000 });
 
 const here = dirname(fileURLToPath(import.meta.url));
 const extension = resolve(here, "../../extensions/codemcp");
-const BIN = resolve(here, "../../target/debug", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
+const BIN = resolve(extension, "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
 const ID: BuildIdentity = { componentVersion: (JSON.parse(readFileSync(resolve(here, "../../package.json"), "utf8")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION };
 const native = loadNative(extension, join(tmpdir(), "cm-mr-e2e-native-stage"), ID, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch });
 // Real timers: the gateway is another process, so fake time cannot drive what is polled here.
 const sleep = (ms: number): Promise<void> => new Promise<void>((r) => setTimeout(r, ms));
 
 beforeAll(() => {
-  if (!existsSync(BIN)) throw new Error("gateway binary missing: run `cargo build -p codemcp-gateway`");
+  if (!existsSync(BIN)) throw new Error("gateway binary missing: run `node scripts/build-native.mjs --debug`");
 });
 
 async function until(f: () => boolean | Promise<boolean>, what: string, ms = 20_000): Promise<void> {

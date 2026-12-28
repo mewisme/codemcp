@@ -36,7 +36,7 @@ for (const v of versions) {
       extensionDevelopmentPath: join(here, "helper-ext"),
       extensionTestsPath: join(here, "host", "suite-smoke.cjs"),
       launchArgs: [folder, "--user-data-dir", userData, "--extensions-dir", extDir, "--disable-gpu", "--disable-workspace-trust"],
-      extensionTestsEnv: { CODEMCP_TEST_OUT: join(work, "out.json"), CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_BROWSER_HEADLESS: "1", PATH: cleanPath },
+      extensionTestsEnv: { CODEMCP_TEST_OUT: join(work, "out.json"), CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_CONFIG_DIR: join(work, "config"), CODEMCP_BROWSER_HEADLESS: "1", PATH: cleanPath },
     });
     // the suite writes its record only after its last assertion; the gateway must be gone once the window closed
     const rec = JSON.parse(readFileSync(join(work, "out.json"), "utf8"));

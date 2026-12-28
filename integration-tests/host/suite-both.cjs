@@ -12,6 +12,52 @@ async function endpoint() {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
+/** One request to the endpoint, as an MCP client sends it. */
+async function mcp(method, params = {}) {
+  const ep = await endpoint();
+  const V = "2026-07-28";
+  const r = await fetch(ep.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": V, "mcp-method": method, ...(params.name ? { "mcp-name": params.name } : {}) },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientCapabilities": {} } } }),
+  });
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.ok(body.result, method + " " + JSON.stringify(body));
+  return body.result;
+}
+
+/** The default mode, as a new user has it: `search`, one tool through `execute`, a Python cell in a real kernel and the bundled shell. */
+async function codeMode() {
+  const use = (name, args) => mcp("tools/call", { name, arguments: args });
+  const decide = (d) => vscode.commands.executeCommand("_codemcp.testApprovalDecision", d);
+  assert.deepEqual((await mcp("tools/list")).tools.map((t) => t.name).sort(), ["execute", "search"], "code mode is the default");
+  const found = await use("search", { query: "read_file" });
+  assert.deepEqual(found.structuredContent.results[0].inputSchema.required, ["path"], JSON.stringify(found));
+  const read = await use("execute", { action: "call", tool: "read_file", args: { path: "a.txt" } });
+  assert.equal(read.isError, false, JSON.stringify(read));
+  assert.ok(read.content[0].text.includes("hello"), JSON.stringify(read));
+  const cell = { language: "py", sessionId: "suite", code: "r = await tool.read_file(path='a.txt')\nprint('cell', 6 * 7, 'hello' in r.text)" };
+  try {
+    await decide("deny");
+    const denied = await use("execute", cell);
+    assert.equal(denied.structuredContent.error.code, "ApprovalDenied", "a cell runs only after approval: " + JSON.stringify(denied));
+    await decide("allowOnce");
+    const ran = await use("execute", cell);
+    assert.equal(ran.structuredContent.state, "completed", JSON.stringify(ran));
+    assert.equal(ran.structuredContent.stdout.trim(), "cell 42 True", JSON.stringify(ran));
+    const shell = await use("execute", { action: "call", tool: "run_command", args: { command: "for i in 1 2; do printf 'n%s;' $i; done" } });
+    assert.equal(shell.isError, false, JSON.stringify(shell));
+    assert.equal(shell.structuredContent.shell, "embedded", JSON.stringify(shell));
+    assert.equal(shell.structuredContent.exitCode, 0);
+    assert.ok(shell.content[0].text.includes("n1;n2;"), JSON.stringify(shell));
+    const reset = await use("execute", { action: "call", tool: "execute_reset", args: { language: "py", sessionId: "suite" } });
+    assert.equal(reset.isError, false, JSON.stringify(reset));
+  } finally {
+    await decide(undefined);
+  }
+}
+
 exports.run = async function run() {
   const ui = vscode.extensions.getExtension("mewisme.codemcp");
   assert.ok(ui, "the CodeMCP extension is installed");
@@ -31,9 +77,6 @@ exports.run = async function run() {
   assert.equal(waitSetting("timeouts.waitSeconds"), 300);
   assert.equal(waitSetting("approvals.timeoutSeconds"), undefined);
 
-  // This suite calls native tools over MCP, which only direct mode exposes: the user's setting selects it (re-applied after every gateway restart).
-  await vscode.workspace.getConfiguration("codemcp").update("mcp.mode", "direct", vscode.ConfigurationTarget.Global);
-
   assert.deepEqual(await vscode.commands.executeCommand("_codemcp.bridgeCall", "ping", { n: 1 }), { pong: true, echo: { n: 1 } });
   await assert.rejects(() => vscode.commands.executeCommand("_codemcp.bridgeCall", "nope"), /unknown method|UnknownMethod/i);
 
@@ -52,10 +95,17 @@ exports.run = async function run() {
   if (vscode.env.remoteName) assert.equal(info.remoteName, vscode.env.remoteName.split("+")[0] === "wsl" ? "wsl" : info.remoteName);
   assert.equal(info.native.state, "loaded");
 
+  if (!vscode.env.remoteName) await codeMode();
+  // The rest of this suite calls native tools over MCP, which only direct mode exposes: the user's setting selects it (re-applied after every gateway restart).
+  await vscode.workspace.getConfiguration("codemcp").update("mcp.mode", "direct", vscode.ConfigurationTarget.Global);
+
   // The same chain over the real HTTP MCP endpoint (gateway runs in this host only for local windows).
   if (!vscode.env.remoteName) {
     const ep = await endpoint();
     const V = "2026-07-28";
+    const offered = async () => (await mcp("tools/list")).tools.map((t) => t.name);
+    for (let i = 0; i < 80 && !(await offered()).includes("read_file"); i++) await new Promise((r) => setTimeout(r, 250));
+    assert.ok((await offered()).includes("read_file"), "direct mode offers the native tools");
     const call = async (name, args) => {
       const r = await fetch(ep.url, {
         method: "POST",
