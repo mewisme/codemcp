@@ -71,11 +71,33 @@ impl Stderr {
 pub(crate) struct Tree {
     #[cfg(windows)]
     job: std::os::windows::io::OwnedHandle,
+    /// `None` once the leader was reaped and its group killed: the number may then name another group.
     #[cfg(unix)]
-    group: i32,
+    group: Mutex<Option<i32>>,
 }
 
 impl Tree {
+    /// Kills what is left after the direct child was reaped. Later kills do nothing.
+    fn finish(&self) {
+        #[cfg(windows)]
+        self.kill();
+        #[cfg(unix)]
+        {
+            let mut group = self.group.lock().unwrap_or_else(PoisonError::into_inner);
+            Self::signal(group.take());
+        }
+    }
+
+    #[cfg(unix)]
+    fn signal(group: Option<i32>) {
+        if let Some(group) = group {
+            // SAFETY: signalling the process group created for this child.
+            unsafe {
+                libc::killpg(group, libc::SIGKILL);
+            }
+        }
+    }
+
     fn kill(&self) {
         #[cfg(windows)]
         {
@@ -89,9 +111,10 @@ impl Tree {
             };
         }
         #[cfg(unix)]
-        // SAFETY: signalling the process group created for this child.
-        unsafe {
-            libc::killpg(self.group, libc::SIGKILL);
+        {
+            // Held while signalling, so that the group cannot be given up in between.
+            let group = self.group.lock().unwrap_or_else(PoisonError::into_inner);
+            Self::signal(*group);
         }
     }
 }
@@ -255,7 +278,7 @@ pub(crate) fn spawn(
     tokio::spawn(async move {
         let _ = child.wait().await;
         // Descendants must not outlive the server, nor keep its pipes open.
-        owned.kill();
+        owned.finish();
         done.cancel();
     });
     Ok(Spawned {
@@ -358,5 +381,40 @@ fn contain(child: &tokio::process::Child) -> std::io::Result<Tree> {
         .id()
         .and_then(|pid| i32::try_from(pid).ok())
         .ok_or_else(|| std::io::Error::other("the child is gone"))?;
-    Ok(Tree { group: pid })
+    Ok(Tree {
+        group: Mutex::new(Some(pid)),
+    })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{Mutex, Tree};
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::process::Command;
+
+    #[test]
+    fn a_finished_tree_kills_what_is_left_once_and_then_signals_nobody() {
+        let start = || {
+            Command::new("sleep")
+                .arg("60")
+                .process_group(0)
+                .spawn()
+                .unwrap()
+        };
+        let mut left = start();
+        let tree = Tree {
+            group: Mutex::new(Some(i32::try_from(left.id()).unwrap())),
+        };
+        tree.finish();
+        assert_eq!(left.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert_eq!(*tree.group.lock().unwrap(), None);
+
+        // Every later way of ending the tree is without effect.
+        let mut other = start();
+        tree.kill();
+        drop(tree);
+        assert!(other.try_wait().unwrap().is_none());
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
 }
