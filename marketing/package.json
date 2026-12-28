@@ -12,6 +12,7 @@
     "render:scene": "node scripts/render.ts --scene",
     "render:preview": "node scripts/render.ts --preview",
     "render:master": "node scripts/render.ts --master",
+    "render:cover": "remotion still src/index.ts cover docs/cover.jpg --scale=2 --image-format=jpeg --jpeg-quality=92",
     "contact-sheet": "node scripts/contact-sheet.ts",
     "qa": "node scripts/qa.ts"
   },

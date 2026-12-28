@@ -10,6 +10,7 @@ workspace; the product build does not use it.
 |---|---|
 | `out/codemcp-launch-4k60.mp4` | Master, 3840×2160, H.264, AAC 48 kHz stereo |
 | `out/codemcp-launch-1080p60.mp4` | Preview, 1920×1080 |
+| `docs/cover.jpg` | Cover image, 3840×2160: thumbnail, social card, video poster |
 | `docs/contact-sheet.jpg` | 24 representative frames |
 | `docs/CREATIVE.md` | Concept, screenplay, storyboard |
 | `docs/AUDIO.md` | Composition, synthesis, licensing |
@@ -39,6 +40,7 @@ pnpm render:preview           # 1080p60
 pnpm render:master            # 4K60 (same composition at twice the pixel density)
 pnpm render:scene gate        # one scene, silent; add --4k for 2160p
 pnpm still scene-gate out/gate.png --frame=600
+pnpm render:cover             # docs/cover.jpg (src/cover/Cover.tsx)
 pnpm contact-sheet            # docs/contact-sheet.jpg from the preview
 pnpm qa                       # format, constant 60 FPS, frame count, loudness, black/frozen stretches
 pnpm typecheck

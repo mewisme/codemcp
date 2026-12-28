@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Composition, Folder, useDelayRender } from "remotion";
+import { Composition, Folder, Still, useDelayRender } from "remotion";
+import { Cover } from "./cover/Cover.tsx";
 import { fontsReady } from "./design/fonts.ts";
 import { FPS, HEIGHT, WIDTH } from "./design/tokens.ts";
 import { Film, SoloScene } from "./Film.tsx";
@@ -20,6 +21,7 @@ export function Root() {
   return (
     <>
       <Composition id="film" component={Film} durationInFrames={TOTAL} defaultProps={{ soundtrack: true }} {...size} />
+      <Still id="cover" component={Cover} width={WIDTH} height={HEIGHT} />
       <Folder name="scenes">
         {SCENES.map((s) => (
           <Composition key={s.id} id={`scene-${s.id}`} component={SoloScene} durationInFrames={s.duration} defaultProps={{ id: s.id }} {...size} />
