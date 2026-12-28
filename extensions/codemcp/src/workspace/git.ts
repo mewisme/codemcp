@@ -7,14 +7,14 @@ import { splitRelative } from "./fsguard.js";
 import { safeEnv } from "./redact.js";
 
 /** Settings of every Git invocation: no pager, no file-monitor program, no remote helper program. A hook of a commit inherits them. */
-const HOOKED_BASE = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "diff.external=", "-c", "protocol.ext.allow=never"];
+const HOOKED_BASE = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.pager=cat", "-c", "protocol.ext.allow=never"];
 
 /**
  * What every command that is not a commit adds: no hooks, no signature program, no external diff program (a diff that forgets
  * `--no-ext-diff` fails instead of running one), and output that does not depend on the
  * user's settings (names are quoted only when they hold a control character or a quote, empty context lines keep their space).
  */
-const BASE = [...HOOKED_BASE, "-c", "core.hooksPath=", "-c", "log.showSignature=false", "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false"];
+const BASE = [...HOOKED_BASE, "-c", "core.hooksPath=", "-c", "diff.external=", "-c", "log.showSignature=false", "-c", "core.quotePath=false", "-c", "diff.suppressBlankEmpty=false"];
 
 /** No network: in a partial clone Git would start the program its remote names to fetch an object that is missing. */
 const NO_FETCH = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "none" };

@@ -256,6 +256,15 @@ describe("applying", () => {
     expect(existsSync(join(repo, ".git/index.lock"))).toBe(false);
   });
 
+  it("lets a hook use git diff as the user would", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    mkdirSync(join(repo, ".git/hooks"), { recursive: true });
+    writeFileSync(join(repo, ".git/hooks/pre-commit"), "#!/bin/sh\ngit diff --cached | grep -q THREE\n");
+    chmodSync(join(repo, ".git/hooks/pre-commit"), 0o755);
+    const p = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }] }]);
+    expect(sc(await run("git_commit_apply", p))["applied"]).toBe(true);
+  });
+
   it("reports the commits that exist when a later group fails, and never retries or amends", async () => {
     write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
     write("tests/a.test.ts", "test\nmore\n");
