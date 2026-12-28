@@ -3867,7 +3867,6 @@
   "ui.trace_vscode.codemcp_copied_the_stored_content": "CodeMCP: đã sao chép nội dung đã lưu.",
   "ui.trace_vscode.codemcp_export_call_history": "CodeMCP: xuất lịch sử lệnh gọi ({scopeWord})",
   "ui.trace_vscode.codemcp_exported_calls_nothing_was_uploaded": "CodeMCP: đã xuất {exported} lệnh gọi. Không có gì được tải lên.",
-  "ui.trace_vscode.codemcp_exported_the_newest_calls_the": "CodeMCP: đã xuất {newest} lệnh gọi mới nhất (bản xuất bị giới hạn dung lượng). Không có gì được tải lên.",
   "ui.trace_vscode.codemcp_keep_history_for": "CodeMCP: giữ lịch sử trong",
   "ui.trace_vscode.codemcp_removed_calls_from_the_history": "CodeMCP: đã xóa {removed} lệnh gọi khỏi lịch sử. {kept} lệnh gọi đang chạy được giữ lại. Việc ghi vẫn tiếp tục.",
   "ui.trace_vscode.codemcp_storage_limit": "CodeMCP: giới hạn lưu trữ",

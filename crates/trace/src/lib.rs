@@ -9,6 +9,6 @@ pub mod redact;
 mod store;
 
 pub use store::{
-    BeginInfo, CallFilter, CaptureState, ClearScope, Config, FinishInfo, Health, Mark, Policy,
-    PolicyMode, SCHEMA_VERSION, TraceError, TraceStore,
+    BeginInfo, CallFilter, CaptureState, ClearScope, Config, ExportCursor, FinishInfo, Health,
+    Mark, Policy, PolicyMode, SCHEMA_VERSION, TraceError, TraceStore,
 };

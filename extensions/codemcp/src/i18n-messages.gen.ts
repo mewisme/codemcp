@@ -3870,7 +3870,6 @@ export interface Messages {
   "ui.trace_vscode.codemcp_copied_the_stored_content": undefined;
   "ui.trace_vscode.codemcp_export_call_history": { scopeWord: Arg };
   "ui.trace_vscode.codemcp_exported_calls_nothing_was_uploaded": { exported: Arg };
-  "ui.trace_vscode.codemcp_exported_the_newest_calls_the": { newest: Arg };
   "ui.trace_vscode.codemcp_keep_history_for": undefined;
   "ui.trace_vscode.codemcp_removed_calls_from_the_history": { kept: Arg; removed: Arg };
   "ui.trace_vscode.codemcp_storage_limit": undefined;

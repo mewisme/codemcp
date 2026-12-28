@@ -149,7 +149,13 @@ export class IpcClient {
         resp = errorResponse(req, `r${++this.seq}`, we);
       }
     }
-    if (!this.closed) this.socket.write(`${encodeEnvelope(resp)}\n`);
+    if (this.closed) return;
+    let frame: string;
+    try { frame = encodeEnvelope(resp); } catch (e) {
+      // An answer that cannot be sent is still answered: the gateway would wait for its deadline otherwise.
+      frame = encodeEnvelope(errorResponse(req, resp.id, e instanceof ProtocolError ? e.toWire() : { code: "Internal", message: "request failed" }));
+    }
+    this.socket.write(`${frame}\n`);
   }
 
   private handleClosed(): void {

@@ -88,7 +88,7 @@ fn peer_is_owner(_stream: &Stream, _state_dir: &std::path::Path) -> bool {
 }
 
 fn reply(tx: &mpsc::Sender<String>, env: &Envelope) {
-    if let Ok(line) = env.encode() {
+    if let Ok(line) = env.encode_response() {
         let _ = tx.try_send(line);
     }
 }

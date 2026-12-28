@@ -1,3 +1,6 @@
+import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Block } from "../src/ui/presentation/blocks.js";
 import { codeCell, foldLiterals, type CodeLanguage } from "../src/ui/presentation/code-mode.js";
@@ -14,18 +17,24 @@ const editor = vi.hoisted(() => ({
   clipboard: "",
   opened: [] as { path: string; scheme: string }[],
   messages: [] as string[],
+  saveTo: "",
 }));
+vi.mock("../src/ui/flow-vscode.js", () => ({ confirmPick: async () => true, pickItem: async (items: unknown[]) => items.at(-1) }));
 vi.mock("vscode", () => ({
   EventEmitter: class { event = () => undefined; },
   ViewColumn: { Beside: 2 },
-  Uri: { from: (u: { scheme: string; path: string }) => u },
+  ProgressLocation: { Notification: 15 },
+  Uri: { from: (u: { scheme: string; path: string }) => u, file: (fsPath: string) => ({ fsPath }) },
   env: { clipboard: { writeText: async (s: string) => { editor.clipboard = s; } } },
   commands: { registerCommand: (id: string, fn: (arg: unknown) => Promise<void>) => { editor.commands.set(id, fn); return { dispose() {} }; } },
   workspace: {
+    fs: { copy: (from: { fsPath: string }, to: { fsPath: string }) => copyFile(from.fsPath, to.fsPath) },
     registerTextDocumentContentProvider: (_: string, p: typeof editor.provider) => { editor.provider = p; return { dispose() {} }; },
     openTextDocument: async (u: { path: string; scheme: string }) => { editor.opened.push(u); return {}; },
   },
   window: {
+    showSaveDialog: async () => ({ fsPath: editor.saveTo }),
+    withProgress: (_: unknown, work: () => Promise<unknown>) => work(),
     showTextDocument: async () => undefined,
     showErrorMessage: async (m: string) => { editor.messages.push(m); },
     showWarningMessage: async (m: string) => { editor.messages.push(m); },
@@ -226,5 +235,50 @@ describe("editor documents and copy", () => {
     await editor.commands.get("codemcp.trace.openPayload")!(`${SPAN}:code`);
     expect(editor.opened).toHaveLength(0);
     expect(editor.messages).toHaveLength(1);
+  });
+});
+
+describe("exporting the history", () => {
+  async function run(pages: Record<string, unknown>[]) {
+    const dir = await mkdtemp(join(tmpdir(), "codemcp-export-test-"));
+    try {
+      editor.saveTo = join(dir, "out.json");
+      await writeFile(editor.saveTo, "before");
+      editor.messages.length = 0;
+      const asked: unknown[] = [];
+      registerTrace({ subscriptions: [] } as never, {
+        feed: { view: () => traceView({ scope: "all", status: "failed", text: "x" }) } as never,
+        log: () => {},
+        request: async (method, p) => {
+          asked.push([method, p]);
+          const page = pages[asked.length - 1];
+          if (!page) throw new Error("the trace was cleared");
+          return page;
+        },
+      });
+      await editor.commands.get("codemcp.trace.export")!(undefined);
+      return { asked, text: await readFile(editor.saveTo, "utf8"), files: await readdir(dir) };
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
+  const part = (spanId: string, ...payloads: [string, string][]) => ({ spanId, payloads: payloads.map(([kind, text]) => ({ kind, state: "captured", text })) });
+  const pages = [
+    { calls: [part("sp-3", ["input", "i3"]), part("sp-2", ["input", "i2"], ["output", "one "])], nextCursor: { at: 1 } },
+    { calls: [part("sp-2", ["output", "two "])], nextCursor: { at: 2 } },
+    { calls: [part("sp-2", ["output", "three"]), part("sp-1")], nextCursor: null, manifest: { count: 3 } },
+  ];
+
+  it("asks for every page and writes them as one JSON file, joining content that was split", async () => {
+    const r = await run(pages);
+    const query = { scope: "all", text: "x", status: "failed", payloads: true };
+    expect(r.asked).toEqual([null, { at: 1 }, { at: 2 }].map((exportCursor) => ["trace.export", { ...query, exportCursor }]));
+    expect(JSON.parse(r.text)).toEqual({ calls: [part("sp-3", ["input", "i3"]), part("sp-2", ["input", "i2"], ["output", "one two three"]), part("sp-1")], manifest: { count: 3 } });
+    expect(editor.messages).toEqual([expect.stringContaining("exported 3 calls")]);
+  });
+
+  it("leaves the chosen file as it was when a page fails", async () => {
+    const r = await run(pages.slice(0, 2));
+    expect(r.text).toBe("before");
+    expect(r.files).toEqual(["out.json"]);
+    expect(editor.messages).toEqual([expect.stringContaining("the trace was cleared")]);
   });
 });

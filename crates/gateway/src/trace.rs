@@ -7,7 +7,7 @@
 
 use crate::hub::Hub;
 use codemcp_protocol::{Envelope, ErrorCode, ProtocolError};
-use codemcp_trace::{CallFilter, ClearScope, Config as StoreConfig, TraceStore};
+use codemcp_trace::{CallFilter, ClearScope, Config as StoreConfig, ExportCursor, TraceStore};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
@@ -350,10 +350,20 @@ impl Hub {
             "trace.export" => {
                 let f = filter(p, self.scope_of(window, p)?)?;
                 let payloads = p.get("payloads").and_then(Value::as_bool).unwrap_or(false);
+                let from = match p.get("exportCursor").filter(|c| !c.is_null()) {
+                    Some(c) => Some(
+                        serde_json::from_value::<ExportCursor>(c.clone())
+                            .map_err(|_| bad("exportCursor must come from the previous page"))?,
+                    ),
+                    None => None,
+                };
                 let s = Arc::clone(&store);
                 blocking(move || {
-                    let r = s.export(&f, payloads);
-                    if let Ok(v) = &r {
+                    let r = s.export(&f, payloads, from);
+                    // The manifest comes with the last page: only then was everything handed out.
+                    if let Ok(v) = &r
+                        && v.get("manifest").is_some()
+                    {
                         s.record_admin(
                             "admin.exported",
                             json!({"count": v["manifest"]["count"], "payloads": payloads}),

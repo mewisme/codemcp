@@ -437,7 +437,7 @@ fn symlinked_directory_is_refused() {
 }
 
 #[test]
-fn export_is_bounded_and_reredacted_with_manifest() {
+fn export_has_a_manifest_and_payloads_only_on_request() {
     let d = tempfile::tempdir().unwrap();
     let s = open(d.path());
     let span = s.begin(info("run_command"), &json!({"command": "ls"}));
@@ -447,12 +447,75 @@ fn export_is_bounded_and_reredacted_with_manifest() {
         Ok(&json!({"content": [{"type": "text", "text": "ok"}]})),
     );
     s.flush();
-    let e = s.export(&filter(), true).unwrap();
+    let e = s.export(&filter(), true, None).unwrap();
+    assert!(e["nextCursor"].is_null());
     assert_eq!(e["manifest"]["count"], 1);
     assert_eq!(e["manifest"]["includesPayloads"], true);
     assert_eq!(e["calls"][0]["payloads"].as_array().unwrap().len(), 2);
-    let none = s.export(&filter(), false).unwrap();
+    let none = s.export(&filter(), false, None).unwrap();
     assert!(none["calls"][0].get("payloads").is_none());
+}
+
+#[test]
+fn export_pages_stay_small_and_together_hold_every_byte() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.set_policy(&json!({"mode": "debug", "debugMinutes": 5}))
+        .unwrap();
+    // The control characters grow six times as JSON: this one payload fills several pages.
+    let long = "é\u{1}\"line\"\n".repeat(60_000);
+    let mut spans = Vec::new();
+    for text in ["first", &long, "last"] {
+        let span = s.begin(info("a"), &json!({"n": 1}));
+        s.finish(&span, fin("completed"), Ok(&json!(text)));
+        spans.insert(0, span);
+    }
+    s.flush();
+    let mut texts: Vec<(String, String)> = Vec::new();
+    let (mut from, mut pages) = (None, 0);
+    let manifest = loop {
+        let page = s.export(&filter(), true, from.take()).unwrap();
+        assert!(page.to_string().len() < 600 * 1024);
+        pages += 1;
+        for call in page["calls"].as_array().unwrap() {
+            let span = call["spanId"].as_str().unwrap();
+            if texts.last().is_none_or(|(last, _)| last != span) {
+                texts.push((span.to_owned(), String::new()));
+            }
+            for p in call["payloads"].as_array().unwrap() {
+                if p["kind"] == "output" {
+                    texts.last_mut().unwrap().1 += p["text"].as_str().unwrap();
+                }
+            }
+        }
+        match serde_json::from_value(page["nextCursor"].clone()).unwrap() {
+            Some(next) => from = Some(next),
+            None => break page["manifest"].clone(),
+        }
+    };
+    assert!(pages > 2, "{pages}");
+    assert_eq!(manifest["count"], 3);
+    let want: Vec<(String, String)> = spans
+        .into_iter()
+        .zip(["last", &long, "first"].map(str::to_owned))
+        .collect();
+    assert!(texts == want, "a payload was lost, repeated or reordered");
+}
+
+#[test]
+fn an_export_does_not_go_on_after_the_history_was_cleared() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let big = "x".repeat(200_000);
+    for _ in 0..4 {
+        let span = s.begin(info("a"), &json!({}));
+        s.finish(&span, fin("completed"), Ok(&json!(big)));
+    }
+    s.flush();
+    let page = s.export(&filter(), true, None).unwrap();
+    let next = serde_json::from_value(page["nextCursor"].clone()).unwrap();
+    s.clear(ClearScope::All).unwrap();
+    assert!(s.export(&filter(), true, Some(next)).is_err());
 }
 
 #[test]

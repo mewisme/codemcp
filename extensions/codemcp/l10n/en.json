@@ -3927,7 +3927,6 @@
   "ui.trace_vscode.codemcp_copied_the_stored_content": "CodeMCP: copied the stored content.",
   "ui.trace_vscode.codemcp_export_call_history": "CodeMCP: export call history ({scopeWord})",
   "ui.trace_vscode.codemcp_exported_calls_nothing_was_uploaded": "CodeMCP: exported {exported} calls. Nothing was uploaded.",
-  "ui.trace_vscode.codemcp_exported_the_newest_calls_the": "CodeMCP: exported the newest {newest} calls (the export is size-limited). Nothing was uploaded.",
   "ui.trace_vscode.codemcp_keep_history_for": "CodeMCP: keep history for",
   "ui.trace_vscode.codemcp_removed_calls_from_the_history": "CodeMCP: removed {removed} calls from the history. {kept} running calls were kept. Recording continues.",
   "ui.trace_vscode.codemcp_storage_limit": "CodeMCP: storage limit",

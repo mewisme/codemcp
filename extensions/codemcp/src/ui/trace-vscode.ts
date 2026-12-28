@@ -1,11 +1,15 @@
 // The editor side of the call history: read-only documents for stored payloads, the live log, and the human actions
 // (capture settings, export, clear). Every one of them runs in this trusted window; none is reachable by an MCP caller or by
 // anything the Control Center page can name (the page can only pass an allowlisted action id and a validated target).
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 import { confirmPick, pickItem } from "./flow-vscode.js";
 import { codeCell } from "./presentation/code-mode.js";
+import { writeExport } from "./trace-export.js";
 import type { TraceFeed, TraceCall } from "./trace-feed.js";
 
 export const TRACE_SCHEME = "codemcp-trace";
@@ -164,10 +168,17 @@ export function registerTrace(context: vscode.ExtensionContext, d: TraceCommandD
     if (!mode) return;
     const target = await vscode.window.showSaveDialog({ title: t("ui.trace_vscode.export_call_history"), saveLabel: t("common.export"), filters: { JSON: ["json"] }, defaultUri: vscode.Uri.file(`codemcp-activity-${new Date().toISOString().slice(0, 10)}.json`) });
     if (!target) return;
-    const r = await d.request("trace.export", { scope: v.scope, text: v.text, status: v.status === "all" ? "" : v.status, payloads: mode.payloads });
-    await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(JSON.stringify(r, null, 2)));
-    const manifest = (r["manifest"] ?? {}) as { count?: number; truncated?: boolean };
-    void vscode.window.showInformationMessage(manifest.truncated ? t("ui.trace_vscode.codemcp_exported_the_newest_calls_the", { newest: manifest.count ?? 0 }) : t("ui.trace_vscode.codemcp_exported_calls_nothing_was_uploaded", { exported: manifest.count ?? 0 }));
+    // Built in a private temporary folder and copied when it is whole: an export that fails leaves the chosen file as it was.
+    const dir = await mkdtemp(join(tmpdir(), "codemcp-export-"));
+    try {
+      const file = join(dir, "activity.json");
+      const exported = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: t("ui.trace_vscode.export_call_history") }, async () => {
+        const n = await writeExport((m, p) => d.request(m, p), { scope: v.scope, text: v.text, status: v.status === "all" ? "" : v.status, payloads: mode.payloads }, file);
+        await vscode.workspace.fs.copy(vscode.Uri.file(file), target, { overwrite: true });
+        return n;
+      });
+      void vscode.window.showInformationMessage(t("ui.trace_vscode.codemcp_exported_calls_nothing_was_uploaded", { exported }));
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
   const clearHistory = (): Promise<void> => guard(t("ui.trace_vscode.clear_the_history"), async () => {

@@ -17,6 +17,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 const QUEUE: usize = 4096;
 const BATCH: usize = 128;
 const SWEEP_EVERY: u64 = 500;
+/// Encoded size of the calls in one export page: with its envelope it stays well below a protocol frame (1 MiB).
+const EXPORT_PAGE_BYTES: usize = 512 * 1024;
 const STATES_OPEN: &str = "'received','awaiting_approval','dispatched','running'";
 const CALL_COLS: &str = "first_seq, span_id, trace_id, parent_span_id, parent_operation_id, operation_id, tool, category, principal, ingress, workspace, generation, agent_id, attempt, started_ms, finished_ms, status, outcome, approval, mode, duration_ms, summary, input_state, input_bytes, output_state, output_bytes, delivery, last_seq, epoch, resource_id";
 
@@ -294,6 +296,26 @@ pub struct CallFilter {
     pub before_seq: Option<u64>,
     /// Page size (1..=200).
     pub limit: usize,
+}
+
+/// Where an export goes on. Only the store reads it: the caller passes back what the last page gave it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportCursor {
+    epoch: u64,
+    before_seq: Option<u64>,
+    /// Calls exported completely so far.
+    count: u64,
+    part: Option<ExportPart>,
+}
+
+/// The payload an export page ended in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportPart {
+    seq: u64,
+    kind: String,
+    offset: usize,
 }
 
 /// What `clear` removes.
@@ -1062,59 +1084,119 @@ impl TraceStore {
         Ok((rows, head, gap))
     }
 
-    /// Reviewable export bundle. Payload text is passed through the redactor again.
-    pub fn export(&self, f: &CallFilter, payloads: bool) -> Result<Value, TraceError> {
+    /// One page of a reviewable export, newest call first. `nextCursor` is what the next request passes back as `from`; the
+    /// last page has none and carries the manifest. A payload too long for the page ends it, and the next page starts with
+    /// the same call and the rest of that payload. Payload text is passed through the redactor again.
+    pub fn export(
+        &self,
+        f: &CallFilter,
+        payloads: bool,
+        from: Option<ExportCursor>,
+    ) -> Result<Value, TraceError> {
+        let epoch = self.epoch();
+        let mut cursor = from.unwrap_or(ExportCursor {
+            epoch,
+            before_seq: f.before_seq,
+            count: 0,
+            part: None,
+        });
+        if cursor.epoch != epoch {
+            return Err(TraceError::Invalid(
+                "the trace was cleared while it was exported".into(),
+            ));
+        }
         let mut f = f.clone();
-        f.limit = 200;
-        let mut calls = Vec::new();
-        let mut cursor = f.before_seq;
-        let mut bytes = 0usize;
-        let mut truncated = false;
-        'pages: loop {
-            f.before_seq = cursor;
-            let page = self.list(&f)?;
-            for c in page["calls"].as_array().cloned().unwrap_or_default() {
-                let mut entry = c.clone();
-                if payloads && let Some(span) = c["spanId"].as_str() {
-                    let r = lock(&self.shared.reader);
-                    let mut st =
-                        r.prepare("SELECT kind, state, content FROM p.payloads WHERE span_id=?1")?;
-                    let items: Vec<Value> = st
-                        .query_map([span], |x| {
-                            let content: String = x.get(2)?;
-                            let (safe, _) = redact_text(&content);
-                            Ok(json!({"kind": x.get::<_, String>(0)?, "state": x.get::<_, String>(1)?, "text": safe}))
-                        })?
-                        .collect::<Result<_, _>>()?;
-                    entry["payloads"] = Value::Array(items);
-                }
-                bytes += entry.to_string().len();
-                if calls.len() >= 4000 || bytes > 8 * 1024 * 1024 {
-                    truncated = true;
-                    break 'pages;
-                }
-                calls.push(entry);
+        f.before_seq = cursor.before_seq;
+        let (wh, args) = where_clause(&f, true);
+        let r = lock(&self.shared.reader);
+        let mut st = r.prepare(&format!(
+            "SELECT {CALL_COLS} FROM calls {wh} ORDER BY first_seq DESC"
+        ))?;
+        let mut rows = st.query(rusqlite::params_from_iter(args.iter()))?;
+        let mut stored = r.prepare(
+            "SELECT kind, state, content FROM p.payloads WHERE span_id=?1 AND kind>=?2 ORDER BY kind",
+        )?;
+        let mut calls: Vec<Value> = Vec::new();
+        let mut room = EXPORT_PAGE_BYTES;
+        while let Some(row) = rows.next()? {
+            let mut entry = call_json(row);
+            let seq = entry["firstSeq"].as_u64().unwrap_or(0);
+            let size = entry.to_string().len();
+            if !calls.is_empty() && size > room {
+                return Ok(json!({"calls": calls, "nextCursor": cursor}));
             }
-            match page["nextCursor"].as_u64() {
-                Some(n) => cursor = Some(n),
-                None => break,
+            room = room.saturating_sub(size);
+            if payloads {
+                let part = cursor.part.take().filter(|p| p.seq == seq);
+                let (first, mut offset) = part.map_or((String::new(), 0), |p| (p.kind, p.offset));
+                let span = entry["spanId"].as_str().unwrap_or_default();
+                let mut items = Vec::new();
+                let mut texts = stored.query([span, first.as_str()])?;
+                while let Some(x) = texts.next()? {
+                    let (kind, state): (String, String) = (x.get(0)?, x.get(1)?);
+                    let (safe, _) = redact_text(&x.get::<_, String>(2)?);
+                    let skip = if kind == first {
+                        std::mem::take(&mut offset)
+                    } else {
+                        0
+                    };
+                    let text = safe.get(skip..).unwrap_or_default();
+                    let (fits, size) = json_prefix(text, room);
+                    room -= size;
+                    if fits < text.len() {
+                        cursor.part = Some(ExportPart {
+                            seq,
+                            kind: kind.clone(),
+                            offset: skip + fits,
+                        });
+                    }
+                    items.push(json!({"kind": kind, "state": state, "text": &text[..fits]}));
+                    if cursor.part.is_some() {
+                        break;
+                    }
+                }
+                entry["payloads"] = Value::Array(items);
             }
+            calls.push(entry);
+            if cursor.part.is_some() {
+                cursor.before_seq = Some(seq + 1);
+                return Ok(json!({"calls": calls, "nextCursor": cursor}));
+            }
+            cursor.before_seq = Some(seq);
+            cursor.count += 1;
         }
         Ok(json!({
+            "calls": calls,
+            "nextCursor": null,
             "manifest": {
                 "schemaVersion": SCHEMA_VERSION,
                 "exportedAtMs": now_ms(),
                 "storeId": self.shared.store_id,
-                "epoch": self.epoch(),
-                "count": calls.len(),
-                "truncated": truncated,
+                "epoch": epoch,
+                "count": cursor.count,
                 "includesPayloads": payloads,
                 "redaction": "applied at capture and again at export; credential files and image data are never included",
                 "notes": "Heuristic redaction cannot detect every secret. Review before sharing.",
             },
-            "calls": calls,
         }))
     }
+}
+
+/// How much of `text` fits in `room` bytes as part of a JSON string: the byte length, and what it takes there.
+fn json_prefix(text: &str, room: usize) -> (usize, usize) {
+    let mut size = 0;
+    for (i, c) in text.char_indices() {
+        let n = match c {
+            '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+            '\0'..='\u{1f}' => 6,
+            _ => c.len_utf8(),
+        };
+        if size + n > room {
+            return (i, size);
+        }
+        size += n;
+    }
+    (text.len(), size)
 }
 
 fn where_clause(f: &CallFilter, cursor: bool) -> (String, Vec<rusqlite::types::Value>) {

@@ -423,6 +423,54 @@ async fn policy_retention_and_clear_are_window_actions_with_honest_results() {
     g.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_export_larger_than_a_frame_arrives_in_pages() {
+    let dir = temp_state_dir("trace-export");
+    let g = start(cfg(&dir)).await.unwrap();
+    let text = "a \"b\"\n".repeat(25_000);
+    let answer: Responder = Arc::new(move |_| {
+        Some(Ok(
+            json!({"content": [{"type": "text", "text": text}], "structuredContent": {}}),
+        ))
+    });
+    let w = Client::connect(&dir, "wa", answer).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let m = mcp(&dir);
+    for _ in 0..8 {
+        call(&m, "list_files", json!({})).await;
+    }
+    settle(&w, 8).await;
+    let (mut bytes, mut spans, mut cursor) = (0, std::collections::BTreeSet::new(), Value::Null);
+    let manifest = loop {
+        let page = w
+            .request(
+                "trace.export",
+                json!({"scope": "all", "payloads": true, "exportCursor": cursor}),
+            )
+            .await;
+        assert!(page.error.is_none(), "{:?}", page.error);
+        for c in page.payload["calls"].as_array().unwrap() {
+            spans.insert(c["spanId"].as_str().unwrap().to_owned());
+            for p in c["payloads"].as_array().unwrap() {
+                bytes += p["text"].as_str().unwrap().len();
+            }
+        }
+        cursor = page.payload["nextCursor"].clone();
+        if cursor.is_null() {
+            break page.payload["manifest"].clone();
+        }
+        assert!(page.payload.get("manifest").is_none());
+    };
+    assert!(bytes > 1024 * 1024, "{bytes}");
+    assert_eq!((manifest["count"].as_u64(), spans.len()), (Some(8), 8));
+    let bad = w
+        .request("trace.export", json!({"exportCursor": {"epoch": 1}}))
+        .await;
+    assert!(bad.error.is_some());
+    g.shutdown().await;
+}
+
 #[test]
 fn every_advertised_tool_is_classified_for_capture() {
     use codemcp_gateway::trace::{COVERAGE, family};

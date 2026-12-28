@@ -228,6 +228,13 @@ impl Envelope {
         }
         Ok(s)
     }
+
+    /// Encodes a response. One that cannot be sent is replaced by an error response to the same request, so the caller
+    /// learns why instead of waiting for its deadline.
+    pub fn encode_response(&self) -> Result<String, ProtocolError> {
+        self.encode()
+            .or_else(|e| Self::error_response(self.correlation_id.as_deref(), &self.id, e).encode())
+    }
 }
 
 /// Parses and validates one envelope. Order matters: size first, so oversize input is never parsed.
@@ -561,6 +568,20 @@ mod tests {
 
     use super::*;
     use serde::Deserialize;
+
+    #[test]
+    fn a_response_that_is_too_large_is_answered_with_an_error() {
+        let req = Envelope::request("u7", "trace.get", empty_object());
+        let small = Envelope::ok_response(&req, "g1", serde_json::json!({"a": 1}));
+        assert_eq!(small.encode_response(), small.encode());
+        let big = serde_json::json!({"text": "x".repeat(MAX_FRAME_BYTES)});
+        let line = Envelope::ok_response(&req, "g1", big)
+            .encode_response()
+            .unwrap();
+        let got = parse_envelope(line.as_bytes()).unwrap();
+        assert_eq!(got.correlation_id.as_deref(), Some("u7"));
+        assert_eq!(got.error.unwrap().code, ErrorCode::PayloadTooLarge);
+    }
 
     #[derive(Deserialize)]
     struct Case {

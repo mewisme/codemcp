@@ -2,7 +2,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { encodeEnvelope, okResponse, parseEnvelope } from "@codemcp/protocol";
+import { MAX_FRAME_BYTES, encodeEnvelope, makeRequest, okResponse, parseEnvelope, type Envelope } from "@codemcp/protocol";
 import { IpcClient } from "../src/ui/ipc-client.js";
 
 describe("requests that wait for the model provider", () => {
@@ -31,6 +31,38 @@ describe("requests that wait for the model provider", () => {
     expect(allowed["model.endpoint.discover"]).toBeGreaterThan(600_000);
     expect(allowed["model.endpoint.test"]).toBeGreaterThan(600_000);
     expect(allowed["model.endpoint.list"]).toBeLessThanOrEqual(10_000);
+    client.close();
+    peer?.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+});
+
+describe("an answer too large for a frame", () => {
+  it("is sent as an error, so the gateway does not wait for its deadline", async () => {
+    const name = `codemcp-ipc-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const endpoint = process.platform === "win32" ? name : path.join(os.tmpdir(), `${name}.sock`);
+    let peer: net.Socket | undefined;
+    let answered: (e: Envelope) => void = () => undefined;
+    const answer = new Promise<Envelope>((resolve) => { answered = resolve; });
+    const server = net.createServer((s) => {
+      peer = s;
+      let buffer = "";
+      s.setEncoding("utf8");
+      s.on("data", (chunk: string) => {
+        buffer += chunk;
+        for (let i = buffer.indexOf("\n"); i >= 0; i = buffer.indexOf("\n")) {
+          const env = parseEnvelope(buffer.slice(0, i));
+          buffer = buffer.slice(i + 1);
+          if (env.kind === "request") s.write(`${encodeEnvelope(okResponse(env, env.id, {}))}\n`);
+          else answered(env);
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(process.platform === "win32" ? `\\\\.\\pipe\\${endpoint}` : endpoint, resolve));
+    const { client } = await IpcClient.connect({ endpoint, token: "t" } as Parameters<typeof IpcClient.connect>[0], { componentVersion: "1", protocolVersion: 1 } as unknown as Parameters<typeof IpcClient.connect>[1], "w", "Code");
+    client.handle("host.exec", () => Promise.resolve({ text: "x".repeat(MAX_FRAME_BYTES) }));
+    peer?.write(`${encodeEnvelope(makeRequest("g9", "host.exec", {}, {}))}\n`);
+    expect(await answer).toMatchObject({ correlationId: "g9", error: { code: "PayloadTooLarge" } });
     client.close();
     peer?.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
