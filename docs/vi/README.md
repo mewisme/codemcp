@@ -20,7 +20,7 @@ CodeMCP cho phép các MCP client làm việc trực tiếp với workspace bạ
 
 [![Xem video giới thiệu CodeMCP (75 giây): cho AI vào, giữ chìa khóa](../images/codemcp-cover.jpg)](https://youtu.be/bZFc7Q0v4Qk)
 
-CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt động tại nơi chứa dự án (máy local, WSL, SSH hoặc Dev Container) và quản lý Rust gateway chạy cùng môi trường đó. CodeMCP hoạt động với **Microsoft Visual Studio Code** (Stable và Insiders).
+CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt động tại nơi chứa dự án (máy local, WSL, SSH hoặc Dev Container) và quản lý Rust gateway chạy cùng môi trường đó. CodeMCP hoạt động với **Microsoft Visual Studio Code** (Stable).
 
 > [!IMPORTANT]
 > Workspace Trust và hệ thống phê duyệt là **chính sách**, không phải môi trường cách ly (OS sandbox). Lệnh đã được phê duyệt chạy với đầy đủ quyền của người dùng. Đọc [mô hình bảo mật](concepts/security.md) trước khi công khai workspace qua mạng.
@@ -48,7 +48,7 @@ Kernel Python/Bun duy trì trạng thái phía sau `execute` được mô tả t
 
 | Thành phần | Yêu cầu |
 | --- | --- |
-| Editor | Visual Studio Code **1.82.0 trở lên**, Stable hoặc Insiders |
+| Editor | Visual Studio Code **1.82.0 trở lên**, Stable |
 | Gói nền tảng | `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64` (Apple Silicon) và `darwin-x64` (Intel). Các target khác chưa được build |
 | Máy remote | Cài gói dành cho **nền tảng remote**. Remote - WSL có kiểm thử; SSH và Dev Container cùng cơ chế nhưng chưa được kiểm thử đầy đủ ([tương thích](development/compatibility.md)) |
 | Build từ source | Node 22+, pnpm, Rust 1.101.0, CMake ([build và test](development/building-and-testing.md)) |

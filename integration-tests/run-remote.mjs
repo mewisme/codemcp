@@ -3,7 +3,7 @@
 // throw-away profile, and the clean-install smoke suite runs INSIDE the remote extension host (where the extension itself runs).
 // Proves where the extension activates, that its gateway and native module work on the remote host, and that exactly one CodeMCP
 // extension is installed.
-// usage: node run-remote.mjs <wsl-distro> [stable|insiders|<x.y.z>]   (run `node scripts/package.mjs --target linux-x64` first)
+// usage: node run-remote.mjs <wsl-distro> [stable|<x.y.z>]   (run `node scripts/package.mjs --target linux-x64` first)
 import { downloadAndUnzipVSCode } from "@vscode/test-electron";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 const [distro, version = "stable"] = process.argv.slice(2);
-if (!distro) throw new Error("usage: run-remote.mjs <wsl-distro> [stable|insiders|<x.y.z>]");
+if (!distro) throw new Error("usage: run-remote.mjs <wsl-distro> [stable|<x.y.z>]");
 const pkgVersion = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 const vsix = join(root, "dist-vsix", `codemcp-${pkgVersion}-linux-x64.vsix`);
 if (!existsSync(vsix)) throw new Error("missing linux-x64 VSIX; run `node scripts/package.mjs --target linux-x64`");
@@ -24,12 +24,12 @@ const exe = await downloadAndUnzipVSCode(version);
 const editorRoot = [dirname(exe), ...readdirSync(dirname(exe)).map((d) => join(dirname(exe), d))].find((d) => existsSync(join(d, "resources", "app", "product.json")));
 const product = JSON.parse(readFileSync(join(editorRoot, "resources", "app", "product.json"), "utf8"));
 const cli = join(dirname(exe), "bin", `${product.applicationName}${process.platform === "win32" ? ".cmd" : ""}`);
-const serverHome = product.quality === "insider" ? "~/.vscode-server-insiders" : "~/.vscode-server";
+const serverHome = "~/.vscode-server";
 const serverDir = `${serverHome}/bin/${product.commit}`;
-const serverBin = product.quality === "insider" ? "code-server-insiders" : "code-server";
+const serverBin = "code-server";
 const wslPath = (p) => wsl(`wslpath -a '${p.replace(/\\/g, "/")}'`).trim();
 // The remote side needs the server of this exact build: take it from the editor's own download service when it is not there yet.
-wsl(`test -x ${serverDir}/bin/${serverBin} || (mkdir -p ${serverDir} && curl -fsSL https://update.code.visualstudio.com/commit:${product.commit}/server-linux-x64/${product.quality === "insider" ? "insider" : "stable"} | tar xz --strip-components=1 -C ${serverDir})`);
+wsl(`test -x ${serverDir}/bin/${serverBin} || (mkdir -p ${serverDir} && curl -fsSL https://update.code.visualstudio.com/commit:${product.commit}/server-linux-x64/stable | tar xz --strip-components=1 -C ${serverDir})`);
 console.log(`editor: ${product.nameLong} ${product.version} (${product.commit.slice(0, 10)}), remote host: ${distro}`);
 
 const work = mkdtempSync(join(tmpdir(), "codemcp-it-remote-"));

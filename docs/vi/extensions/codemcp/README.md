@@ -20,7 +20,7 @@ Kết nối ChatGPT, Claude hoặc MCP client khác với dự án đang mở tr
 
 [![Xem video giới thiệu CodeMCP (75 giây): cho AI vào, giữ chìa khóa](https://raw.githubusercontent.com/mewisme/codemcp/HEAD/docs/images/codemcp-cover.jpg)](https://youtu.be/bZFc7Q0v4Qk)
 
-Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insiders), local/WSL/SSH/Dev Container.
+Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable), local/WSL/SSH/Dev Container.
 
 ## Những gì bạn có
 
@@ -156,7 +156,7 @@ Các cấu hình khác ở Control Center và VS Code Settings → CodeMCP.
 
 ## Yêu cầu
 
-- VS Code 1.82+ (Stable/Insiders).
+- VS Code 1.82+ (Stable).
 - Gói `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64` (Apple Silicon), `darwin-x64` (Intel). Remote window cần gói cho nền tảng remote; WSL có kiểm thử.
 - Python và Bun tùy chọn cho `execute` (Bun, và Python khi máy chưa có, được tải vào extension storage).
 - Hỗ trợ giao diện English/Tiếng Việt; setting `codemcp.language` có thể ghi đè ngôn ngữ editor.

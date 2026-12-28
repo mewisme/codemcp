@@ -1,5 +1,5 @@
 // The embedded shell in a real VS Code window with the real extension, gateway, workspace host and worker process.
-// usage: node integration-tests/visual/embedded.mjs --out <dir> [--version stable|insiders|x.y.z]
+// usage: node integration-tests/visual/embedded.mjs --out <dir> [--version stable|x.y.z]
 import { join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { answerApproval, approvalPage, close, launch, mcp, openActivity, root, runCommand, screenshot, sleep, vscodeExePath, waitFor } from "./harness.mjs";

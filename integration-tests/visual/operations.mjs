@@ -1,6 +1,6 @@
 // Operations, Permissions, deactivation and the complete-detail approval, in a real VS Code window with the real extension, gateway,
 // workspace host and real child processes: screenshots plus the checks that only a running editor can answer.
-// usage: node integration-tests/visual/operations.mjs --out <dir> [--version stable|insiders|x.y.z]
+// usage: node integration-tests/visual/operations.mjs --out <dir> [--version stable|x.y.z]
 // Real: everything (processes, gateway, Quick Picks, the approval panel). No fixture is used.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";

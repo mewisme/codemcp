@@ -3,7 +3,7 @@
 // the consent page the editor opens: directly (no Quick Pick, no toast), with the scopes as a checklist, closing denies, and two
 // clients at once are queued one page at a time. The origin is the gateway's development loopback origin, enabled by the settings
 // file the gateway reads at start-up (a plain-http issuer is never published through a tunnel).
-// usage: node integration-tests/visual/oauth.mjs --out <dir> [--version 1.149.1|stable|insiders]
+// usage: node integration-tests/visual/oauth.mjs --out <dir> [--version 1.149.1|stable]
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { oauthClient, oauthSeed, freePort } from "./oauth-client.mjs";

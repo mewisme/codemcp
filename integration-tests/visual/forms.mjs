@@ -2,7 +2,7 @@
 // (throw-away profile, never your own): typing survives refreshes, saves reach the real settings file, a change made elsewhere
 // is noticed, a stored secret is never drawn, keyboard operation, themes and widths. Writes a JSON report plus screenshots and
 // exits non-zero on a failed check. Fake tokens only; nothing is enabled, so nothing connects to a cloud service.
-// usage: node integration-tests/visual/forms.mjs --out <dir> [--version 1.149.1|insiders] [--vsix <file>]
+// usage: node integration-tests/visual/forms.mjs --out <dir> [--version 1.149.1] [--vsix <file>]
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ccPage, clearWebviewSize, close, launch, navTo, openActivity, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";

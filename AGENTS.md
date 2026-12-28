@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Overview
-CodeMCP exposes the **one active workspace** of Microsoft VS Code (Stable and Insiders) to MCP clients (local HTTP, OpenAI Secure MCP Tunnel, Cloudflare tunnels). It is an extension, not a standalone program: a managed Rust gateway, a UI extension half (local machine) and a workspace extension half (where the project lives: local, SSH, WSL, container) with a NAPI module. Both halves ship in `extensions/codemcp` (`extensionKind: ["workspace","ui"]`). The default branch `main` is an independent history; `legacy` is a discontinued, unrelated Go product (its tags end in `-legacy`) and must not be touched.
+CodeMCP exposes the **one active workspace** of Microsoft VS Code (Stable) to MCP clients (local HTTP, OpenAI Secure MCP Tunnel, Cloudflare tunnels). It is an extension, not a standalone program: a managed Rust gateway, a UI extension half (local machine) and a workspace extension half (where the project lives: local, SSH, WSL, container) with a NAPI module. Both halves ship in `extensions/codemcp` (`extensionKind: ["workspace","ui"]`). The default branch `main` is an independent history; `legacy` is a discontinued, unrelated Go product (its tags end in `-legacy`) and must not be touched.
 
 ## Architecture & Data Flow
 ```text
@@ -65,7 +65,7 @@ pnpm build:ts                            # tsc -b + esbuild/Vite bundle
 pnpm lint                                # eslint + cargo fmt --check + clippy -D warnings
 pnpm typecheck                           # tsc -b && tsc -p extensions/codemcp/tsconfig.webview.json
 pnpm test                                # test:ts && test:rust (a vitest failure skips Rust)
-pnpm test:host                           # real VS Code 1.82.0 + Stable + Insiders
+pnpm test:host                           # real VS Code 1.82.0 + Stable
 pnpm package && pnpm verify:vsix && pnpm release:manifest   # publishes/signs nothing
 pnpm run audit                           # pnpm audit --prod + cargo deny check
 pnpm versions:check && pnpm verify:notices
@@ -166,7 +166,7 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 - Node ≥ 22, **pnpm 12.23** (workspaces `packages/*`, `extensions/*`, `integration-tests`, `marketing`), TypeScript ~6.0, Rust **1.101.0**, esbuild (cjs, node20, `vscode` external). Install scripts are allow-listed.
 - `engines.vscode ^1.82.0` and `@types/vscode` 1.82.0: newer APIs don't compile; feature-detect in try/catch. Public stable APIs only; no editor-brand detection. Node 18.15 floor: `AbortSignal.any` via `workspace/abort-any.ts`, no `Promise.withResolvers`.
 - Targets `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`; one `.node` + gateway per target. Release builds remap paths (`trim-paths`, `CFLAGS`). Extension and gateway versions and protocol must match.
-- CI jobs: `checks`, `platforms` and `macos` (both call `platform.yml`: nextest Rust tests, Windows in two shards from one archive; `integration` on VS Code 1.82.0 and Stable; `build-test` push only), `audit`, `gate` ("Release gate": needs `checks`, `platforms`, `audit`; macOS never gates), advisory `insiders`, `live-provisioning`, `live-browser`; Python 3.12, Bun 1.4.5, `CODEMCP_REQUIRE_RUNTIMES=1`; actions SHA-pinned.
+- CI jobs: `checks`, `platforms` and `macos` (both call `platform.yml`: nextest Rust tests, Windows in two shards from one archive; `integration` on VS Code 1.82.0 and Stable; `build-test` push only), `audit`, `gate` ("Release gate": needs `checks`, `platforms`, `audit`; macOS never gates), advisory `live-provisioning`, `live-browser`; Python 3.12, Bun 1.4.5, `CODEMCP_REQUIRE_RUNTIMES=1`; actions SHA-pinned.
 - `release.yml`: tag `v<ver>` on the default branch, matching versions, a passed `Release gate` job of `ci` for the commit; publish gated by `vars.CODEMCP_RELEASE_ENABLED`; macOS packages are built and added to the release afterwards, each on its own.
 
 ## Testing & QA

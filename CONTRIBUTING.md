@@ -17,7 +17,7 @@ source maps or secret-looking files.
 
 ## Compatibility rules
 
-- CodeMCP targets **Microsoft Visual Studio Code** (Stable and Insiders). Do not add code, tests or documentation for
+- CodeMCP targets **Microsoft Visual Studio Code** (Stable). Do not add code, tests or documentation for
   other editors, and do not add editor-brand detection.
 - `engines.vscode` is `^1.82.0`. A proposed API is never required; anything newer than the pinned `@types/vscode` is
   feature-detected inside a guard (members may throw, not just be undefined).

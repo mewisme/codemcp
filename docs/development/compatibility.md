@@ -8,7 +8,7 @@ the coverage column.
 
 ## Editors and hosts
 
-CodeMCP supports **Microsoft Visual Studio Code** (Stable and Insiders). Nothing is tested or worked around for other editors.
+CodeMCP supports **Microsoft Visual Studio Code** (Stable). Nothing is tested or worked around for other editors.
 
 The extension is `mewisme.codemcp` with `engines.vscode ^1.82.0` (the oldest VS Code on which the host suite passes) and `extensionKind ["workspace","ui"]`: it runs in exactly one extension host per window, the one where the
 workspace lives. The gateway and the single active workspace are per host machine: a local window and a WSL window each have
@@ -16,8 +16,8 @@ their own.
 
 | Environment | Coverage |
 | --- | --- |
-| VS Code 1.82.0, Stable and Insiders on Windows x64, local window | host suites (tools, browser (Camoufox), views), clean-install smoke |
-| Remote - WSL (Debian, linux-x64 workspace host), Stable and Insiders | `integration-tests/run-remote.mjs`: the Linux package installed on the remote side; one extension, gateway and native module answer. Browser tools through a remote host are not tested |
+| VS Code 1.82.0 and Stable on Windows x64, local window | host suites (tools, browser (Camoufox), views), clean-install smoke |
+| Remote - WSL (Debian, linux-x64 workspace host), Stable | `integration-tests/run-remote.mjs`: the Linux package installed on the remote side; one extension, gateway and native module answer. Browser tools through a remote host are not tested |
 | Linux x64 as a local editor | Rust and TypeScript suites pass; the CI Linux job runs the host suites under a virtual display |
 | Remote - SSH, Dev Containers, Codespaces | not tested (the Remote - WSL runs show the UI and workspace split, not SSH network behavior) |
 | macOS arm64 and x64, Linux arm64 | the packages are built; CI runs the Rust, TypeScript and host suites and a clean-install smoke on a runner of each. Not tried on a real desktop |
@@ -53,7 +53,7 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 | Single active workspace, generation fencing, handoff and blocked states | coordinator, gateway IPC and end-to-end suites including randomized races; real editors |
 | MCP `2026-07-28` and legacy revisions, Tasks extension | own conformance tests plus the official TypeScript SDK and `rmcp` as independent clients |
 | Editor-native tools, approvals, `run_command` terminal | real editors |
-| Permission modes, operations list and stop, Stop eligible & Deactivate | host suite with a real gateway and child process (Windows local and the Linux and macOS CI runners; 1.82.0, Stable, Insiders); not run on SSH or Dev Containers |
+| Permission modes, operations list and stop, Stop eligible & Deactivate | host suite with a real gateway and child process (Windows local and the Linux and macOS CI runners; 1.82.0, Stable); not run on SSH or Dev Containers |
 | Subagents on model APIs | the gateway against a local HTTP test server that replays the documented shapes of OpenAI Chat Completions, OpenAI Responses and Anthropic Messages; real endpoints are not part of automated tests |
 | Browser tools | see the backend table above |
 | OpenAI Secure MCP Tunnel | wire protocol and client against a local control-plane double; the real OpenAI service is not part of automated tests |
@@ -78,5 +78,5 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 Windows runners the tests, host suites on VS Code 1.82.0 and Stable, packaging, `verify:vsix`, clean-install smoke,
 checksums and SBOM, and uploads the packages as artifacts. A separate job runs `pnpm audit --prod` and `cargo deny check`.
 The same per-package jobs (`platform.yml`) run on the macOS arm64 and x64 runners; they do not gate a release, because those
-runners are often unavailable: a release requires only the `Release gate` job. VS Code Insiders runs in an advisory job.
+runners are often unavailable: a release requires only the `Release gate` job.
 Nothing in it publishes.

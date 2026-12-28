@@ -150,13 +150,9 @@ jobs:
       - name: Clean VSIX install (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node integration-tests/smoke.mjs
-        env:
-          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
       - name: Clean VSIX install (Windows, macOS)
         if: runner.os != 'Linux'
         run: node integration-tests/smoke.mjs
-        env:
-          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-vsix-${{ env.TARGET }}

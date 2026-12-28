@@ -6,12 +6,12 @@ Phân biệt rõ **supported** (được sản phẩm nhắm tới), **tested** 
 
 ## Editor và host
 
-CodeMCP hỗ trợ **Microsoft Visual Studio Code** Stable/Insiders; chưa kiểm thử trên editor khác. Extension ID `mewisme.codemcp` với `engines.vscode=^1.82.0` và `extensionKind=["workspace","ui"]`: một extension host duy nhất trong window, tại nơi workspace chạy. Gateway và active workspace có phạm vi theo host; local window và WSL window là hai host khác nhau.
+CodeMCP hỗ trợ **Microsoft Visual Studio Code** Stable; chưa kiểm thử trên editor khác. Extension ID `mewisme.codemcp` với `engines.vscode=^1.82.0` và `extensionKind=["workspace","ui"]`: một extension host duy nhất trong window, tại nơi workspace chạy. Gateway và active workspace có phạm vi theo host; local window và WSL window là hai host khác nhau.
 
 | Môi trường | Mức kiểm thử |
 | --- | --- |
-| Windows x64, VS Code 1.82.0, Stable, Insiders, local | Host suites cho tool, browser (Camoufox) và view; smoke cài sạch |
-| Remote - WSL (Debian Linux x64) Stable/Insiders | `integration-tests/run-remote.mjs`; cài gói Linux phía remote, gateway và native module hoạt động. Chưa test browser qua remote host |
+| Windows x64, VS Code 1.82.0, Stable, local | Host suites cho tool, browser (Camoufox) và view; smoke cài sạch |
+| Remote - WSL (Debian Linux x64) Stable | `integration-tests/run-remote.mjs`; cài gói Linux phía remote, gateway và native module hoạt động. Chưa test browser qua remote host |
 | Linux x64 editor local | Rust/TS suites; Linux CI chạy host suite bằng virtual display |
 | Remote - SSH, Dev Containers, Codespaces | Chưa test; WSL chỉ xác minh tách UI/workspace, không chứng minh SSH network |
 | macOS arm64 và x64, Linux arm64 | Có gói; CI chạy test Rust, TypeScript, host suite và smoke cài sạch trên runner của từng loại. Chưa thử trên máy desktop thật |
@@ -47,7 +47,7 @@ VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và Cyc
 | Workspace duy nhất, generation fencing, handoff, blocked | Coordinator, gateway IPC, E2E với race ngẫu nhiên, editor thật |
 | MCP `2026-07-28` và legacy, Tasks | Conformance riêng, official TypeScript SDK và `rmcp` |
 | Editor tools, approval, terminal `run_command` | Editor thật |
-| Permission mode, operations, Stop eligible & Deactivate | Host suite gateway thật + child process trên Windows và runner CI Linux/macOS, VS Code 1.82/Stable/Insiders; chưa test SSH/Dev Container |
+| Permission mode, operations, Stop eligible & Deactivate | Host suite gateway thật + child process trên Windows và runner CI Linux/macOS, VS Code 1.82/Stable; chưa test SSH/Dev Container |
 | Subagent trên model API | Gateway với HTTP test server cục bộ phát lại hình dạng đã được tài liệu hóa của OpenAI Chat Completions, OpenAI Responses và Anthropic Messages; endpoint thật không nằm trong test tự động |
 | OpenAI Secure MCP Tunnel | Wire protocol/client trên control-plane double; chưa test service OpenAI thật |
 | Cloudflare Quick Tunnel | Mock Edge và live run opt-in `CODEMCP_LIVE_QUICK_TUNNEL=1` trên Windows x64 |
@@ -67,4 +67,4 @@ VSIX chưa được ký mã; kiểm tra toàn vẹn qua `SHA256SUMS.txt` và Cyc
 
 ## CI
 
-`.github/workflows/ci.yml` chạy kiểm tra version/notices, lint, typecheck một lần, và trên runner Linux (x64, arm64) và Windows: tests, host suites trên VS Code 1.82/Stable, package, `verify:vsix`, smoke cài sạch, checksum/SBOM, upload artifacts. Job audit riêng chạy `pnpm audit --prod` và `cargo deny check`. Các job theo gói đó (`platform.yml`) cũng chạy trên runner macOS arm64 và x64; chúng không chặn release vì runner macOS thường thiếu: release chỉ đòi job `Release gate`. VS Code Insiders chạy ở job advisory. **CI kiểm thử không đồng nghĩa publish**; việc phát hành được điều khiển riêng trong workflow release.
+`.github/workflows/ci.yml` chạy kiểm tra version/notices, lint, typecheck một lần, và trên runner Linux (x64, arm64) và Windows: tests, host suites trên VS Code 1.82/Stable, package, `verify:vsix`, smoke cài sạch, checksum/SBOM, upload artifacts. Job audit riêng chạy `pnpm audit --prod` và `cargo deny check`. Các job theo gói đó (`platform.yml`) cũng chạy trên runner macOS arm64 và x64; chúng không chặn release vì runner macOS thường thiếu: release chỉ đòi job `Release gate`. **CI kiểm thử không đồng nghĩa publish**; việc phát hành được điều khiển riêng trong workflow release.

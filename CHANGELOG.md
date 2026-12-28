@@ -216,6 +216,7 @@ All notable changes to CodeMCP for VS Code (the default branch; `legacy` holds a
 
 ### Removed
 
+- **VS Code Insiders is no longer supported or tested**: CodeMCP supports Stable, from 1.82.0.
 - **Website agents and account sign-in** for ChatGPT Web and Gemini Web, with the account pages and commands. Sign-ins saved by earlier versions stay on disk until you delete the profile on the Browser page.
 - **Chat tasks**, with the tool `review_assist`, the **Agents** page and the `codemcp://agents` resources, and joining a plan session as a managed agent.
 - Settings `codemcp.browser.agentMode` and `codemcp.providers.verifyInContext`, which only served these features.

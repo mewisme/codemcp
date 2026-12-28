@@ -1,6 +1,6 @@
 //! Which editor chose which setting of the shared gateway.
 //!
-//! One gateway serves every editor of the OS user: Stable and Insiders, and each VS Code profile, have settings of
+//! One gateway serves every editor of the OS user, and each VS Code profile, have settings of
 //! their own and push them when a window connects. A push marked `onAttach` is only that, not a decision made now, so
 //! it does not replace what another editor with an open window chose; what the owner changes in a window always
 //! applies. Choices are kept in memory, like the tunnels and settings they are about.

@@ -21,7 +21,7 @@ edits, run commands and tests, use Git and debug, all through your editor, and e
 
 [![Watch the 75-second CodeMCP launch video: let AI in, keep the keys](docs/images/codemcp-cover.jpg)](https://youtu.be/bZFc7Q0v4Qk)
 
-Works with **Microsoft Visual Studio Code** (Stable and Insiders), on your machine, WSL, SSH or a Dev Container.
+Works with **Microsoft Visual Studio Code** (Stable), on your machine, WSL, SSH or a Dev Container.
 
 > [!IMPORTANT]
 > Approvals and Workspace Trust are policy, not an OS sandbox: an approved command runs with your full privileges. Read
@@ -49,7 +49,7 @@ Persistent Python and Bun kernels behind `execute` are described in [Execute](do
 
 | | |
 | --- | --- |
-| Editor | Visual Studio Code **1.82.0 or newer** (Stable or Insiders) |
+| Editor | Visual Studio Code **1.82.0 or newer** (Stable) |
 | Platform packages | `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64` (Apple silicon) and `darwin-x64` (Intel). Other targets are not built |
 | Remote hosts | The package for the remote platform is installed on the remote host. Remote - WSL is tested; SSH and Dev Containers use the same mechanism but are not tested ([compatibility](docs/development/compatibility.md)) |
 | Building from source | Node 22+, pnpm, Rust 1.101.0 and CMake ([building and testing](docs/development/building-and-testing.md)) |

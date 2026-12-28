@@ -1,7 +1,7 @@
 // Checks of the presentation that only a running editor can answer, with the real extension, gateway and workspace host:
 // a status click never acts, restart needs its own confirmation, idle refresh load, the page's CSP and focus behaviour, hostile
 // text, and the Subagent page against the real gateway with no model API (no run is started: that would need a paid provider). Writes a JSON report and exits non-zero on
-// a failed check. usage: node integration-tests/visual/verify.mjs --out <dir> [--version 1.149.1|insiders] [--vsix <file>]
+// a failed check. usage: node integration-tests/visual/verify.mjs --out <dir> [--version 1.149.1] [--vsix <file>]
 // With --vsix the extension under test is the installed package instead of this checkout, and the checks that need the development
 // build (fixtures, counters) are skipped.
 import { mkdirSync, writeFileSync } from "node:fs";

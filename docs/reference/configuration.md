@@ -13,7 +13,7 @@ editor's secret storage ([storage.md](storage.md)).
 
 Machine scope means the value is read from user (machine) settings and is not taken from a workspace's `.vscode/settings.json`.
 
-VS Code Stable, Insiders and each VS Code profile have settings of their own but share one gateway. A window that connects sends
+VS Code Stable and each VS Code profile have settings of their own but share one gateway. A window that connects sends
 only what you set in that editor, never a default: it does not turn off a connection, the browser program or telemetry that another
 editor set up. If two open editors set the same thing differently, the first one stays in force until you change it in the other.
 Turning telemetry or `codemcp.browser.allowPrivateNetwork` off always applies, and either ends when the last window of the editors

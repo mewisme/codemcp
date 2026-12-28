@@ -6,5 +6,5 @@
 - **Bugs and feature requests:** use the [issue templates](https://github.com/mewisme/codemcp/issues/new/choose).
 - **Security problems:** follow [SECURITY.md](SECURITY.md); do not file a public issue.
 
-CodeMCP supports Microsoft Visual Studio Code (Stable and Insiders) only. Please include the CodeMCP and VS Code versions and your
+CodeMCP supports Microsoft Visual Studio Code (Stable) only. Please include the CodeMCP and VS Code versions and your
 operating system, and remove tokens, hostnames and personal paths from anything you paste.

@@ -1,7 +1,7 @@
 // Approvals in a real VS Code window with the real extension, gateway and workspace host: the approval page opens directly (no
 // Quick Pick, no toast), "Open in Editor" / "Open Diff" open read-only documents in the group beside it, closing a preview never
 // decides, closing the page denies and the previews go away with it.
-// usage: node integration-tests/visual/approvals.mjs --out <dir> [--version 1.150.0|stable|insiders]
+// usage: node integration-tests/visual/approvals.mjs --out <dir> [--version 1.150.0|stable]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerApproval, approvalPage, click, close, evaluate, key, launch, mcp, openActivity, promptSurfaces, root, runCommand, screenshot, sleep, typeText, vscodeExePath, waitFor } from "./harness.mjs";

@@ -2,7 +2,7 @@
 // approval page with the exact code, the real workspace host runs it in a REAL Python kernel (and, when the Asset Manager could
 // provision it from the official release, a real Bun kernel), a nested tool.write_file asks for its own approval, Operations and
 // Runtimes & Assets show the kernels truthfully, and releasing the workspace leaves no kernel process behind.
-// usage: node integration-tests/visual/eval.mjs --out <dir> [--version 1.149.1|stable|insiders] [--no-bun]
+// usage: node integration-tests/visual/eval.mjs --out <dir> [--version 1.149.1|stable] [--no-bun]
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approvalPage, close, evaluate, key, launch, mcp, openActivity, pageSession, promptSurfaces, root, runCommand, screenshot, sleep, vscodeExePath, waitFor, navTo, answerApproval, answerPageDialog, answerPick } from "./harness.mjs";

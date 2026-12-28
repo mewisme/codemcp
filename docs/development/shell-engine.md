@@ -199,7 +199,7 @@ the one on `PATH`: with Git's tools it answers `MINGW64_NT-…`, which scripts s
 
 ## Verified so far
 
-Windows x64 (worker tests, the real VS Code host suite on Stable, Insiders and 1.82.0, host tests against the real binary, release build, VSIX verification) and Linux x64 under
+Windows x64 (worker tests, the real VS Code host suite on Stable and 1.82.0, host tests against the real binary, release build, VSIX verification) and Linux x64 under
 WSL (worker tests). The worker tests also run on the CI runners for Linux arm64 and macOS arm64 and x64. Windows arm64 and Remote SSH have not been run. Release build size against the
 build before the engine: gateway 14.8 MB to 36.1 MB, VSIX 15.5 MB to 24.6 MB. The worker starts and rejects a missing
 handshake in a few milliseconds. The engine's own differential suite against bash is not run in CodeMCP.

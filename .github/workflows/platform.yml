@@ -190,8 +190,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: runner.os != 'macOS'
         with:
-          # Also restored by the Insiders job of ci.yml.
-          shared-key: integration
+          key: integration
           cache-on-failure: true
           cache-all-crates: true
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -211,17 +210,12 @@ jobs:
         env:
           CODEMCP_REQUIRE_RUNTIMES: "1"
       # Official Microsoft Visual Studio Code only: 1.82.0 (the oldest supported) and Stable (see integration-tests/run.mjs).
-      # Insiders changes daily and runs in the advisory job of ci.yml.
       - name: Extension host tests on VS Code 1.82.0 and Stable (Linux, virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run -a pnpm run test:host
-        env:
-          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
       - name: Extension host tests on VS Code 1.82.0 and Stable
         if: runner.os != 'Linux'
         run: pnpm run test:host
-        env:
-          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
 
   # The release build: the slowest step of the workflow, so it runs beside the tests instead of before them.
   build-test:
@@ -270,13 +264,9 @@ jobs:
       - name: Clean install of the package into VS Code 1.82.0 and Stable (Linux, virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run -a node integration-tests/smoke.mjs
-        env:
-          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
       - name: Clean install of the package into VS Code 1.82.0 and Stable
         if: runner.os != 'Linux'
         run: node integration-tests/smoke.mjs
-        env:
-          CODEMCP_VSCODE_VERSIONS: 1.82.0,stable
       - name: Checksums, SBOM and manifest (nothing is published)
         run: pnpm run release:manifest
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

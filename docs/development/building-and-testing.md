@@ -36,9 +36,9 @@ pnpm build:ts                   # tsc -b + esbuild bundle
 pnpm lint                       # eslint, rustfmt check, clippy -D warnings
 pnpm typecheck                  # tsc -b, and no Node API newer than 18.15 in the extension host
 pnpm test                       # vitest + cargo test --workspace
-pnpm test:host                  # real VS Code: 1.82.0 (oldest supported), Stable, Insiders
+pnpm test:host                  # real VS Code: 1.82.0 (oldest supported) and Stable
 node integration-tests/smoke.mjs        # clean install of dist-vsix/*.vsix, no Rust on PATH
-node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]   # Remote - WSL with the linux-x64 VSIX
+node integration-tests/run-remote.mjs <wsl-distro> [stable|x.y.z]   # Remote - WSL with the linux-x64 VSIX
 pnpm package                    # per-platform VSIX into dist-vsix/
 pnpm verify:vsix                # scan packages for developer paths, credentials, missing licences, binaries that need too new a system
 pnpm audit                      # pnpm audit --prod + cargo deny check

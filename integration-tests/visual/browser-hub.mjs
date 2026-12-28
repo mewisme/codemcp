@@ -5,7 +5,7 @@
 // shows the Focus window card. Writes a JSON report plus screenshots and exits non-zero on a failed check.
 // Camoufox is provisioned by the extension's own Asset Manager from the pinned release unless a check says it could not be; the verified
 // archive is kept in <repo>/.local/camoufox-cache (CODEMCP_ASSET_CACHE) so a second run does not download it again.
-// usage: node integration-tests/visual/browser-hub.mjs --out <dir> [--version 1.149.1|insiders] [--wait-minutes 12] [--locale vi]
+// usage: node integration-tests/visual/browser-hub.mjs --out <dir> [--version 1.149.1] [--wait-minutes 12] [--locale vi]
 import { createServer } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

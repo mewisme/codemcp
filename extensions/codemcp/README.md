@@ -18,7 +18,7 @@ edits, run commands and tests, use Git and debug, all through your editor, and e
 
 [![Watch the 75-second CodeMCP launch video: let AI in, keep the keys](https://raw.githubusercontent.com/mewisme/codemcp/HEAD/docs/images/codemcp-cover.jpg)](https://youtu.be/bZFc7Q0v4Qk)
 
-Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders), on your machine, WSL, SSH or a Dev Container.
+Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable), on your machine, WSL, SSH or a Dev Container.
 
 ## What you get
 
@@ -174,7 +174,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 
 ## Requirements
 
-- Visual Studio Code 1.82.0 or newer (Stable or Insiders).
+- Visual Studio Code 1.82.0 or newer (Stable).
 - Platform packages: `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64` (Apple silicon) and `darwin-x64` (Intel). For remote windows the package for the remote platform is installed on the
   remote host. Remote - WSL is tested.
 - Optional: Python and Bun for `execute` (Bun, and Python when the machine has none, are downloaded into extension storage).

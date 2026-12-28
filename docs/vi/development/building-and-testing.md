@@ -36,9 +36,9 @@ pnpm build:ts                   # tsc -b + esbuild bundle
 pnpm lint                       # ESLint, rustfmt check, clippy -D warnings
 pnpm typecheck                  # tsc -b, và extension host không dùng Node API mới hơn 18.15
 pnpm test                       # vitest + cargo test --workspace
-pnpm test:host                  # VS Code thật: 1.82.0, Stable, Insiders
+pnpm test:host                  # VS Code thật: 1.82.0, Stable
 node integration-tests/smoke.mjs        # Cài VSIX sạch, không cần Rust trên PATH
-node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]  # Remote WSL
+node integration-tests/run-remote.mjs <wsl-distro> [stable|x.y.z]  # Remote WSL
 pnpm package                    # VSIX từng nền tảng trong dist-vsix/
 pnpm verify:vsix                # Kiểm tra developer paths, secrets, giấy phép còn thiếu, binary đòi hệ thống quá mới
 pnpm audit                      # pnpm audit --prod + cargo deny check

@@ -3,7 +3,7 @@
 // CODEMCP_TELEGRAM_BASE_URL. Everything the owner does goes through what a person has: the Control Center buttons, the native
 // Input Box for the bot token, the native Quick Pick confirmations, the themed pairing review page and the keyboard. People on
 // the Telegram side (users 111, 222, 333) are driven through the fake's stdin.
-// usage: node integration-tests/visual/telegram.mjs --out <dir> [--version 1.149.1|stable|insiders]
+// usage: node integration-tests/visual/telegram.mjs --out <dir> [--version 1.149.1|stable]
 // Exit code 0 only when no step failed. A step the harness cannot automate is reported NOT_RUN with its reason, never as PASS.
 import { setPageWidth } from "./dr3-evidence.mjs";
 import { spawn, spawnSync } from "node:child_process";

@@ -1,7 +1,7 @@
 // Activity & Data (the call history) in a real VS Code window with the real extension, gateway and workspace host: real MCP calls
 // go through the real endpoint, and the page must show them live, keep them across a gateway restart, never show a secret, and
 // stay usable at every width and theme. No fixture is used.
-// usage: node integration-tests/visual/activity.mjs --out <dir> [--version stable|insiders|x.y.z]
+// usage: node integration-tests/visual/activity.mjs --out <dir> [--version stable|x.y.z]
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerApproval, close, launch, mcp, openActivity, pageSession, resize, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, navTo, answerModal, answerPick } from "./harness.mjs";
