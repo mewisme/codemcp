@@ -72,8 +72,10 @@ use windows_sys::Win32::{
 		JobObjects::{
 			AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
 			JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-			JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectAssociateCompletionPortInformation,
+			JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_PROCESS_ID_LIST,
+			JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectAssociateCompletionPortInformation,
 			JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+			JobObjectExtendedLimitInformation,
 			QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 		},
 		ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
@@ -341,6 +343,23 @@ impl Job {
 
 	fn leader(&self) -> u32 {
 		self.leader.load(Ordering::Acquire)
+	}
+
+	/// End the job's processes when its last handle closes, at the latest with
+	/// this process. Asked for once the job is to end: what a finished external
+	/// left running on purpose outlives an ordinary run.
+	fn end_on_close(&self) -> io::Result<()> {
+		let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+		info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+		// SAFETY: our job handle; `info` is readable for its size.
+		check(unsafe {
+			SetInformationJobObject(
+				raw(&self.handle),
+				JobObjectExtendedLimitInformation,
+				(&raw const info).cast(),
+				mem::size_of_val(&info) as u32,
+			)
+		})
 	}
 
 	fn terminate(&self) -> io::Result<()> {
@@ -844,6 +863,8 @@ struct Inner {
 	/// Auto-reset event that makes the waiter recompute its deadline.
 	wake:    OwnedHandle,
 	job:     Arc<Job>,
+	/// Set when the external is abandoned; the waiter drops it when done.
+	ending:  Mutex<Option<super::Ending>>,
 }
 
 impl Inner {
@@ -975,12 +996,15 @@ pub(super) fn spawn(shared: &Arc<Shared>, spec: SpawnSpec<'_>) -> io::Result<Box
 		Ok(h) => h,
 		Err(e) => return Err(undo(&process, e)),
 	};
-	let inner = Arc::new(Inner { process, wake, job });
+	let inner = Arc::new(Inner { process, wake, job, ending: Mutex::new(None) });
 	let (w_inner, w_tracker) = (Arc::clone(&inner), Arc::clone(&tracker));
 	let started = thread::Builder::new()
 		.name("obash-wait".into())
 		.stack_size(SMALL_STACK)
-		.spawn(move || wait_loop(&w_inner, &w_tracker));
+		.spawn(move || {
+			wait_loop(&w_inner, &w_tracker);
+			drop(w_inner.ending.lock().take());
+		});
 	if let Err(e) = started {
 		return Err(undo(&inner.process, e));
 	}
@@ -1104,6 +1128,9 @@ pub(crate) fn break_console_groups(pgid: u32) -> bool {
 	sent
 }
 
+/// How often a job whose first process exited is asked whether the rest did.
+const STRAGGLER_STEP: Duration = Duration::from_millis(20);
+
 /// Wait for the exit; meanwhile fire a due KILL. After the exit, a pending
 /// KILL (TERM or abandon) still sweeps stragglers left in the job.
 fn wait_loop(inner: &Inner, tracker: &Tracker) {
@@ -1127,11 +1154,17 @@ fn wait_loop(inner: &Inner, tracker: &Tracker) {
 				let console = *inner.job.console.lock();
 				job::exit_status(code, inner.job.killed.load(Ordering::Acquire), console)
 			};
+			// Read again: the KILL may have been scheduled since.
+			let due = tracker.lock().kill_due().or(due);
 			tracker.exited(status);
 			if let Some(due) = due {
-				thread::sleep(due.saturating_duration_since(Instant::now()));
-				if inner.job.active().unwrap_or(0) > 0 {
-					let _ = inner.job.terminate();
+				while inner.job.active().unwrap_or(0) > 0 {
+					let left = due.saturating_duration_since(Instant::now());
+					if left.is_zero() {
+						let _ = inner.job.terminate();
+						break;
+					}
+					thread::sleep(left.min(STRAGGLER_STEP));
 				}
 			}
 			return;
@@ -1286,8 +1319,12 @@ impl Drop for WinProc {
 			return;
 		}
 		if let Abandon::Escalate { term, .. } = life.abandon(Instant::now(), self.grace()) {
+			// Under the lock: the waiter has not seen the exit, so it still
+			// finds this.
+			*self.inner.ending.lock() = Some(super::Ending::new(&self.shared));
 			drop(life);
 			let job = &self.inner.job;
+			let _ = job.end_on_close();
 			// A suspended job cannot handle a console control event.
 			let _ = job.pause.lock().resume(&Ops(job));
 			if term && job.interrupt(Signal::Term).is_err() {
@@ -1296,6 +1333,12 @@ impl Drop for WinProc {
 			}
 			self.inner.nudge();
 		}
+	}
+}
+
+pub(super) fn end_with_process(shared: &Shared) {
+	for job in shared.state.jobs() {
+		let _ = job.end_on_close();
 	}
 }
 

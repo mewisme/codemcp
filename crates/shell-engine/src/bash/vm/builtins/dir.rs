@@ -31,13 +31,13 @@ fn physical(ctx: &mut Ctx<'_, '_>, o: &Opts<'_>) -> Result<bool, Need> {
 
 /// `dir` made absolute against `cwd` with `.` and `..` resolved textually
 /// (`cd -L`). A URL path ([`url_root_len`]) keeps its `scheme://` root, which
-/// `..` never climbs above. On Windows an MSYS drive alias (`/c/x`) is the
-/// drive path it names.
+/// `..` never climbs above. On Windows an alias (`/c/x`, `/tmp`, `/usr/bin`)
+/// is the Windows path it names.
 pub fn logical(cwd: &[u8], dir: &[u8]) -> BString {
 	#[cfg(windows)]
-	let drive_path = crate::bash::fs::msys_drive_path(dir);
+	let native = crate::bash::fs::posix_alias_path(dir);
 	#[cfg(windows)]
-	let dir: &[u8] = drive_path.as_deref().map_or(dir, Vec::as_slice);
+	let dir: &[u8] = native.as_deref().map_or(dir, Vec::as_slice);
 	#[cfg(windows)]
 	if url_root_len(dir).is_none()
 		&& let (Ok(cwd), Ok(dir)) = (cwd.to_path(), dir.to_path())

@@ -50,6 +50,12 @@ Hành vi đã sửa so với upstream (giữ lại khi cập nhật; test nằm 
 - `grep` chuyển mẫu có tham chiếu ngược cho PCRE2 và in dấu `/` trong tên tệp trên Windows.
 - Các tiện ích tích hợp coi văn bản là UTF-8 khi `LC_ALL`, `LC_CTYPE` và `LANG` đều chưa được đặt (`shell-utils/src/locale.rs`).
 - `find` tính `-mtime`, `-mmin` và dạng đi kèm `-daystart` theo đúng các khoảng thời gian của GNU find.
+- Trên Windows, script chạy theo đường dẫn tuân theo dòng `#!`: `sh`, `bash` và `zsh` chạy trong engine với tùy chọn ghi trên dòng đó; trình thông dịch khác được chạy tại đúng đường dẫn đã ghi, hoặc được tìm theo tên trên `PATH`. Nếu không có, script không chạy (mã 126, hoặc 127 khi dùng `env`). Tệp không có `#!` chạy như script shell.
+- Trên Windows, `PATH` có thể nối bằng `:` hoặc `;`. Dấu `:` đứng sau một chữ cái ổ đĩa đơn lẻ và trước dấu gạch chéo thuộc về ổ đĩa. `$PATH` giữ nguyên nội dung script đã gán; chương trình con nhận danh sách dùng `;` với đường dẫn Windows.
+- Trên Windows, `cd`, `pushd` và `CDPATH` nhận `/tmp`, `/usr` và các thư mục khác của Git for Windows, giống toán hạng tệp. Thiết bị null có metadata (thiết bị ký tự, độ dài 0), và `<(...)` rỗng là một tệp rỗng đối với chương trình native.
+- `wait` nhớ mã thoát của các job đã thu, nên lần `wait PID` thứ hai trả đúng mã đó. `wait` không tham số quên mọi job trừ job cuối, như bash.
+- Phương ngữ zsh: `zparseopts`, `zstyle`, `zformat` và `zregexparse` nạp được mà không cần trình soạn dòng lệnh. `mkdir`, `rm`, `stat` và các tên khác mà module có thể định nghĩa chạy tiện ích đi kèm; `command -v`, `whence` và `which` báo tiện ích đi kèm là builtin. Hàm `TRAPEXIT` và `TRAPxxx` chạy trong shell lồng, subshell và bắt được tín hiệu.
+- Khi một lần chạy đơn bị hủy, mọi thứ do chương trình của nó khởi động đều bị dừng trước khi worker thoát: tiến trình còn chạy một giây sau lệnh hủy bị kill, kể cả tiến trình detached của chương trình đã kết thúc. Chỉ lệnh `nohup` được giữ lại. Lần chạy tự kết thúc sẽ dừng các job nền, nhưng không dừng tiến trình mà một chương trình đã kết thúc để lại.
 
 ## Cập nhật từ upstream
 
@@ -79,7 +85,7 @@ Xem provenance tại [nguồn upstream](upstream-sources.md) và `THIRD_PARTY_NO
 
 ## Dọn process trên Linux
 
-External program do engine spawn chạy session riêng, nên signal tới process group của worker có thể **không** đến chúng. Trên WSL Debian, cancel frame dừng worker và hai external `sleep`; kill cứng riêng worker khiến cả hai `sleep` còn chạy. Vì vậy `terminateTree` liệt kê descendants trước khi gửi signal và kiểm tra kết thúc từng process (`proctree.ts`). Kịch bản này đạt kết quả `gone`, không còn process sống.
+External program do engine spawn chạy session riêng, nên signal tới process group của worker có thể **không** đến chúng. Trên WSL Debian, cancel frame dừng worker và hai external `sleep`; kill cứng riêng worker khiến cả hai `sleep` còn chạy. Trên mọi hệ điều hành, host liệt kê những gì worker đã khởi động trước khi gửi cancel frame, vì khi worker đã kết thúc thì không còn gì liên kết tiến trình con với nó; nếu không có danh sách này, kết quả là `unknown` chứ không phải `gone`. `terminateTree` liệt kê descendants trước khi gửi signal và kiểm tra kết thúc từng process (`proctree.ts`). Kịch bản này đạt kết quả `gone`, không còn process sống.
 
 ## Vì sao không có setting default cho engine?
 

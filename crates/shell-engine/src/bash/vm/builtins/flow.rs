@@ -582,6 +582,8 @@ pub fn wait(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 			let child = ctx.vp.vpid_of(pid);
 			if is_child(ctx, child) {
 				list.push(child);
+			} else if let Some(job) = ctx.k.waited_job(ctx.vp.vpid, |w| w.pid == pid) {
+				list.push(job.vpid);
 			} else {
 				// zsh `bin_fg`: silent under `posixbuiltins`.
 				if !zsh || !ctx.zsh_option(crate::bash::zshopt::ZshOpt::Posixbuiltins)? {

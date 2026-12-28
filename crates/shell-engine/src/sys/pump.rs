@@ -149,8 +149,8 @@ impl Chunk {
 	}
 
 	/// Copy `src` into `dst`. Ready once done: `src` ended and `dst` was
-	/// flushed, or `dst` refused bytes (`EPIPE`, a failed object). Yields
-	/// after [`BURST`] steps.
+	/// flushed (a `<(…)` bridge once the child opened it), or `dst` refused
+	/// bytes (`EPIPE`, a failed object). Yields after [`BURST`] steps.
 	fn poll_copy(
 		&mut self,
 		cx: &mut Context<'_>,

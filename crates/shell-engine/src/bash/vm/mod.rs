@@ -527,6 +527,10 @@ pub struct Kernel {
 	/// started: an earlier script's work, which a cancel of this one spares
 	/// (`Shell::apply_requests`). Set at every root run start; not imaged.
 	pub prior_jobs:         Vec<Vpid>,
+	/// Jobs `wait` collected, oldest first (bash's `bgpids`): a later `wait`
+	/// of the same shell for the same pid answers with the same status. At
+	/// most [`Self::MAX_WAITED`]; not imaged.
+	pub waited:             VecDeque<proc::Waited>,
 	/// The last root run that `exit` or `set -e` ended
 	/// ([`Shell::ended_by_exit`]); not imaged.
 	pub exited:             Option<RunId>,
@@ -674,6 +678,7 @@ impl Kernel {
 			null_input: None,
 			callout_labels: Vec::new(),
 			prior_jobs: Vec::new(),
+			waited: VecDeque::new(),
 			exited: None,
 			exec_signals: HashMap::new(),
 			reported_signal: None,
@@ -887,6 +892,35 @@ impl Kernel {
 		let status = self.proc_state(store, vpid)?.exited()?;
 		self.root.write(store, Change::Del(Key::Proc(vpid)));
 		Some(status)
+	}
+
+	/// How many collected jobs are remembered (bash keeps at least POSIX's
+	/// `CHILD_MAX`).
+	const MAX_WAITED: usize = 1024;
+
+	/// Remember the status of a job `wait` collected, in place of an older one
+	/// that had the same pid.
+	pub fn remember_waited(&mut self, job: proc::Waited) {
+		self
+			.waited
+			.retain(|w| w.shell != job.shell || w.pid != job.pid);
+		if self.waited.len() == Self::MAX_WAITED {
+			self.waited.pop_front();
+		}
+		self.waited.push_back(job);
+	}
+
+	/// The job of `shell` collected earlier that `is` selects.
+	pub fn waited_job(
+		&self,
+		shell: Vpid,
+		is: impl Fn(&proc::Waited) -> bool,
+	) -> Option<proc::Waited> {
+		self
+			.waited
+			.iter()
+			.find(|w| w.shell == shell && is(w))
+			.copied()
 	}
 
 	/// The clock for an event now: the last reading while it is still
@@ -2728,9 +2762,14 @@ impl Shell {
 				None
 			} else {
 				let key = crate::bash::store::TrapKey::Signal(sig);
-				match state::record(cx.store, &self.procs[i], crate::bash::store::Key::Trap(key)) {
-					Ok(Some(Record::Trap { action, .. })) => Some(action.is_empty()),
-					Ok(_) => None,
+				let vp = &self.procs[i];
+				let set = match state::record(cx.store, vp, crate::bash::store::Key::Trap(key)) {
+					Ok(Some(Record::Trap { action, .. })) => Ok(Some(action.is_empty())),
+					Ok(_) => builtins::trap::is_func_trap(cx.store, vp, key).map(|set| set.then_some(false)),
+					Err(err) => Err(err),
+				};
+				match set {
+					Ok(set) => set,
 					Err(err) => {
 						self.k.fail(err);
 						return;

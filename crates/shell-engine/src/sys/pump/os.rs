@@ -612,10 +612,7 @@ mod imp {
 		pub fn poll_flush(&mut self, cx: &Context<'_>) -> Poll<io::Result<()>> {
 			match self {
 				Self::End(e) => e.poll_flush(cx),
-				Self::Bridge(b) => b
-					.chosen
-					.as_mut()
-					.map_or(Poll::Ready(Ok(())), |e| e.poll_flush(cx)),
+				Self::Bridge(b) => b.poll_flush(cx),
 			}
 		}
 
@@ -730,15 +727,30 @@ mod imp {
 			}
 		}
 
-		/// The child reads: the newest connection still open once settled.
+		/// The child reads: write to the connection it uses.
 		fn poll_write(&mut self, cx: &Context<'_>, data: &[u8]) -> Poll<io::Result<usize>> {
-			loop {
-				if let Some(end) = &mut self.chosen {
-					return end.poll_write(cx, data);
-				}
-				if let Err(e) = self.poll_listen(cx) {
-					return Poll::Ready(Err(e));
-				}
+			std::task::ready!(self.poll_choose(cx))?.poll_write(cx, data)
+		}
+
+		/// All that was written reached the child. One that reads but has not
+		/// opened the pipe yet still has to find it there, also when nothing
+		/// was written: the end of the file is told by closing the connection
+		/// it uses.
+		fn poll_flush(&mut self, cx: &Context<'_>) -> Poll<io::Result<()>> {
+			if self.child_reads {
+				return std::task::ready!(self.poll_choose(cx))?.poll_flush(cx);
+			}
+			self
+				.chosen
+				.as_mut()
+				.map_or(Poll::Ready(Ok(())), |e| e.poll_flush(cx))
+		}
+
+		/// The connection a reading child uses: the newest one still open once
+		/// settled.
+		fn poll_choose(&mut self, cx: &Context<'_>) -> Poll<io::Result<&mut WinEnd>> {
+			while self.chosen.is_none() {
+				self.poll_listen(cx)?;
 				let newest = self
 					.listeners
 					.iter()
@@ -768,6 +780,10 @@ mod imp {
 					l.since = None;
 				}
 			}
+			self
+				.chosen
+				.as_mut()
+				.map_or(Poll::Pending, |end| Poll::Ready(Ok(end)))
 		}
 
 		/// The child writes: the first connection that delivers bytes.

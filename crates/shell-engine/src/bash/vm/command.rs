@@ -22,7 +22,7 @@ use super::{
 	proc::{
 		AssignValue, Awaited, BangStage, DeferPhase, ExecAs, ExecState, Frame, FrameKind, JobLookup,
 		JobState, Live, PathSearch, PendingWrite, Probe, ProbeResult, Scratch, ScriptKind, Slot,
-		Stage, Target, Transfer, Vproc,
+		Stage, Target, Transfer, Vproc, Waited,
 	},
 	state::{self, Level, Scope, Var, VarMap},
 	xtrace,
@@ -73,6 +73,7 @@ impl ExecState {
 			via_command: false,
 			resume: false,
 			resumed: 0,
+			interpreted: 0,
 		}
 	}
 
@@ -104,6 +105,7 @@ impl ExecState {
 			via_command,
 			resume,
 			resumed,
+			interpreted,
 		} = self;
 		*stage = Stage::Expand;
 		*old_tag = tag;
@@ -130,6 +132,7 @@ impl ExecState {
 		*via_command = false;
 		*resume = false;
 		*resumed = 0;
+		*interpreted = 0;
 	}
 }
 
@@ -1821,8 +1824,9 @@ fn assign_now(
 
 /// The host's resolution of `name` with this shell's builtin table applied:
 /// a builtin `enable -n` disabled is not found, a loaded one (`enable -f`)
-/// is a builtin.
-fn resolve(
+/// is a builtin. A zsh module's builtin the shell does not have (`mkdir`
+/// without zsh/files) leaves the name to the host's utility.
+pub(super) fn resolve(
 	k: &mut Kernel,
 	cx: &mut Cx<'_>,
 	vp: &Vproc,
@@ -1837,8 +1841,18 @@ fn resolve(
 	};
 	Ok(match builtins::misc::usable(k, cx.store, vp, name, host)? {
 		Some(id) => Resolved::Intrinsic(id),
-		None if host.is_some() => Resolved::NotFound,
-		None => resolved,
+		None => match host {
+			// The bash dialect has no module builtins: there the name is the
+			// utility.
+			Some(id) if builtins::zsh_module::module_of(id).is_some() => {
+				match cx.host.resolve(BStr::new(name), crate::bash::ids::ModeId::Bash, rctx) {
+					Resolved::Intrinsic(_) => Resolved::NotFound,
+					utility => utility,
+				}
+			},
+			Some(_) => Resolved::NotFound,
+			None => resolved,
+		},
 	})
 }
 
@@ -2146,15 +2160,23 @@ fn lookup(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, typeset: bool
 				{
 					// A deferred command whose shadowed program `PATH` lacks:
 					// the host's own command after all.
-					cx.host
-						.resolve(BStr::new(&name), exec::mode_of(vp), rctx)
-						.into()
+					resolve(k, cx, vp, &name, exec::mode_of(vp), rctx)
+						.map_or(Target::NotFound, Target::from)
 				} else if exec.exec_as.is_none()
 					&& vp.lineage.detached
 					&& cx.host.resolve(BStr::new(&name), exec::mode_of(vp), rctx) == Resolved::SelfShell
 				{
 					// A detached tree's shell `PATH` lacks: the engine's own.
 					Target::SelfShell
+				} else if exec.exec_as.is_none()
+					&& exec.via_command
+					&& vp.mode.dialect() == crate::bash::ids::Dialect::Zsh
+					&& let Ok(found @ (Resolved::Tool(_) | Resolved::Native(_) | Resolved::SelfShell)) =
+						resolve(k, cx, vp, &name, exec::mode_of(vp), rctx)
+				{
+					// zsh `command NAME` runs a program: the host's utility
+					// stands in for the one `PATH` lacks.
+					found.into()
 				} else if exec.exec_as.is_none()
 					&& !has_not_found_hook(cx, vp)
 					&& let Some(native) = cx.host.fallback(BStr::new(&name))
@@ -4483,11 +4505,18 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 			while let Some(&v) = st(vp).wait_for.first() {
 				// `wait -p` names the child by the pid the user knows (its
 				// program's OS pid), read before the job is forgotten.
-				let shown = vp.shown_pid(v);
+				let mut shown = vp.shown_pid(v);
 				if let Some(s) = k.proc_collect(cx.store, v) {
 					last = s;
+					// Not a nested shell's end, which no `wait` asked for.
+					if matches!(st(vp).target, Some(Target::Intrinsic(IntrinsicId::Wait))) {
+						remember_job(k, vp, v, s);
+					}
 					forget_job(vp, v);
 					exec::reap_coproc(k, vp, cx, v);
+				} else if let Some(job) = k.waited_job(vp.vpid, |w| w.vpid == v) {
+					last = job.status;
+					shown = job.pid;
 				} else if let (false, Some(JobState::Stopped(sig))) =
 					(force, vp.jobs.by_vpid(v).map(|j| j.state))
 				{
@@ -4505,8 +4534,16 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 			last
 		},
 		Some(Awaited::AllJobs) => {
+			// The jobs collected earlier are forgotten with the finished ones
+			// below; the last one's status stays known.
+			let last = vp.last_bg;
+			k.waited
+				.retain(|w| w.shell != vp.vpid || last.is(w.vpid));
 			while let Some(&v) = st(vp).wait_for.first() {
-				if k.proc_collect(cx.store, v).is_some() {
+				if let Some(s) = k.proc_collect(cx.store, v) {
+					if last.is(v) {
+						remember_job(k, vp, v, s);
+					}
 					exec::reap_coproc(k, vp, cx, v);
 				} else if !matches!(vp.jobs.by_vpid(v).map(|j| j.state), Some(JobState::Stopped(_))) {
 					// A job stopped meanwhile is skipped (job control).
@@ -4519,7 +4556,6 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 			// async status until it is waited for or reported). A job this
 			// shell just killed is still being reaped when bash's `wait`
 			// looks, so that wait collects it (jobs.tests).
-			let last = vp.last_bg;
 			let done: Vec<crate::bash::ids::Vpid> = vp
 				.jobs
 				.iter()
@@ -4534,7 +4570,11 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 				.map(|j| j.vpid)
 				.collect();
 			for v in done {
-				k.proc_collect(cx.store, v);
+				if let Some(s) = k.proc_collect(cx.store, v)
+					&& last.is(v)
+				{
+					remember_job(k, vp, v, s);
+				}
 				forget_job(vp, v);
 			}
 			st(vp).status
@@ -4557,6 +4597,7 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 			};
 			let shown = vp.shown_pid(v);
 			k.proc_collect(cx.store, v);
+			remember_job(k, vp, v, status);
 			forget_job(vp, v);
 			st(vp).wait_for.clear();
 			exec::reap_coproc(k, vp, cx, v);
@@ -4672,6 +4713,16 @@ fn await_(k: &mut Kernel, vp: &mut Vproc, cx: &mut Cx<'_>, op: Op, line: u32) ->
 	s.status = status;
 	s.stage = Stage::Output;
 	None
+}
+
+/// `wait` collected job `v`: bash answers a later `wait` for its pid with the
+/// same status (call it before [`forget_job`], which drops the pid it is known
+/// by). zsh forgets it.
+fn remember_job(k: &mut Kernel, vp: &Vproc, v: crate::bash::ids::Vpid, status: i32) {
+	if vp.mode.dialect() == crate::bash::ids::Dialect::Bash {
+		let pid = vp.shown_pid(v);
+		k.remember_waited(Waited { shell: vp.vpid, pid, vpid: v, status });
+	}
 }
 
 /// Drop the job led by `v` from the table once it was waited for (bash
@@ -4962,8 +5013,127 @@ fn looks_binary(text: &[u8]) -> bool {
 	line.contains(&0)
 }
 
-/// Run a text file the OS would not execute as a script, as bash does: a
-/// new shell started from the command's environment
+/// How many `#!` interpreters may be scripts themselves before the command
+/// fails, as Linux limits it.
+const MAX_INTERPRETERS: u8 = 5;
+
+/// Run script `path` with the interpreter `bang` names, as the kernel does
+/// where it reads `#!` lines (Windows does not): a shell of the engine's own
+/// in process with the line's options, another interpreter that exists where
+/// the line says, else (`/usr/bin/env NAME`, or no such file, as
+/// `/usr/bin/python3` on Windows) the program of its name on `PATH` or the
+/// host's utility. Without one nothing runs: `bad interpreter`, status 126.
+fn run_interpreter(
+	k: &mut Kernel,
+	vp: &mut Vproc,
+	cx: &mut Cx<'_>,
+	line: u32,
+	path: &BString,
+	bang: &crate::sys::shebang::Shebang<'_>,
+) -> Option<Flow> {
+	use crate::sys::shebang::Launch;
+	let name = st(vp).argv[0].clone();
+	let file = if names_path(k, &name) {
+		name
+	} else {
+		path.clone()
+	};
+	let launch = bang.launch();
+	let argv = launch.argv(BStr::new(&file), &st(vp).argv[1..]);
+	let own_shell = matches!(launch, Launch::SelfShell { .. });
+	if own_shell && !cx.host.defers_to_path(BStr::new(&argv[0]), &argv) {
+		return match script_env(k, cx, vp, path) {
+			Ok(env) => super::nested::start_as(k, vp, cx, line, &env, &argv),
+			Err(flow) => Some(flow),
+		};
+	}
+	let looped = st(vp).interpreted == MAX_INTERPRETERS;
+	let mut target = None;
+	if !looped {
+		if let Launch::Path { path: interp, .. } = &launch {
+			let interp = absolute(&vp.cwd, interp);
+			match command_probe(k, cx, vp, &Probe::Access { path: interp.clone(), mode: 4 }) {
+				Err(key) => return Some(Flow::Block(key)),
+				Ok(ProbeResult::Ok(true)) => target = Some(Target::External(interp)),
+				Ok(_) => {},
+			}
+		}
+		if target.is_none()
+			&& let Launch::Search { name, .. } | Launch::SelfShell { name, .. } =
+				launch.clone().for_windows()
+		{
+			let search = state::lookup(&k.root, cx.store, vp, b"PATH")
+				.ok()
+				.flatten()
+				.and_then(|v| v.as_scalar().map(BString::from))
+				.unwrap_or_default();
+			let probe = Probe::Path { name: BString::from(name), path: search };
+			let rctx = ResolveCtx { has_slash: false, via: Via::Plain };
+			match command_probe(k, cx, vp, &probe) {
+				Err(key) => return Some(Flow::Block(key)),
+				Ok(ProbeResult::Path(Some(found))) => {
+					target = Some(Target::External(absolute(&vp.cwd, &found)));
+				},
+				// A process image cannot be a utility of the host.
+				Ok(_) if st(vp).exec_as.is_none() => {
+					target = match cx.host.resolve(name, crate::bash::ids::ModeId::Bash, rctx) {
+						found @ (Resolved::Tool(_) | Resolved::Native(_)) => Some(found.into()),
+						_ => None,
+					};
+				},
+				Ok(_) => {},
+			}
+		}
+	}
+	let Some(target) = target else {
+		let env = matches!(launch, Launch::Search { .. });
+		let msg = if looped {
+			format!("{file}: {}: bad interpreter: Too many levels of symbolic links", bang.interpreter)
+		} else if env {
+			format!("{}: '{}': No such file or directory", bang.interpreter, argv[0])
+		} else {
+			format!("{file}: {}: bad interpreter: No such file or directory", bang.interpreter)
+		};
+		k.diag(cx, vp, line, Diag::Usage { msg: msg.into() });
+		let s = st(vp);
+		s.status = if env && !looped { 127 } else { 126 };
+		// Written while the command's redirections are in place.
+		s.stage = Stage::Output;
+		exec_failed(k, cx, vp);
+		return None;
+	};
+	let s = st(vp);
+	s.interpreted += 1;
+	s.argv = argv;
+	s.target = Some(target);
+	// `exec -a NAME` and `exec -l` name the script, which the interpreter gets
+	// by its path.
+	if let Some(how) = &mut s.exec_as {
+		how.argv0 = None;
+		how.login = false;
+	}
+	None
+}
+
+/// The environment script `path` is given (`exec -c`: none).
+fn script_env(
+	k: &mut Kernel,
+	cx: &mut Cx<'_>,
+	vp: &mut Vproc,
+	path: &BString,
+) -> Result<EnvView, Flow> {
+	if st(vp).exec_as.as_ref().is_some_and(|e| e.clear_env) {
+		return Ok(EnvView::new(Vec::new()));
+	}
+	build_env(k, cx, vp, Some(path)).map_err(|err| {
+		k.fail(err);
+		Flow::Discard(1)
+	})
+}
+
+/// Run a text file the OS would not execute as a script, as bash does: with
+/// the interpreter its `#!` line names ([`run_interpreter`]), else in a new
+/// shell started from the command's environment
 /// ([`super::nested::start_script`]); wait for it.
 fn run_script_file(
 	k: &mut Kernel,
@@ -4996,6 +5166,11 @@ fn run_script_file(
 		exec_failed(k, cx, vp);
 		return None;
 	}
+	if k.engine.config().platform == crate::bash::ids::Platform::Windows
+		&& let Some(bang) = crate::sys::shebang::parse(&head)
+	{
+		return run_interpreter(k, vp, cx, line, &path, &bang);
+	}
 	let text = if head.len() < EXEC_HEADER_PROBE_BYTES || probe::dev_fd(&path).is_some() {
 		head
 	} else {
@@ -5014,17 +5189,10 @@ fn run_script_file(
 			Ok(_) => BString::default(),
 		}
 	};
-	// The environment the program would have been given (`exec -c`: none).
-	let env = if st(vp).exec_as.as_ref().is_some_and(|e| e.clear_env) {
-		EnvView::new(Vec::new())
-	} else {
-		match build_env(k, cx, vp, Some(&path)) {
-			Ok(env) => env,
-			Err(err) => {
-				k.fail(err);
-				return Some(Flow::Discard(1));
-			},
-		}
+	// The environment the program would have been given.
+	let env = match script_env(k, cx, vp, &path) {
+		Ok(env) => env,
+		Err(flow) => return Some(flow),
 	};
 	// `$0` is the file bash tried: a name with `/` as written, else the
 	// PATH (or hash table) result.
@@ -5257,6 +5425,11 @@ fn zsh_refused(
 ) -> Option<Flow> {
 	let err = std::io::Error::from_raw_os_error(code);
 	let enoexec = is_enoexec(&err, k.engine.config().platform);
+	if enoexec && k.engine.config().platform == crate::bash::ids::Platform::Windows {
+		// No interpreter is where a `#!` line says: found as for bash.
+		st(vp).target = Some(Target::Script(path.clone()));
+		return None;
+	}
 	let status = if enoexec { 126 } else { 127 };
 	let name = st(vp).argv[0].clone();
 	let pth = if names_path(k, &name) {
@@ -5426,6 +5599,14 @@ fn build_env(
 			if let (None, AssignValue::Scalar(v)) = (index, value) {
 				pairs.retain(|(n, _)| n != name);
 				pairs.push((name.clone(), v.clone()));
+			}
+		}
+	}
+	if k.engine.config().platform == crate::bash::ids::Platform::Windows {
+		// What the script built with `:` is one entry to a Windows program.
+		for (_, value) in pairs.iter_mut().filter(|(n, _)| n == b"PATH") {
+			if let Some(list) = probe::windows_path_list(value) {
+				*value = list;
 			}
 		}
 	}

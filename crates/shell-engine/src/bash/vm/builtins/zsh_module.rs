@@ -973,6 +973,11 @@ impl Tables {
 		}
 		busy.push(name.clone());
 		for d in self.mods[i].deps.clone().unwrap_or_default() {
+			// zsh/zutil names the completion system only for the features the
+			// two share; a tool shell has neither it nor the line editor.
+			if self.refuses(&d) {
+				continue;
+			}
 			if self.load_module_inner(msgs, &d, None, silent, busy) == 1 {
 				busy.pop();
 				return 1;
@@ -1018,12 +1023,16 @@ impl Tables {
 			.all(|r| self.require_module(msgs, r.as_bytes(), None, false) != 1)
 	}
 
+	/// Whether module `name` does not load in this shell ([`EDITOR_MODULES`]).
+	fn refuses(&self, name: &[u8]) -> bool {
+		self.tool.0 && EDITOR_MODULES.iter().any(|m| m.as_bytes() == name)
+	}
+
 	/// zsh `do_load_module`/`module_linked`: whether the module's code
 	/// exists, with zsh's message when it does not.
 	fn can_load(&self, msgs: &mut Vec<Msg>, name: &[u8], silent: bool) -> bool {
-		let refused = self.tool.0 && EDITOR_MODULES.iter().any(|m| m.as_bytes() == name);
 		match def(name) {
-			Some(d) if d.provided && !refused => true,
+			Some(d) if d.provided && !self.refuses(name) => true,
 			Some(_) => {
 				if !silent {
 					msgs.push(Msg::Unavailable(name.into()));

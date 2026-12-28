@@ -103,10 +103,11 @@ fn on_windows(ctx: &Ctx<'_, '_>) -> bool {
 /// directory stack): `/` separators (zsh's path code, `:h`/`:t` and `%~`
 /// split on `/`, and Windows takes either), the `\\?\` prefix of a
 /// resolved path dropped ([`plain_windows_path`]; a path that keeps it is
-/// left as is, `\` being its only separator), and a root-relative `/x` on
-/// the drive of `cwd`.
+/// left as is, `\` being its only separator), a POSIX alias (`/tmp`, `/c/x`)
+/// the path it names, and a root-relative `/x` on the drive of `cwd`.
 pub(crate) fn windows_spelling(path: &[u8], cwd: &[u8]) -> BString {
-	let path = plain_windows_path(path);
+	let native = crate::bash::fs::posix_alias_path(path);
+	let path = plain_windows_path(native.as_deref().map_or(path, Vec::as_slice));
 	if path.starts_with(br"\\?\") {
 		return BString::from(path.into_owned());
 	}

@@ -77,6 +77,21 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
 - `grep` hands patterns with back-references to PCRE2, and prints `/` in names on Windows.
 - Text is UTF-8 for the bundled utilities when `LC_ALL`, `LC_CTYPE` and `LANG` are unset (`shell-utils/src/locale.rs`).
 - `find` measures `-mtime`, `-mmin` and their `-daystart` forms in GNU find's windows.
+- Scripts started by path on Windows follow their `#!` line: `sh`, `bash` and `zsh` run in the engine with the options of the
+  line, another interpreter where the line says or by its name on `PATH`. Without it the script does not run (126, or 127
+  after `env`). A file without `#!` runs as a shell script.
+- `PATH` on Windows may be extended with `:` or `;`. A `:` after a single drive letter and before a slash belongs to the
+  drive. `$PATH` keeps the text the script assigned; programs get the list with `;` and Windows paths.
+- `cd`, `pushd` and `CDPATH` on Windows take `/tmp`, `/usr` and the other Git for Windows directories, as file operands do.
+  The null device has metadata (a character device of length 0), and an empty `<(...)` is an empty file to native programs.
+- `wait` remembers the status of the jobs it collected, so a second `wait PID` answers with it. `wait` without operands
+  forgets all but the last job, as bash does.
+- zsh dialect: `zparseopts`, `zstyle`, `zformat` and `zregexparse` load without the line editor. `mkdir`, `rm`, `stat` and the
+  other names a module could define run the bundled utility, and `command -v`, `whence` and `which` report bundled utilities
+  as builtins. `TRAPEXIT` and `TRAPxxx` functions run in nested shells and subshells and catch signals.
+- A cancelled one-shot run ends everything its programs started before the worker exits: what still runs one second after the
+  cancel is killed, also a detached process of a program that has finished. Only `nohup` commands are left. A run that ends
+  by itself ends its background jobs, but not what a finished program left running.
 
 ## Updating from upstream
 
@@ -135,7 +150,8 @@ is condensed) and, remembered from `test_run`, to the output tail of `test_failu
 
 Externals the engine starts run in their own session, so a signal to the worker's process group does not reach them.
 Checked under WSL Debian: a cancel frame ends the worker and both external `sleep` processes; a hard kill of the worker alone
-left both running. `terminateTree` therefore lists a POSIX process's descendants before it signals the group and signals
+left both running. The host lists what the worker started before it sends the cancel frame, on every system, because
+nothing links a process to a worker that has ended; without that list the outcome is `unknown`, not `gone`. `terminateTree` lists a POSIX process's descendants before it signals the group and signals
 and probes them too (`proctree.ts`); the same scenario then ends with outcome `gone` and no survivors.
 
 ## Why there is no settings default

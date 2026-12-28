@@ -1458,7 +1458,7 @@ pub fn fill_cmdnamtab(ex: &mut Expander<'_, '_>) -> X<()> {
 	// once all are answered: each answer re-runs the expansion, which
 	// otherwise rebuilt the names of every directory listed before it.
 	let mut lists: Vec<(&[u8], usize)> = Vec::new();
-	for dir in path.split(|&c| c == crate::bash::vm::probe::path_separator(platform)) {
+	for dir in crate::bash::vm::probe::path_entries(&path, platform) {
 		// zsh `isrelative`: not absolute, or with a `.` or `..` component.
 		let absolute = dir.first() == Some(&b'/')
 			|| (windows && crate::bash::vm::probe::is_windows_absolute(dir));
@@ -1866,6 +1866,8 @@ fn set_functions(ex: &mut Expander<'_, '_>, value: PValue) -> X<()> {
 			});
 			continue;
 		};
+		// A function named `TRAPNAL` is that trap.
+		crate::bash::vm::builtins::trap::func_changing(ex.k, ex.cx, ex.vp, &name, true)?;
 		f.name = name;
 		let line = ex.line;
 		let _ = crate::bash::vm::builtins::define_function(ex.k, ex.vp, ex.cx, &f, line, false);

@@ -15,13 +15,14 @@ use std::{
 
 use windows_sys::Win32::{
 	Foundation::{
-		CloseHandle, ERROR_ACCESS_DENIED, ERROR_CANT_ACCESS_FILE, ERROR_SHARING_VIOLATION,
-		GetLastError, HANDLE, MAX_PATH, NO_ERROR,
+		CloseHandle, ERROR_ACCESS_DENIED, ERROR_CANT_ACCESS_FILE, ERROR_INVALID_FUNCTION,
+		ERROR_SHARING_VIOLATION, GetLastError, HANDLE, MAX_PATH, NO_ERROR,
 	},
 	Storage::FileSystem::{
 		BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-		FILE_NAME_NORMALIZED, FILE_WRITE_ATTRIBUTES, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
-		GetDiskFreeSpaceW, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+		FILE_NAME_NORMALIZED, FILE_TYPE_CHAR, FILE_WRITE_ATTRIBUTES, GetCompressedFileSizeW,
+		GetDiskFreeSpaceExW, GetDiskFreeSpaceW, GetFileInformationByHandle, GetFileType,
+		GetFinalPathNameByHandleW,
 		GetVolumeInformationW, GetVolumePathNameW, INVALID_FILE_SIZE, VOLUME_NAME_DOS,
 	},
 };
@@ -29,7 +30,7 @@ use windows_sys::Win32::{
 use crate::{
 	error::{permission_denied, unsupported},
 	metadata::Metadata,
-	types::{FileId, FileTime, NodeKind, Permissions, StatFs, SymlinkKind},
+	types::{FileId, FileKind, FileTime, FileType, NodeKind, Permissions, StatFs, SymlinkKind},
 };
 
 /// Identity fields std does not expose for a Windows path stat.
@@ -294,10 +295,32 @@ pub(crate) fn allocated_size(path: &Path) -> io::Result<u64> {
 	Ok((u64::from(high) << 32) | u64::from(low))
 }
 
+/// The metadata of `file` when `error`, the failure of its metadata query, is
+/// that of a character device: the null device (`/dev/null`) and the console
+/// answer no such query (`ERROR_INVALID_FUNCTION`), so they are described as
+/// `stat` describes them elsewhere, a world-writable device of length 0.
+fn char_device(file: &fs::File, error: io::Error) -> io::Result<Metadata> {
+	let refused = error
+		.raw_os_error()
+		.is_some_and(|code| code as u32 == ERROR_INVALID_FUNCTION);
+	// SAFETY: `file` owns a valid handle.
+	if refused && unsafe { GetFileType(file.as_raw_handle() as HANDLE) } == FILE_TYPE_CHAR {
+		return Ok(Metadata::new(
+			FileType::from_kind(FileKind::CharDevice),
+			0,
+			Permissions::from_mode(0o666),
+		));
+	}
+	Err(error)
+}
+
 /// Host metadata plus handle identity; non-disk handles (pipes, consoles)
 /// simply lack the identity fields.
 pub(crate) fn file_metadata(file: &fs::File) -> io::Result<Metadata> {
-	let meta = file.metadata()?;
+	let meta = match file.metadata() {
+		Ok(meta) => meta,
+		Err(error) => return char_device(file, error),
+	};
 	Ok(match handle_info(file) {
 		Ok(info) => Metadata::native_with_handle(meta, info),
 		Err(_) => Metadata::from(meta),
@@ -314,11 +337,8 @@ pub(crate) fn file_metadata(file: &fs::File) -> io::Result<Metadata> {
 pub(crate) fn path_metadata(path: &Path, follow: bool) -> io::Result<Metadata> {
 	match open_for_info(path, follow, 0) {
 		Ok(file) => {
-			if let Ok(meta) = file.metadata() {
-				return Ok(match handle_info(&file) {
-					Ok(info) => Metadata::native_with_handle(meta, info),
-					Err(_) => Metadata::from(meta),
-				});
+			if let Ok(meta) = file_metadata(&file) {
+				return Ok(meta);
 			}
 		},
 		// std's stat opens the path exactly like `open_for_info` and only

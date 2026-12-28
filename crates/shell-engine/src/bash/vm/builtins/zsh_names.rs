@@ -29,6 +29,7 @@ use super::{
 };
 use crate::bash::{
 	diag::Diag,
+	host::{ResolveCtx, Resolved, Via},
 	ids::{Dialect, IntrinsicId, UnitId},
 	store::{Attrs, Key, KeyBuf, MiscKey, Record, Table},
 	syntax::zsh::tok::{head, tail},
@@ -360,7 +361,7 @@ fn remove(ctx: &mut Ctx<'_, '_>, ht: Ht, name: &[u8]) -> Result<bool, Need> {
 			let found = ctx.function(name)?.is_some();
 			if found {
 				// A `TRAPxxx` function is its trap.
-				super::trap::func_changing(ctx.k, ctx.cx.store, ctx.vp, name, false)?;
+				super::trap::func_changing(ctx.k, ctx.cx, ctx.vp, name, false)?;
 				ctx.store_record(KeyBuf::Func(name.into()), None);
 			}
 			found
@@ -1130,7 +1131,7 @@ fn add_autoload_function(ctx: &mut Ctx<'_, '_>, arg: &[u8], on: Attrs) -> Result
 		attrs,
 		file,
 	};
-	super::trap::func_changing(ctx.k, ctx.cx.store, ctx.vp, &name, false)?;
+	super::trap::func_changing(ctx.k, ctx.cx, ctx.vp, &name, true)?;
 	ctx.store_record(KeyBuf::Func(name.clone()), Some(rec));
 	Ok(name)
 }
@@ -1362,6 +1363,7 @@ fn copy_function(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	if let Record::Func { attrs, .. } = &mut rec {
 		*attrs = attrs.without(Attrs::ZSH_ABSPATH_USED);
 	}
+	super::trap::func_changing(ctx.k, ctx.cx, ctx.vp, new, true)?;
 	ctx.store_record(KeyBuf::Func(new.clone()), Some(rec));
 	done(0)
 }
@@ -1532,6 +1534,22 @@ fn is_builtin(ctx: &mut Ctx<'_, '_>, name: &[u8]) -> Result<bool, Need> {
 			.any(|w| w == name))
 }
 
+/// What `name` runs besides a builtin of zsh: a utility the host brings
+/// (`Some(true)`), which the user sees as a builtin, or a shell the engine
+/// runs itself (`Some(false)`), which stands in for the program on `PATH`.
+fn host_command(ctx: &mut Ctx<'_, '_>, name: &[u8]) -> Result<Option<bool>, Need> {
+	if name.contains(&b'/') {
+		return Ok(None);
+	}
+	let why = ResolveCtx { has_slash: false, via: Via::Type };
+	let mode = crate::bash::vm::exec::mode_of(ctx.vp);
+	Ok(match crate::bash::vm::command::resolve(ctx.k, ctx.cx, ctx.vp, name, mode, why)? {
+		Resolved::Tool(_) | Resolved::Native(_) | Resolved::Device(_) => Some(true),
+		Resolved::SelfShell => Some(false),
+		Resolved::Intrinsic(_) | Resolved::External(_) | Resolved::NotFound => None,
+	})
+}
+
 /// zsh's builtin table `printnode` for whence.
 fn print_builtin(name: &[u8], printflags: u32, out: &mut Vec<u8>) {
 	out.extend_from_slice(name);
@@ -1557,6 +1575,13 @@ fn whence_one(
 	let WhenceHow { printflags, expand, .. } = how;
 	let all = ops.isset(b'a');
 	let mut informed = false;
+	let builtin = is_builtin(ctx, name)?;
+	let host = if builtin {
+		None
+	} else {
+		host_command(ctx, name)?
+	};
+	let builtin = builtin || host == Some(true);
 	if !ops.isset(b'p') {
 		if let Some(a) = get_alias(ctx, name, false)? {
 			print_alias(ctx, &a, how.aliasflags, out)?;
@@ -1607,7 +1632,7 @@ fn whence_one(
 				return Ok(true);
 			}
 		}
-		if is_builtin(ctx, name)? {
+		if builtin {
 			print_builtin(name, printflags, out);
 			informed = true;
 			if !all {
@@ -1629,8 +1654,7 @@ fn whence_one(
 	let mut found: Vec<BString> = Vec::new();
 	if all && name.first() != Some(&b'/') {
 		let path = ctx.scalar(b"PATH")?.unwrap_or_default();
-		let separator = crate::bash::vm::probe::path_separator(ctx.k.engine.config().platform);
-		for dir in path.split(|&c| c == separator) {
+		for dir in crate::bash::vm::probe::path_entries(&path, ctx.k.engine.config().platform) {
 			let full: BString = if dir.is_empty() {
 				name.into()
 			} else {
@@ -1641,7 +1665,7 @@ fn whence_one(
 				found.push(full);
 			}
 		}
-	} else if defpath && is_builtin(ctx, name)? {
+	} else if defpath && builtin {
 		// `command -p[vV]` shows a builtin before an external command.
 		print_builtin(name, printflags, out);
 		return Ok(true);
@@ -1665,6 +1689,11 @@ fn whence_one(
 			}
 			out.push(b'\n');
 		}
+		informed = true;
+	}
+	if !informed && host == Some(false) && !ops.isset(b'p') {
+		// No program of the shell's name: the engine runs it.
+		print_builtin(name, printflags, out);
 		informed = true;
 	}
 	if !informed && (wd || v || csh) {

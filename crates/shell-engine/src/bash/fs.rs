@@ -58,6 +58,48 @@ pub fn msys_drive_path(path: &[u8]) -> Option<BString> {
 	Some(out)
 }
 
+/// The Windows path the POSIX directory or file alias `path` names, as every
+/// file operation of the shell resolves it: an MSYS drive alias
+/// ([`msys_drive_path`]), `/tmp` or a directory of Git for Windows
+/// ([`codemcp_shell_vfs::msys::native`]); `None` for any other path, and for
+/// the null device, which is no directory entry.
+pub fn posix_alias_path(path: &[u8]) -> Option<BString> {
+	#[cfg(windows)]
+	if path != b"/dev/null"
+		&& let Some(native) = codemcp_shell_vfs::msys::native(path)
+	{
+		return Some(BString::from(native.into_os_string().into_encoded_bytes()));
+	}
+	msys_drive_path(path)
+}
+
+/// The entries of the `$PATH` value `path`. On Windows a `:` separates two as
+/// well as `;` does, so the usual `PATH="$dir:$PATH"` works there, except the
+/// `:` of a drive (`C:\bin`, `C:/bin`) or of a URL (`skill://x`).
+pub fn path_entries(path: &[u8], platform: crate::bash::ids::Platform) -> Vec<&[u8]> {
+	if platform != crate::bash::ids::Platform::Windows {
+		return path.split(|&c| c == b':').collect();
+	}
+	let mut out = Vec::new();
+	for list in path.split(|&c| c == b';') {
+		let mut start = 0;
+		for (at, _) in list.iter().enumerate().filter(|&(_, &c)| c == b':') {
+			let entry = &list[start..];
+			let head = &entry[..at - start];
+			let head = head.strip_prefix(b"\"").unwrap_or(head);
+			let head = head.strip_prefix(br"\\?\").unwrap_or(head);
+			let drive = matches!(head, [letter] if letter.is_ascii_alphabetic())
+				&& matches!(list.get(at + 1), None | Some(b'/' | b'\\' | b'"'));
+			if !drive && url_root_len(entry) != Some(at - start + 3) {
+				out.push(&list[start..at]);
+				start = at + 1;
+			}
+		}
+		out.push(&list[start..]);
+	}
+	out
+}
+
 /// A Windows path without the verbatim prefix `canonicalize` puts on drive
 /// and share paths, as a user and `$PWD` spell it.
 ///

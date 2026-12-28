@@ -13,7 +13,7 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 use anyhow::{Error, Result};
@@ -329,6 +329,21 @@ pub struct Shell {
 }
 
 impl Shell {
+	/// End the session and wait, within the engine's TERM grace, for the
+	/// background jobs that end with it: a process that exits next would leave
+	/// one that ignores TERM running.
+	pub async fn end(self) {
+		let Some(core) = self.session.lock().await.take() else {
+			return;
+		};
+		let spawner = core.session.spawner();
+		*self.active.lock() = None;
+		drop(core);
+		spawner
+			.settle(Instant::now() + crate::host::TERM_GRACE + SETTLE_SLACK, false)
+			.await;
+	}
+
 	#[must_use]
 	pub fn new(options: Option<ShellOptions>) -> Self {
 		let config = match options {
@@ -848,6 +863,10 @@ async fn run_shell_oneshot(
 	Ok(res?.into_run_result())
 }
 
+/// Beside the engine's own TERM grace, how long the end of an ended shell's
+/// programs may take before it is no longer waited for.
+const SETTLE_SLACK: Duration = Duration::from_millis(150);
+
 async fn run_shell_oneshot_streams(
 	config: ShellConfig,
 	run_config: ShellRunConfig,
@@ -855,26 +874,48 @@ async fn run_shell_oneshot_streams(
 	ct: CancelToken,
 ) -> Result<ShellExecuteResult> {
 	let tokio_cancel = CancellationToken::new();
+	// Outlives the session: its programs end after it, and the caller's
+	// process may end right after this run.
+	let spawner = Arc::new(parking_lot::Mutex::new(None::<crate::sys::NativeSpawner>));
 	let mut task = tokio::spawn({
 		let tokio_cancel = tokio_cancel.clone();
+		let spawner = Arc::clone(&spawner);
 		async move {
 			let mut session = create_session_for_run(&config, Some(&tokio_cancel)).await?;
+			*spawner.lock() = Some(session.session.spawner());
 			run_shell_command_streams(&mut session, &run_config, streams, tokio_cancel).await
 		}
 	});
+	let settle = async |since: Instant, all: bool| {
+		// Taken: the spawner is asked whether anyone else still holds it.
+		let spawner = spawner.lock().take();
+		if let Some(spawner) = spawner {
+			// A host that ends this process on a deadline counts from the
+			// cancel, so the grace does too.
+			spawner
+				.settle(since + crate::host::TERM_GRACE + SETTLE_SLACK, all)
+				.await;
+		}
+	};
 
 	let run_result = tokio::select! {
 		result = &mut task => result,
 		reason = ct.wait() => {
+			let since = Instant::now();
+			if let Some(spawner) = &*spawner.lock() {
+				spawner.end_with_process();
+			}
 			tokio_cancel.cancel();
 			let graceful = time::timeout(CANCEL_RUN_GRACE, &mut task).await;
 			if graceful.is_err() {
 				task.abort();
 				let _ = task.await;
 			}
+			settle(since, true).await;
 			return Ok(cancelled_result(reason));
 		},
 	};
+	settle(Instant::now(), false).await;
 
 	let res = run_result
 		.unwrap_or_else(|err| Err(Error::msg(format!("Shell execution task failed: {err}"))));

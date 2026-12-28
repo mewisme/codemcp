@@ -29,6 +29,9 @@
 //!   on and is reaped in the background when it exits, and the leak checks do
 //!   not count it.
 //!
+//! A process that ends with its shell calls [`NativeSpawner::settle`] first:
+//! the KILLs above come from its own threads, and from nowhere once it is gone.
+//!
 //! **Leak checks.** The spawner remembers every group (session, job) it
 //! created; [`NativeSpawner::leftovers`] lists the processes still in them,
 //! [`NativeSpawner::kill_leftovers`] kills those. The testkit calls them after
@@ -40,9 +43,12 @@ mod unix;
 mod windows;
 use std::{
 	fmt, fs, io,
-	sync::{Arc, Weak},
+	sync::{
+		Arc, Weak,
+		atomic::{AtomicUsize, Ordering},
+	},
 	task::Context,
-	time::Duration,
+	time::{Duration, Instant},
 };
 
 use bstr::BString;
@@ -224,6 +230,25 @@ struct Shared {
 	/// Engine read ends currently bridged into an OS pipe, alive while an
 	/// external holding the pipe is.
 	feeds:  Mutex<Vec<Weak<Feed>>>,
+	/// Abandoned externals whose KILL is still to come ([`Ending`]).
+	ending: Arc<AtomicUsize>,
+}
+
+/// One abandoned external until the KILL after its grace was sent, or found
+/// nothing left to end.
+struct Ending(Arc<AtomicUsize>);
+
+impl Ending {
+	fn new(shared: &Shared) -> Self {
+		shared.ending.fetch_add(1, Ordering::SeqCst);
+		Self(Arc::clone(&shared.ending))
+	}
+}
+
+impl Drop for Ending {
+	fn drop(&mut self) {
+		self.0.fetch_sub(1, Ordering::SeqCst);
+	}
 }
 
 impl Shared {
@@ -286,6 +311,7 @@ impl NativeSpawner {
 				#[cfg(windows)]
 				state: imp::State::new(),
 				feeds: Mutex::new(Vec::new()),
+				ending: Arc::default(),
 			}),
 		}
 	}
@@ -409,6 +435,46 @@ impl NativeSpawner {
 	/// [`leftover`]: NativeSpawner::leftovers
 	pub fn kill_leftovers(&self) -> io::Result<Vec<Leftover>> {
 		imp::kill_leftovers(&self.shared)
+	}
+
+	/// From now on the end of this process ends what runs in the groups or jobs
+	/// it created, where the system can do that (Windows); a cancelled shell
+	/// asks for it in case its own process is ended before [`Self::settle`].
+	#[cfg_attr(
+		not(windows),
+		expect(clippy::missing_const_for_fn, clippy::unused_self, reason = "Windows only")
+	)]
+	pub fn end_with_process(&self) {
+		#[cfg(windows)]
+		imp::end_with_process(&self.shared);
+	}
+
+	/// Wait, at most until `deadline`, for the shell this spawner served to
+	/// drop its externals and for those it abandoned to end, KILL included.
+	/// With `all`, the shell was cancelled: whatever still runs in a group or
+	/// job of the spawner is waited for too, also what a finished external left
+	/// there, and killed at `deadline`. Detached externals run on.
+	pub async fn settle(self, deadline: Instant, all: bool) {
+		const LONGEST_STEP: Duration = Duration::from_millis(20);
+		let mut step = Duration::from_millis(1);
+		loop {
+			// Every external and the shell's host hold the state this does.
+			let dropped = Arc::strong_count(&self.shared) == 1;
+			if dropped
+				&& self.shared.ending.load(Ordering::SeqCst) == 0
+				&& (!all || self.leftovers().is_ok_and(|left| left.is_empty()))
+			{
+				return;
+			}
+			if Instant::now() >= deadline {
+				break;
+			}
+			tokio::time::sleep(step).await;
+			step = (step * 2).min(LONGEST_STEP);
+		}
+		if all {
+			let _ = self.kill_leftovers();
+		}
 	}
 }
 

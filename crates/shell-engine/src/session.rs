@@ -602,6 +602,7 @@ pub struct Session {
 	waker:    Waker,
 	children: Children,
 	image:    LatestImage,
+	spawner:  crate::sys::NativeSpawner,
 }
 
 impl Session {
@@ -710,6 +711,7 @@ impl Session {
 		// Nothing observes events: skip building them.
 		shell.set_event_mask(EventMask::NONE);
 		let image = LatestImage::new(&store, waker.clone());
+		let spawner = host.spawner().clone();
 		let driver = Driver {
 			shell,
 			store,
@@ -725,7 +727,14 @@ impl Session {
 		let driver = runtime.spawn(driver.serve()).abort_handle();
 		let jobs = Arc::new(jobs);
 		let units = UnitControl { units, jobs: Arc::downgrade(&jobs), waker: waker.clone(), runtime };
-		Ok(Self { jobs: Some(jobs), units, driver, waker, children, image })
+		Ok(Self { jobs: Some(jobs), units, driver, waker, children, image, spawner })
+	}
+
+	/// The spawner of the session's externals, to see to their end
+	/// ([`NativeSpawner::settle`](crate::sys::NativeSpawner::settle)) after the
+	/// session's own.
+	pub fn spawner(&self) -> crate::sys::NativeSpawner {
+		self.spawner.clone()
 	}
 
 	/// The session's state as of its last command boundary; see

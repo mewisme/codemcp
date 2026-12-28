@@ -313,14 +313,16 @@ pub fn save_local(
 /// (function definition, `unfunction`, `unset -f`): under `localtraps` the
 /// enclosing function saves the trap ([`save_local`]); a definition
 /// replaces a `trap` action for the same signal and makes the trap known
-/// to the DEBUG/ZERR fast path. `None` when `name` names no trap.
+/// to the DEBUG/ZERR fast path. The vproc then owns the trap (its `EXIT` runs
+/// when it ends), and in the root shell the signal's disposition follows, as
+/// for `trap` ([`zsh_change`]). `None` when `name` names no trap.
 ///
 /// # Errors
 ///
 /// A store failure reading the option, the scopes or the trap.
 pub fn func_changing(
 	k: &mut Kernel,
-	store: &mut dyn StateStore,
+	cx: &mut crate::bash::vm::Cx<'_>,
 	vp: &mut Vproc,
 	name: &[u8],
 	defining: bool,
@@ -328,12 +330,46 @@ pub fn func_changing(
 	let Some(key) = func_key(name, k.engine.config().platform) else {
 		return Ok(None);
 	};
-	save_local(&mut k.root, store, vp, key)?;
+	save_local(&mut k.root, cx.store, vp, key)?;
 	if defining {
-		state::store_record(&mut k.root, store, vp, KeyBuf::Trap(key), None);
+		state::store_record(&mut k.root, cx.store, vp, KeyBuf::Trap(key), None);
 		k.pseudo_traps.note(key);
+		vp.own_traps = vp.own_traps.with(key);
+	}
+	if vp.image.is_none()
+		&& let TrapKey::Signal(sig) = key
+		&& !matches!(sig, Signal::Kill | Signal::Stop | Signal::Chld)
+	{
+		let action = defining.then(|| BStr::new(name));
+		let disposition = crate::bash::vm::jobctl::trap_disposition(k, sig, action);
+		if let Err(err) = cx.host.set_signal_trap(sig, disposition) {
+			let line = crate::bash::vm::exec::current_line(vp);
+			k.diag(cx, vp, line, Diag::SignalSetup { sig, err });
+		}
 	}
 	Ok(Some(key))
+}
+
+/// Whether a `TRAPNAL` function is the trap of `vp` for `key`: zsh code runs
+/// in it, and the function table has one.
+///
+/// # Errors
+///
+/// A store failure reading the function.
+pub fn is_func_trap(
+	store: &mut dyn StateStore,
+	vp: &Vproc,
+	key: TrapKey,
+) -> Result<bool, StoreError> {
+	if vp.mode.dialect() != crate::bash::ids::Dialect::Zsh {
+		return Ok(false);
+	}
+	Ok(match func_name(key) {
+		Some(name) => {
+			matches!(state::record(store, vp, Key::Func(BStr::new(&name)))?, Some(Record::Func { .. }))
+		},
+		None => false,
+	})
 }
 
 /// zsh's trap key for `spec` (zsh `getsignum`): a number (0 is `EXIT`), a

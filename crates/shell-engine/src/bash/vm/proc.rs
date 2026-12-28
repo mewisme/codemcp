@@ -453,6 +453,19 @@ pub struct JobTable {
 	pub subshell: bool,
 }
 
+/// A job `wait` collected ([`super::Kernel::waited`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Waited {
+	/// The shell it was a job of.
+	pub shell:  Vpid,
+	/// The pid that shell knows it by ([`Vproc::shown_pid`]).
+	pub pid:    u32,
+	/// Its root vproc.
+	pub vpid:   Vpid,
+	/// Its exit status.
+	pub status: i32,
+}
+
 /// What a job spec names (bash `get_job_spec`), without its `%`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobLookup {
@@ -1655,6 +1668,8 @@ pub struct ExecState {
 	pub resume:      bool,
 	/// Times the builtin ran again after a frame it pushed returned.
 	pub resumed:     u32,
+	/// `#!` interpreters looked up so far: one may be a script itself.
+	pub interpreted: u8,
 }
 
 /// Options of `exec [-cl] [-a name] command`.

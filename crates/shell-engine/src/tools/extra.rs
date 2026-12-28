@@ -605,7 +605,7 @@ impl Lookup {
 			};
 		}
 		let mut denied = false;
-		for dir in std::env::split_paths(OsStr::new(path)) {
+		for dir in path_dirs(path) {
 			match executable(cwd.join(dir).join(name), cwd) {
 				Some(Candidate::Runs(file)) => return Ok(Program::Path(file)),
 				Some(Candidate::Denied) => denied = true,
@@ -648,6 +648,20 @@ enum Builtin {
 	/// A tool, an extra or a session command. No program has its name, and it
 	/// runs in-process by design, so `PATH` never refuses it.
 	Added,
+}
+
+/// The directories of the `PATH` value `path`, as the shell reads it
+/// ([`crate::bash::fs::path_entries`]).
+#[cfg(windows)]
+fn path_dirs(path: &str) -> impl Iterator<Item = PathBuf> {
+	crate::bash::fs::path_entries(path.as_bytes(), crate::bash::Platform::Windows)
+		.into_iter()
+		.filter_map(|dir| crate::sys::host_path(dir).ok().map(std::borrow::Cow::into_owned))
+}
+
+#[cfg(not(windows))]
+fn path_dirs(path: &str) -> impl Iterator<Item = PathBuf> {
+	std::env::split_paths(OsStr::new(path))
 }
 
 fn has_separator(name: &OsStr) -> bool {

@@ -1,6 +1,6 @@
 // Real worker process: the staged gateway binary serving `--shell-worker`. Needs `node scripts/build-native.mjs --debug`.
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -127,4 +127,31 @@ describe.skipIf(!existsSync(bin))("embedded shell: no replay and command resolut
     const p = await runCommand({ ...base, command: `"${process.execPath.replace(/\\/g, "/")}" -e "console.log('explicit')"` });
     expect(p.output).toContain("explicit");
   });
+});
+
+describe.skipIf(!existsSync(bin))("embedded shell: the end of a cancelled run", () => {
+  const node = process.execPath.replace(/\\/g, "/");
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  it.each([["still runs", "setTimeout(() => {}, 30000);", ""], ["has finished", "", "; sleep 30"]])("a detached child of a program that %s does not outlive it unseen", async (_, then, after) => {
+    const dir = mkdtempSync(join(tmpdir(), "codemcp-detached-"));
+    const beat = join(dir, "beat");
+    const size = (): number => statSync(beat, { throwIfNoEntry: false })?.size ?? 0;
+    writeFileSync(join(dir, "beat.cjs"), 'const fs = require("fs"); process.on("SIGTERM", () => {}); const end = Date.now() + 30000; setInterval(() => { if (fs.existsSync("stop") || Date.now() > end) process.exit(0); fs.appendFileSync("beat", "."); }, 20);');
+    writeFileSync(join(dir, "root.cjs"), `require("child_process").spawn(process.execPath, ["beat.cjs"], { detached: true, stdio: "ignore" }).unref(); ${then}`);
+    const abort = new AbortController();
+    let outcome: string | undefined;
+    const run = runCommand({ ...base, cwd: dir, signal: abort.signal, command: `"${node}" root.cjs >/dev/null 2>&1${after}`, onTermination: (t) => (outcome = t.outcome) });
+    const settled = expect(run).rejects.toMatchObject({ code: "Cancelled" });
+    while (size() === 0) await sleep(20);
+    if (after !== "") await sleep(500); // the program itself ends
+    abort.abort();
+    await settled;
+    const before = size();
+    await sleep(400);
+    const left = size() > before;
+    writeFileSync(join(dir, "stop"), "");
+    await sleep(100);
+    rmSync(dir, { recursive: true, force: true });
+    expect({ left, outcome }).toEqual({ left: false, outcome: "gone" });
+  }, 60_000);
 });

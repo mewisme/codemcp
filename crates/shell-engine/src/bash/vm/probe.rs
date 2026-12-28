@@ -20,7 +20,9 @@ use crate::bash::{
 	diag,
 	event::WaitKey,
 	fd::FdRef,
-	fs::{Access, FileKind, FsOp, FsPoll, OpenFlags, Stat, StatKind, msys_drive_path},
+	fs::{
+		Access, FileKind, FsOp, FsPoll, OpenFlags, Stat, StatKind, msys_drive_path, posix_alias_path,
+	},
 	host::Deadline,
 	ids::Platform,
 };
@@ -747,6 +749,26 @@ pub const fn path_separator(platform: Platform) -> u8 {
 	}
 }
 
+/// The `$PATH` value `path` as programs of Windows read it: its entries
+/// ([`path_entries`]) joined with `;`, an alias (`/c/bin`, `/usr/bin`) as the
+/// directory it names. `None` when that is `path` itself.
+pub fn windows_path_list(path: &[u8]) -> Option<BString> {
+	let mut out = BString::from(Vec::with_capacity(path.len()));
+	for (i, entry) in path_entries(path, Platform::Windows)
+		.into_iter()
+		.enumerate()
+	{
+		if i > 0 {
+			out.push(b';');
+		}
+		match posix_alias_path(entry) {
+			Some(native) => out.extend_from_slice(&native),
+			None => out.extend_from_slice(entry),
+		}
+	}
+	(out != path).then_some(out)
+}
+
 /// `dir/name` for every `$PATH` entry; on Windows each is followed by the
 /// `extensions` (`PATHEXT`) spellings unless `name` already ends in one.
 pub fn candidates(
@@ -762,7 +784,7 @@ pub fn candidates(
 	let suffixes = if has_extension { &[] } else { extensions };
 	let windows = platform == Platform::Windows;
 	let mut out = Vec::new();
-	for dir in path.split(|&c| c == path_separator(platform)) {
+	for dir in path_entries(path, platform) {
 		let mut base = if dir.is_empty() {
 			BString::from(cwd)
 		} else {
@@ -814,7 +836,7 @@ pub fn shown_candidate(path: &[u8], name: &[u8], idx: usize) -> Option<BString> 
 	Some(p)
 }
 
-pub use crate::bash::fs::url_root_len;
+pub use crate::bash::fs::{path_entries, url_root_len};
 
 /// `name` made absolute against `cwd`: a name starting with `/` or a URL
 /// path ([`url_root_len`]) is already absolute.

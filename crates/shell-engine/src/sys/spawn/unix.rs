@@ -1980,7 +1980,8 @@ impl Drop for UnixProc {
 				drop(life);
 				self.term_outside_scope(&family);
 				self.shared.state.reap(self.pid);
-				escalate_at(&self.tracker, self.scope, sweep_at, family);
+				let ending = super::Ending::new(&self.shared);
+				escalate_at(&self.tracker, self.scope, sweep_at, family, ending);
 			},
 			Abandon::Escalate { term, kill_at } => {
 				// Under the lock: the waiter cannot record the exit and reap
@@ -1992,7 +1993,8 @@ impl Drop for UnixProc {
 				let _ = self.scope.signal(Signal::Cont);
 				drop(life);
 				self.term_outside_scope(&family);
-				escalate_at(&self.tracker, self.scope, kill_at, family);
+				let ending = super::Ending::new(&self.shared);
+				escalate_at(&self.tracker, self.scope, kill_at, family, ending);
 				// Parked: a waiter observes the exit and reaps.
 				#[cfg(target_os = "linux")]
 				self.unpark();
@@ -2002,8 +2004,14 @@ impl Drop for UnixProc {
 }
 
 /// [`escalate`] on a thread of its own; at once when no thread can be
-/// started (KILL now rather than never).
-fn escalate_at(tracker: &Arc<Tracker>, scope: Scope, kill_at: Instant, family: Vec<ProcInfo>) {
+/// started (KILL now rather than never). `ending` lasts until it is done.
+fn escalate_at(
+	tracker: &Arc<Tracker>,
+	scope: Scope,
+	kill_at: Instant,
+	family: Vec<ProcInfo>,
+	ending: super::Ending,
+) {
 	let waiter = Arc::clone(tracker);
 	// A failed thread spawn drops its closure: share the family with it.
 	let family: Arc<[ProcInfo]> = family.into();
@@ -2011,7 +2019,10 @@ fn escalate_at(tracker: &Arc<Tracker>, scope: Scope, kill_at: Instant, family: V
 	let started = thread::Builder::new()
 		.name("obash-kill".into())
 		.stack_size(SMALL_STACK)
-		.spawn(move || escalate(&waiter, scope, kill_at, &theirs));
+		.spawn(move || {
+			escalate(&waiter, scope, kill_at, &theirs);
+			drop(ending);
+		});
 	if started.is_err() {
 		let now = Instant::now();
 		tracker.lock().schedule_kill(now);
@@ -2021,11 +2032,25 @@ fn escalate_at(tracker: &Arc<Tracker>, scope: Scope, kill_at: Instant, family: V
 
 /// After `kill_at`: KILL the scope if its leader is still running (under the
 /// lock, so it is unreaped), then every straggler left in a group or session
-/// and every process of `family` and its descendants (identity-pinned).
+/// and every process of `family` and its descendants (identity-pinned). Done
+/// early once none of them is left.
 fn escalate(tracker: &Tracker, scope: Scope, kill_at: Instant, family: &[ProcInfo]) {
-	let now = Instant::now();
-	if kill_at > now {
-		thread::sleep(kill_at - now);
+	const STEP: Duration = Duration::from_millis(50);
+	loop {
+		let left = kill_at.saturating_duration_since(Instant::now());
+		if left.is_zero() {
+			break;
+		}
+		thread::sleep(left.min(STEP));
+		// The process table is read only once the scope itself is empty.
+		if !scope.alive()
+			&& proc::list().is_ok_and(|table| {
+				proc::family(&table, family)
+					.iter()
+					.all(|p| p.state == ProcState::Zombie)
+			}) {
+			return;
+		}
 	}
 	{
 		let mut life = tracker.lock();

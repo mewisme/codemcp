@@ -93,7 +93,20 @@ pub fn start(
 	env: &EnvView,
 ) -> Option<Flow> {
 	let argv = st(vp).argv.clone();
-	let args = match ShellArgs::parse(&argv) {
+	start_as(k, vp, cx, line, env, &argv)
+}
+
+/// [`start`] with `argv` in place of the command's own: a script whose `#!`
+/// line names a shell.
+pub fn start_as(
+	k: &mut Kernel,
+	vp: &mut Vproc,
+	cx: &mut Cx<'_>,
+	line: u32,
+	env: &EnvView,
+	argv: &[BString],
+) -> Option<Flow> {
+	let args = match ShellArgs::parse(argv) {
 		Ok(args) => args,
 		Err(err) => return reply(vp, 2, err.render(&argv[0]), err.status()),
 	};

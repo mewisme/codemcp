@@ -149,6 +149,7 @@ pub(crate) fn serve_session<W: Write + Send + 'static>(
             break;
         }
     }
+    rt.block_on(shell.end());
     drop(rt);
     drop(dispatcher);
     exit::OK
