@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DecisionController, escapeChoice, type Outgoing } from "../src/ui/decision-controller.js";
 import { decisionHtml, modelJson } from "../src/ui/decision-page.js";
+import type { PlanDetail } from "../src/ui/plans.js";
 import { PlanReviews, ReviewGate, diffText, ledgerText, reviewModel, reviewView, type ReviewModel, type ReviewUi } from "../src/ui/plans-review.js";
 import { PLAN_A, SHA, detail, fakeStore, parseLedger, LEDGER_JSON, session } from "./support/plans.js";
 
@@ -71,6 +72,24 @@ describe("the plan review page shows everything and pins what it showed", () => 
     expect(diff).toBeDefined();
     expect(diff && "text" in diff ? diff.text : "").toContain("-old line");
     expect(JSON.stringify(reviewView(reviewModel(detail({ summary: { status: "in_review" } }), IDENTITY, "demo")))).toContain("No earlier revision was approved");
+  });
+
+  it("shows what changed in the ledger when only the ledger changed since the approval", () => {
+    const now = detail({ ledgerVersion: 2, summary: { status: "in_review" } });
+    const ledger = { ...now.read.ledger, goal: { ...now.read.ledger.goal, text: "The goal approved before" } };
+    const code = (approved: Partial<PlanDetail["read"]>): { heading: string; text: string; diff: boolean }[] => reviewView(reviewModel({ ...now, approved: { ...now.read, ...approved } }, IDENTITY, "demo")).sections
+      .flatMap((s) => (s.kind === "code" && s.heading.includes("since the approved") ? [{ heading: s.heading, text: s.text, diff: s.diff }] : []));
+    const [text, changes] = code({ ledgerVersion: 1, ledger });
+    expect(text).toMatchObject({ text: "The text is the same; only the ledger changed.", diff: false });
+    expect(changes).toMatchObject({ heading: "Ledger changes since the approved version 1", diff: true });
+    expect(changes?.text).toContain("-Goal: The goal approved before");
+    expect(changes?.text).toContain(`+Goal: ${now.read.ledger.goal.text}`);
+    const both = code({ revision: 1, ledgerVersion: 1, body: "old line\n", ledger });
+    expect(both.map((s) => s.diff)).toEqual([true, true]);
+    expect(code({ revision: 1, body: "old line\n" }).map((s) => s.diff)).toEqual([true, false]);
+    const same = JSON.stringify(reviewView(reviewModel({ ...now, approved: now.read }, IDENTITY, "demo")));
+    expect(same).toContain("Nothing changed since revision");
+    expect(same).not.toContain("No earlier revision was approved");
   });
 
   it("the model is inert JSON: control characters are shown as escapes and nothing can end the script element", () => {

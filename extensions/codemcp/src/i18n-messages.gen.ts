@@ -3386,6 +3386,7 @@ export interface Messages {
   "ui.plans_review.fixed_constraints": undefined;
   "ui.plans_review.goal": undefined;
   "ui.plans_review.ledger": undefined;
+  "ui.plans_review.ledger_changes_since_version": { version: Arg };
   "ui.plans_review.ledger_hash": undefined;
   "ui.plans_review.ledger_version": undefined;
   "ui.plans_review.lint": undefined;
@@ -3396,6 +3397,7 @@ export interface Messages {
   "ui.plans_review.mitigation": undefined;
   "ui.plans_review.no_earlier_revision_was_approved": undefined;
   "ui.plans_review.no_workspace_is_active_in_this_window": undefined;
+  "ui.plans_review.nothing_changed_since_the_approved_revision": { revision: Arg };
   "ui.plans_review.open_items": undefined;
   "ui.plans_review.parallel": undefined;
   "ui.plans_review.plan": undefined;
@@ -3415,6 +3417,7 @@ export interface Messages {
   "ui.plans_review.status": undefined;
   "ui.plans_review.steps": undefined;
   "ui.plans_review.success_criteria": undefined;
+  "ui.plans_review.the_ledger_is_the_same_only_the_text_changed": undefined;
   "ui.plans_review.the_plan_changed_since_it_was_submitted_nothing_was_decided": undefined;
   "ui.plans_review.the_plan_changed_while_this_page_was_open": undefined;
   "ui.plans_review.the_plan_was_written_by_an_agent": undefined;

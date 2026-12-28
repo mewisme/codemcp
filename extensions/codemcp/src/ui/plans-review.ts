@@ -31,8 +31,8 @@ export interface ReviewModel {
   body: string;
   ledger: Ledger;
   lint: PlanLint;
-  /** The revision approved before, to compare with. */
-  previous?: { revision: number; body: string; ledgerHash: string };
+  /** What was approved before, to compare with. */
+  previous?: { revision: number; ledgerVersion: number; body: string; ledger: Ledger };
   /** The folder whose own store holds the plan. */
   project?: string;
   /** Why the page was opened again (the plan changed while it was open). */
@@ -43,7 +43,8 @@ export interface ReviewModel {
 
 export function reviewModel(detail: PlanDetail, identity: string, workspaceLabel: string, notice?: string, endHandle?: string): ReviewModel {
   const r = detail.read;
-  const prev = detail.approved && detail.approved.revision !== r.revision ? { revision: detail.approved.revision, body: detail.approved.body, ledgerHash: detail.approved.ledgerHash } : undefined;
+  const a = detail.approved;
+  const prev = a ? { revision: a.revision, ledgerVersion: a.ledgerVersion, body: a.body, ledger: a.ledger } : undefined;
   return {
     identity, workspaceLabel, ...(r.plan.project !== undefined ? { project: r.plan.project } : {}), planId: r.plan.planId, title: r.plan.title, status: r.plan.status, revision: r.revision, ledgerVersion: r.ledgerVersion, bodyHash: r.bodyHash, ledgerHash: r.ledgerHash,
     bodyBytes: r.bodyBytes, author: r.author, body: r.body, ledger: r.ledger, lint: detail.lint, ...(prev ? { previous: prev } : {}), ...(notice !== undefined ? { notice } : {}),
@@ -162,8 +163,14 @@ export function reviewView(m: ReviewModel): DecisionView {
   sections.push({ kind: "code", heading: t("ui.plans_review.markdown_source"), text: m.body, diff: false });
   sections.push({ kind: "code", heading: t("ui.plans_review.ledger"), text: ledgerText(m.ledger), diff: false });
   if (m.previous) {
-    const d = diffText(m.previous.body, m.body);
-    sections.push({ kind: "code", heading: t("ui.plans_review.changes_since_revision", { revision: m.previous.revision }), text: d === "" ? t("ui.plans_review.the_text_is_the_same_only_the_ledger_changed") : d, diff: d !== "" });
+    const { revision, ledgerVersion } = m.previous;
+    const text = diffText(m.previous.body, m.body);
+    const ledger = diffText(ledgerText(m.previous.ledger), ledgerText(m.ledger));
+    if (text === "" && ledger === "") sections.push({ kind: "alert", role: "note", text: t("ui.plans_review.nothing_changed_since_the_approved_revision", { revision }) });
+    else {
+      sections.push({ kind: "code", heading: t("ui.plans_review.changes_since_revision", { revision }), text: text === "" ? t("ui.plans_review.the_text_is_the_same_only_the_ledger_changed") : text, diff: text !== "" });
+      sections.push({ kind: "code", heading: t("ui.plans_review.ledger_changes_since_version", { version: ledgerVersion }), text: ledger === "" ? t("ui.plans_review.the_ledger_is_the_same_only_the_text_changed") : ledger, diff: ledger !== "" });
+    }
   } else sections.push({ kind: "alert", role: "note", text: t("ui.plans_review.no_earlier_revision_was_approved") });
   return {
     page: "work-plan",
