@@ -98,6 +98,19 @@ describe("a window that gave up", () => {
   });
 });
 
+describe("a window that lost its gateway", () => {
+  it("says it is reconnecting and attaches to the next one by itself", async () => {
+    const { s, links } = supervisor(200);
+    const first = await new FakeGateway(1, VERSION).listen();
+    await s.start();
+    first.end();
+    await vi.waitFor(() => expect(s.link.state).toBe("reconnecting"));
+    await new FakeGateway(2, VERSION).listen();
+    await vi.waitFor(() => expect(s.link).toMatchObject({ state: "attached", pid: 2 }));
+    expect(links).not.toContain("failed");
+  });
+});
+
 describe("a window that meets a gateway of another version", () => {
   it("attaches by itself once a gateway of its own version is there, without flickering meanwhile", async () => {
     const { s, links, pauses } = supervisor(2, (ms) => ms >= 10_000);

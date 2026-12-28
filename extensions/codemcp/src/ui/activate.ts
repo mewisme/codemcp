@@ -261,6 +261,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     coordination,
     identity: IDENTITY,
     folders: () => (vscode.workspace.workspaceFolders ?? []).map((f) => f.name),
+    workspaceName: () => vscode.workspace.name,
     companionTimeoutMs: () => 5_000,
     healthIntervalMs: 30_000,
     setInterval: (fn, ms) => setInterval(fn, ms),
@@ -616,6 +617,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     channel,
     bar,
     rt.onDidChange(refresh),
+    vscode.workspace.onDidChangeWorkspaceFolders(refresh), // the name and the folders are shown without a gateway too
     vscode.workspace.onDidChangeWorkspaceFolders(() => void coordination.update().catch((e: unknown) => log(`workspace update failed: ${problem(e)}`))),
     vscode.commands.registerCommand("codemcp.showStatus", async () => {
       const o = computeOverall(snapshot());
@@ -636,9 +638,11 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       endpointCredentials,
       secretKeys: [TELEGRAM_TOKEN_SECRET, OPENAI_KEY_SECRET, CF_TOKEN_SECRET],
     }),
+    vscode.commands.registerCommand("codemcp.extension.open", () => vscode.commands.executeCommand("extension.open", context.extension.id)),
     vscode.commands.registerCommand("codemcp.restartGateway", async () => {
-      // Restarting is an explicit verb with its own confirmation: it is never reachable by selecting a status row.
-      const ok = await confirmPick(t("ui.activate.restart_the_codemcp_gateway"), t("ui.activate.requests_that_are_running_are_interrupted"), t("common.restart_gateway"));
+      // Restarting is an explicit verb with its own confirmation: it is never reachable by selecting a status row. A window whose
+      // gateway failed has nothing to interrupt: there it is only another try.
+      const ok = rt.snapshot().link.state === "failed" || await confirmPick(t("ui.activate.restart_the_codemcp_gateway"), t("ui.activate.requests_that_are_running_are_interrupted"), t("common.restart_gateway"));
       if (ok) await run(t("ui.activate.restart_the_gateway"), async () => { await rt.restartGateway(); return {}; });
     }),
     approvals.current.onDidChange(refresh),

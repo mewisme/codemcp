@@ -26,6 +26,8 @@ export interface Snapshot {
   coordination: CoordinationView;
   /** This window's workspace folder names, in root index order. */
   folders?: string[] | undefined;
+  /** The name the editor gives this window's workspace: known without the gateway. */
+  workspaceName?: string | undefined;
   openai?: TunnelView | undefined;
   cloudflare?: CloudflareView | undefined;
   /** The opt-in loopback MCP endpoint: requested (setting) and actual (gateway). */
@@ -48,8 +50,12 @@ export function problemDetail(p: CoordinationProblem): string {
   return p.what === "folders" ? t("ui.status.folders_not_registered_detail", { reason: p.reason }) : t("ui.status.active_here_but_not_ready_detail", { reason: p.reason });
 }
 
+/** The gateway cannot open its database because a newer CodeMCP wrote it: only an update helps, so nothing is tried again. */
+export const updateNeeded = (s: Snapshot): boolean => s.link.state === "failed" && s.link.code === "schema_newer";
+
 /** Derives the headline state. No component may be reported healthier than it is. */
 export function computeOverall(s: Snapshot): Overall {
+  if (updateNeeded(s)) return { severity: "warn", label: t("ui.status.update_codemcp"), detail: t("ui.status.update_codemcp_detail") };
   switch (s.companion.state) {
     case "missing":
       return { severity: "error", label: t("ui.status.workspace_companion_missing"), detail: s.companion.reason };

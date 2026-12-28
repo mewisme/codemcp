@@ -4,7 +4,7 @@
 import { t } from "../../i18n.js";
 import type { Health, OperationView, PolicyFacts, UiState } from "../models.js";
 import { cloudflareNamedHealth, cloudflareQuickHealth, nativeHealth, openaiHealth, redactReport } from "../models.js";
-import { computeOverall, problemDetail, type Snapshot } from "../status.js";
+import { computeOverall, problemDetail, updateNeeded, type Snapshot } from "../status.js";
 import type { Button } from "./actions.js";
 import type { Tone } from "./blocks.js";
 import { ingressLabel, integrationStateWord, kindLabel, modeFallbacks, plain, span, stateLabel } from "./copy.js";
@@ -34,19 +34,32 @@ export const attached = (s: Snapshot): boolean => s.companion.state === "connect
 
 export function workspaceName(s: Snapshot): string {
   const c = s.coordination;
-  return plain(c.windows.find((w) => w.windowId === c.youId)?.label ?? t("ui.activate.no_folder"), 40);
+  // The editor knows the name whether or not the gateway answers; the gateway only repeats what this window told it.
+  const name = s.workspaceName ?? (noFolder(s) ? undefined : c.windows.find((w) => w.windowId === c.youId)?.label ?? s.folders?.[0]);
+  return plain(name ?? t("ui.activate.no_folder"), 40);
+}
+
+export const noFolder = (s: Snapshot): boolean => s.folders?.length === 0;
+
+/** The headline of the overall state as a title. */
+export function overallTitle(s: Snapshot): string {
+  const label = computeOverall(s).label;
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 export function workspaceSummary(s: Snapshot): Summary {
   const lease = leaseSummary(s);
-  const p = s.coordination.problem;
-  return p ? { ...lease, status: t("presentation.connections_page.needs_attention"), detail: safe(problemDetail(p), 240), tone: "warn", health: "degraded", icon: "warning" } : lease;
+  const p = noFolder(s) ? undefined : s.coordination.problem;
+  return p ? { ...lease, status: p.what === "folders" ? t("presentation.selectors.folders_not_registered") : t("presentation.selectors.active_here_not_ready"), detail: safe(problemDetail(p), 240), tone: "warn", health: "degraded", icon: "warning" } : lease;
 }
 
 function leaseSummary(s: Snapshot): Summary {
   const c = s.coordination;
   const title = workspaceName(s);
   const base = { id: "workspace", title };
+  if (noFolder(s) && c.state !== "blocked" && c.state !== "transferring") {
+    return { ...base, status: t("presentation.selectors.open_a_folder"), detail: t("presentation.selectors.open_a_folder_detail"), tone: "neutral", health: "inactive", icon: "folder", actions: [] };
+  }
   switch (c.state) {
     case "blocked":
       return { ...base, status: t("presentation.connections_page.needs_attention"), detail: t("presentation.selectors.the_active_workspace_is_blocked_a", { value: c.blockedReason ?? t("common.unknown") }), tone: "error", health: "blocked", icon: "error", actions: [{ label: t("presentation.selectors.reconcile"), icon: "debug-restart", action: "workspace.reconcile", primary: true }] };
@@ -58,8 +71,18 @@ function leaseSummary(s: Snapshot): Summary {
         : { ...base, status: t("presentation.selectors.active_in_another_window"), detail: t("presentation.selectors.is_the_active_workspace_only_one_label", { value: plain(c.holderLabel ?? t("presentation.selectors.another_window"), 40) }), tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: t("ui.activate.activate_here"), icon: "circle-large-filled", action: "workspace.activate", primary: true }] };
     case "none":
       return { ...base, status: t("presentation.pages.not_active"), detail: t("presentation.selectors.no_workspace_is_active_so_mcp"), tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: t("ui.activate.activate_here"), icon: "circle-large-filled", action: "workspace.activate", primary: true }] };
-    default:
-      return { ...base, status: attached(s) ? t("presentation.selectors.unable_to_verify") : t("common.connecting"), detail: t("presentation.selectors.this_window_has_not_heard_from"), tone: "warn", health: "degraded", icon: "sync", actions: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] };
+    default: {
+      const actions: Button[] = [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }];
+      switch (s.link.state) {
+        // The gateway's own row carries the colour: this one only says what follows for the workspace.
+        case "failed": case "stopped":
+          return { ...base, status: t("presentation.selectors.cannot_be_activated_yet"), detail: gatewaySummary(s).detail ?? "", tone: "neutral", health: "degraded", icon: "circle-slash", actions };
+        case "reconnecting":
+          return { ...base, status: t("common.reconnecting"), detail: t("presentation.selectors.reconnects_by_itself"), tone: "warn", health: "degraded", icon: "sync", actions };
+        default:
+          return { ...base, status: attached(s) ? t("presentation.selectors.unable_to_verify") : t("common.connecting"), detail: t("presentation.selectors.this_window_has_not_heard_from"), tone: "warn", health: "degraded", icon: "sync", actions };
+      }
+    }
   }
 }
 
@@ -67,6 +90,13 @@ export function gatewaySummary(s: Snapshot): Summary {
   const base = { id: "gateway", title: t("presentation.selectors.mcp_gateway") };
   const diag: Button = { label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics", primary: true };
   const restart: Button = { label: t("common.restart_gateway"), icon: "debug-restart", action: "gateway.restart", danger: true };
+  if (updateNeeded(s)) {
+    return { ...base, status: t("common.stopped"), detail: t("ui.status.update_codemcp_detail"), tone: "warn", health: "blocked", icon: "warning", actions: [
+      { label: t("presentation.selectors.open_extension_page"), icon: "link-external", action: "extension.open", primary: true },
+      { label: t("presentation.selectors.try_again"), icon: "debug-restart", action: "gateway.restart" },
+      { ...diag, primary: false },
+    ] };
+  }
   if (s.companion.state !== "connected") {
     const what = s.companion.state === "connecting" ? undefined : s.companion.reason;
     return s.companion.state === "connecting"
@@ -194,7 +224,8 @@ export function readiness(st: UiState): Readiness {
   const ws = workspaceSummary(s);
   const gw = gatewaySummary(s);
   if (gw.health !== "connected") attention.push(gw);
-  if (s.coordination.problem || !(s.coordination.state === "active" && s.coordination.role === "holder")) attention.push(ws);
+  // Without the gateway the workspace has no step of its own: the gateway's says it already.
+  if (!(s.coordination.state === "unknown" && gw.health !== "connected") && (s.coordination.problem || !(s.coordination.state === "active" && s.coordination.role === "holder"))) attention.push(ws);
   const waiting = approvalsWaiting(st);
   if (waiting > 0) attention.push({ id: "approvals-waiting", title: t("presentation.selectors.approvals_are_waiting_for_you", { count: waiting }), status: t("common.waiting_for_you"), detail: t("presentation.selectors.answer_the_prompt_in_the_editor"), tone: "warn", health: "degraded", icon: "bell", actions: [{ label: t("presentation.selectors.review_operations"), icon: "pulse", action: "ui.operation.tab", target: "approvals", primary: true }] });
   const ops = operationsView(st);
@@ -203,7 +234,7 @@ export function readiness(st: UiState): Readiness {
   let headline: string;
   let detail: string;
   if (o.severity === "error") { headline = t("presentation.selectors.codemcp_needs_attention"); detail = safe(o.detail, 240); }
-  else if (o.severity === "pending" || o.severity === "warn") { headline = o.label.charAt(0).toUpperCase() + o.label.slice(1); detail = safe(o.detail, 240); }
+  else if (o.severity === "pending" || o.severity === "warn") { headline = overallTitle(s); detail = safe(o.detail, 240); }
   else if (s.coordination.state === "active" && s.coordination.role === "holder") { headline = t("presentation.selectors.ready_this_workspace_is_active"); const pv = policyView(st); detail = pv.state === "ready" ? t("presentation.selectors.mcp_clients_can_use_this_workspace_2", { label: pv.label, meaning: pv.meaning }) : t("presentation.selectors.mcp_clients_can_use_this_workspace"); }
   else if (s.coordination.state === "active") { headline = t("presentation.selectors.ready_but_another_window_is_active"); detail = safe(o.detail, 240); }
   else { headline = t("presentation.selectors.ready_but_no_workspace_is_active"); detail = safe(o.detail, 240); }

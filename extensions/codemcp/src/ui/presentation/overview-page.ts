@@ -38,7 +38,7 @@ export function overview(st: UiState): Block[] {
   if (first) {
     const main = first.actions.find((a) => a.primary === true) ?? first.actions[0];
     // A failed gateway replaces the opening: cause in the headline and text, recovery as the buttons.
-    const failed = first.id === "gateway" && r.tone === "error";
+    const failed = first.id === "gateway" && first.health === "blocked";
     // "Activate here" already says the workspace is not active here: no badge or state dot repeats it.
     const activation = main?.action === "workspace.activate";
     blocks.push({

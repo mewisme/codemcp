@@ -7,6 +7,7 @@
 | Một cửa sổ báo `inactive` | Cửa sổ khác đang giữ active workspace. Chọn **Activate Here**; đợi effectful call hoàn tất, nếu handoff bị chặn thì reconcile ([Điều phối](concepts/coordination.md)). |
 | Workspace `blocked` | Có lời gọi với kết quả chưa xác định. Kiểm tra workspace và chạy **CodeMCP: Reconcile Blocked Workspace** ([Phục hồi](concepts/coordination.md#phục-hồi)). |
 | "Một cửa sổ khác vẫn chạy phiên bản CodeMCP khác" | Bản cập nhật extension mới có hiệu lực ở cửa sổ này trước. Tải lại hoặc đóng các cửa sổ kia; cửa sổ này sẽ tự kết nối, hoặc kết nối ngay khi chạy **Khởi động lại Gateway** ([Phục hồi](concepts/coordination.md#phục-hồi)). |
+| "Cần cập nhật CodeMCP" dưới tên workspace và trên status bar | Phiên bản CodeMCP mới hơn đã ghi coordinator DB nên phiên bản này không mở. Cập nhật extension rồi reload window; trước đó CodeMCP không tự thử lại. Database được giữ nguyên, đừng xóa ([Lưu trữ](reference/storage.md#nâng-cấp)). |
 | Không thể Deactivate | Còn process, test, debug, browser session hoặc effectful call của MCP. Dùng trang Operations hoặc **Stop eligible & Deactivate** ([Quyền và thao tác](guides/permissions-and-operations.md)). |
 | Lệnh ghi/chạy bị từ chối mà không xuất hiện approval | Trang phê duyệt phải hiển thị **toàn bộ** nội dung sắp chạy. Chia nhỏ lệnh dài hoặc tập thay đổi; tránh control character và bidirectional text. |
 | Không đọc được `.env`, key file | Các file credential và symlink dẫn tới chúng không bao giờ được trả qua read, search hoặc outline ([Tools](reference/tools.md)). |

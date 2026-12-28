@@ -1,9 +1,10 @@
 // The Diagnostics and About pages.
 import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Check, type CheckId, type Health, type UiState } from "../models.js";
 import { currentLanguage, t } from "../../i18n.js";
-import type { Snapshot } from "../status.js";
+import { updateNeeded, type Snapshot } from "../status.js";
 import { channelBadge, channelFacts, type ChannelFact, type ChannelId } from "./channels.js";
 import { plain, plainFull } from "./copy.js";
+import { gatewaySummary, overallTitle, workspaceName } from "./selectors.js";
 import { clientWire } from "./wire-ids.js";
 import { type Badge, type Block, type PageHead, type Row, type Tone } from "./blocks.js";
 
@@ -90,6 +91,24 @@ function contactBlocks(s: Snapshot): Block[] {
   })) }] }];
 }
 
+/** The one failure that only the person can end: what happened, what was not touched, and the step to take. */
+function updateBlocks(s: Snapshot): Block[] {
+  if (!updateNeeded(s) || s.link.state !== "failed") return [];
+  const g = gatewaySummary(s);
+  const [open, ...rest] = g.actions.filter((a) => a.route !== "diagnostics");
+  return [{
+    t: "card", tone: g.tone, icon: g.icon, title: overallTitle(s), ...(g.detail ? { text: g.detail } : {}), ...(open ? { button: open } : {}), buttons: rest,
+    body: [
+      { t: "facts", items: [
+        { k: t("common.workspace"), v: workspaceName(s) },
+        { k: t("presentation.diagnostics.state"), v: t("presentation.diagnostics.stopped_retrying") },
+        { k: t("presentation.diagnostics.error_code"), v: s.link.code ?? "" },
+      ] },
+      { t: "text", text: t("presentation.diagnostics.existing_data_is_kept"), small: true },
+    ],
+  }];
+}
+
 export function diagnostics(st: UiState): Block[] {
   const checks = diagnosticsChecks(st);
   const s = st.snapshot;
@@ -123,7 +142,7 @@ export function diagnostics(st: UiState): Block[] {
   const optionalBad = bad.filter((c) => !coreBad.includes(c));
   const tone: Tone = coreBad.some((c) => c.health === "blocked") ? "error" : coreBad.length ? "warn" : "ok";
   const optionalNote = optionalBad.length ? t("presentation.diagnostics.optional_to_look_at", { names: optionalBad.map((c) => c.name).join(", ") }) : undefined;
-  const blocks: Block[] = [{
+  const blocks: Block[] = [...updateBlocks(s), {
     t: "status",
     status: {
       tone, icon: tone === "ok" ? "pass" : "warning",

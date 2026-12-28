@@ -13,6 +13,9 @@ export interface SidebarAction {
   show?: "block" | "icon";
 }
 
+/** Why the row is not fine, written out under it. */
+export interface SidebarNotice { title?: string; text: string; icon: string; tone: Tone }
+
 export interface SidebarRow {
   /** Stable across updates: the page keys rows and keeps focus by it. */
   id: string;
@@ -25,6 +28,7 @@ export interface SidebarRow {
   title: string;
   status: string;
   tooltip: string;
+  notice?: SidebarNotice;
   icon: string;
   tone: Tone;
   /** Key of the action of clicking the row (it only navigates). */

@@ -63,6 +63,15 @@ export function Row({ row }: { row: SidebarRow }) {
         {icons.map((b, i) => <IconButton key={b.key} action={b} focus={`${row.id}/button${i}`} />)}
         {actions.length > 0 ? <Menu actions={actions} label={row.menuLabel} focus={`${row.id}/menu`} className="sb-quiet" open={menu} onOpenChange={setMenu} /> : null}
       </div>
+      {row.notice ? (
+        <div className="sb-notice" data-tone={row.notice.tone}>
+          <Icon name={row.notice.icon} className="sb-state" />
+          <div>
+            {row.notice.title !== undefined ? <strong>{row.notice.title}</strong> : null}
+            <p>{row.notice.text}</p>
+          </div>
+        </div>
+      ) : null}
       {block.length > 0 ? (
         <div className="sb-block">
           {block.map((b, i) => (

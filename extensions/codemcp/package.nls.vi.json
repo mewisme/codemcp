@@ -91,6 +91,7 @@
   "command.release.undo.title": "Hoàn tác đánh dấu việc đã xong",
   "command.mcp.dismissClient.title": "Bỏ cảnh báo danh sách công cụ",
   "command.about.copy.title": "Sao chép thông tin giới thiệu",
+  "command.extension.open.title": "Mở trang extension",
   "command.settings.open.title": "Mở cài đặt CodeMCP",
   "command.browser.closeAll.title": "Đóng tất cả phiên trình duyệt",
   "command.openai.reconnect.title": "Kết nối lại OpenAI Tunnel",

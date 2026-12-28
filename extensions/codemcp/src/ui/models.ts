@@ -349,7 +349,7 @@ export function gatewayHealth(s: Snapshot): { health: Health; detail: string } {
     case "connecting": return { health: "degraded", detail: t("ui.models.starting") };
     case "reconnecting": return { health: "degraded", detail: t("ui.models.reconnecting_attempt", { attempt: s.link.attempt }) };
     case "stopped": return { health: "inactive", detail: t("ui.models.stopped") };
-    case "failed": return { health: "blocked", detail: s.link.reason };
+    case "failed": return { health: "blocked", detail: s.link.code ? `${s.link.reason} (${s.link.code})` : s.link.reason };
   }
 }
 

@@ -648,6 +648,12 @@
         "icon": "$(copy)"
       },
       {
+        "command": "codemcp.extension.open",
+        "title": "%command.extension.open.title%",
+        "category": "%command.category%",
+        "icon": "$(extensions)"
+      },
+      {
         "command": "codemcp.settings.open",
         "title": "%command.settings.open.title%",
         "category": "%command.category%",

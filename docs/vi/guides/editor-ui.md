@@ -20,7 +20,7 @@ Settings và About.
 | **Browser** | trạng thái của Camoufox | menu: Test browser, Close all sessions |
 
 Menu của dòng hiện khi hover hoặc focus bằng bàn phím (luôn hiện khi không có hover) và mở được bằng chuột phải. Bấm vào
-dòng **chỉ mở trang Control Center tương ứng**; không dòng nào tự restart, cancel, disconnect hay delete.
+dòng **chỉ mở trang Control Center tương ứng**; không dòng nào tự restart, cancel, disconnect hay delete. Khi gateway lỗi, lý do hiện ngay dưới tên workspace (`Gateway unavailable`, `Update CodeMCP`) kèm **Open diagnostics** thay cho **Activate here**. Tên lấy từ editor nên vẫn còn khi chưa gắn gateway; cửa sổ không có thư mục có nút **Open folder**.
 
 ## Control Center (`CodeMCP: Open Control Center` hoặc status bar)
 

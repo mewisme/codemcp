@@ -34,7 +34,7 @@ CodeMCP **không ghi trạng thái riêng của nó vào repository**. Mọi sta
 ## Nâng cấp
 
 - Mỗi SQLite DB có `PRAGMA user_version`; mở DB idempotent: tạo file mới hoặc dùng file đã đúng version, test mở lặp.
-- DB được ghi bởi **phiên bản mới hơn** sẽ bị từ chối rõ ràng và **không downgrade/ghi lại** (memory, coordinator). Dùng extension mới hơn hoặc di chuyển file cũ ra nơi khác.
+- DB được ghi bởi **phiên bản mới hơn** sẽ bị từ chối rõ ràng và **không downgrade/ghi lại** (memory, coordinator). Hãy cập nhật extension rồi reload window. Với coordinator DB, sidebar, status bar, bảng hoạt động và Diagnostics hiện **Cần cập nhật CodeMCP** (`schema_newer`), và CodeMCP ngừng thử lại cho đến khi bạn chọn **Thử lại** hoặc reload.
 - DB thuộc workspace identity khác sẽ bị từ chối.
 - Coordinator DB hỏng được cách ly thành `coordinator.db.corrupt-*` và tạo lại; generation mới cao hơn generation từng dùng để stale call không thể trúng lease mới.
 - Memory DB hỏng sẽ báo lỗi và giữ nguyên để người dùng tự quyết định (trường hợp này chưa có test). Schema trong một version tương thích ngược; không tự rollback migration, nên backup DB trước khi downgrade.

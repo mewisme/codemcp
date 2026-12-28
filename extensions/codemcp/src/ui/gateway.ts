@@ -10,7 +10,18 @@ export type GatewayState =
   | { state: "busy" }
   | { state: "starting" }
   | { state: "ready"; pid: number; version: string; endpoint?: string }
-  | { state: "failed"; reason: string };
+  | { state: "failed"; reason: string; code?: StartFailureCode };
+
+const START_FAILURES = ["state_dir", "storage", "schema_newer", "bind", "other"] as const;
+/** The codes of the gateway's `start_failed` event (`StartError::code` in crates/gateway/src/run.rs). */
+export type StartFailureCode = (typeof START_FAILURES)[number];
+
+/** The gateway said why it cannot start. */
+export class GatewayStartError extends ProtocolError {
+  constructor(readonly startCode: StartFailureCode, message: string) {
+    super("TransportUnavailable", message);
+  }
+}
 
 interface Pending {
   resolve(v: Record<string, unknown>): void;
@@ -21,13 +32,13 @@ interface Pending {
 }
 
 /** What a gateway that could not start says about it, by the code of its `start_failed` event. */
-function startFailure(code: unknown): string {
+function startFailure(code: StartFailureCode): string {
   switch (code) {
     case "state_dir": return t("ui.gateway.state_folder_not_usable");
     case "storage": return t("ui.gateway.database_not_usable");
     case "schema_newer": return t("ui.gateway.database_of_a_newer_version");
     case "bind": return t("ui.gateway.cannot_listen_for_windows");
-    default: return t("ui.supervisor.gateway_did_not_start");
+    case "other": return t("ui.supervisor.gateway_did_not_start");
   }
 }
 
@@ -152,7 +163,8 @@ export class GatewayProcess {
       return;
     }
     if (env.kind === "event" && env.method === "start_failed" && this.current.state === "starting") {
-      this.set({ state: "failed", reason: startFailure(env.payload["code"]) });
+      const code = START_FAILURES.find((c) => c === env.payload["code"]) ?? "other";
+      this.set({ state: "failed", reason: startFailure(code), code });
       return;
     }
     if (env.kind === "event" && env.method === "ready" && this.current.state === "starting") {

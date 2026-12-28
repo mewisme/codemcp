@@ -91,6 +91,7 @@
   "command.release.undo.title": "Undo Release Action Done",
   "command.mcp.dismissClient.title": "Dismiss Tool List Warning",
   "command.about.copy.title": "Copy About Info",
+  "command.extension.open.title": "Open Extension Page",
   "command.settings.open.title": "Open CodeMCP Settings",
   "command.browser.closeAll.title": "Close All Browser Sessions",
   "command.openai.reconnect.title": "Reconnect OpenAI Tunnel",

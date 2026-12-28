@@ -1,7 +1,7 @@
 // The gateway child as the extension sees it: a late event of an older child must never change the state or the pending requests
 // of the current one, a child that cannot start says why, and one that takes no connection is replaced.
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -84,6 +84,56 @@ it("a ready gateway that takes no connection is ended and replaced, after a boun
   expect(s.link.state).toBe("failed");
   expect(children).toHaveLength(2);
   expect(ended).toEqual([4]);
+});
+
+describe("a gateway that cannot start", () => {
+  /** A window whose children answer with `says`: a start_failed code, or "ready". */
+  function window(says: () => string, maxAttempts = 3) {
+    children.length = 0;
+    const dir = mkdtempSync(join(tmpdir(), "codemcp-refused-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "coordinator.db"), "of a newer version");
+    const s = new GatewaySupervisor({
+      stateDir: async () => dir, gatewayBinary: "gateway", identity: { componentVersion: "2.0.0", protocolVersion: 1 }, windowInstanceId: "w", editor: "Code",
+      maxAttempts, random: () => 0, env: {}, sleep: tick,
+    });
+    onTestFinished(() => s.stop());
+    onSpawn = (c) => {
+      c.obedient = true;
+      c.stdout.write(`${JSON.stringify({ v: 1, kind: "event", id: "e1", method: "start_failed", payload: { code: says() } })}\n`);
+      setImmediate(() => c.emit("exit", 1));
+    };
+    onTestFinished(() => { onSpawn = () => undefined; });
+    return { s, dir };
+  }
+  const settle = async (): Promise<void> => { for (let i = 0; i < 50; i += 1) await tick(); };
+
+  it("stops at once for a database of a newer version, tries once more when asked, and leaves the file alone", async () => {
+    const { s, dir } = window(() => "schema_newer");
+    await s.start();
+    expect(s.link).toMatchObject({ state: "failed", code: "schema_newer" });
+    await settle();
+    expect(children).toHaveLength(1);
+    await expect(s.restart()).rejects.toThrow(/newer CodeMCP/);
+    await settle();
+    expect(children).toHaveLength(2);
+    expect(s.link).toMatchObject({ state: "failed", code: "schema_newer" });
+    expect(readFileSync(join(dir, "coordinator.db"), "utf8")).toBe("of a newer version");
+  });
+
+  it("keeps trying for a cause that can pass, and goes on trying when an asked-for start meets one", async () => {
+    let code = "storage";
+    const { s } = window(() => code);
+    await s.start();
+    expect(children).toHaveLength(4);
+    expect(s.link).toMatchObject({ state: "failed", code: "storage" });
+    code = "schema_newer";
+    await expect(s.restart()).rejects.toThrow(/newer CodeMCP/);
+    expect(children).toHaveLength(5);
+    code = "storage";
+    await expect(s.restart()).rejects.toThrow(/gave up after 3 attempts/);
+    expect(children).toHaveLength(9);
+  });
 });
 
 describe("GatewayProcess child identity", () => {

@@ -24,8 +24,9 @@ Copy diagnostics, Settings and About.
 
 Row menus appear on hover and keyboard focus (always where there is no hover) and also open on right-click. Clicking a
 row **only opens the matching Control Center page**. No row restarts, cancels, disconnects or deletes;
-those are separate actions with their own confirmation. Failed states say why (`Gateway unavailable` when the gateway is not
-attached).
+those are separate actions with their own confirmation. Failed states say why under the workspace name (`Gateway unavailable`,
+`Update CodeMCP`), with **Open diagnostics** instead of **Activate here**. The name is the editor's own, so it stays when the
+gateway is not attached; a window without a folder offers **Open folder**.
 
 ## Control Center (`CodeMCP: Open Control Center`, or the status bar item)
 

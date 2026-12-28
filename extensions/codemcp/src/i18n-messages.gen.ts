@@ -1263,6 +1263,8 @@ export interface Messages {
   "presentation.copy.waiting_to_start": undefined;
   "presentation.diagnostics.core_checks": undefined;
   "presentation.diagnostics.core_services_are_connected": undefined;
+  "presentation.diagnostics.error_code": undefined;
+  "presentation.diagnostics.existing_data_is_kept": undefined;
   "presentation.diagnostics.failures": undefined;
   "presentation.diagnostics.gateway_information": undefined;
   "presentation.diagnostics.last_refusal": { code: Arg; request: Arg; time: Arg };
@@ -1274,6 +1276,8 @@ export interface Messages {
   "presentation.diagnostics.optional_services": undefined;
   "presentation.diagnostics.optional_to_look_at": { names: Arg };
   "presentation.diagnostics.remote_tunnels": undefined;
+  "presentation.diagnostics.state": undefined;
+  "presentation.diagnostics.stopped_retrying": undefined;
   "presentation.diagnostics.technical_details": undefined;
   "presentation.diagnostics.vs_code_and_workspace_host": undefined;
   "presentation.diagnostics.what_clients_asked_for": undefined;
@@ -2025,6 +2029,7 @@ export interface Messages {
   "presentation.runtimes_page.versions_on_disk": undefined;
   "presentation.runtimes_page.waiting_for_the_workspace_host_nothing": undefined;
   "presentation.runtimes_page.why": undefined;
+  "presentation.selectors.active_here_not_ready": undefined;
   "presentation.selectors.active_in_another_window": undefined;
   "presentation.selectors.active_in_this_window": undefined;
   "presentation.selectors.another_window": undefined;
@@ -2033,6 +2038,7 @@ export interface Messages {
   "presentation.selectors.attaching_to_the_gateway": undefined;
   "presentation.selectors.attempt_attempt_reason": { attempt: Arg; reason: Arg };
   "presentation.selectors.being_stored_kib_so_far": { value: Arg };
+  "presentation.selectors.cannot_be_activated_yet": undefined;
   "presentation.selectors.codemcp_lost_track_of_how_these": undefined;
   "presentation.selectors.codemcp_needs_attention": undefined;
   "presentation.selectors.could_not_be_stored": undefined;
@@ -2040,6 +2046,7 @@ export interface Messages {
   "presentation.selectors.credentials_rejected": undefined;
   "presentation.selectors.cut_at_the_per_output_limit": undefined;
   "presentation.selectors.deactivate": undefined;
+  "presentation.selectors.folders_not_registered": undefined;
   "presentation.selectors.gateway_gatewayversion": { gatewayVersion: Arg };
   "presentation.selectors.gateway_started_by_this_window": { gatewayVersion: Arg };
   "presentation.selectors.handing_off": undefined;
@@ -2062,6 +2069,10 @@ export interface Messages {
   "presentation.selectors.not_verified_yet": undefined;
   "presentation.selectors.on_in_another_editor": undefined;
   "presentation.selectors.on_this_machine_only": undefined;
+  "presentation.selectors.open_a_folder": undefined;
+  "presentation.selectors.open_a_folder_detail": undefined;
+  "presentation.selectors.open_extension_page": undefined;
+  "presentation.selectors.open_folder": undefined;
   "presentation.selectors.openai_secure_tunnel": undefined;
   "presentation.selectors.ready_but_another_window_is_active": undefined;
   "presentation.selectors.ready_but_no_workspace_is_active": undefined;
@@ -2069,6 +2080,7 @@ export interface Messages {
   "presentation.selectors.ready_this_workspace_is_active": undefined;
   "presentation.selectors.reconcile": undefined;
   "presentation.selectors.reconciled_by_you": undefined;
+  "presentation.selectors.reconnects_by_itself": undefined;
   "presentation.selectors.remove_api_key": undefined;
   "presentation.selectors.requested_only": undefined;
   "presentation.selectors.review_operations": undefined;
@@ -2092,6 +2104,7 @@ export interface Messages {
   "presentation.selectors.this_window_has_not_heard_from": undefined;
   "presentation.selectors.this_window_is_not_attached_to_2": undefined;
   "presentation.selectors.this_window_is_not_attached_to_3": undefined;
+  "presentation.selectors.try_again": undefined;
   "presentation.selectors.turning_off": undefined;
   "presentation.selectors.turning_on": undefined;
   "presentation.selectors.unable_to_verify": undefined;
@@ -3703,6 +3716,8 @@ export interface Messages {
   "ui.status.the_active_workspace_is_being_handed": undefined;
   "ui.status.the_active_workspace_is_blocked_effects": { value: Arg };
   "ui.status.this_window_is_the_active_workspace": undefined;
+  "ui.status.update_codemcp": undefined;
+  "ui.status.update_codemcp_detail": undefined;
   "ui.status.version_mismatch": undefined;
   "ui.status.waiting_for_the_workspace_companion": undefined;
   "ui.status.workspace_companion_missing": undefined;

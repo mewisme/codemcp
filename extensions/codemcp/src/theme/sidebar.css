@@ -107,6 +107,15 @@ body:is(.vscode-light, .vscode-dark) #app {
 .sb-identity .sb-status { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 
 
+/* Why the workspace cannot be used, written out under its name. */
+.sb-notice { display: flex; flex: 0 0 100%; gap: 8px; min-width: 0; margin-top: 8px; padding: 8px; border: 1px solid var(--ds-line-strong); border-inline-start: 2px solid var(--ds-warning); border-radius: var(--ds-radius-m); font-size: var(--ds-text-s); line-height: 17px; overflow-wrap: anywhere; }
+.sb-notice[data-tone="error"] { border-inline-start-color: var(--ds-danger); }
+.sb-notice .sb-state { flex: none; margin-top: 2px; color: var(--ds-warning); }
+.sb-notice[data-tone="error"] .sb-state { color: var(--ds-danger); }
+.sb-notice strong { display: block; font-weight: 600; }
+.sb-notice p { color: var(--ds-text-2); }
+.sb-notice + .sb-block { margin-top: 8px; }
+
 /* The one action that the whole view is waiting for (activate, reconcile). */
 .sb-block { position: relative; display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; max-width: 100%; margin-inline-start: auto; }
 @container (max-width: 359px) { .sb-block { flex-basis: 100%; margin-top: 6px; } }

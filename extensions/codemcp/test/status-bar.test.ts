@@ -38,6 +38,12 @@ describe("status bar item", () => {
     expect(item.command).toBe("codemcp.controlCenter.open");
   });
 
+  it("names the update a newer database needs, and opens Diagnostics", () => {
+    new StatusBar().update(snap({ state: "failed", reason: "r", code: "schema_newer" }));
+    expect(item.text).toBe("$(codemcp-brand) CodeMCP: $(warning) update CodeMCP");
+    expect(item.command).toMatchObject({ command: "codemcp.controlCenter.open", arguments: ["diagnostics"] });
+  });
+
   it("contributes the icon the text uses, backed by a glyph in the committed font", () => {
     const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { contributes: { icons: Record<string, { default: { fontPath: string; fontCharacter: string } }> } };

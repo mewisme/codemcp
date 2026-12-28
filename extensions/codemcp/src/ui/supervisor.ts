@@ -1,5 +1,5 @@
 import { ProtocolError, sanitizeDiagnostic, type BuildIdentity } from "@codemcp/protocol";
-import { GatewayProcess } from "./gateway.js";
+import { GatewayProcess, GatewayStartError, type StartFailureCode } from "./gateway.js";
 import { readEndpoint, type EndpointInfo } from "./endpoint.js";
 import { IpcClient } from "./ipc-client.js";
 import { t } from "../i18n.js";
@@ -8,7 +8,8 @@ export type Link =
   | { state: "connecting" }
   | { state: "attached"; owner: boolean; gatewayVersion: string; pid: number }
   | { state: "reconnecting"; attempt: number; reason: string }
-  | { state: "failed"; reason: string }
+  /** `code` is what the gateway said when it could not start, if that is the cause. */
+  | { state: "failed"; reason: string; code?: StartFailureCode }
   | { state: "stopped" };
 
 export interface SupervisorOptions {
@@ -44,7 +45,8 @@ const RESTART_WAIT_MS = 20_000;
  * jittered backoff. Closing the owner window ends the gateway; the surviving windows start a new one.
  *
  * `failed` is not the end: after a version mismatch the window keeps looking, slowly, for a gateway it can use, and when
- * the attempts are used up it waits for {@link restart}.
+ * the attempts are used up it waits for {@link restart}. A database of a newer version cannot be opened by trying again, so that
+ * failure waits for {@link restart} at once.
  */
 export class GatewaySupervisor {
   link: Link = { state: "connecting" };
@@ -140,9 +142,11 @@ export class GatewaySupervisor {
           continue;
         }
         mismatched = false;
+        const code = e instanceof GatewayStartError ? e.startCode : undefined;
+        const outdated = code === "schema_newer";
         attempt += 1;
-        if (attempt > max) {
-          this.setLink({ state: "failed", reason: t("ui.supervisor.gave_up_after_attempts", { max, reason }) });
+        if (outdated || attempt > max) {
+          this.setLink({ state: "failed", reason: outdated ? reason : t("ui.supervisor.gave_up_after_attempts", { max, reason }), ...(code ? { code } : {}) });
           this.settleFirst();
           await this.pause();
           attempt = 0;
@@ -214,6 +218,7 @@ export class GatewaySupervisor {
       }
       throw new ProtocolError("TransportUnavailable", t("ui.supervisor.the_gateway_owner_did_not_publish"));
     }
+    if (st.state === "failed" && st.code) throw new GatewayStartError(st.code, st.reason);
     throw new ProtocolError("TransportUnavailable", st.state === "failed" ? st.reason : t("ui.supervisor.gateway_did_not_start"));
   }
 

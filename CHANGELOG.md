@@ -12,6 +12,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - **One Subagent page** in the Control Center, with **Runs**, **Models & Providers** and **Routing & Limits**.
 - **Delete the old sign-in profile**: the Browser page lists the browser profile that earlier versions used for ChatGPT and Gemini sign-ins, and can delete it.
 
+#### Control Center and pages
+
+- **CodeMCP: Open Extension Page** command, offered wherever an update of CodeMCP is what fixes the problem.
+
 #### Files and search
 
 - `search_text` and `ast_search` report `filesTruncated` when the glob holds more files than they search, and `ast_rewrite` reports `truncated`, `filesTruncated`, skipped files and missing grammars, so a partial result is no longer taken for a complete one.
@@ -729,6 +733,10 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 #### Git and reviews
 
 - Read-only Git tools no longer run programs named by a submodule's filter settings, a signature program (`log.showSignature`) or the remote of a partial clone.
+
+#### Control Center and pages
+
+- The sidebar keeps the workspace name and gives the reason when the gateway is unavailable. A database written by a newer CodeMCP stops the retries and asks you to update; the data is kept.
 
 ## 0.5.0 - 2026-12-27
 

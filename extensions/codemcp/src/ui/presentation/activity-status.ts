@@ -1,13 +1,14 @@
 // The live activity panel behind the header's status chip: gateway, workspace, permission mode, connection, sign-in,
 // running work and pending decisions. A value the extension could not read is said to be unknown; it is never shown as fine.
 import type { UiState } from "../models.js";
+import { updateNeeded } from "../status.js";
 import { t } from "../../i18n.js";
 import type { Button, Route } from "./actions.js";
 import type { Activity, ActivityRow, Tone } from "./blocks.js";
 import { channelFacts } from "./channels.js";
 import { oauthView } from "./oauth-page.js";
 import type { Topic } from "./store.js";
-import { approvalsWaiting, gatewaySummary, operationsView, policyView, workspaceSummary } from "./selectors.js";
+import { approvalsWaiting, gatewaySummary, operationsView, overallTitle, policyView, workspaceSummary } from "./selectors.js";
 import { titleOf } from "./titles.js";
 
 /** The topics the chip, its panel and the menu badges are built from; watched on every page so the collapsed warning stays true. */
@@ -109,9 +110,9 @@ export function activityOf(st: UiState): Activity {
   // The collapsed chip says the worst thing: a gateway that is not ready, else the first failure, else that it is ready.
   const failure = rows.find((r) => r.tone === "error");
   const trigger = g.health !== "connected" || !failure
-    ? { status: g.status, tone: g.tone, icon: g.health === "connected" ? "pass" : g.icon }
+    ? { status: updateNeeded(st.snapshot) ? overallTitle(st.snapshot) : g.status, tone: g.tone, icon: g.health === "connected" ? "pass" : g.icon }
     : { status: `${failure.label}: ${failure.value}`, tone: failure.tone, icon: failure.icon };
-  const activate = w.actions.find((a) => a.primary === true);
+  const activate = (updateNeeded(st.snapshot) ? g : w).actions.find((a) => a.primary === true);
   const links: Button[] = [
     { label: t("common.permissions"), icon: "shield", route: "permissions" },
     { label: titleOf("diagnostics"), icon: "debug-alt", route: "diagnostics" },

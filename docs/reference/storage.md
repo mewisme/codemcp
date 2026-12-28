@@ -36,7 +36,9 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 - Every SQLite database carries `PRAGMA user_version`. Opening is idempotent: a fresh file is created, an up-to-date file is
   used as is (the tests reopen repeatedly).
 - A database written by a **newer** version is refused with a clear error and **never rewritten or downgraded** (memory and
-  the coordination database). Install the newer version or move the file aside.
+  the coordination database). Update the extension, then reload the window. For the coordination database the sidebar, the
+  status bar, the activity panel and Diagnostics say **Update CodeMCP** (`schema_newer`), and CodeMCP stops trying until you
+  choose **Try again** or reload.
 - A database that belongs to another workspace identity is refused.
 - A coordination database that is damaged is quarantined as `coordinator.db.corrupt-*` and replaced; activation generations
   are re-seeded far above any earlier value so stale requests can never match a new lease.

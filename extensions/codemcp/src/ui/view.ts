@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { computeOverall, type Snapshot } from "./status.js";
+import { computeOverall, updateNeeded, type Snapshot } from "./status.js";
 import { t } from "../i18n.js";
 
 /** Status bar item reflecting the real overall state. */
@@ -8,7 +8,6 @@ export class StatusBar implements vscode.Disposable {
 
   constructor() {
     this.item.name = "CodeMCP";
-    this.item.command = "codemcp.controlCenter.open";
     this.item.show();
   }
 
@@ -19,6 +18,9 @@ export class StatusBar implements vscode.Disposable {
     // The brand glyph is contributed by the manifest (contributes.icons); the name stays as text, so the item reads without it.
     this.item.text = `$(codemcp-brand) ${t("common.codemcp_codemcp", { codemcp: `${state}${o.label}` })}`;
     this.item.tooltip = [o.detail, ...lines].join("\n");
+    this.item.command = updateNeeded(s)
+      ? { command: "codemcp.controlCenter.open", title: t("common.open_diagnostics"), arguments: ["diagnostics"] }
+      : "codemcp.controlCenter.open";
     this.item.backgroundColor =
       o.severity === "error" ? new vscode.ThemeColor("statusBarItem.errorBackground")
       : o.severity === "warn" ? new vscode.ThemeColor("statusBarItem.warningBackground")

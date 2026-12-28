@@ -2,14 +2,15 @@
 // one visible next step. Everything else is a click away in the Control Center. Rows come from the shared summaries; clicking a
 // row only navigates, it never changes anything. The page receives `view`; the commands behind its action keys stay here.
 import { t } from "../../i18n.js";
-import type { UiState } from "../models.js";
-import { approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, workspaceSummary } from "./selectors.js";
+import { redactReport, type UiState } from "../models.js";
+import { computeOverall, updateNeeded, type Snapshot } from "../status.js";
+import { approvalsWaiting, browserSummary, gatewaySummary, modeWords, noFolder, operationsView, overallTitle, policyView, workspaceSummary, type Summary } from "./selectors.js";
 import type { Route } from "./actions.js";
 import type { Topic } from "./store.js";
 import { plain } from "./copy.js";
 import { readinessBadge, subagentHead } from "./subagent-page.js";
 import { noAuthRisk } from "../oauth.js";
-import { decodeSidebarMessage, type SidebarAction, type SidebarRow, type SidebarView } from "./sidebar-protocol.js";
+import { decodeSidebarMessage, type SidebarAction, type SidebarNotice, type SidebarRow, type SidebarView } from "./sidebar-protocol.js";
 
 /** The facts the rows are built from: polled while the sidebar is on screen. */
 export const SIDEBAR_TOPICS: readonly Topic[] = ["operations", "policy", "approvals", "info", "oauth", "authPolicy", "subagent", "browserHub"];
@@ -29,12 +30,41 @@ type Act = (owner: string, slug: string, command: string, label: string, icon: s
 
 const at = (show: NonNullable<SidebarAction["show"]>, a: SidebarAction): SidebarAction => ({ ...a, show });
 
-function row(act: Act, base: Pick<SidebarRow, "id" | "kind" | "title" | "status" | "tooltip" | "icon" | "tone" | "lead" | "quiet">, route: Route, target?: string, buttons: SidebarAction[] = [], menu: SidebarAction[] = []): SidebarRow {
+function row(act: Act, base: Pick<SidebarRow, "id" | "kind" | "title" | "status" | "tooltip" | "icon" | "tone" | "lead" | "quiet" | "notice">, route: Route, target?: string, buttons: SidebarAction[] = [], menu: SidebarAction[] = []): SidebarRow {
   const openAction = act(base.id, "open", OPEN_CC, t("ui.sidebar.open_in_control_center"), "go-to-file", { args: target ? [route, target] : [route] });
   return { ...base, open: openAction.key, buttons, menu: [...menu, openAction], menuLabel: t("ui.sidebar.more_actions_for", { name: base.title }) };
 }
 
 const tip = (title: string, status: string, detail?: string): string => `${title}: ${status}${detail ? `\n${detail}` : ""}`;
+
+/** What stops this workspace from being used, for the row that names it: a tooltip alone would hide it. */
+function workspaceNotice(s: Snapshot, w: Summary, g: Summary): SidebarNotice | undefined {
+  if (g.health === "blocked") return { title: overallTitle(s), text: plain(redactReport(computeOverall(s).detail), 240), icon: g.icon, tone: g.tone };
+  return s.coordination.problem && !noFolder(s) && w.detail ? { text: w.detail, icon: w.icon, tone: w.tone } : undefined;
+}
+
+/** The buttons of the workspace row (the first is the next step) and what its menu adds to them. */
+function workspaceActions(s: Snapshot, act: Act): { buttons: SidebarAction[]; menu: SidebarAction[] } {
+  const c = s.coordination;
+  const pick = act("ws.workspace", "pick", "codemcp.pickWorkspace", t("ui.sidebar.choose_active_workspace"), "list-selection");
+  const reconcile = c.state === "blocked" ? [at("block", act("ws.workspace", "reconcile", "codemcp.reconcile", t("presentation.selectors.reconcile"), "debug-restart"))] : [];
+  if (c.state === "unknown") {
+    // Nothing can be activated without the gateway. One that is still trying needs no step; one that stopped does.
+    const update = updateNeeded(s) ? [
+      act("ws.workspace", "extension", "codemcp.extension.open", t("presentation.selectors.open_extension_page"), "link-external"),
+      act("ws.workspace", "retry", "codemcp.restartGateway", t("presentation.selectors.try_again"), "debug-restart"),
+    ] : [];
+    const stopped = s.link.state === "failed" || s.link.state === "stopped";
+    return { buttons: stopped ? [at("block", act("ws.workspace", "diagnostics", OPEN_CC, t("common.open_diagnostics"), "pulse", { args: ["diagnostics"] }))] : [], menu: update };
+  }
+  if (noFolder(s)) return { buttons: [...reconcile, at("block", act("ws.workspace", "openFolder", "vscode.openFolder", t("presentation.selectors.open_folder"), "folder"))], menu: [pick] };
+  const holds = c.role === "holder";
+  // Activating or reconciling is the one thing to do; deactivating is rare and stays a quiet icon.
+  const lease = holds
+    ? at("icon", act("ws.workspace", "deactivate", "codemcp.deactivate", t("presentation.selectors.deactivate"), "circle-slash"))
+    : at("block", act("ws.workspace", "activate", "codemcp.activateHere", t("ui.activate.activate_here"), "play"));
+  return { buttons: [...reconcile, lease], menu: [pick] };
+}
 
 function workspaceRows(st: UiState, act: Act): SidebarRow[] {
   const snap = st.snapshot;
@@ -45,16 +75,11 @@ function workspaceRows(st: UiState, act: Act): SidebarRow[] {
   const httpOn = snap.localHttp?.enabled === true;
   const rows: SidebarRow[] = [];
 
-  const lease = holds
-    ? act("ws.workspace", "deactivate", "codemcp.deactivate", t("presentation.selectors.deactivate"), "circle-slash")
-    : act("ws.workspace", "activate", "codemcp.activateHere", t("ui.activate.activate_here"), "play");
-  // Activating or reconciling is the one thing to do; deactivating is rare and stays a quiet icon.
-  const leaseButton = at(holds ? "icon" : "block", lease);
-  const buttons = c.state === "blocked" ? [at("block", act("ws.workspace", "reconcile", "codemcp.reconcile", t("presentation.selectors.reconcile"), "debug-restart")), leaseButton] : [leaseButton];
+  const { buttons, menu } = workspaceActions(snap, act);
+  const notice = workspaceNotice(snap, w, g);
   // Taking the workspace away from another window is named; with no active workspace the button already says it all.
-  const status = c.state === "active" && !holds ? t("presentation.sidebar.active_in_window", { window: plain(c.holderLabel ?? t("presentation.selectors.another_window"), 40) }) : w.status;
-  rows.push(row(act, { id: "ws.workspace", kind: "identity", title: w.title, status, ...(c.state === "none" ? { quiet: true as const } : {}), lead: "folder", tooltip: tip(w.title, status, w.detail), icon: w.icon, tone: w.tone }, "overview", undefined, buttons,
-    [...buttons, act("ws.workspace", "pick", "codemcp.pickWorkspace", t("ui.sidebar.choose_active_workspace"), "list-selection")]));
+  const status = c.state === "active" && !holds && !noFolder(snap) ? t("presentation.sidebar.active_in_window", { window: plain(c.holderLabel ?? t("presentation.selectors.another_window"), 40) }) : w.status;
+  rows.push(row(act, { id: "ws.workspace", kind: "identity", title: w.title, status, ...(c.state === "none" && !c.problem && !noFolder(snap) ? { quiet: true as const } : {}), ...(notice ? { notice } : {}), lead: "folder", tooltip: tip(w.title, status, w.detail), icon: w.icon, tone: w.tone }, "overview", undefined, buttons, [...buttons, ...menu]));
 
   const gatewayTitle = t("presentation.sidebar.gateway");
   rows.push(row(act, { id: "ws.gateway", kind: "fact", title: gatewayTitle, status: g.status, tooltip: tip(g.title, g.status, g.detail), icon: g.icon, tone: g.tone }, g.health === "connected" ? "connections" : "diagnostics", undefined, [], [
@@ -157,7 +182,8 @@ export function sidebarModel(st: UiState): SidebarModel {
   const workspace = { title: t("ui.sidebar.workspace"), rows: workspaceRows(st, act) };
   const current = workspace.rows[0]!;
   const waiting = approvalsWaiting(st);
-  const announcement = [`${current.title}: ${current.status}`, ...(waiting > 0 ? [t("common.approvals_waiting", { count: waiting })] : [])].join(". ");
+  const notice = current.notice;
+  const announcement = [`${current.title}: ${current.status}`, ...(notice ? [notice.title === undefined ? notice.text : `${notice.title}: ${notice.text}`] : []), ...(waiting > 0 ? [t("common.approvals_waiting", { count: waiting })] : [])].join(". ");
   return { view: { header, workspace, announcement }, commands };
 }
 

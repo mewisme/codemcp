@@ -12,6 +12,8 @@ export interface RuntimeDeps {
   identity: BuildIdentity;
   /** This window's workspace folder names, in root index order. */
   folders?(): string[];
+  /** The name the editor gives this window's workspace; undefined without one. */
+  workspaceName?(): string | undefined;
   companionTimeoutMs(): number;
   healthIntervalMs: number;
   setInterval(fn: () => void, ms: number): unknown;
@@ -71,6 +73,7 @@ export class Runtime {
       link: this.deps.supervisor.link,
       coordination: this.deps.coordination.view(),
       folders: this.deps.folders?.(),
+      workspaceName: this.deps.workspaceName?.(),
     };
   }
 

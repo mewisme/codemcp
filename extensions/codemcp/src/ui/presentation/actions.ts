@@ -42,6 +42,7 @@ export const ACTIONS = {
   "localHttp.disable": cmd("codemcp.localHttp.disable"),
   "diagnostics.copy": cmd("codemcp.diagnostics.copy"),
   "about.copy": cmd("codemcp.about.copy"),
+  "extension.open": cmd("codemcp.extension.open"),
   "settings.open": cmd("codemcp.settings.open"),
   "data.refresh": cmd("codemcp.views.refresh"),
   "browser.test": cmd("codemcp.browser.test"),
