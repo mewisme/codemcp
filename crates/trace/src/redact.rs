@@ -420,11 +420,17 @@ fn walk(v: &Value, n: &mut u32) -> Value {
                 .get("type")
                 .and_then(Value::as_str)
                 .is_some_and(|t| matches!(t, "image" | "audio" | "blob"));
+            // The contents of an MCP resource have no type of their own.
+            let resource = ["uri", "mimeType"]
+                .iter()
+                .any(|k| o.get(*k).is_some_and(Value::is_string));
             let mut out = Map::new();
             for (k, x) in o {
                 if sensitive_key(k) {
                     out.insert(k.clone(), mask_all(x, n));
-                } else if binary && matches!(k.as_str(), "data" | "blob") {
+                } else if binary && matches!(k.as_str(), "data" | "blob")
+                    || resource && k == "blob" && x.is_string()
+                {
                     let len = x.as_str().map_or(0, str::len);
                     *n += 1;
                     out.insert(
@@ -589,6 +595,30 @@ mod tests {
             assert!(!s.contains(leak), "{leak} leaked: {s}");
         }
         assert!(s.contains("src/a.ts") && s.contains("\"count\":3"));
+    }
+
+    #[test]
+    fn the_blob_of_a_resource_is_omitted_and_its_text_kept() {
+        let (r, n) = redact_value(&json!({
+            "content": [
+                {"type": "resource", "resource": {"uri": "file:///a.png", "mimeType": "image/png", "blob": "iVBORw0KGgo="}},
+                {"type": "resource", "resource": {"uri": "file:///a.txt", "text": "kept"}},
+            ],
+            "contents": [{"uri": "file:///b", "blob": "UEsDBBQA"}],
+            "git": {"blob": "3b18e512"},
+        }));
+        assert_eq!(n, 2);
+        assert_eq!(
+            r,
+            json!({
+                "content": [
+                    {"type": "resource", "resource": {"uri": "file:///a.png", "mimeType": "image/png", "blob": "[binary omitted: 12 bytes]"}},
+                    {"type": "resource", "resource": {"uri": "file:///a.txt", "text": "kept"}},
+                ],
+                "contents": [{"uri": "file:///b", "blob": "[binary omitted: 8 bytes]"}],
+                "git": {"blob": "3b18e512"},
+            })
+        );
     }
 
     #[test]
