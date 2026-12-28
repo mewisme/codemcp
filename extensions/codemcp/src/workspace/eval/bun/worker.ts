@@ -863,6 +863,8 @@ interface RunView {
   /** The run completed. False while it runs and for every other outcome. */
   ok: boolean;
   reason: string | null;
+  /** What the provider said, when it ended the run. */
+  detail: string | null;
   progress: unknown;
   route: unknown;
   usage: unknown;
