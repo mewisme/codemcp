@@ -22,7 +22,7 @@ export const viewerTitle = (sessionId: string): string => visible(t("ui.browser_
 export function viewerHtml(ctx: ViewerPageContext, sessionId: string): string {
   const title = viewerTitle(sessionId);
   const dev = webviewDevOrigin();
-  const body = `<div id="app" aria-busy="true"><p>${escapeHtml(t("common.loading"))}</p></div>`;
+  const body = `<div id="app"><p>${escapeHtml(t("common.loading"))}</p></div>`;
   if (dev !== undefined) return devPageHtml({ origin: dev, nonce: ctx.nonce, lang: ctx.lang ?? "en", title, entry: "/src/webview/browser-viewer.tsx", body });
   const csp = [`default-src 'none'`, `style-src ${ctx.cspSource} 'nonce-${ctx.nonce}'`, `font-src ${ctx.cspSource}`, `script-src 'nonce-${ctx.nonce}'`, `img-src data:`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>

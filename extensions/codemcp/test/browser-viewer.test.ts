@@ -281,6 +281,9 @@ describe("the viewer shell", () => {
     expect(html).not.toMatch(/connect-src|unsafe-inline|unsafe-eval/);
     expect(html).not.toContain("<script>");
   });
+  it("does not mark the element everything is drawn into as busy", () => {
+    expect(viewerHtml(ctx, "br-1")).not.toContain("aria-busy");
+  });
   it("escapes the session id in the title and carries no frame or token", () => {
     const html = viewerHtml(ctx, `br-1"><script>alert(1)</script>`);
     expect(html).not.toContain("<script>alert");
