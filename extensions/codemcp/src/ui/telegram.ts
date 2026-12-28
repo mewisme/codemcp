@@ -528,10 +528,6 @@ export class TelegramClient {
   async activityList(opts: { limit?: number; before?: number } = {}): Promise<ActivityPage> {
     return must("telegram.activity.list", parseActivity(await this.request("telegram.activity.list", { limit: opts.limit ?? ACTIVITY_PAGE, ...(opts.before !== undefined ? { before: opts.before } : {}) })));
   }
-  async commandsSync(): Promise<boolean> {
-    const r = await this.request("telegram.commands.sync", {});
-    return Reflect.get(r, "ok") === true;
-  }
 }
 
 function scrubbed(e: unknown, secret: string): unknown {
