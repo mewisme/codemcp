@@ -6,11 +6,13 @@ all-features = false
 ignore = [
   # rsa 0.9 (Marvin timing side channel) is a DEV-dependency used only to generate throw-away signing keys in the
   # Cloudflare Access tests. The shipped verifier uses rsa 0.10 through jsonwebtoken, which is patched, and only
-  # performs public-key verification. See docs/security.md.
+  # performs public-key verification. See docs/concepts/security.md.
   { id = "RUSTSEC-2023-0071", reason = "dev-dependency only (test key generation); not in any shipped binary" },
-  # chrono is flagged unmaintained (no vulnerability). The ported shell utilities (date, ls, stat) format timestamps with it;
-  # it lives only in the isolated shell worker. Replace it when the ported code moves to jiff.
-  { id = "RUSTSEC-2026-0543", reason = "unmaintained notice only; used by the ported shell utilities inside the isolated worker" },
+  # chrono is flagged unmaintained (no vulnerability). Two parts of the gateway binary use it: the ported shell utilities
+  # (date, ls, stat; also through procfs on Linux) format timestamps with it in the shell worker, and rmcp's OAuth client
+  # (through oauth2) uses it in the gateway itself, for sign-ins to upstream MCP servers. Moving the shell code to jiff
+  # therefore does not remove it: rmcp has to drop it too.
+  { id = "RUSTSEC-2026-0543", reason = "unmaintained notice only; used by the ported shell utilities and, through rmcp and oauth2, by the OAuth client for upstream MCP servers" },
 ]
 
 [licenses]
