@@ -11,7 +11,7 @@ const definition = (e: Json): unknown => [
   e["creationId"] ?? "", e["id"], e["label"], e["family"], e["baseUrl"], e["timeoutMs"],
   (e["headers"] as Json[]).map((h) => h["name"]),
   (e["accounts"] as Json[]).map((a) => [a["label"], a["maxConcurrent"]]),
-  (e["models"] as Json[]).filter((m) => m["source"] !== "discovered").map((m) => [m["id"], m["contextWindow"] ?? null, m["maxOutput"] ?? null, m["capabilities"]]),
+  e["storedModels"],
 ];
 
 export function endpointGateway(seed: { endpoints: Json[]; templates?: Json[] }, base: Json) {
@@ -50,6 +50,7 @@ export function endpointGateway(seed: { endpoints: Json[]; templates?: Json[] },
         creationId: old ? old["creationId"] : randomUUID(),
         accounts: (next["accounts"] as Json[]).map((a) => ({ hasKey: false, health: { state: "nokey", inFlight: 0 }, ...kept("accounts", "label", a["label"]), ...a })),
         headers: (next["headers"] as Json[]).map((h) => ({ hasSecret: false, ...kept("headers", "name", h["name"]), ...h })),
+        storedModels: next["models"],
         models: [
           ...((old?.["models"] as Json[] | undefined) ?? []).filter((m) => m["source"] === "discovered" && !(next["models"] as Json[]).some((n) => n["id"] === m["id"])),
           ...(next["models"] as Json[]).map((m) => ({ source: "manual", accounts: [], effort: { support: "unknown", levels: [], from: null }, ...m })),

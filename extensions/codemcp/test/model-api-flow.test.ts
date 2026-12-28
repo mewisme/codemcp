@@ -51,7 +51,7 @@ function rig(over: { endpoints?: Json; attached?: boolean } = {}) {
         const accounts = (next["accounts"] as Json[]).map((a) => ({ ...a, hasKey: (old?.["accounts"] as Json[] | undefined)?.find((x) => x["label"] === a["label"])?.["hasKey"] === true, health: { state: "healthy", inFlight: 0 } }));
         const headers = (next["headers"] as Json[]).map((h) => ({ name: h["name"], hasSecret: (old?.["headers"] as Json[] | undefined)?.find((x) => x["name"] === h["name"])?.["hasSecret"] === true }));
         const models = (next["models"] as Json[]).map((m) => ({ source: "manual", ...m }));
-        const merged = { ...next, accounts, headers, models, state: accounts.some((a) => a.hasKey) ? "ready" : "noKey" };
+        const merged = { ...next, accounts, headers, models, storedModels: next["models"], state: accounts.some((a) => a.hasKey) ? "ready" : "noKey" };
         gw.endpoints.endpoints = old ? gw.endpoints.endpoints.map((e) => (e["id"] === next["id"] ? merged : e)) : [...gw.endpoints.endpoints, merged];
         return {};
       }
@@ -512,6 +512,16 @@ describe("editing an endpoint", () => {
     expect(r.opened).toEqual([["model", { scope: "openai" }], ["model", { scope: "openai", id: "local-7b" }]]);
     expect(r.said).toEqual(["warn: That model no longer exists."]);
     expect(r.methods()).not.toContain("model.endpoint.upsert");
+  });
+  it("writes the models back exactly as they are stored when something else of the profile changes", async () => {
+    const r = rig();
+    // The provider also lists `local-7b` and reports facts of `gpt-x` beside the one the owner stated.
+    const storedModels = [{ id: "gpt-x", maxOutput: 4000, capabilities: {} }, { id: "local-7b", capabilities: {} }];
+    r.gw.endpoints.endpoints = [{ ...ENDPOINT, storedModels, models: [{ ...ENDPOINT.models[0]!, source: "override", maxOutput: 4000 }, { id: "local-7b", source: "discovered", contextWindow: 32_000, capabilities: { tools: true } }] }];
+    r.script.inputs.push("7");
+    await setAccountLimit(r.d, "openai:spare");
+    await profileEditor(r, { id: "openai" }).submit({ name: "Renamed" });
+    expect(r.calls.filter((c) => c[0] === "model.endpoint.upsert").map((c) => (c[1]["endpoint"] as Json)["models"])).toEqual([storedModels, storedModels]);
   });
   it("removes a model only after the confirmation, keeping the ones the provider lists out of the write", async () => {
     const r = rig();

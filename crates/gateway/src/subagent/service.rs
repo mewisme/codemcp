@@ -111,14 +111,28 @@ pub struct SubagentService {
     changes: watch::Sender<u64>,
 }
 
-/// The owner's denied paths as a policy layer.
-fn denied(cfg: &SubagentConfig) -> codemcp_path_policy::PolicySpec {
-    codemcp_path_policy::PolicySpec {
-        read: None,
-        write: None,
-        deny: cfg.path_deny.clone(),
-        roots: None,
+/// Drops the runs that ended longest ago, so that at most `keep` ended ones stay.
+fn forget(runs: &mut Vec<Arc<Run>>, keep: usize) {
+    let mut ended: Vec<(u64, String)> = runs
+        .iter()
+        .filter_map(|r| Some((r.live().finished_ms?, r.id.clone())))
+        .collect();
+    let spare = ended.len().saturating_sub(keep);
+    if spare == 0 {
+        return;
     }
+    ended.sort_by_key(|(at, _)| *at);
+    ended.truncate(spare);
+    runs.retain(|r| !ended.iter().any(|(_, id)| *id == r.id));
+}
+
+/// What a caller working in `workspace` reads about a run: one started elsewhere says so, because its result is about
+/// another project.
+fn seen_from(workspace: &str, run: &Run, mut view: Value) -> Value {
+    if run.authority.workspace_identity != workspace {
+        view["otherWorkspace"] = json!(true);
+    }
+    view
 }
 
 impl SubagentService {
@@ -291,31 +305,48 @@ impl SubagentService {
     }
 
     /// The answer to a start that repeats an earlier one: the same key and arguments name the run that exists, so
-    /// nobody is asked again. The same key for something else is a conflict.
+    /// nobody is asked again. The same key for something else, or in another workspace, is a conflict.
     pub fn repeated(&self, ctx: &CallCtx, args: &Value) -> Result<Option<Value>, ProtocolError> {
         let Some(key) = args.get("idempotencyKey").and_then(Value::as_str) else {
             return Ok(None);
         };
-        let Some(run) = self.keyed(&self.runs(), ctx, key, &digest(args))? else {
+        let workspace = self
+            .tools
+            .get()
+            .and_then(|t| t.hub.upgrade())
+            .and_then(|h| h.running_lease())
+            .and_then(|l| l.workspace_identity);
+        let found = self.keyed(&self.runs(), ctx, key, &digest(args), workspace.as_deref())?;
+        let Some(run) = found else {
             return Ok(None);
         };
         let v = run.view(false);
         Ok(Some(reply(run_text(&v), v)))
     }
 
-    /// The caller's run with this key, when it was started with the same arguments.
+    /// The caller's run with this key, when it was started with the same arguments in `workspace` (when one is active).
     fn keyed(
         &self,
         runs: &[Arc<Run>],
         ctx: &CallCtx,
         key: &str,
         digest: &str,
+        workspace: Option<&str>,
     ) -> Result<Option<Arc<Run>>, ProtocolError> {
         let same = runs
             .iter()
             .find(|r| r.ctx.caller == ctx.caller && r.key.as_ref().is_some_and(|(k, _)| k == key));
         match same {
             None => Ok(None),
+            Some(r) if workspace.is_some_and(|w| w != r.authority.workspace_identity) => {
+                Err(ProtocolError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "this idempotency key was used for subagent run {} in another workspace; nothing was started, use another key",
+                        r.id
+                    ),
+                ))
+            }
             Some(r) if r.key.as_ref().is_some_and(|(_, d)| d == digest) => Ok(Some(Arc::clone(r))),
             Some(_) => Err(ProtocolError::new(
                 ErrorCode::Conflict,
@@ -358,7 +389,7 @@ impl SubagentService {
             policy
                 .get_or_insert_with(RunPolicy::default)
                 .path_layers
-                .insert(0, denied(&cfg));
+                .insert(0, cfg.denied());
         }
         if let Some(p) = &policy {
             p.validate()
@@ -407,7 +438,7 @@ impl SubagentService {
                 ));
             }
             if let Some((k, d)) = &run.key
-                && let Some(r) = self.keyed(&runs, ctx, k, d)?
+                && let Some(r) = self.keyed(&runs, ctx, k, d, Some(&env.workspace_identity))?
             {
                 return Ok(r);
             }
@@ -427,16 +458,7 @@ impl SubagentService {
             if runs.iter().filter(|r| r.state() == State::Queued).count() >= MAX_QUEUED {
                 return Err(busy("too many subagent runs are waiting; try again later"));
             }
-            let mut spare = runs
-                .iter()
-                .filter(|r| r.state().ended())
-                .count()
-                .saturating_sub(MAX_ENDED - 1);
-            runs.retain(|r| {
-                let drop = spare > 0 && r.state().ended();
-                spare -= usize::from(drop);
-                !drop
-            });
+            forget(&mut runs, MAX_ENDED);
             runs.push(Arc::clone(&run));
         }
         // Access that ended while the run was being admitted found no run to end.
@@ -686,6 +708,7 @@ impl SubagentService {
         env: &ExecutionEnvelope,
     ) -> Result<Value, ProtocolError> {
         let id = || env.args.get("runId").and_then(Value::as_str).unwrap_or("");
+        let here = env.workspace_identity.as_str();
         match env.tool.as_str() {
             "subagent_start" => {
                 let run = self.start(ctx, env)?;
@@ -695,18 +718,19 @@ impl SubagentService {
                 Ok(reply(text, v))
             }
             "subagent_get" => {
-                let v = self.own(ctx, id())?.detail(false);
+                let run = self.own(ctx, id())?;
+                let v = seen_from(here, &run, run.detail(false));
                 Ok(reply(run_text(&v), v))
             }
             "subagent_cancel" => {
                 let run = self.own(ctx, id())?;
                 run.stop(State::Cancelled, "cancelled");
                 self.changed();
-                let v = run.view(false);
+                let v = seen_from(here, &run, run.view(false));
                 Ok(reply(run_text(&v), v))
             }
-            "subagent_list" => self.list(ctx, &env.args),
-            "subagent_wait" => self.wait(ctx, &env.args).await,
+            "subagent_list" => self.list(ctx, &env.args, here),
+            "subagent_wait" => self.wait(ctx, &env.args, here).await,
             "subagent_capacity" => {
                 let v = self.capacity();
                 let text = match v["reason"].as_str() {
@@ -722,7 +746,7 @@ impl SubagentService {
         }
     }
 
-    fn list(&self, ctx: &CallCtx, args: &Value) -> Result<Value, ProtocolError> {
+    fn list(&self, ctx: &CallCtx, args: &Value, here: &str) -> Result<Value, ProtocolError> {
         let state = args.get("state").and_then(Value::as_str);
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20);
         let limit = usize::try_from(limit.clamp(1, 50)).unwrap_or(20);
@@ -744,7 +768,10 @@ impl SubagentService {
         let more = rows.len() > limit;
         rows.truncate(limit);
         let next = rows.last().filter(|_| more).map(|r| r.id.clone());
-        let views: Vec<Value> = rows.iter().map(|r| r.view(false)).collect();
+        let views: Vec<Value> = rows
+            .iter()
+            .map(|r| seen_from(here, r, r.view(false)))
+            .collect();
         let text = if views.is_empty() {
             "No subagent runs.".to_owned()
         } else {
@@ -753,7 +780,7 @@ impl SubagentService {
         Ok(reply(text, json!({"runs": views, "nextCursor": next})))
     }
 
-    async fn wait(&self, ctx: &CallCtx, args: &Value) -> Result<Value, ProtocolError> {
+    async fn wait(&self, ctx: &CallCtx, args: &Value, here: &str) -> Result<Value, ProtocolError> {
         let ids = args.get("runIds").and_then(Value::as_array);
         let runs = ids
             .into_iter()
@@ -778,7 +805,10 @@ impl SubagentService {
             }
         })
         .await;
-        let mut views: Vec<Value> = runs.iter().map(|r| r.detail(false)).collect();
+        let mut views: Vec<Value> = runs
+            .iter()
+            .map(|r| seen_from(here, r, r.detail(false)))
+            .collect();
         let text = match views.as_slice() {
             [one] => run_text(one),
             _ => several(&mut views),
@@ -894,12 +924,9 @@ impl SubagentService {
         let (before, after) = {
             let mut cfg = self.cfg.write().unwrap_or_else(PoisonError::into_inner);
             let next = cfg.apply(patch).map_err(|e| invalid(e.0))?;
-            if patch.get("pathDeny").is_some() {
-                // A pattern that does not compile would refuse every later run instead of protecting a path.
-                let mut p = RunPolicy::default();
-                p.path_layers.push(denied(&next));
-                p.validate()
-                    .map_err(|e| invalid(format!("pathDeny: {e}")))?;
+            // While subagents are off, a list with a bad entry from an earlier release may shrink one entry at a time.
+            if next.enabled || next.path_deny.iter().any(|p| !cfg.path_deny.contains(p)) {
+                next.check_paths().map_err(|e| invalid(e.0))?;
             }
             next.save(&self.path).map_err(|_| {
                 ProtocolError::new(ErrorCode::Internal, "the settings could not be saved")
@@ -981,5 +1008,65 @@ impl SubagentService {
                 "unknown method",
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codemcp_mcp::Era;
+
+    fn run(id: usize, budget: Value) -> Arc<Run> {
+        let ctx = CallCtx {
+            caller: "me".to_owned(),
+            transport: "local".to_owned(),
+            era: Era::Modern,
+            request_id: "1".to_owned(),
+            scopes: None,
+            session: None,
+            tasks: true,
+            mode: McpMode::Direct,
+        };
+        let authority = RunAuthority {
+            run_id: id.to_string(),
+            workspace_identity: "w".to_owned(),
+            generation: 1,
+            scopes: vec![Category::Read],
+            policy: None,
+        };
+        let options = parse_options(Some(&json!({"budget": budget})), HARD);
+        Arc::new(Run::new(
+            id.to_string(),
+            ctx,
+            None,
+            "t".to_owned(),
+            authority,
+            options,
+            None,
+        ))
+    }
+
+    #[test]
+    fn at_most_so_many_ended_runs_stay_and_those_that_ended_last_do() {
+        let mut runs: Vec<Arc<Run>> = (0..100).map(|i| run(i, json!({}))).collect();
+        // The first one started worked longest; the second still waits.
+        for (i, r) in runs.iter().enumerate().filter(|(i, _)| *i != 1) {
+            r.stop(State::Cancelled, "cancelled");
+            r.live().finished_ms = Some(if i == 0 { 1_000 } else { i as u64 });
+        }
+        forget(&mut runs, MAX_ENDED);
+        assert_eq!(runs.len(), MAX_ENDED + 1);
+        let ids: Vec<&str> = runs.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids[..3], ["0", "1", "37"]);
+    }
+
+    #[test]
+    fn a_task_is_promised_for_as_long_as_the_run_may_work_and_an_hour_more() {
+        const HOUR: u64 = 3_600_000;
+        let r = run(0, json!({"maxWallSeconds": 5 * 3600}));
+        assert!(task_view(&r)["ttlMs"].as_u64().unwrap() >= 6 * HOUR);
+        r.stop(State::Cancelled, "cancelled");
+        r.live().finished_ms = Some(r.created_ms + 4 * HOUR);
+        assert_eq!(task_view(&r)["ttlMs"], 5 * HOUR);
     }
 }

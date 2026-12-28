@@ -14,11 +14,19 @@ const MODELS = [
   { id: "gpt-x", source: "discovered", contextWindow: 200_000, capabilities: { tools: true }, effort: { support: "levels", levels: ["low", "high"], from: "provider" } },
   { id: "plain", source: "manual", capabilities: {}, effort: { support: "unknown", levels: [], from: null } },
   { id: "fixed", source: "manual", capabilities: { tools: false, images: false }, effort: { support: "unsupported", levels: [], from: "override" } },
+  { id: "partly", source: "override", contextWindow: 200_000, maxOutput: 8000, capabilities: { tools: true, images: true }, effort: { support: "levels", levels: ["low", "high"], from: "provider" } },
 ];
+/** What is stored of them: of `partly` only the largest answer is the owner's. */
+const STORED = [
+  { id: "plain", capabilities: {} },
+  { id: "fixed", capabilities: { tools: false, images: false, effortLevels: [] } },
+  { id: "partly", maxOutput: 8000, capabilities: {} },
+];
+const PROFILE = { ...ENDPOINT, storedModels: STORED };
 
 function rig() {
   const writes: Json[] = [];
-  let endpoints: Json[] = [{ ...ENDPOINT, models: structuredClone(MODELS) }];
+  let endpoints: Json[] = [{ ...PROFILE, models: structuredClone(MODELS) }];
   const adapter = createModelAdapter({
     gateway: async (_method, payload) => { writes.push(payload["endpoint"] as Json); return {}; },
     refresh: async () => undefined,
@@ -62,7 +70,18 @@ describe("model editor", () => {
   it("never renames an existing model", async () => {
     const r = rig();
     await r.submit({ scope: "openai", id: "plain" }, { id: "renamed", tools: "yes" });
-    expect((r.writes.at(-1)!["models"] as Json[]).map((m) => m["id"])).toEqual(["plain", "fixed"]);
+    expect((r.writes.at(-1)!["models"] as Json[]).map((m) => m["id"])).toEqual(["plain", "fixed", "partly"]);
+  });
+
+  it("keeps following the provider in what was not changed about a model with an earlier change", async () => {
+    const r = rig();
+    const target = { scope: "openai", id: "partly" };
+    await r.submit(target, { images: "no" });
+    expect(r.written("partly")).toEqual({ id: "partly", maxOutput: 8000, capabilities: { images: false } });
+    await r.submit(target, { maxOutput: "" });
+    expect(r.written("partly")).toEqual({ id: "partly", capabilities: {} });
+    await r.submit({ scope: "openai", id: "plain" }, { tools: "yes" });
+    expect(r.writes.at(-1)!["models"]).toEqual([{ id: "plain", capabilities: { tools: true } }, STORED[1], STORED[2]]);
   });
 
   it("refuses to add a model that is already listed", async () => {
@@ -90,7 +109,7 @@ describe("model editor", () => {
     const target = { scope: "openai", id: "gpt-x" };
     r.set([{ ...ENDPOINT, models: [] }]);
     await expect(r.adapter.load(target)).rejects.toThrow(t("ui.model_editor.that_model_is_not_listed_right_now"));
-    r.set([{ ...ENDPOINT, models: structuredClone(MODELS) }]);
+    r.set([{ ...PROFILE, models: structuredClone(MODELS) }]);
     expect(await r.adapter.load(target)).toHaveProperty("draft");
   });
 

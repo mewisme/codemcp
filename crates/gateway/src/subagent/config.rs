@@ -1,8 +1,10 @@
 //! Settings of subagents (`subagent/config.json`): non-secret, atomically written, validated on every change. Off by
 //! default; the scope ceiling never includes `control` and defaults to `read`.
 
+use super::policy::RunPolicy;
 use crate::model_api::store::{StoreFault, adopt, read_json, write_json_atomic};
 use codemcp_agent_runtime::Budget;
+use codemcp_path_policy::PolicySpec;
 use codemcp_protocol::Category;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -228,8 +230,27 @@ impl SubagentConfig {
         })
     }
 
+    /// The denied paths as a policy layer.
+    pub fn denied(&self) -> PolicySpec {
+        PolicySpec {
+            read: None,
+            write: None,
+            deny: self.path_deny.clone(),
+            roots: None,
+        }
+    }
+
+    /// A pattern that does not compile would refuse every run instead of protecting a path.
+    pub fn check_paths(&self) -> Result<(), ConfigError> {
+        let mut p = RunPolicy::default();
+        p.path_layers.push(self.denied());
+        p.validate()
+            .map_err(|e| ConfigError(format!("pathDeny: {e}")))
+    }
+
     /// Reads the file. A missing file is the default; an invalid one is a fault: guessing could lift a restriction the
-    /// owner set.
+    /// owner set. With a denied path that is no pattern (earlier releases saved those) subagents are off, and the owner
+    /// can take it out.
     pub fn load(path: &Path) -> Result<Self, StoreFault> {
         let Some(mut v) = read_json(path, FILE_VERSION)? else {
             return Ok(Self::default());
@@ -237,9 +258,11 @@ impl SubagentConfig {
         if let Some(o) = v.as_object_mut() {
             o.remove("version");
         }
-        Self::default()
+        let mut c = Self::default()
             .apply(&v)
-            .map_err(|e| StoreFault::Malformed(e.0))
+            .map_err(|e| StoreFault::Malformed(e.0))?;
+        c.enabled &= c.check_paths().is_ok();
+        Ok(c)
     }
 
     /// Writes the file atomically.
@@ -396,6 +419,34 @@ mod tests {
         assert_eq!(open(&s.0), Ok(mine.clone()), "the owner's change stays");
         std::fs::write(&backend, "{").unwrap();
         assert_eq!(open(&s.0), Ok(mine), "the old files no longer matter");
+    }
+
+    #[test]
+    fn a_denied_path_that_is_no_pattern_leaves_subagents_off_and_stays_listed() {
+        let many: Vec<String> = (0..60)
+            .map(|i| format!("{i}/{}", "x".repeat(240)))
+            .collect();
+        for (i, bad) in [vec!["../x".to_owned()], vec!["!x".to_owned()], many]
+            .into_iter()
+            .enumerate()
+        {
+            let s = state(&format!("pattern-{i}"));
+            let managed = s.0.join("managed");
+            std::fs::write(
+                managed.join("backends").join("model-api.json"),
+                r#"{"enabled": true}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                managed.join("config.json"),
+                json!({"version": 2, "pathDeny": bad}).to_string(),
+            )
+            .unwrap();
+            let c = open(&s.0).unwrap();
+            assert!(!c.enabled, "{i}");
+            assert_eq!(c.path_deny, bad);
+            assert!(c.check_paths().is_err());
+        }
     }
 
     #[test]

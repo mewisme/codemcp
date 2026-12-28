@@ -77,6 +77,8 @@ export interface EndpointModel {
   /** The keyed account labels that may be used for this model. */
   accounts: string[];
 }
+/** What you entered or changed about a model, as the gateway stores it. A fact that is not in it follows the provider. */
+export interface StoredModel { readonly id: string; readonly capabilities: Readonly<Record<string, unknown>>; readonly [fact: string]: unknown }
 /** `noKey`: no key at the gateway; `delivered`: keyed, nothing discovered; `discovered`: listed but nothing can be routed; `ready`: usable. */
 export type ProfileState = "noKey" | "delivered" | "discovered" | "ready";
 /** A reusable provider address; holds no key. A profile made from one keeps its own copy of it. */
@@ -101,7 +103,9 @@ export interface Endpoint {
   state: ProfileState;
   headers: { name: string; hasSecret: boolean }[];
   accounts: EndpointAccount[];
+  /** What is known of each model: what the provider lists with your entries over it. Never written back. */
   models: EndpointModel[];
+  storedModels: StoredModel[];
   timeoutMs: number;
 }
 export interface ModelRef { endpoint: string; model: string; effort: string | null }
@@ -155,6 +159,11 @@ function parseModel(raw: unknown): EndpointModel {
     effort: parseEffort(field(o, "effort")),
     accounts: field(o, "accounts") === undefined ? [] : list(field(o, "accounts"), 32, "model.accounts", (a) => str(a, 32, "model.account")),
   };
+}
+
+function parseStoredModel(raw: unknown): StoredModel {
+  const o = record(raw, "stored model");
+  return { ...o, id: str(field(o, "id"), 256, "storedModel.id"), capabilities: { ...record(field(o, "capabilities"), "storedModel.capabilities") } };
 }
 
 function parseEffort(raw: unknown): ModelEffort {
@@ -223,6 +232,8 @@ function parseEndpoint(raw: unknown): Endpoint {
     headers: list(field(o, "headers"), 32, "headers", (h) => { const x = record(h, "header"); return { name: name(field(x, "name"), HEADER_NAME, "header.name"), hasSecret: bool(field(x, "hasSecret"), "header.hasSecret") }; }),
     accounts: list(field(o, "accounts"), 32, "accounts", parseAccount),
     models: list(field(o, "models"), 2000, "models", parseModel),
+    // Written back with every change of the profile: an answer without them must not read as "none".
+    storedModels: field(o, "storedModels") === undefined ? bad("storedModels") : list(field(o, "storedModels"), 2000, "storedModels", parseStoredModel),
     timeoutMs: count(field(o, "timeoutMs"), "endpoint.timeoutMs"),
   };
 }

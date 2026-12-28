@@ -159,6 +159,8 @@ impl ModelEndpoints {
             })).collect::<Vec<_>>(),
             "accounts": accounts,
             "models": models,
+            // What a writer sends back: the facts above mix in what the provider says today.
+            "storedModels": def.models,
             "timeoutMs": def.timeout_ms,
         })
     }

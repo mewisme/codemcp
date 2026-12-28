@@ -380,6 +380,46 @@ async fn a_task_of_another_workspace_is_unknown() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_of_another_workspace_is_marked_and_its_key_starts_nothing_there() {
+    let api = Double::start(vec![result_turn("about a")]).await;
+    let (h, mcp) = setup("p-other-workspace", &api, &["read"]).await;
+    let id = started(&mcp, json!({"idempotencyKey": "audit-1"})).await;
+    assert_eq!(h.wait_end(&id).await["state"], "completed");
+    let list = mcp.call("subagent_list", json!({})).await;
+    assert!(
+        structured(&list)["runs"][0].get("otherWorkspace").is_none(),
+        "{list}"
+    );
+    let wb = Client::connect(&h.dir, "wb", ok_responder()).await;
+    wb.register("/proj/b").await;
+    assert!(wb.activate().await.error.is_none());
+    for (tool, args) in [
+        ("subagent_list", json!({})),
+        ("subagent_wait", json!({"runIds": [id]})),
+    ] {
+        let r = mcp.call(tool, args).await;
+        assert_eq!(structured(&r)["runs"][0]["otherWorkspace"], true, "{r}");
+        assert!(text(&r).contains("another workspace"), "{r}");
+    }
+    let r = mcp.call("subagent_get", json!({"runId": id})).await;
+    assert_eq!(structured(&r)["otherWorkspace"], true, "{r}");
+    assert_eq!(structured(&r)["result"]["text"], "about a", "{r}");
+    // The same request here is about another project: the old answer would be wrong.
+    let before = asked(&h);
+    let (r, _) = start_run(
+        &mcp,
+        "Summarise the module",
+        json!({"idempotencyKey": "audit-1"}),
+    )
+    .await;
+    assert_eq!(structured(&r)["error"]["code"], "Conflict", "{r}");
+    assert!(text(&r).contains(&id), "{r}");
+    assert_eq!((asked(&h), api.chats().len()), (before, 1));
+    wb.close();
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_outlives_the_deadline_of_a_handoff_without_new_calls_and_ends_with_the_reconcile() {
     let api = Double::start(vec![Reply::Hang]).await;
     let h = harness_with(temp_state_dir("p-blocked"), |c| {
@@ -605,6 +645,29 @@ async fn a_denied_path_that_is_no_pattern_is_refused_and_nothing_of_the_change_i
     h.shutdown().await;
     let h = harness_in(dir).await;
     assert_eq!(h.ipc("subagent.status", json!({})).await, before);
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn denied_paths_an_earlier_release_saved_unchecked_can_be_taken_out_one_by_one() {
+    let dir = temp_state_dir("p-old-pattern");
+    let file = dir.join("subagent").join("config.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let old = json!({"version": 1, "enabled": true, "pathDeny": ["../x", "ok/**", "!y"]});
+    std::fs::write(&file, old.to_string()).unwrap();
+    let h = harness_in(dir).await;
+    let s = h.ipc("subagent.status", json!({})).await;
+    assert_eq!((&s["enabled"], &s["fault"]), (&json!(false), &Value::Null));
+    assert_eq!(s["config"]["pathDeny"], old["pathDeny"], "nothing is lost");
+    let on = json!({"patch": {"enabled": true}});
+    let r = h.win.request("subagent.configure", on.clone()).await;
+    let e = r.error.expect("a bad entry keeps subagents off");
+    assert!(e.message.contains("pathDeny"), "{}", e.message);
+    for list in [json!(["ok/**", "!y"]), json!(["ok/**"])] {
+        h.ipc("subagent.configure", json!({"patch": {"pathDeny": list}}))
+            .await;
+    }
+    assert_eq!(h.ipc("subagent.configure", on).await["enabled"], true);
     h.shutdown().await;
 }
 

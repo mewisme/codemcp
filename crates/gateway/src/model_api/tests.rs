@@ -324,6 +324,31 @@ async fn each_account_has_its_own_list_and_a_model_is_routed_only_where_it_is_li
 }
 
 #[tokio::test]
+async fn the_models_as_stored_are_shown_beside_what_the_provider_says_of_them() {
+    let api = Provider::start().await;
+    api.answer(
+        "k",
+        200,
+        json!([{"id": "m1", "context_length": 32_000}, {"id": "listed"}]),
+    );
+    let f = fx("stored-models");
+    let stored = json!([{"id": "m1", "maxOutput": 4000, "capabilities": {}}, {"id": "listed", "capabilities": {}}]);
+    f.s.put(def("p", &api.base, &["a"], stored.clone()))
+        .unwrap();
+    key(&f.s, "p", "a", "k");
+    settle(&f.s).await;
+    let v = view(&f.s, "p");
+    assert_eq!(v["models"].as_array().unwrap().len(), 2);
+    assert_eq!(v["storedModels"], stored);
+    // Writing them back under another name changes nothing about them.
+    let mut next = f.s.find("p").unwrap();
+    next.label = "Renamed".to_owned();
+    next.models = serde_json::from_value(v["storedModels"].clone()).unwrap();
+    f.s.put(next).unwrap();
+    assert_eq!(view(&f.s, "p")["storedModels"], stored);
+}
+
+#[tokio::test]
 async fn concurrent_requests_share_one_fetch_and_a_replaced_key_discards_the_old_answer() {
     let api = Provider::start().await;
     api.models("held-old", &["old"]);

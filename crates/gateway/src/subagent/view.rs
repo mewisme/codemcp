@@ -1,6 +1,6 @@
 //! What callers read about a run: one line of text, and the MCP Task object.
 
-use super::run::{Run, State};
+use super::run::{Run, State, now_ms};
 use serde_json::{Value, json};
 
 /// A tool answer.
@@ -29,6 +29,9 @@ fn iso(ms: u64) -> String {
     )
 }
 
+/// How long after its end a run can be looked at, unless many others end meanwhile, in milliseconds.
+const KEPT: u64 = 3_600_000;
+
 /// A run in words. A result is labelled as what it is: reported by the model, not verified.
 pub(super) fn run_text(v: &Value) -> String {
     let s = |k: &str| v[k].as_str();
@@ -39,6 +42,11 @@ pub(super) fn run_text(v: &Value) -> String {
     );
     if let Some(r) = s("reason") {
         out.push_str(&format!(" ({r})"));
+    }
+    if v["otherWorkspace"] == true {
+        out.push_str(
+            ", started in another workspace than the active one: it is about that project",
+        );
     }
     if let Some(d) = s("detail") {
         out.push_str(&format!(". {d}"));
@@ -128,10 +136,13 @@ fn quoted_run_text(v: &Value) -> String {
 /// The MCP Task object of a run.
 pub(super) fn task_view(run: &Run) -> Value {
     let v = run.detail(false);
-    let (state, updated) = {
+    let (state, updated, ends) = {
         let l = run.live();
         let at = l.finished_ms.or(l.started_ms).unwrap_or(run.created_ms);
-        (l.state, at)
+        // A run that waits for a place has its whole time before it.
+        let latest =
+            l.started_ms.unwrap_or_else(now_ms) + run.options.budget.max_wall_seconds * 1000;
+        (l.state, at, l.finished_ms.unwrap_or(latest))
     };
     let status = match state {
         State::Queued | State::Running => "working",
@@ -144,7 +155,7 @@ pub(super) fn task_view(run: &Run) -> Value {
         "status": status,
         "createdAt": iso(run.created_ms),
         "lastUpdatedAt": iso(updated),
-        "ttlMs": 3_600_000,
+        "ttlMs": ends.saturating_sub(run.created_ms) + KEPT,
         "pollIntervalMs": if state.ended() { 10_000 } else { 2000 },
     });
     match status {

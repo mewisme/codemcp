@@ -153,9 +153,9 @@ Một lượt chạy không bao giờ có nhiều quyền hơn client đã khở
 | `tool_fate_unknown` | không biết kết quả của một lệnh gọi có tác động |
 | `internal` | lỗi bên trong gateway |
 
-**Các lượt chạy chỉ nằm trong bộ nhớ.** Gateway khởi động lại thì quên chúng cùng kết quả và id; id có từ trước lần khởi động lại được trả lời như mọi id không tồn tại. Hãy lưu kết quả bạn cần. Không câu trả lời nào chứa nội dung tác vụ hay hội thoại với model.
+**Các lượt chạy chỉ nằm trong bộ nhớ.** Chỉ giữ tối đa 64 lượt chạy đã kết thúc, tính chung mọi client: khi có lượt chạy mới, những lượt kết thúc lâu nhất bị xóa. Gateway khởi động lại thì quên chúng cùng kết quả và id; id có từ trước lần khởi động lại được trả lời như mọi id không tồn tại. Hãy lưu kết quả bạn cần. Không câu trả lời nào chứa nội dung tác vụ hay hội thoại với model.
 
-Mỗi client chỉ thấy các lượt chạy của chính nó. Bạn thấy lượt chạy của mọi client trên trang Subagent; những lượt chạy đang chờ hoặc đang chạy còn hiện ở [Operations](permissions-and-operations.md#lượt-chạy-subagent), nơi bạn hủy được chúng.
+Mỗi client chỉ thấy các lượt chạy của chính nó. Lượt chạy bắt đầu ở workspace khác với workspace đang hoạt động được đánh dấu (`otherWorkspace`), vì kết quả của nó nói về project đó; dùng lại `idempotencyKey` của nó ở đây bị từ chối với `Conflict` thay vì nhận lại lượt chạy đó. Bạn thấy lượt chạy của mọi client trên trang Subagent; những lượt chạy đang chờ hoặc đang chạy còn hiện ở [Operations](permissions-and-operations.md#lượt-chạy-subagent), nơi bạn hủy được chúng.
 
 ## Khi subagent không dùng được
 

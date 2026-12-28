@@ -10,7 +10,7 @@ import { endpointKey, withResource } from "./resource-lock.js";
 import type { FieldsRequest } from "./page-dialogs.js";
 import {
   MAX_ACCOUNT_REQUESTS, WORKLOADS, faultText, parseDiscovered, parseEndpointTest, unreadable, validateAccountLabel, validateHeaderName, validateSecret, validateWholeNumber,
-  type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type Family,
+  type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type Family, type StoredModel,
 } from "./model-api.js";
 import { destinationOf, type EndpointCredentials } from "./endpoint-credentials.js";
 import { askKey, connectAccount, keyTitle } from "./profile-flow.js";
@@ -72,22 +72,12 @@ export async function endpointsOf(d: ModelApiFlowDeps): Promise<EndpointsState |
 
 // ------------------------------------------------------------------------------------------------ endpoints
 
-const wireModel = (m: EndpointModel): Record<string, unknown> => ({
-  id: m.id,
-  ...(m.contextWindow !== null ? { contextWindow: m.contextWindow } : {}),
-  ...(m.maxOutput !== null ? { maxOutput: m.maxOutput } : {}),
-  capabilities: {
-    ...(m.capabilities.tools !== null ? { tools: m.capabilities.tools } : {}), ...(m.capabilities.images !== null ? { images: m.capabilities.images } : {}), ...(m.capabilities.thinking !== null ? { thinking: m.capabilities.thinking } : {}),
-    // Only levels the owner entered: what the provider said is the gateway's to keep.
-    ...(m.effort.from === "override" ? { effortLevels: m.effort.levels } : {}),
-  },
-});
 /** An endpoint definition on the wire. */
 export interface WireEndpoint {
   id: string; label: string; family: Family; baseUrl: string; timeoutMs: number; anthropicVersion?: string;
   headers: { name: string }[];
   accounts: { label: string; maxConcurrent: number }[];
-  models: Record<string, unknown>[];
+  models: StoredModel[];
 }
 /** The non-secret fields of an endpoint, as `model.endpoint.upsert` takes them. Header NAMES only; no value exists here. */
 export const wireEndpoint = (e: Endpoint): WireEndpoint => ({
@@ -95,8 +85,8 @@ export const wireEndpoint = (e: Endpoint): WireEndpoint => ({
   ...(e.anthropicVersion !== "" ? { anthropicVersion: e.anthropicVersion } : {}),
   headers: e.headers.map((h) => ({ name: h.name })),
   accounts: e.accounts.map((a) => ({ label: a.label, maxConcurrent: a.maxConcurrent })),
-  // Only what you entered or changed: the models the provider lists are the gateway's own to keep.
-  models: e.models.filter((m) => m.source !== "discovered").map(wireModel),
+  // Exactly what is stored: the facts the provider reports are the gateway's own to keep.
+  models: e.storedModels,
 });
 
 /** What writing needs; `gateway` may answer anything, the endpoint list is read again afterwards. */
@@ -277,7 +267,7 @@ export async function removeModel(d: ModelApiFlowDeps, target: string | undefine
   if (!hit) return;
   const { endpoint: e, model: m } = hit;
   if (!(await d.ui.confirm(t("ui.model_api_flow.remove_the_model_question", { model: shown(m.id, 80) }), t("ui.model_api_flow.a_model_the_provider_lists_comes_back_the_next_time_you_find_models"), t("ui.model_api_flow.remove_model")))) return;
-  if (await changeEndpoint(d, e.id, t("ui.model_api_flow.the_model_was_not_removed"), (fresh) => ({ ...fresh, models: fresh.models.filter((x) => x.id !== m.id) }))) d.ui.info(t("ui.model_api_flow.model_removed", { model: shown(m.id, 80) }));
+  if (await changeEndpoint(d, e.id, t("ui.model_api_flow.the_model_was_not_removed"), (fresh) => ({ ...fresh, storedModels: fresh.storedModels.filter((x) => x.id !== m.id) }))) d.ui.info(t("ui.model_api_flow.model_removed", { model: shown(m.id, 80) }));
 }
 
 async function addHeader(d: ModelApiFlowDeps, e: Endpoint): Promise<void> {

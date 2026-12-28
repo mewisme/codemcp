@@ -16,7 +16,7 @@ const PLAIN = { id: "plain", source: "manual", capabilities: {}, effort: { suppo
 const TEMPLATE = { id: "own", label: "Own", family: "openai-chat", baseUrl: "https://own.example/v1", builtIn: false, profiles: [] };
 
 function world() {
-  const gw = endpointGateway({ endpoints: [{ ...ENDPOINT, label: "OpenAI", models: [PLAIN] }], templates: [TEMPLATE] }, ENDPOINTS);
+  const gw = endpointGateway({ endpoints: [{ ...ENDPOINT, label: "OpenAI", models: [PLAIN], storedModels: [{ id: "plain", capabilities: {} }] }], templates: [TEMPLATE] }, ENDPOINTS);
   let endpoints = parseEndpoints(gw.list());
   const warnings: string[] = [];
   const answers: { fields?: string[]; inputs: (string | undefined)[] } = { inputs: [] };

@@ -206,10 +206,11 @@ privileges and is not confined to those paths ([Security](../concepts/security.m
 | `tool_fate_unknown` | the outcome of a call with effects is not known |
 | `internal` | an error inside the gateway |
 
-**Runs are kept in memory only.** A gateway restart forgets them, their results and their ids; an id from before the restart is
+**Runs are kept in memory only.** At most 64 ended runs of all clients are kept: a new run then removes those that ended longest ago. A gateway restart forgets them, their results and their ids; an id from before the restart is
 answered like any unknown id. Save a result you need. No answer contains the task text or the conversation with the model.
 
-A client sees only its own runs. You see the runs of every client on the Subagent page, and queued and running ones also under
+A client sees only its own runs. One it started in another workspace than the active one is marked as such (`otherWorkspace`), because its result is
+about that project, and its `idempotencyKey` is refused with `Conflict` here instead of answering with that run. You see the runs of every client on the Subagent page, and queued and running ones also under
 [Operations](permissions-and-operations.md#subagent-runs), where you can cancel them.
 
 ## When subagents are not available

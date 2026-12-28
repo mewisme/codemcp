@@ -2,7 +2,7 @@
 // window, answer limit, tools, images, thinking, effort levels) is offered. "Not stated" is not "not supported": nothing is sent
 // for it, so what the provider reports stays. No vscode import.
 import { t } from "../../../i18n.js";
-import { faultText, validateModelId, validateWholeNumber, type Endpoint, type EndpointModel, type ModelEffort } from "../../model-api.js";
+import { faultText, validateModelId, validateWholeNumber, type Endpoint, type EndpointModel, type ModelEffort, type StoredModel } from "../../model-api.js";
 import { freshEndpoint, putEndpoint, wireEndpoint } from "../../model-api-flow.js";
 import { endpointKey, withResource } from "../../resource-lock.js";
 import type { UiState } from "../../models.js";
@@ -74,20 +74,16 @@ function draftOf(m: EndpointModel): ModelDraft {
   };
 }
 
-/** The model as `model.endpoint.upsert` takes it. `saved` is set for a model only the provider lists: then only what the
- * draft changed is stated, so the rest keeps following the provider. */
-function wireDraft(id: string, d: ModelDraft, saved: ModelDraft | undefined): Record<string, unknown> {
-  const stated = (k: keyof ModelDraft): boolean => saved === undefined || d[k] !== saved[k];
-  const capabilities: Record<string, unknown> = {};
-  for (const k of ["tools", "images", "thinking"] as const) if (d[k] !== "unknown" && stated(k)) capabilities[k] = d[k] === "yes";
-  if (d.effort === "none") capabilities["effortLevels"] = [];
-  else if (d.effort === "levels") capabilities["effortLevels"] = levelsOf(d.levels);
-  return {
-    id,
-    ...(d.contextWindow.trim() !== "" && stated("contextWindow") ? { contextWindow: Number(d.contextWindow.trim()) } : {}),
-    ...(d.maxOutput.trim() !== "" && stated("maxOutput") ? { maxOutput: Number(d.maxOutput.trim()) } : {}),
-    capabilities,
-  };
+/** The model as `model.endpoint.upsert` takes it: what is `stored` with only what the draft changed from `shown` stated or
+ * taken back, so the rest keeps following the provider. */
+function wireDraft(id: string, d: ModelDraft, shown: ModelDraft, stored: StoredModel | undefined): StoredModel {
+  const facts: Record<string, unknown> = { ...stored };
+  const capabilities: Record<string, unknown> = { ...stored?.capabilities };
+  const state = (to: Record<string, unknown>, name: string, value: unknown): void => { if (value === undefined) delete to[name]; else to[name] = value; };
+  for (const k of ["contextWindow", "maxOutput"] as const) if (d[k] !== shown[k]) state(facts, k, d[k].trim() === "" ? undefined : Number(d[k].trim()));
+  for (const k of ["tools", "images", "thinking"] as const) if (d[k] !== shown[k]) state(capabilities, k, d[k] === "unknown" ? undefined : d[k] === "yes");
+  if (d.effort !== shown.effort || d.levels !== shown.levels) state(capabilities, "effortLevels", d.effort === "auto" ? undefined : d.effort === "none" ? [] : levelsOf(d.levels));
+  return { ...facts, id, capabilities };
 }
 
 /** What of a model a save would write over, and which profile it is of: another model or the profile being edited does not
@@ -198,9 +194,9 @@ export function createModelAdapter(deps: ModelAdapterDeps): EditorAdapter<ModelD
         if (problem !== undefined) return { type: "errors", errors: { id: problem } };
       }
       const wire = wireEndpoint(e);
-      const entry = wireDraft(id, draft, existing?.source === "discovered" ? loaded.draft : undefined);
-      const at = wire.models.findIndex((m) => m["id"] === id);
-      const models = at < 0 ? [...wire.models, entry] : wire.models.map((m, i) => (i === at ? entry : m));
+      const stored = wire.models.find((m) => m.id === id);
+      const entry = wireDraft(id, draft, loaded.draft, stored);
+      const models = stored ? wire.models.map((m) => (m === stored ? entry : m)) : [...wire.models, entry];
       const outcome = await putEndpoint(deps, e, { ...wire, models });
       if (outcome !== "saved") return outcome === "gone" ? gone : changed;
       return { type: "done", focus: { route: "subagent", tab: "models", id: modelWire(e.id, id) } };

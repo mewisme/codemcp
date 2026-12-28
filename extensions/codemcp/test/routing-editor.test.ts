@@ -56,6 +56,7 @@ const list = (revision: number) => ({
   endpoints: [{
     id: "work", label: "Work", family: "openai-chat", baseUrl: "https://example.test/v1", headers: [], accounts: [], timeoutMs: 1000,
     models: [{ id: "a", source: "manual", capabilities: {}, effort: { support: "levels", levels: ["low"], from: "provider" } }],
+    storedModels: [{ id: "a", capabilities: {} }],
   }],
   policy: { workloads: { coding: [{ endpoint: "work", model: "a", effort: "low" }] }, defaultEffort: "low" },
   routing: { revision, maxRefs: 8, workloads: {}, defaultEffortIncompatible: [] },

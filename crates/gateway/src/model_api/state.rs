@@ -126,6 +126,8 @@ type Clients = Vec<(String, Arc<dyn ModelClient>)>;
 
 struct PoolEntry {
     fingerprint: Vec<u8>,
+    /// What each account sends to be recognised: where it is unchanged, so is the account.
+    sent: HashMap<String, CacheKey>,
     pool: KeyPool,
     clients: Clients,
 }
@@ -588,7 +590,9 @@ impl ModelEndpoints {
             .collect();
         let mut specs = Vec::new();
         let mut clients: Clients = Vec::new();
+        let mut sent = HashMap::new();
         for a in self.keyed(def) {
+            sent.extend(self.cache_key(def, &a.label).map(|k| (a.label.clone(), k)));
             let Some(key) = self.secrets.key(def, &a.label) else {
                 continue;
             };
@@ -606,11 +610,18 @@ impl ModelEndpoints {
             pools.remove(&def.id);
             return None;
         }
-        let pool = KeyPool::new(specs, PoolConfig::default(), self.clock.clone());
+        let pool = match pools.get(&def.id) {
+            Some(old) => old.pool.replaced_by(specs, |label| {
+                sent.get(label)
+                    .is_some_and(|k| old.sent.get(label) == Some(k))
+            }),
+            None => KeyPool::new(specs, PoolConfig::default(), self.clock.clone()),
+        };
         pools.insert(
             def.id.clone(),
             PoolEntry {
                 fingerprint: fp,
+                sent,
                 pool: pool.clone(),
                 clients: clients.clone(),
             },
@@ -1243,9 +1254,41 @@ mod tests {
         // Sending the key already held again (the editor does when it reconnects) changes nothing either.
         set_key(&s, "main", "a", "k1").unwrap();
         assert!(cooling(&s));
+        // Neither does another timeout, or the key of another account.
+        let mut slower = s.find("main").unwrap();
+        slower.timeout_ms = 90_000;
+        upsert(&s, slower).unwrap();
+        assert!(cooling(&s));
+        set_key(&s, "main", "b", "k").unwrap();
+        assert!(cooling(&s));
         // A new key for the account changes what a request sends: the pool starts fresh.
         set_key(&s, "main", "a", "k2").unwrap();
         assert!(!cooling(&s));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn requests_in_flight_still_count_after_the_key_of_another_account_changed() {
+        let (s, dir) = state("in-flight");
+        upsert(&s, def("Main")).unwrap();
+        set_key(&s, "main", "a", "k1").unwrap();
+        let in_flight = |s: &ModelEndpoints| {
+            let all = s.pool("main").unwrap().statuses();
+            all.iter().find(|a| a.label == "a").unwrap().in_flight
+        };
+        let lease = s.pool("main").unwrap().acquire().await.unwrap();
+        for key in ["k2", "k3"] {
+            set_key(&s, "main", "b", key).unwrap();
+            assert_eq!(in_flight(&s), 1, "{key}");
+        }
+        s.clear_credential("main", "b").unwrap();
+        assert_eq!(in_flight(&s), 1);
+        drop(lease);
+        assert_eq!(in_flight(&s), 0);
+        // A header goes with the requests of every account.
+        let _lease = s.pool("main").unwrap().acquire().await.unwrap();
+        set_header(&s, "x-org", "v").unwrap();
+        assert_eq!(in_flight(&s), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 
