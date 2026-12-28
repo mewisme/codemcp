@@ -50,6 +50,9 @@ export class DebugRegistry {
   /** Sessions whose termination was observed after a stop: id -> generation (so a repeated stop stays idempotent). */
   private readonly ended = new Map<string, number>();
 
+  /** Counts the activations that ended, so a launch that outlives its own is noticed. */
+  private epoch = 0;
+
   constructor(private readonly api: DebugApi, private readonly confirmMs = 3000) {}
 
   private mine(env: ExecutionEnvelope, id: string): Control | undefined {
@@ -63,10 +66,40 @@ export class DebugRegistry {
     return live.map((session) => ({ session, origin: this.controlled.get(session.id)?.origin ?? "user", controllable: this.mine(env, session.id) !== undefined }));
   }
 
-  async launch(env: ExecutionEnvelope, config: string | DebugConfig, folderUri: string, noDebug: boolean): Promise<DebugSessionInfo> {
-    const s = await this.api.launch(config, folderUri, noDebug);
-    this.controlled.set(s.id, { caller: env.callerId, generation: env.activationGeneration, origin: "codemcp", operationId: env.operationId, startedAt: Date.now() });
-    return s;
+  /**
+   * Starts a configuration and waits for its sessions until shortly before the call's deadline. The editor cannot be told to give
+   * up a launch, so one that is still going then keeps its owner: its sessions become the caller's when they start. They
+   * are stopped instead when the call was cancelled or the activation ended.
+   */
+  async launch(env: ExecutionEnvelope, config: string | DebugConfig, folderUri: string, noDebug: boolean, signal: AbortSignal): Promise<[DebugSessionInfo, ...DebugSessionInfo[]]> {
+    if (signal.aborted) throw new ProtocolError("Cancelled", "the call was cancelled");
+    const epoch = this.epoch;
+    let cancelled = false;
+    const started = this.api.launch(config, folderUri, noDebug).then((sessions) => {
+      for (const s of sessions) this.controlled.set(s.id, { caller: env.callerId, generation: env.activationGeneration, origin: "codemcp", operationId: env.operationId, startedAt: Date.now() });
+      if (!cancelled && this.epoch === epoch) return sessions;
+      for (const s of sessions) void this.api.stop(s.id).catch(() => undefined);
+      throw new ProtocolError("Cancelled", "the call ended before the debug session started; the session was stopped");
+    });
+    started.catch(() => undefined); // it can settle after the call was answered
+    let release = (): void => undefined;
+    const ended = new Promise<never>((_, reject) => {
+      const timer = setTimeout(() => reject(new ProtocolError("DeadlineExceeded", "the debug session has not started yet (its preLaunchTask may still be running); it will be yours when it starts, so wait for it in debug_sessions instead of launching again")), Math.max(1000, env.deadlineUnixMs - Date.now() - 2000));
+      const onAbort = (): void => {
+        cancelled = true;
+        reject(new ProtocolError("Cancelled", "the call was cancelled; the debug session will be stopped if it still starts"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      release = () => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+      };
+    });
+    try {
+      return await Promise.race([started, ended]);
+    } finally {
+      release();
+    }
   }
 
   adopt(env: ExecutionEnvelope, id: string): DebugSessionInfo {
@@ -184,6 +217,7 @@ export class DebugRegistry {
    * the editor still lists after `boundMs`; they stay on record (and listed) instead of being forgotten.
    */
   async clear(boundMs: number = this.confirmMs): Promise<string[]> {
+    this.epoch++;
     const mine = [...this.controlled].filter(([, c]) => c.origin === "codemcp").map(([id]) => id);
     await Promise.all(mine.map((id) => this.api.stop(id).catch(() => undefined)));
     const end = Date.now() + boundMs;
@@ -224,8 +258,11 @@ export async function debugLaunch(a: Args, c: ToolCtx, env: ExecutionEnvelope): 
   else if (typeof cfg === "object" && cfg !== null && "type" in cfg && "request" in cfg && "name" in cfg && typeof cfg.type === "string" && typeof cfg.name === "string" && (cfg.request === "launch" || cfg.request === "attach")) {
     config = { ...(cfg as Record<string, unknown>), type: cfg.type, request: cfg.request, name: cfg.name };
   } else throw new ProtocolError("InvalidRequest", "configuration must be a launch.json name or an object with type, request (launch or attach) and name");
-  const s = await c.debug.launch(env, config, root.uri, a["noDebug"] === true);
-  return result({ ...sessionView({ session: s, origin: "codemcp", controllable: true }) }, `Started debug session ${s.id} (${s.name}).`);
+  const [s, ...others] = await c.debug.launch(env, config, root.uri, a["noDebug"] === true, c.signal);
+  return result(
+    { ...sessionView({ session: s, origin: "codemcp", controllable: true }), ...(others.length === 0 ? {} : { otherSessionIds: others.map((o) => o.id) }) },
+    `Started debug session ${[s, ...others].map((x) => `${x.id} (${x.name})`).join(", ")}.`,
+  );
 }
 
 export async function debugAdopt(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {

@@ -134,7 +134,7 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
         const c = typeof config === "string" ? { type: "fake", request: "launch", name: config } : config;
         const s: DebugSessionInfo = { id: `dbg-${ed.debugSessions.length + 1}-${Date.now()}`, name: c.name, type: c.type, request: c.request, capabilities: { supportsConfigurationDoneRequest: true, noDebug } };
         ed.debugSessions.push(s);
-        return s;
+        return [s];
       },
       async request(id, command, args) {
         if (!ed.debugSessions.some((s) => s.id === id)) throw new ProtocolError("InvalidRequest", "no such debug session");

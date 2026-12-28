@@ -132,7 +132,7 @@ describe("operations: debug sessions", () => {
   });
 
   it("stops a CodeMCP session of another caller and confirms once it is gone", async () => {
-    const s = await debug.launch(env("debug_launch", {}, "alice", 1, "op-dbg"), "Run", "file:///w", false);
+    const [s] = await debug.launch(env("debug_launch", {}, "alice", 1, "op-dbg"), "Run", "file:///w", false, new AbortController().signal);
     sessions.push(s, { id: "user-2", name: "mine", type: "node", request: "launch" });
     const listed = (await snapshot()).find((r) => r.id === s.id)!;
     expect(listed).toMatchObject({ owner: "mcp", principal: "alice", parentId: "op-dbg", terminable: true, state: "running" });
@@ -144,7 +144,7 @@ describe("operations: debug sessions", () => {
   });
 
   it("reports terminating, unconfirmed while the session is still listed", async () => {
-    const s = await debug.launch(env("debug_launch", {}, "alice", 1), "Slow", "file:///w", false);
+    const [s] = await debug.launch(env("debug_launch", {}, "alice", 1), "Slow", "file:///w", false, new AbortController().signal);
     sessions.push(s);
     stubborn.add(s.id);
     expect(await stop("debug", s.id)).toMatchObject({ state: "terminating", cancel: "requested", confirmed: false });

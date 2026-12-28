@@ -94,8 +94,11 @@ export interface BreakpointInfo {
 /** The editor's public debug API, reduced to what the tools need. Requests are DAP requests to the session's adapter. */
 export interface DebugApi {
   sessions(): DebugSessionInfo[];
-  /** Starts a session from a launch.json configuration name or an inline configuration, in the folder `folderUri`. */
-  launch(config: string | DebugConfig, folderUri: string, noDebug: boolean): Promise<DebugSessionInfo>;
+  /**
+   * Starts a launch.json configuration (or compound) by name or an inline configuration, in the folder `folderUri`. Settles when the
+   * editor is done, however long its `preLaunchTask` takes, with exactly the sessions this launch started: one, or one per member of a compound.
+   */
+  launch(config: string | DebugConfig, folderUri: string, noDebug: boolean): Promise<[DebugSessionInfo, ...DebugSessionInfo[]]>;
   /** Sends a DAP request to a session's adapter and returns its body. */
   request(sessionId: string, command: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   stop(sessionId: string): Promise<void>;
