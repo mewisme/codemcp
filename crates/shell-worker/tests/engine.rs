@@ -294,7 +294,8 @@ fn a_persistent_session_keeps_the_output_of_substitutions() {
     for _ in 0..5 {
         s.sh(dir.path(), "echo k >&5", 20_000);
     }
-    assert!(start.elapsed() < Duration::from_secs(4));
+    // A command that waited would run into its 20 s limit; a loaded runner needs seconds for the five.
+    assert!(start.elapsed() < Duration::from_secs(15));
     s.sh(dir.path(), "exec 5>&-", 20_000);
     assert_eq!(dir.read("kept"), b"k\nk\nk\nk\nk\n");
     // One that outlasts its command goes on, and is waited for once.

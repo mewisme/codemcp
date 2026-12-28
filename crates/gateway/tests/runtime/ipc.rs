@@ -428,7 +428,12 @@ async fn a_finishing_call_lets_the_waiting_handoff_complete() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_dropped_connection_with_an_unfinished_write_blocks_instead_of_freeing_the_slot() {
     let (g, dir) = gateway("crash").await;
-    let hang: Responder = Arc::new(|_| None);
+    let received = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = received.clone();
+    let hang: Responder = Arc::new(move |_| {
+        seen.store(true, std::sync::atomic::Ordering::SeqCst);
+        None
+    });
     let a = Client::connect(&dir, "wa", hang).await;
     let ws_a = a.register("/proj/a").await["workspaceIdentity"]
         .as_str()
@@ -440,9 +445,10 @@ async fn a_dropped_connection_with_an_unfinished_write_blocks_instead_of_freeing
         hub.execute(exec_env("wa", &ws_a, g1, "op-w", Category::Execute))
             .await
     });
+    // Admission alone is not enough: a window lost before it has the request is known not to have run it.
     eventually(
-        || g.hub.open_effectful(g1 as i64) == 1,
-        "the command to start",
+        || received.load(std::sync::atomic::Ordering::SeqCst),
+        "the command to reach the window",
     )
     .await;
     a.close(); // window crashes / SSH drops with the command in flight
