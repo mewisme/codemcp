@@ -93,7 +93,28 @@ beforeEach(() => {
   journal.clear();
   ed.diverge.clear();
   ed.refuseSave.clear();
+  ed.formatOnSave = undefined;
   generation = 1;
+});
+
+describe("format on save", () => {
+  it("a draft preselects the caller's lines and not those a formatter changed", async () => {
+    write("src/f.rs", lines(40).replace("line 30\n", "line 30   \n"));
+    g("add", ".");
+    g("commit", "-qm", "chore: untidy");
+    ed.formatOnSave = (t) => t.replace(/ +$/gm, "");
+    try {
+      const out = sc(await edit(alice, "src/f.rs", "line 3\n", "mine\n"));
+      expect(out).toMatchObject({ verified: true, saved: true, changedOnSave: true });
+      expect(out["revisionAfter"]).toBe(sc(await run("read_file", alice, { path: "src/f.rs" }))["revision"]);
+    } finally {
+      ed.formatOnSave = undefined;
+    }
+    const f = (await draft()).files.find((x) => x.path === "src/f.rs")!;
+    expect(f.hunks.map((h) => [h.attribution, h.selected])).toEqual([["own", true], ["unattributed", false]]);
+    const rec = (sc(await run("changes_list", alice, {}))["changes"] as { evidence: string; files: { added: number; removed: number }[] }[])[0]!;
+    expect(rec).toMatchObject({ evidence: "verified", files: [{ added: 1, removed: 1 }] });
+  });
 });
 
 describe("alignment and classification", () => {

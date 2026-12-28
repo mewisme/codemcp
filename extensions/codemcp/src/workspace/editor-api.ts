@@ -137,6 +137,10 @@ export interface DocOutcome {
   dirty: boolean;
   verified: boolean;
   saved?: boolean;
+  /** The document's text right after the edit, before any save. */
+  editedText: string;
+  /** The document's text after the save, when saving changed it (a formatter, trimmed white space); absent otherwise. */
+  savedText?: string;
 }
 
 export interface ActiveContext {
@@ -171,8 +175,8 @@ export interface EditorApi {
   applyWorkspaceEdit(files: FileEdit[], opts: { save: boolean }): Promise<{ docs: Record<string, DocOutcome> }>;
   /** Applies replacements (UTF-16 offsets into `baseText`) as one undoable edit, or refuses with {@link EditNotAttempted} when the document holds another text. */
   applyTextEdits(uri: string, edits: { start: number; end: number; newText: string }[], opts: { baseText: string; expectedVersion?: number | undefined; save: boolean }): Promise<DocOutcome>;
-  /** Creates (or, with `overwrite`, replaces) a file with `content`. For an open document honours `expectedVersion`. */
-  writeFile(uri: string, content: string, opts: { overwrite: boolean; expectedVersion?: number | undefined }): Promise<{ version: number | null; saved: boolean }>;
+  /** Creates (or, with `overwrite`, replaces) a file with `content`; the texts are reported for a replaced file. For an open document honours `expectedVersion`. */
+  writeFile(uri: string, content: string, opts: { overwrite: boolean; expectedVersion?: number | undefined }): Promise<{ version: number | null; saved: boolean } & Partial<Pick<DocOutcome, "editedText" | "savedText">>>;
   deletePath(uri: string, recursive: boolean): Promise<void>;
   renamePath(from: string, to: string): Promise<void>;
   /** Debug sessions and breakpoints (public Debug API). */

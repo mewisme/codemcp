@@ -30,7 +30,7 @@ export async function approvalPreview(c: ToolCtx, p: Record<string, unknown>): P
     const now = await snapshot(c, f.uri).catch(() => undefined);
     if (now === undefined || now.revision !== f.revision) return { files: [], filesNote: "The files changed since the proposal was made, so no before and after documents are offered." };
     const after = applyOffsets(now.text, f.edits);
-    if (revisionOf(new TextEncoder().encode(after)) !== f.newRevision) return { files: [], filesNote: "The result of the proposal could not be verified, so no before and after documents are offered." };
+    if (revisionOf(after) !== f.newRevision) return { files: [], filesNote: "The result of the proposal could not be verified, so no before and after documents are offered." };
     bytes += Buffer.byteLength(now.text, "utf8") + Buffer.byteLength(after, "utf8");
     if (bytes > MAX_FILES_BYTES) return { files: [], filesNote: "The files are too large to offer as before and after documents; the complete patch is the exact change." };
     files.push({ path: f.rel, root: f.root, before: now.text, after });

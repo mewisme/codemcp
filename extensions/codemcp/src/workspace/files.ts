@@ -1,11 +1,20 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import { SENSITIVE_MESSAGE, canonicalSegments, isInside, isSensitivePath, joinUri, splitRelative } from "./fsguard.js";
 
+export interface OpenDocument {
+  text: string;
+  dirty: boolean;
+  version: number;
+  /** The encoding the editor reads the file in, where it tells (VS Code 1.100 and later). */
+  encoding?: string | undefined;
+}
+
 /** Everything the file tools need from the editor, injected so the logic is testable against real files. */
 export interface FileAccess {
-  /** Text of an open document, if the file is open (dirty or not). */
-  openDocument(uri: string): { text: string; dirty: boolean; version: number } | undefined;
+  /** Text of an open document, if the file is open (dirty or not). It may be older than the disk: tools read through {@link currentText}. */
+  openDocument(uri: string): OpenDocument | undefined;
   readDisk(uri: string): Promise<Uint8Array>;
   stat(uri: string): Promise<{ size: number; mtimeMs: number; kind: "file" | "directory" | "other" }>;
   /** Canonical filesystem path for `file:` URIs (symlinks resolved); undefined for other schemes. */
@@ -48,9 +57,96 @@ const HARD_MAX = 1_048_576;
 /** Lines returned by a line-range read that names no end. */
 const DEFAULT_LINES = 2000;
 
-/** Identifies the exact text a read returned from: later edits can prove they act on what the caller saw. */
-export function revisionOf(bytes: Uint8Array): string {
-  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+/**
+ * Identifies a text: later edits can prove they act on what the caller saw. It is always taken of the text without a byte
+ * order mark (as a string or as its UTF-8 bytes), never of raw file bytes, so a file has one revision, open or closed.
+ */
+export function revisionOf(text: Uint8Array | string): string {
+  return `sha256:${createHash("sha256").update(text).digest("hex")}`;
+}
+
+/** The text in a file's bytes, as UTF-8 without a byte order mark. `lossy`: the bytes are not UTF-8, so characters were replaced. */
+export function decodeBytes(raw: Uint8Array): { bytes: Uint8Array; lossy: boolean } {
+  const bytes = raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf ? raw.subarray(3) : raw;
+  return isUtf8(bytes) ? { bytes, lossy: false } : { bytes: new TextEncoder().encode(utf8Text(bytes)), lossy: true };
+}
+
+/** Decodes without dropping a leading U+FEFF: {@link decodeBytes} has already removed the byte order mark. */
+const utf8Text = (bytes: Uint8Array): string => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+
+const looksBinary = (raw: Uint8Array): boolean => raw.subarray(0, 8000).includes(0);
+
+/** The text the editor holds for `disk` once it has loaded it: a file that mixes line endings gets the dominant one everywhere. */
+function asLoaded(disk: string): string {
+  const crlf = disk.match(/\r\n/g)?.length ?? 0;
+  const cr = (disk.match(/\r/g)?.length ?? 0) - crlf;
+  if (cr === 0 && crlf === 0) return disk;
+  const lf = (disk.match(/\n/g)?.length ?? 0) - crlf;
+  const eol = cr + crlf > (cr + crlf + lf) / 2 ? "\r\n" : "\n";
+  return cr === 0 && (eol === "\n" ? crlf : lf) === 0 ? disk : disk.replace(/\r\n|\r|\n/g, eol);
+}
+
+export interface CurrentText {
+  /** The text as UTF-8 bytes, without a byte order mark. */
+  bytes: Uint8Array;
+  text(): string;
+  /** The open document this text is from; undefined when it is from the disk. */
+  open: OpenDocument | undefined;
+  /** The file's bytes are not UTF-8 and nothing decoded them properly: the text holds replacement characters. */
+  lossy: boolean;
+  /** An open document without unsaved changes holds an older text than the disk; this is the text of the disk. */
+  stale: boolean;
+}
+
+/**
+ * What a file holds now: unsaved text in the editor wins, else the disk. A document without unsaved changes is compared with
+ * the disk, as the editor loads a change made by a command only when its file watcher reports it, which can be later than the
+ * next call or never. Throws the file system's error for a file that is neither open nor readable; undefined for a binary file.
+ */
+export async function currentText(files: FileAccess, uri: string): Promise<CurrentText | undefined> {
+  const before = files.openDocument(uri);
+  const fromDocument = (open: OpenDocument, lossy: boolean): CurrentText => ({ bytes: new TextEncoder().encode(open.text), text: () => open.text, open, lossy, stale: false });
+  // Replacement characters come from a failed decode only if the bytes on disk really are not UTF-8.
+  if (before?.dirty === true && !before.text.includes("\uFFFD")) return fromDocument(before, false);
+  let raw: Uint8Array;
+  try {
+    raw = await files.readDisk(uri);
+  } catch (e) {
+    if (before) return fromDocument(before, false);
+    throw e;
+  }
+  // The document as it is after the read: it may have been loaded again meanwhile.
+  const open = files.openDocument(uri);
+  if (open) {
+    const other = open.encoding !== undefined && !/^utf-?8/i.test(open.encoding);
+    if (looksBinary(raw)) return fromDocument(open, false);
+    const disk = decodeBytes(raw);
+    if (disk.lossy) return fromDocument(open, open.text.includes("\uFFFD"));
+    if (open.dirty || other) return fromDocument(open, false);
+    const text = utf8Text(disk.bytes);
+    return text === open.text || asLoaded(text) === open.text ? fromDocument(open, false) : { bytes: disk.bytes, text: () => text, open: undefined, lossy: false, stale: true };
+  }
+  if (looksBinary(raw)) return undefined;
+  const { bytes, lossy } = decodeBytes(raw);
+  return { bytes, text: () => utf8Text(bytes), open: undefined, lossy, stale: false };
+}
+
+/** How long an edit waits for the editor to load a file that something else changed on disk. */
+const RELOAD_WAIT_MS = 2000;
+const RELOAD_POLL_MS = 50;
+
+/** {@link currentText} to compute an edit from. Refuses text the editor could not decode, and a document that stays older than the disk. */
+export async function editableText(files: FileAccess, uri: string, signal?: AbortSignal): Promise<CurrentText> {
+  const until = Date.now() + RELOAD_WAIT_MS;
+  for (;;) {
+    const now = await currentText(files, uri);
+    if (now === undefined) throw new ProtocolError("InvalidRequest", "file looks binary; only text files can be edited");
+    if (now.lossy) throw new ProtocolError("InvalidRequest", "file is not UTF-8 text; an edit would destroy its other characters. Nothing was changed: open the file in the editor in its real encoding first, or convert it to UTF-8");
+    if (!now.stale) return now;
+    if (signal?.aborted) throw new ProtocolError("Cancelled", "cancelled");
+    if (Date.now() >= until) throw new ProtocolError("Conflict", "the file changed on disk and the editor still holds the old text, so an edit would undo that change; nothing was changed. Try again, or have the user close or revert the file in the editor");
+    await new Promise((r) => setTimeout(r, RELOAD_POLL_MS));
+  }
 }
 
 /** Byte offset of the start of every line (a final empty line after a trailing newline does not count). */
@@ -160,39 +256,31 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
   }
   if (st.kind !== "file") throw new ProtocolError("InvalidRequest", "path is not a regular file");
 
-  const open = files.openDocument(uri);
-  let all: Uint8Array;
-  let source: "editorBuffer" | "disk";
-  if (open) {
-    all = new TextEncoder().encode(open.text);
-    source = "editorBuffer";
-  } else {
-    if (st.size > 64 * 1024 * 1024) throw new ProtocolError("InvalidRequest", "file is too large to read (limit 64 MiB)");
-    try {
-      all = await files.readDisk(uri);
-    } catch (e) {
-      if (isMissing(e)) throw new ProtocolError("InvalidRequest", "file not found");
-      throw new ProtocolError("Internal", "cannot read file");
-    }
-    source = "disk";
+  if (st.size > 64 * 1024 * 1024 && !files.openDocument(uri)) throw new ProtocolError("InvalidRequest", "file is too large to read (limit 64 MiB)");
+  let current: CurrentText | undefined;
+  try {
+    current = await currentText(files, uri);
+  } catch (e) {
+    if (isMissing(e)) throw new ProtocolError("InvalidRequest", "file not found");
+    throw new ProtocolError("Internal", "cannot read file");
   }
-  const probe = all.subarray(0, 8000);
-  if (probe.includes(0)) throw new ProtocolError("InvalidRequest", "file looks binary; only text files can be read");
+  if (!current || looksBinary(current.bytes)) throw new ProtocolError("InvalidRequest", "file looks binary; only text files can be read");
+  const { bytes: all, open } = current;
   const total = all.byteLength;
   const starts = lineStarts(all);
   const common = {
     path: segs.join("/"),
     root: rootIndex,
     uri,
-    source,
+    source: open ? "editorBuffer" : "disk",
     dirty: open?.dirty ?? false,
     version: open?.version ?? null,
     revision: revisionOf(all),
+    ...(current.lossy ? { lossy: true } : {}),
     sizeBytes: total,
     lineCount: starts.length,
     containment: verdict.canonical ? "canonical" : "lexical",
   };
-  const decode = (b: Uint8Array): string => new TextDecoder("utf-8", { fatal: false }).decode(b);
 
   if (args.startLine !== undefined || args.endLine !== undefined || args.anchors === true) {
     if (args.offset !== undefined) throw new ProtocolError("InvalidRequest", "use either offset or a line range, not both");
@@ -214,7 +302,7 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
     }
     const budgetStopped = last < requestedLast || lineCut;
     return {
-      content: [{ type: "text", text: args.anchors === true && !lineCut ? anchorView!(decode(all), first, last) : decode(slice) }],
+      content: [{ type: "text", text: args.anchors === true && !lineCut ? anchorView!(utf8Text(all), first, last) : utf8Text(slice) }],
       structuredContent: {
         ...common,
         ...(args.anchors === true ? { anchored: !lineCut } : {}),
@@ -231,7 +319,7 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
   const slice = all.subarray(Math.min(offset, total), Math.min(offset + limit, total));
   const aligned = alignUtf8(slice, offset > 0, offset + limit < total);
   return {
-    content: [{ type: "text", text: decode(aligned) }],
+    content: [{ type: "text", text: utf8Text(aligned) }],
     structuredContent: {
       ...common,
       offset,

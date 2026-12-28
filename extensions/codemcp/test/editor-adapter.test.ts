@@ -124,6 +124,149 @@ describe("which open document a name means", () => {
   });
 });
 
+describe("a file that is not UTF-8", () => {
+  const latin1 = Buffer.from("caf\xe9 = 1;\nlimit = 10;\n", "latin1");
+  const bytes = (rel: string): Buffer => readFileSync(join(dir, rel));
+  const attempts: [string, Record<string, unknown>][] = [
+    ["edit_file", { edits: [{ oldText: "10", newText: "20" }], save: true }],
+    ["edit_lines", { edits: [{ oldText: "10", newText: "20" }], save: true }],
+    ["ast_rewrite", { pattern: "limit", replacement: "bound" }],
+  ];
+  const refused = { code: "InvalidRequest", message: expect.stringContaining("not UTF-8 text") };
+
+  it("is read with a flag and refused by every edit, closed or open", async () => {
+    write("l.ts", "");
+    writeFileSync(join(dir, "l.ts"), latin1);
+    for (const state_ of ["closed", "open"]) {
+      if (state_ === "open") state.docs.push(new Doc(uriOf("l.ts"), new TextDecoder().decode(latin1)));
+      expect((await readFile(ctx.files, roots, { path: "l.ts" })).structuredContent, state_).toMatchObject({ lossy: true });
+      for (const [tool, args] of attempts) await expect(run(tool, { path: "l.ts", ...args }), `${tool} ${state_}`).rejects.toMatchObject(refused);
+    }
+    expect(state.sent).toBe(0);
+    expect(bytes("l.ts").equals(latin1)).toBe(true);
+  });
+
+  it("over a glob is left out and counted", async () => {
+    writeFileSync(join(dir, "l.ts"), latin1);
+    write("good.ts", "limit = 10;\n");
+    ctx = { ...ctx, editor: { ...ctx.editor, findFiles: async () => ["l.ts", "good.ts"] } };
+    expect(await run("ast_rewrite", { glob: "*.ts", pattern: "limit", replacement: "bound" })).toMatchObject({ skippedFiles: 1, files: [{ path: "good.ts" }] });
+  });
+
+  it("is edited normally once the editor decoded it properly, and a real U+FFFD in a UTF-8 file is no failure", async () => {
+    writeFileSync(join(dir, "l.ts"), latin1);
+    const doc = new Doc(uriOf("l.ts"), latin1.toString("latin1"));
+    state.docs.push(doc);
+    expect((await readFile(ctx.files, roots, { path: "l.ts" })).structuredContent).not.toHaveProperty("lossy");
+    expect(await run("edit_file", { path: "l.ts", edits: [{ oldText: "10", newText: "20" }] })).toMatchObject({ verified: true });
+    expect(doc.text).toBe("caf\u00e9 = 1;\nlimit = 20;\n");
+    write("u.ts", "a = '\uFFFD';\n");
+    expect((await readFile(ctx.files, roots, { path: "u.ts" })).structuredContent).not.toHaveProperty("lossy");
+    expect(await run("edit_file", { path: "u.ts", edits: [{ oldText: "a", newText: "b" }], save: true })).toMatchObject({ saved: true });
+  });
+
+  it("whose bytes happen to be valid UTF-8 is taken from the editor when that names another encoding", async () => {
+    write("jis.ts", "\u001b$B$\"\u001b(B\n");
+    const doc = new Doc(uriOf("jis.ts"), "\u3042\n");
+    doc.encoding = "iso2022jp";
+    state.docs.push(doc);
+    const r = await readFile(ctx.files, roots, { path: "jis.ts" });
+    expect(r).toMatchObject({ content: [{ text: "\u3042\n" }], structuredContent: { source: "editorBuffer" } });
+  });
+});
+
+describe("one revision for one text", () => {
+  for (const tool of ["edit_file", "edit_lines"]) {
+    it(`${tool} accepts the revision read_file gave for a file with a BOM, closed and open`, async () => {
+      write("b.ps1", "\uFEFFa\r\nlimit = 10;\r\n");
+      const closed = (await readFile(ctx.files, roots, { path: "b.ps1" })).structuredContent;
+      expect(closed).toMatchObject({ source: "disk", lineCount: 2 });
+      await ctx.editor.applyTextEdits(uriOf("b.ps1").toString(), [], { baseText: "a\r\nlimit = 10;\r\n", save: false }); // opens it
+      documentOf("b.ps1").isDirty = false;
+      const opened = (await readFile(ctx.files, roots, { path: "b.ps1" })).structuredContent;
+      expect(opened).toMatchObject({ source: "editorBuffer", revision: closed["revision"] });
+      expect(await run(tool, { path: "b.ps1", expectedRevision: opened["revision"], edits: [{ oldText: "10", newText: "20" }] })).toMatchObject({ verified: true });
+      state.docs = [];
+      const out = await run(tool, { path: "b.ps1", expectedRevision: closed["revision"], edits: [{ oldText: "10", newText: "20" }], save: true });
+      expect(out["revisionAfter"]).toBe((await readFile(ctx.files, roots, { path: "b.ps1" })).structuredContent["revision"]);
+    });
+  }
+});
+
+describe("the editor changes what it is given", () => {
+  it("new lines take the line endings of the document and the edit still counts as the caller's", async () => {
+    write("c.ts", "a\r\nold(1);\r\nz\r\n");
+    expect(await run("edit_file", { path: "c.ts", edits: [{ oldText: "a", newText: "a1\na2" }], save: true })).toMatchObject({ verified: true });
+    const p = await run("ast_rewrite", { path: "c.ts", pattern: "old", replacement: "first();\nfresh" });
+    expect(await run("edit_apply", { proposalId: p["proposalId"], save: true })).toMatchObject({ status: "applied_saved", files: [{ verified: true }] });
+    expect(disk("c.ts")).toBe("a1\r\na2\r\nfirst();\r\nfresh(1);\r\nz\r\n");
+    expect(journal.list("c", { limit: 5 }).map((r) => r.evidence)).toEqual(["verified", "verified"]);
+    expect(journal.attribute(roots[0]!.uri, "c.ts", disk("c.ts")).owners).toEqual([1, 1, 1, 1, 0]);
+  });
+
+  it("a formatter on save: the revision is that of the saved text and its lines are nobody's", async () => {
+    const tidy = (t: string): string => t.replace(/ +$/gm, "");
+    const revision = async (rel: string): Promise<unknown> => (await readFile(ctx.files, roots, { path: rel })).structuredContent["revision"];
+    const owners = (rel: string): number[] => journal.attribute(roots[0]!.uri, rel, disk(rel)).owners;
+    for (const tool of ["edit_file", "edit_lines"]) {
+      write(`${tool}.ts`, "one\ntwo\nthree   \n");
+      state.onSave = tidy;
+      const out = await run(tool, { path: `${tool}.ts`, edits: [{ oldText: "one", newText: "ONE" }], save: true });
+      expect(out).toMatchObject({ verified: true, saved: true, changedOnSave: true, revisionAfter: await revision(`${tool}.ts`) });
+      expect(disk(`${tool}.ts`)).toBe("ONE\ntwo\nthree\n");
+      expect(owners(`${tool}.ts`)).toEqual([1, 0, 0]);
+      // nothing left to format: nothing to report
+      expect(await run(tool, { path: `${tool}.ts`, expectedRevision: out["revisionAfter"], edits: [{ oldText: "two", newText: "TWO" }], save: true })).not.toHaveProperty("changedOnSave");
+    }
+    write("p.ts", "old(1);\nrest   \n");
+    const p = await run("ast_rewrite", { path: "p.ts", pattern: "old", replacement: "fresh" });
+    expect(await run("edit_apply", { proposalId: p["proposalId"], save: true })).toMatchObject({ status: "applied_saved", files: [{ changedOnSave: true, revisionAfter: await revision("p.ts") }] });
+    expect(owners("p.ts")).toEqual([1, 0]);
+  });
+});
+
+describe("a document older than the disk", () => {
+  /** A clean open document, and then a command that rewrites the file behind the editor's back. */
+  const behind = (rel: string, text: string, now: string): Doc => {
+    write(rel, text);
+    const doc = new Doc(uriOf(rel), text);
+    state.docs.push(doc);
+    write(rel, now);
+    return doc;
+  };
+
+  it("is read from the disk, by every tool that reads text", async () => {
+    behind("s.ts", "alpha = 1;\n", "gamma = 1;\n");
+    expect(await readFile(ctx.files, roots, { path: "s.ts" })).toMatchObject({ content: [{ text: "gamma = 1;\n" }], structuredContent: { source: "disk", dirty: false, version: null } });
+    ctx = { ...ctx, editor: { ...ctx.editor, findFiles: async () => ["s.ts"] } };
+    expect((await run("search_text", { query: "gamma" }))["matches"]).toHaveLength(1);
+    expect((await run("search_text", { query: "alpha" }))["matches"]).toHaveLength(0);
+  });
+
+  it("is not edited while the editor holds the old text", async () => {
+    const doc = behind("s.ts", "alpha = 1;\nb\n", "gamma = 1;\nb\n");
+    await expect(run("edit_file", { path: "s.ts", edits: [{ oldText: "b", newText: "B" }], save: true })).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("changed on disk") });
+    expect(state.sent).toBe(0);
+    expect(doc.isDirty).toBe(false);
+    expect(disk("s.ts")).toBe("gamma = 1;\nb\n");
+  });
+
+  it("is edited as soon as the editor has loaded the new text", async () => {
+    const doc = behind("s.ts", "alpha = 1;\nb\n", "gamma = 1;\nb\n");
+    setTimeout(() => { doc.text = disk("s.ts"); doc.version++; }, 120);
+    expect(await run("edit_file", { path: "s.ts", edits: [{ oldText: "b", newText: "B" }], save: true })).toMatchObject({ verified: true, saved: true });
+    expect(disk("s.ts")).toBe("gamma = 1;\nB\n");
+  });
+
+  it("is not suspected for mixed line endings the editor evened out, nor for unsaved text", async () => {
+    write("m.ts", "a\r\nb\nc\r\n");
+    state.docs.push(new Doc(uriOf("m.ts"), "a\r\nb\r\nc\r\n"));
+    expect((await readFile(ctx.files, roots, { path: "m.ts" })).structuredContent).toMatchObject({ source: "editorBuffer" });
+    behind("d.ts", "a\n", "b\n").change("typed\n");
+    expect((await readFile(ctx.files, roots, { path: "d.ts" })).content[0]).toMatchObject({ text: "typed\n" });
+  });
+});
+
 describe("an edit lands only in the text it was planned on", () => {
   const change = { edits: [{ oldText: "limit = 10;", newText: "limit = 20;" }], save: true };
   const mixed: Record<string, [string, string]> = {

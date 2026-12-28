@@ -17,6 +17,9 @@ export function asOpened(disk: string): string {
   return disk.replace(/\r\n|\r|\n/g, eol);
 }
 
+/** Edits as the editor makes them: inserted text takes the line endings of the document. */
+const withEol = <E extends { newText: string }>(text: string, edits: E[]): E[] => edits.map((e) => ({ ...e, newText: e.newText.replace(/\r\n|\r|\n/g, text.includes("\r\n") ? "\r\n" : "\n") }));
+
 export function globToRegExp(glob: string): RegExp {
   let re = "";
   for (let i = 0; i < glob.length; i++) {
@@ -69,6 +72,8 @@ export interface FakeEditor extends EditorApi {
   refuseSave: Set<string>;
   /** Documents whose text differs from the intended result right after an edit (a provider rewrote it). */
   diverge: Set<string>;
+  /** What saving does to a document's text (format on save). */
+  formatOnSave: ((text: string) => string) | undefined;
 }
 
 export function fakeEditor(open: OpenDocs): FakeEditor {
@@ -112,6 +117,7 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     stopped: [],
     refuseSave: new Set(),
     diverge: new Set(),
+    formatOnSave: undefined,
     async findFiles(root, glob, max) {
       const base = p(root.uri);
       const all: string[] = [];
@@ -171,19 +177,22 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
       await requirePlanned(uri, o);
       const doc = open.get(uri);
       if (doc) {
-        const next = applyPlan(doc.text, edits);
+        const next = applyPlan(doc.text, withEol(doc.text, edits));
         doc.text = ed.diverge.has(uri) ? next + "\n/* changed by a format-on-type provider */" : next;
         doc.version += 1;
         doc.dirty = true;
         const verified = doc.text === next;
-        if (!o.save) return { version: doc.version, dirty: true, verified };
+        const editedText = doc.text;
+        if (!o.save) return { version: doc.version, dirty: true, verified, editedText };
         // a refused save leaves the document dirty, exactly like the real editor's save() returning false
         const saved = !ed.refuseSave.has(uri);
-        if (saved) { await fsp.writeFile(p(uri), doc.text); doc.dirty = false; }
-        return { version: doc.version, dirty: doc.dirty, verified, saved };
+        if (saved) { doc.text = ed.formatOnSave?.(doc.text) ?? doc.text; await fsp.writeFile(p(uri), doc.text); doc.dirty = false; }
+        return { version: doc.version, dirty: doc.dirty, verified, saved, editedText, ...(doc.text === editedText ? {} : { savedText: doc.text }) };
       }
-      await fsp.writeFile(p(uri), applyPlan(o.baseText, edits));
-      return { version: 1, dirty: false, verified: true, ...(o.save ? { saved: true } : {}) };
+      const editedText = applyPlan(o.baseText, withEol(o.baseText, edits));
+      const written = o.save ? (ed.formatOnSave?.(editedText) ?? editedText) : editedText;
+      await fsp.writeFile(p(uri), written);
+      return { version: 1, dirty: false, verified: true, editedText, ...(o.save ? { saved: true } : {}), ...(written === editedText ? {} : { savedText: written }) };
     },
     async writeFile(uri, content, o) {
       const doc = open.get(uri);

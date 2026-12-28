@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import { selectSkills, type EffectiveContext } from "./capabilities/effective.js";
 import type { EditorApi } from "./editor-api.js";
-import { isReadable, readBoundary, type FileAccess } from "./files.js";
+import { currentText, isReadable, readBoundary, type FileAccess } from "./files.js";
 import { fileURLToPath } from "node:url";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { maskSecrets } from "./redact.js";
@@ -44,6 +44,8 @@ export interface ContextResult {
   revision: string;
   /** Sources the caller already holds (delta mode). */
   unchanged: SourceId[];
+  /** Sources the caller holds a digest of that have no content any more (delta mode). */
+  emptied: SourceId[];
 }
 
 /** One source's text: what each folder contributes, then what belongs to none of them. */
@@ -190,20 +192,17 @@ async function instructions(v: Selection): Promise<Gathered> {
       // An instruction file that is a link to a credential file, or out of the root, is not read.
       if (boundary === undefined || !(await isReadable(boundary, f.split("/")))) continue;
       const uri = `${r.uri.replace(/\/+$/, "")}/${f}`;
-      const open = d.files.openDocument(uri);
-      let body: string | undefined = open?.text;
-      if (body === undefined) {
-        try {
+      try {
+        if (!d.files.openDocument(uri)) {
           const st = await d.files.stat(uri);
           if (st.kind !== "file" || st.size > 262_144) continue;
-          const b = await d.files.readDisk(uri);
-          if (b.subarray(0, 8000).includes(0)) continue;
-          body = new TextDecoder().decode(b);
-        } catch {
-          continue;
         }
+        const now = await currentText(d.files, uri);
+        if (now === undefined) continue;
+        own.push(`### ${label(v, r)}${f}${now.open?.dirty ? " (unsaved editor version)" : ""}\n${now.text().trim()}`);
+      } catch {
+        continue;
       }
-      own.push(`### ${label(v, r)}${f}${open?.dirty ? " (unsaved editor version)" : ""}\n${body.trim()}`);
     }
   }
   const files = "project instruction files (AGENTS.md, CLAUDE.md, .github/copilot-instructions.md)";
@@ -385,6 +384,7 @@ export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] 
   const sections: string[] = [];
   const dropped: SourceId[] = [];
   const unchanged: SourceId[] = [];
+  const emptied: SourceId[] = [];
   let total = 0;
   for (const id of include) {
     if (d.signal.aborted) throw new ProtocolError("Cancelled", "context build cancelled");
@@ -398,7 +398,10 @@ export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] 
       entry = { parts: r.parts.filter((x) => x.trim() !== "").map((x) => maskSecrets(x, [])), rest: maskSecrets(r.rest ?? "", []), origin: r.origin, at: Date.now() };
       if (p.cacheable) d.cache.set(key, entry);
     }
-    if (entry.parts.length === 0 && (entry.rest ?? "").trim() === "") continue;
+    if (entry.parts.length === 0 && (entry.rest ?? "").trim() === "") {
+      if (opts.mode === "delta" && opts.known?.[id] !== undefined) emptied.push(id);
+      continue;
+    }
     const budget = DEFAULT_BUDGETS[id];
     const header = `## ${TITLES[id]}\n_Source: ${entry.origin}_\n\n`;
     // A source is cut to fit the room that is left; it is dropped (and reported) only when almost nothing is left.
@@ -422,5 +425,5 @@ export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] 
     reports.push({ id, title: TITLES[id], bytes: size, budget, truncated: c.truncated, cached, ms: Date.now() - started, origin: entry.origin, digest, included });
   }
   const revision = createHash("sha256").update(reports.map((r) => `${r.id}:${r.digest}`).join("\n")).digest("hex").slice(0, 16);
-  return { text: sections.join("\n"), sources: reports, totalBytes: total, maxBytes: opts.maxBytes, droppedSources: dropped, revision, unchanged };
+  return { text: sections.join("\n"), sources: reports, totalBytes: total, maxBytes: opts.maxBytes, droppedSources: dropped, revision, unchanged, emptied };
 }

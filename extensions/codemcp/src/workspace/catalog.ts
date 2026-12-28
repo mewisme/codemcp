@@ -6,16 +6,16 @@ import { experimentCancel, experimentCompare, experimentPrepare, experimentResul
 import { reviewImport, reviewStart, reviewStatus, type ReviewStore } from "./review.js";
 import { page, resourceList, resourceRead, moreFooter } from "./resources.js";
 import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
-import { astSearch, outlineOf, type AstApi } from "./ast.js";
+import { astSearch, notAllSearched, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
 import { shellBackendOf, processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
 import { operationsSnapshot, operationsStop } from "./operations.js";
 import type { ProcessSupervisor } from "./processes.js";
-import { astRewrite, editApply, editLines, lspRename, type EditApi, type ProposalStore } from "./edit.js";
+import { CHANGED_ON_SAVE, astRewrite, editApply, editLines, lspRename, resultRevision, snapshot, type EditApi, type ProposalStore } from "./edit.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
 import { relativeToRoot } from "./roots.js";
 import type { EditorApi, Loc } from "./editor-api.js";
-import { isReadable, readBoundary, readFile, recheckTarget, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
+import { currentText, isReadable, readBoundary, readFile, recheckTarget, resolveTarget, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
 import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { MIN_OPTIMIZE_BYTES, optimizeOutput, type Minimizer, type OutputMode } from "./output-intel.js";
@@ -146,6 +146,9 @@ async function listFiles(a: Args, c: ToolCtx): Promise<ToolResult> {
   return result({ root: root.index, count: files.length, truncated: found.length > max, files });
 }
 
+/** Most files of a glob `search_text` looks into. */
+const MAX_SEARCH_FILES = 5000;
+
 async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
   const root = c.roots[rootIndex(a)];
   if (!root) throw new ProtocolError("InvalidRequest", "no such workspace root");
@@ -167,7 +170,10 @@ async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
     scan = (line) => { re.lastIndex = 0; return re.exec(line); };
   }
   const max = num(a, "maxResults", 100);
-  const files = await c.editor.findFiles(root, str(a, "glob") ?? "**/*", 5000);
+  // One more than is searched, to know whether the glob holds more.
+  const files = await c.editor.findFiles(root, str(a, "glob") ?? "**/*", MAX_SEARCH_FILES + 1);
+  const filesTruncated = files.length > MAX_SEARCH_FILES;
+  if (filesTruncated) files.length = MAX_SEARCH_FILES;
   const boundary = await readBoundary(c.files, root);
   const matches: { path: string; line: number; column: number; text: string }[] = [];
   let scanned = 0;
@@ -186,19 +192,17 @@ async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
     if (!(await isReadable(boundary, segs))) { skipped++; continue; }
     const uri = joinUri(root.uri, segs);
     let body: string;
-    const open = c.files.openDocument(uri);
-    if (open) body = open.text;
-    else {
-      try {
+    try {
+      if (!c.files.openDocument(uri)) {
         const st = await c.files.stat(uri);
         if (st.kind !== "file" || st.size > 1_048_576) { skipped++; continue; }
-        const bytes = await c.files.readDisk(uri);
-        if (bytes.subarray(0, 8000).includes(0)) { skipped++; continue; }
-        body = new TextDecoder().decode(bytes);
-      } catch {
-        skipped++;
-        continue;
       }
+      const now = await currentText(c.files, uri);
+      if (now === undefined) { skipped++; continue; }
+      body = now.text();
+    } catch {
+      skipped++;
+      continue;
     }
     scanned++;
     if (native) {
@@ -211,7 +215,7 @@ async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
       if (m) matches.push({ path: rel, line: i + 1, column: m.index + 1, text: lines[i]!.slice(0, 300) });
     }
   }
-  return result({ root: root.index, matches, scannedFiles: scanned, skippedFiles: skipped, truncated: matches.length >= max });
+  return result({ root: root.index, matches, scannedFiles: scanned, skippedFiles: skipped, truncated: matches.length >= max, filesTruncated, ...(filesTruncated ? { hint: notAllSearched(MAX_SEARCH_FILES) } : {}) });
 }
 
 const SEV = ["error", "warning", "information", "hint"] as const;
@@ -267,13 +271,13 @@ async function readWithOutline(a: Args, c: ToolCtx): Promise<ToolResult> {
   const r = await readFile(c.files, c.roots, a as unknown as ReadFileArgs, c.edit ? (t, f, l) => c.edit!.anchoredView(t, f, l) : undefined);
   if (!bool(a, "outline")) return r;
   const o = await outlineOf(c, r.structuredContent["uri"] as string, r.structuredContent["path"] as string);
-  return { ...r, structuredContent: { ...r.structuredContent, outline: o.outline, outlineSource: o.source, ...(o.missingGrammar ? { missingGrammar: o.missingGrammar } : {}) } };
+  return { ...r, structuredContent: { ...r.structuredContent, outline: o.outline, outlineSource: o.source, ...(o.truncated ? { outlineTruncated: true } : {}), ...(o.missingGrammar ? { missingGrammar: o.missingGrammar } : {}) } };
 }
 
 async function documentSymbols(a: Args, c: ToolCtx): Promise<ToolResult> {
   const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
   const o = await outlineOf(c, t.uri, t.rel);
-  return result({ path: t.rel, root: t.rootIndex, source: o.source, symbols: o.outline, ...(o.hasParseErrors ? { hasParseErrors: true } : {}), ...(o.missingGrammar ? { missingGrammar: o.missingGrammar } : {}) });
+  return result({ path: t.rel, root: t.rootIndex, source: o.source, symbols: o.outline, ...(o.hasParseErrors ? { hasParseErrors: true } : {}), ...(o.truncated ? { truncated: true } : {}), ...(o.missingGrammar ? { missingGrammar: o.missingGrammar } : {}) });
 }
 
 async function hover(a: Args, c: ToolCtx): Promise<ToolResult> {
@@ -340,33 +344,25 @@ async function gitTool(a: Args, c: ToolCtx, op: "status" | "diff" | "log"): Prom
   return result({ count: commits.length, commits });
 }
 
-async function currentText(c: ToolCtx, uri: string): Promise<{ text: string; version: number | null }> {
-  const open = c.files.openDocument(uri);
-  if (open) return { text: open.text, version: open.version };
-  const bytes = await c.files.readDisk(uri);
-  if (bytes.subarray(0, 8000).includes(0)) throw new ProtocolError("InvalidRequest", "file looks binary; only text files can be edited");
-  return { text: new TextDecoder().decode(bytes), version: null };
-}
-
 async function editFile(a: Args, c: ToolCtx): Promise<ToolResult> {
   const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
   const st = await c.files.stat(t.uri);
   if (st.kind !== "file") throw new ProtocolError("InvalidRequest", "path is not a regular file");
   const expected = typeof a["expectedVersion"] === "number" ? (a["expectedVersion"] as number) : undefined;
-  const cur = await currentText(c, t.uri);
+  const cur = await snapshot(c, t.uri);
   if (expected !== undefined && cur.version !== null && cur.version !== expected) {
     throw new ProtocolError("Conflict", `the document is at version ${cur.version}, not ${expected}; read it again before editing`);
   }
   if (expected !== undefined && cur.version === null) {
     throw new ProtocolError("Conflict", "expectedVersion was given but the file is not open in the editor, so it has no version; omit expectedVersion");
   }
-  if (typeof a["expectedRevision"] === "string" && a["expectedRevision"] !== revisionOf(new TextEncoder().encode(cur.text))) {
+  if (typeof a["expectedRevision"] === "string" && a["expectedRevision"] !== cur.revision) {
     throw new ProtocolError("Conflict", "the file changed since the revision you read; read it again before editing");
   }
   const plan = planEdits(cur.text, a["edits"] as TextEdit[]);
   const out = await c.editor.applyTextEdits(t.uri, plan, { baseText: cur.text, expectedVersion: cur.version ?? undefined, save: bool(a, "save") });
   const saveFailed = bool(a, "save") && out.saved !== true;
-  return result({ path: t.rel, root: t.rootIndex, applied: plan.length, version: out.version, dirty: out.dirty, verified: out.verified, saved: bool(a, "save") && !saveFailed, ...(saveFailed ? { saveFailed: true } : {}) }, `Edited ${t.rel}: ${plan.length} replacement(s); document version ${out.version}${out.dirty ? " (unsaved)" : ""}.${saveFailed ? " The save did NOT succeed: the change is applied in the editor but not written." : ""}${out.verified ? "" : " The editor's text differs from the intended result; read the file again."}`);
+  return result({ path: t.rel, root: t.rootIndex, applied: plan.length, revisionAfter: resultRevision(out), version: out.version, dirty: out.dirty, verified: out.verified, saved: bool(a, "save") && !saveFailed, ...(saveFailed ? { saveFailed: true } : {}), ...(out.savedText === undefined ? {} : { changedOnSave: true }) }, `Edited ${t.rel}: ${plan.length} replacement(s); document version ${out.version}${out.dirty ? " (unsaved)" : ""}.${saveFailed ? " The save did NOT succeed: the change is applied in the editor but not written." : ""}${out.verified ? "" : " The editor's text differs from the intended result; read the file again."}${out.savedText === undefined ? "" : CHANGED_ON_SAVE}`);
 }
 
 async function writeFile(a: Args, c: ToolCtx): Promise<ToolResult> {
@@ -496,8 +492,11 @@ function knownDigests(v: unknown): Partial<Record<SourceId, string>> {
 async function projectContext(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const include = Array.isArray(a["include"]) ? (a["include"] as string[]).filter((s): s is SourceId => (ALL_SOURCES as string[]).includes(s)) : undefined;
   const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal, memory: c.memory(env.workspaceIdentity), principal: env.callerId, capabilities: c.capabilities, capabilitiesEnabled: c.capabilitiesEnabled }, { include, root: selectedRoot(a, c), maxBytes: num(a, "maxBytes", 32_768), mode: a["mode"] === "manifest" || a["mode"] === "delta" ? a["mode"] : "full", known: knownDigests(a["known"]) });
-  const body = r.text || (r.unchanged.length > 0 ? "(nothing changed since the revisions you hold)" : "(no context available)");
-  return { content: text(body), structuredContent: { revision: r.revision, sources: r.sources, unchanged: r.unchanged, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources } };
+  // A source that has nothing any more has no section, so what the caller holds of it must be taken back in words.
+  const gone = r.emptied.length > 0 ? `(now empty; discard what you hold of: ${r.emptied.join(", ")})` : "";
+  const same = r.droppedSources.length > 0 ? `(no room in maxBytes for: ${r.droppedSources.join(", ")})` : "(nothing changed since the revisions you hold)";
+  const body = [gone, r.text].filter(Boolean).join("\n\n") || (r.unchanged.length > 0 ? same : "(no context available)");
+  return { content: text(body), structuredContent: { revision: r.revision, sources: r.sources, unchanged: r.unchanged, emptied: r.emptied, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources } };
 }
 
 /**

@@ -180,6 +180,18 @@ describe("enumerating tools", () => {
     expect((hit.structured["matches"] as { path: string }[]).map((m) => m.path).sort()).toEqual(["src/a.ts", "src/b.ts"]);
   });
 
+  it("a search under a policy knows of files beyond the first long listing", async () => {
+    const real = editor.findFiles;
+    // the readable file comes after more entries than one listing fetches
+    editor.findFiles = async (_root, _glob, max) => [...Array.from({ length: 12_000 }, (_, i) => `docs/${i}.md`), "src/a.ts", "src/b.ts"].slice(0, max);
+    try {
+      expect((await exec("list_files", { maxResults: 1 })).structured).toMatchObject({ files: ["src/a.ts"], truncated: true });
+      expect((await exec("search_text", { query: "marker" })).structured).toMatchObject({ scannedFiles: 2, filesTruncated: false });
+    } finally {
+      editor.findFiles = real;
+    }
+  });
+
   it("list_files omits outside entries", async () => {
     const r = await exec("list_files", {});
     expect((r.structured["files"] as string[]).sort()).toEqual(["src/a.ts", "src/b.ts", "src/private.ts", "src/sub/c.ts"]);

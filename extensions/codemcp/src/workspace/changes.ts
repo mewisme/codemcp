@@ -94,6 +94,8 @@ export interface FileTransition {
   before: string | null;
   /** Text after; null when the file no longer exists. */
   after: string | null;
+  /** Text after the save, when saving changed it (a formatter): the difference to `after` is nobody's. */
+  settled?: string | undefined;
   verified: boolean;
   dirty: boolean | null;
   saved: boolean;
@@ -272,6 +274,7 @@ export class ChangeJournal {
     for (const t of transitions.slice(0, MAX_FILES_PER_RECORD)) {
       const key = this.key(t.rootUri, t.path);
       const credit = t.verified && !opts.partial ? author : 0;
+      const now = t.settled ?? t.after;
       let added = 0;
       let removed = 0;
       let tracked = false;
@@ -284,7 +287,7 @@ export class ChangeJournal {
         }
       } else if (t.after === null) {
         this.drop(key);
-      } else if (ChangeJournal.trackable(t.path, t.after) && ChangeJournal.trackable(t.path, t.before)) {
+      } else if (ChangeJournal.trackable(t.path, t.after) && ChangeJournal.trackable(t.path, t.before) && ChangeJournal.trackable(t.path, now)) {
         let base = this.ledgers.get(key);
         if (t.before === null) base = undefined;
         else if (!base || base.revision !== revisionOf(new TextEncoder().encode(t.before))) base = this.reconcile(base, t.rootUri, t.path, t.before, 0, -1);
@@ -292,7 +295,7 @@ export class ChangeJournal {
         const map = align(base?.d ?? [], next.d);
         added = map.reduce((n, m) => n + (m < 0 ? 1 : 0), 0);
         removed = (base?.d.length ?? 0) - (next.d.length - added);
-        this.store(key, next);
+        this.store(key, t.settled === undefined ? next : this.reconcile(next, t.rootUri, t.path, t.settled, 0, -1));
         tracked = true;
       } else {
         this.drop(key);
@@ -300,7 +303,7 @@ export class ChangeJournal {
       files.push({
         rootUri: t.rootUri, path: t.path, kind: t.kind, ...(t.renamedFrom !== undefined ? { renamedFrom: t.renamedFrom } : {}),
         beforeRevision: t.before === null ? null : revisionOf(new TextEncoder().encode(t.before)),
-        afterRevision: t.after === null ? null : revisionOf(new TextEncoder().encode(t.after)),
+        afterRevision: now === null ? null : revisionOf(now),
         dirty: t.dirty, saved: t.saved, verified: t.verified, added, removed, tracked,
       });
     }
@@ -368,6 +371,9 @@ export class ChangeJournal {
 
 // ---- capture at the editor boundary ----------------------------------------------------------------------------------
 
+/** What is known of a document after an operation; without its texts they are read back. */
+type Outcome = Pick<DocOutcome, "verified"> & { [K in "editedText" | "savedText"]?: string | undefined };
+
 /** Text of a file as the editor sees it now (open buffer first, else disk); null when absent, undefined when unreadable as text. */
 async function textNow(files: FileAccess, uri: string): Promise<string | null | undefined> {
   const open = files.openDocument(uri);
@@ -383,8 +389,8 @@ async function textNow(files: FileAccess, uri: string): Promise<string | null | 
 
 /**
  * Wraps an `EditorApi` so that every mutation made through it is journalled for the envelope's caller. The text before is
- * read before the call and the text after is read back from the editor afterwards: only what the editor now holds is
- * recorded. `current()` tells whether the activation the call belongs to is still the active one; a late completion of a
+ * read before the call and the text after is what the editor reports to hold right after the edit; what a save then changes
+ * on top (a formatter) is recorded without an author. `current()` tells whether the activation the call belongs to is still the active one; a late completion of a
  * superseded call never enters the journal.
  */
 export function journalled(editor: EditorApi, files: FileAccess, roots: readonly WorkspaceRoot[], journal: ChangeJournal, env: ExecutionEnvelope, current: () => boolean): EditorApi {
@@ -394,13 +400,13 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
     return best && { rootUri: best.root.uri, path: best.rel };
   };
   const snapshot = async (uris: string[]): Promise<Map<string, string | null | undefined>> => new Map(await Promise.all(uris.map(async (u) => [u, await textNow(files, u)] as const)));
-  const transition = async (uri: string, before: string | null | undefined, outcome: DocOutcome | undefined, saved: boolean, kind?: FileKind): Promise<FileTransition | undefined> => {
+  const transition = async (uri: string, before: string | null | undefined, outcome: Outcome | undefined, saved: boolean, kind?: FileKind): Promise<FileTransition | undefined> => {
     const rel = locate(uri);
     if (!rel || before === undefined) return undefined;
-    const after = await textNow(files, uri);
+    const after = outcome?.editedText ?? (await textNow(files, uri));
     if (after === undefined) return undefined;
     const open = files.openDocument(uri);
-    return { ...rel, kind: kind ?? (before === null ? "create" : after === null ? "delete" : "modify"), before, after, verified: outcome?.verified ?? true, dirty: open ? open.dirty : false, saved };
+    return { ...rel, kind: kind ?? (before === null ? "create" : after === null ? "delete" : "modify"), before, after, settled: outcome?.savedText, verified: outcome?.verified ?? true, dirty: open ? open.dirty : false, saved };
   };
   const commit = (ts: (FileTransition | undefined)[], partial = false): void => {
     if (!current()) return;
@@ -418,7 +424,7 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
         commit([await transition(uri, before, out, out.saved === true)]);
         return out;
       } catch (e) {
-        if (!(e instanceof EditNotAttempted)) commit([await transition(uri, before, { version: 0, dirty: true, verified: false }, false)], true);
+        if (!(e instanceof EditNotAttempted)) commit([await transition(uri, before, { verified: false }, false)], true);
         throw e;
       }
     },
@@ -430,7 +436,7 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
         return out;
       } catch (e) {
         // all-or-nothing in the editor; if anything changed anyway, say so instead of recording success
-        if (!(e instanceof EditNotAttempted)) commit(await Promise.all(fs.map((f) => transition(f.uri, before.get(f.uri), { version: 0, dirty: true, verified: false }, false))), true);
+        if (!(e instanceof EditNotAttempted)) commit(await Promise.all(fs.map((f) => transition(f.uri, before.get(f.uri), { verified: false }, false))), true);
         throw e;
       }
     },
@@ -438,10 +444,10 @@ export function journalled(editor: EditorApi, files: FileAccess, roots: readonly
       const before = (await snapshot([uri])).get(uri);
       try {
         const out = await editor.writeFile(uri, content, opts);
-        commit([await transition(uri, before, { version: out.version ?? 0, dirty: !out.saved, verified: true }, out.saved)]);
+        commit([await transition(uri, before, { verified: true, editedText: out.editedText, savedText: out.savedText }, out.saved)]);
         return out;
       } catch (e) {
-        commit([await transition(uri, before, { version: 0, dirty: true, verified: false }, false)], true);
+        commit([await transition(uri, before, { verified: false }, false)], true);
         throw e;
       }
     },

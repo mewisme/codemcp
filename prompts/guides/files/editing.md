@@ -35,7 +35,7 @@ All edits go through the editor: they are undoable, visible to the user, and wor
 
 ## Read first: revision, version, anchors
 
-`read_file` returns `revision` (sha256 of the exact text), `version` (editor document version, null when the file is not open), `lineCount` and `dirty`. Use them as guards:
+`read_file` returns `revision` (sha256 of the text without a byte order mark; the same whether the file is open or not), `version` (editor document version, null when the file is not open), `lineCount` and `dirty`. `lossy: true` means the file is not UTF-8: characters were replaced in what you see, and every edit of it is refused. Use the first two as guards:
 
 - `expectedRevision` (`edit_file`, `edit_lines`): refuse with `Conflict` if the text differs anywhere from what you read.
 - `expectedVersion` (`edit_file`, `edit_lines`, `write_file`): refuse if the open document's version differs. If the file is not open it has no version; `edit_file` then fails with `Conflict`, so omit `expectedVersion` and use `expectedRevision`.
@@ -54,7 +54,7 @@ Each edit has `oldText`, `newText` and optional `replaceAll`. All `oldText` valu
 
 ## Saved or unsaved
 
-Without `save: true`, the change stays in the open editor buffer (`dirty: true`, "unsaved"). With `save: true` the result states whether the save worked; `saveFailed` means the text was applied in the editor but not written. `verified: false` means the editor's text differs from the intended result: read the file again. Do not assume a saved file when `saved` is not true.
+Without `save: true`, the change stays in the open editor buffer (`dirty: true`, "unsaved"). With `save: true` the result states whether the save worked; `saveFailed` means the text was applied in the editor but not written. `verified: false` means the editor's text differs from the intended result: read the file again. `revisionAfter` is the revision of the text as it is now; `changedOnSave: true` means saving changed more than your edit (format on save): read the file before the next edit. New text takes the line endings of the file. Do not assume a saved file when `saved` is not true.
 
 ## Proposals (lsp_rename, ast_rewrite, edit_apply)
 
@@ -89,5 +89,7 @@ Paths are relative to a workspace root, forward slashes, no `..`, no absolute pa
 
 - `Conflict` "changed since revision": read again, redo the edit.
 - `Conflict` "oldText matches N places": add context or set `replaceAll`.
+- `Conflict` "changed on disk and the editor still holds the old text": a command changed the file and the editor has not loaded it yet. Nothing was edited; try again. If it stays, the user must close or revert the file in the editor.
 - `InvalidRequest` "file looks binary": only text files are edited.
+- `InvalidRequest` "file is not UTF-8 text": convert it to UTF-8, or have the user open it in the editor in its real encoding.
 - `UnsupportedCapability` "native module": anchored edits and `ast_*` need it; use `edit_file`.

@@ -41,9 +41,14 @@ export class Doc {
   version = 1;
   isDirty = false;
   isClosed = false;
+  /** Only editors since 1.100 tell it. */
+  encoding: string | undefined;
   constructor(readonly uri: Uri, public text: string) {}
   getText(): string {
     return this.text;
+  }
+  get eol(): number {
+    return this.text.includes("\r\n") ? 2 : 1;
   }
   positionAt(offset: number): Position {
     const before = this.text.slice(0, Math.max(0, Math.min(offset, this.text.length))).split("\n");
@@ -58,6 +63,8 @@ export class Doc {
     this.isDirty = true;
   }
   async save(): Promise<boolean> {
+    const formatted = state.onSave?.(this.text) ?? this.text;
+    if (formatted !== this.text) this.change(formatted);
     await fsp.writeFile(this.uri.fsPath, this.text);
     this.isDirty = false;
     return true;
@@ -83,6 +90,8 @@ export const state = {
   beforeOpen: undefined as ((uri: Uri) => void) | undefined,
   /** Runs inside the editor, after an edit was sent to it and before it is judged. */
   beforeApply: undefined as (() => void) | undefined,
+  /** What the save participants (format on save) make of a text. */
+  onSave: undefined as ((text: string) => string) | undefined,
   /** Edits the editor was asked to apply. */
   sent: 0,
   isTrusted: true,
@@ -96,6 +105,7 @@ export const state = {
     state.docs = [];
     state.beforeOpen = undefined;
     state.beforeApply = undefined;
+    state.onSave = undefined;
     state.sent = 0;
     state.isTrusted = true;
     state.folders = [];
@@ -111,6 +121,7 @@ export const vscode = {
   Uri,
   Position,
   Range,
+  EndOfLine: { LF: 1, CRLF: 2 },
   WorkspaceEdit,
   FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
   env: { remoteName: undefined },
@@ -153,7 +164,7 @@ export const vscode = {
       const targets = edit.items.map((i) => state.docs.find((d) => fold(d.uri) === fold(i.uri))!);
       if (targets.some((d, n) => versions[n] !== undefined && d.version !== versions[n])) return false;
       for (const doc of new Set(targets)) {
-        const mine = edit.items.filter((_, n) => targets[n] === doc).map((i) => ({ start: doc.offsetAt(i.range.start), end: doc.offsetAt(i.range.end), newText: i.newText }));
+        const mine = edit.items.filter((_, n) => targets[n] === doc).map((i) => ({ start: doc.offsetAt(i.range.start), end: doc.offsetAt(i.range.end), newText: i.newText.replace(/\r\n|\r|\n/g, doc.eol === 2 ? "\r\n" : "\n") }));
         doc.change(mine.sort((a, b) => b.start - a.start).reduce((t, e) => t.slice(0, e.start) + e.newText + t.slice(e.end), doc.text));
       }
       return true;

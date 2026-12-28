@@ -2,7 +2,7 @@ import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import type { OutlineItem } from "./editor-api.js";
 import type { AstCacheHandle, NativeApi } from "./native.js";
-import { isReadable, readBoundary, resolveTarget, type ToolResult } from "./files.js";
+import { currentText, isReadable, readBoundary, resolveTarget, type ToolResult } from "./files.js";
 import { splitRelative } from "./fsguard.js";
 
 /** Syntax-aware queries implemented by the native module (`crates/ast`). */
@@ -81,19 +81,21 @@ function need(c: ToolCtx): AstApi {
   return c.ast;
 }
 
-/** Text of a file as the editor sees it (an unsaved buffer wins); undefined when it is not a readable text file. */
+/** Text of a file as it is now (an unsaved buffer wins); undefined when it is not a readable text file. */
 export async function sourceOf(c: ToolCtx, uri: string): Promise<string | undefined> {
-  const open = c.files.openDocument(uri);
-  if (open) return open.text;
   try {
-    const st = await c.files.stat(uri);
-    if (st.kind !== "file" || st.size > MAX_FILE_BYTES) return undefined;
-    const bytes = await c.files.readDisk(uri);
-    return bytes.subarray(0, 8000).includes(0) ? undefined : new TextDecoder().decode(bytes);
+    if (!c.files.openDocument(uri)) {
+      const st = await c.files.stat(uri);
+      if (st.kind !== "file" || st.size > MAX_FILE_BYTES) return undefined;
+    }
+    return (await currentText(c.files, uri))?.text();
   } catch {
     return undefined;
   }
 }
+
+/** What a search says when the glob matches more files than it looks at. */
+export const notAllSearched = (max: number): string => `only the first ${max} files of the glob were searched, so a missing match proves nothing; narrow glob`;
 
 const fileUri = (root: WorkspaceRoot, rel: string): string => `${root.uri.replace(/\/+$/, "")}/${rel.split("/").map(encodeURIComponent).join("/")}`;
 
@@ -115,8 +117,10 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
   } else {
     const glob = typeof a["glob"] === "string" ? a["glob"] : "**/*";
     if (glob.includes("\\") || glob.startsWith("/") || glob.includes("..")) throw new ProtocolError("InvalidRequest", "glob must be relative without '..' or backslashes");
-    candidates = await c.editor.findFiles(root, glob, MAX_FILES);
+    candidates = await c.editor.findFiles(root, glob, MAX_FILES + 1);
   }
+  const filesTruncated = candidates.length > MAX_FILES;
+  if (filesTruncated) candidates.length = MAX_FILES;
 
   const boundary = await readBoundary(c.files, root);
   const matches: Record<string, unknown>[] = [];
@@ -166,12 +170,12 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
     }
     if (truncated || r.truncated) { truncated = true; break; }
   }
-  const structured = { root: rootIdx, pattern, matches, count: matches.length, scannedFiles: scanned, skippedFiles: skipped, filesWithParseErrors: withErrors, patternInvalidFor: [...unsupported], missingGrammars: [...missing], truncated };
+  const structured = { root: rootIdx, pattern, matches, count: matches.length, scannedFiles: scanned, skippedFiles: skipped, filesWithParseErrors: withErrors, patternInvalidFor: [...unsupported], missingGrammars: [...missing], truncated, filesTruncated, ...(filesTruncated ? { hint: notAllSearched(MAX_FILES) } : {}) };
   return { content: [{ type: "text", text: JSON.stringify(structured, null, 2) }], structuredContent: structured };
 }
 
 /** The language server's outline, or the bundled grammar's when no provider answers; absent only when neither can. */
-export async function outlineOf(c: ToolCtx, uri: string, rel: string): Promise<{ outline: OutlineItem[]; source: string; hasParseErrors?: boolean; missingGrammar?: string }> {
+export async function outlineOf(c: ToolCtx, uri: string, rel: string): Promise<{ outline: OutlineItem[]; source: string; hasParseErrors?: boolean; truncated?: boolean; missingGrammar?: string }> {
   const provided = await c.editor.documentSymbols(uri);
   if (provided.length > 0) return { outline: provided, source: "documentSymbolProvider" };
   const lang = c.ast?.languageFor(rel);
@@ -179,8 +183,8 @@ export async function outlineOf(c: ToolCtx, uri: string, rel: string): Promise<{
     const src = await sourceOf(c, uri);
     if (src !== undefined) {
       try {
-        const r = JSON.parse(c.ast.outline(lang, src, 2000, uri)) as { symbols: OutlineItem[]; hasParseErrors: boolean };
-        return { outline: r.symbols, source: `ast:${lang}`, hasParseErrors: r.hasParseErrors };
+        const r = JSON.parse(c.ast.outline(lang, src, 2000, uri)) as { symbols: OutlineItem[]; hasParseErrors: boolean; truncated: boolean };
+        return { outline: r.symbols, source: `ast:${lang}`, hasParseErrors: r.hasParseErrors, truncated: r.truncated };
       } catch (e) {
         const err = nativeError(e);
         if (isMissingGrammar(err)) return { outline: [], source: "unavailable", missingGrammar: lang };

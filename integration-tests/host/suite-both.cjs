@@ -481,6 +481,46 @@ exports.run = async function run() {
     assert.ok(landed.some(Boolean), JSON.stringify(pair));
     assert.equal(await readText("suite/pair.txt"), `one ${landed[0] ? "a much longer word" : "two"} ${landed[1] ? "3" : "three"} four\n`);
 
+    // several new lines in a CRLF file, and a file with a byte order mark: verified, one revision open or closed
+    await put("suite/crlf.txt", "\uFEFFone\r\ntwo\r\n");
+    const closedRevision = (await sc("read_file", { path: "suite/crlf.txt" })).revision;
+    const crlf = await sc("edit_file", { path: "suite/crlf.txt", expectedRevision: closedRevision, edits: [{ oldText: "one", newText: "1a\n1b" }], save: true });
+    assert.equal(crlf.verified, true, JSON.stringify(crlf));
+    assert.equal((await sc("read_file", { path: "suite/crlf.txt" })).revision, crlf.revisionAfter);
+    assert.equal((await sc("changes_list", { path: "suite/crlf.txt" })).changes[0].evidence, "verified");
+    assert.equal(await readText("suite/crlf.txt"), "1a\r\n1b\r\ntwo\r\n");
+
+    // bytes that are not UTF-8 are read with a flag and never written back
+    const latin1 = Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x78, 0x0a]);
+    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder, "suite/latin1.txt"), latin1);
+    assert.equal((await sc("read_file", { path: "suite/latin1.txt" })).lossy, true);
+    await assert.rejects(() => tool("edit_file", { path: "suite/latin1.txt", edits: [{ oldText: "x", newText: "y" }], save: true }), /not UTF-8 text/);
+    assert.deepEqual([...(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(folder, "suite/latin1.txt")))], [...latin1]);
+
+    // format on save: the reported revision is the one of the saved text
+    await put("suite/tidy.suitefmt", "one\ntwo   \n");
+    const formatter = vscode.languages.registerDocumentFormattingEditProvider({ pattern: "**/*.suitefmt" }, { provideDocumentFormattingEdits: (doc) => [vscode.TextEdit.replace(new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), doc.getText().replace(/ +$/gm, ""))] });
+    const editorSettings = vscode.workspace.getConfiguration("editor");
+    await editorSettings.update("formatOnSave", true, vscode.ConfigurationTarget.Global);
+    try {
+      const tidy = await sc("edit_file", { path: "suite/tidy.suitefmt", edits: [{ oldText: "one", newText: "ONE" }], save: true });
+      assert.equal(await readText("suite/tidy.suitefmt"), "ONE\ntwo\n");
+      assert.ok(tidy.verified && tidy.changedOnSave, JSON.stringify(tidy));
+      assert.equal(tidy.revisionAfter, (await sc("read_file", { path: "suite/tidy.suitefmt" })).revision);
+    } finally {
+      await editorSettings.update("formatOnSave", undefined, vscode.ConfigurationTarget.Global);
+      formatter.dispose();
+    }
+
+    // a command changes a loaded file (same length) and an edit follows at once: both changes survive, or the edit is refused
+    await put("suite/behind.txt", "alpha\nend\n");
+    await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder, "suite/behind.txt"));
+    await sc("run_command", { command: "printf 'gamma\\nend\\n' > suite/behind.txt" });
+    assert.equal(String((await tool("read_file", { path: "suite/behind.txt" })).content[0].text), "gamma\nend\n", "a read never returns the old text");
+    const chased = await tool("edit_file", { path: "suite/behind.txt", edits: [{ oldText: "end", newText: "END" }], save: true }).then(() => "landed", (e) => String(e));
+    assert.ok(chased === "landed" || /Conflict|changed on disk/.test(chased), chased);
+    assert.equal(await readText("suite/behind.txt"), chased === "landed" ? "gamma\nEND\n" : "gamma\nend\n");
+
     // create, rename, delete
     await sc("write_file", { path: "suite/new.txt", content: "created" });
     assert.equal(await readText("suite/new.txt"), "created");

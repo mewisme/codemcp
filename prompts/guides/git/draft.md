@@ -19,7 +19,7 @@ The workspace host records every edit applied through CodeMCP's editor adapter (
 
 - `changes_list` shows your own records: id, operation, tool, files with before/after revisions, added/removed line counts, unsaved state and evidence. Filter with `id`, `operationId`, `path`, `root`, `limit`. Evidence is `verified` (applied and read back, text matched the intent) or `observed` (not confirmed or partly applied; no line is credited).
 - No source text is kept. Everything lives in memory of the current workspace activation: a window reload, workspace change or deactivation drops it, and earlier edits then show as unattributed.
-- Commands, tests and processes are recorded as observations that claim no file. Edits by the user in the editor, by `run_command`, by formatters or by other callers are not yours.
+- Commands, tests and processes are recorded as observations that claim no file. Edits by the user in the editor, by `run_command`, by formatters (also format on save after your own edit) or by other callers are not yours.
 - Limits: 500 records, 300 files, 20000 lines per file, 400000 lines in total; files over 1 MiB, binary files and credential files are not tracked line by line.
 
 Provenance means "these lines were verifiably written by this caller in this activation". It does not mean the change is correct, reviewed, tested or wanted, and `unattributed` does not mean wrong: it only means no record exists.

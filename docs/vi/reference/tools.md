@@ -13,14 +13,14 @@ trên danh mục này) và `execute` (chạy code, hoặc gọi một công cụ
 | Tool | Nhóm | Xác nhận | Ghi chú |
 | --- | --- | --- | --- |
 | `workspace_info` | read | no | Roots, Trust, remote, generation; hoạt động kể cả khi workspace chưa Trust. |
-| `read_file` | read | no | Ưu tiên editor buffer chưa lưu; `version` của file đang mở, `revision`, `lineCount`, line range, phân trang và `outline` tùy chọn. |
+| `read_file` | read | no | Ưu tiên editor buffer chưa lưu; `version` của file đang mở; file đang mở không có thay đổi chưa lưu nhưng cũ hơn trên đĩa thì đọc từ đĩa; `revision` (tính trên nội dung không gồm BOM, giống nhau khi file mở hay đóng), `lineCount`, `lossy` khi file không phải UTF-8, line range, phân trang và `outline` tùy chọn. |
 | `list_files` | read | no | Glob qua `findFiles` của editor; loại `node_modules` và folder VCS. |
-| `search_text` | read | no | Tìm literal/regex, gồm buffer chưa lưu; bỏ file binary và file >1 MiB. |
+| `search_text` | read | no | Tìm literal/regex, gồm buffer chưa lưu; bỏ file binary và file >1 MiB; `filesTruncated` khi glob có nhiều hơn 5000 file được tìm. |
 | `get_diagnostics` | read | no | Diagnostics từ `languages.getDiagnostics`, chỉ trong workspace roots. |
 | `problem_trace` | read | no | Một lỗi kèm code, definitions, references, diff chưa commit và người sửa dòng gần nhất. Truyền `id` (từ prompt đã sao chép), hoặc `path` + `line`, hoặc để trống để liệt kê; `stillPresent` cho biết editor còn báo lỗi không; phần không đọc được nằm trong `missing`. Frame có đường dẫn không phải là file sẽ được khớp với file duy nhất cùng tên trong workspace (frame JVM khớp thêm theo package) và đánh dấu `matched: "name"`; có hai ứng viên thì không khớp. |
 | `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | Language providers của editor; đếm location ngoài roots nhưng không trả nội dung. |
-| `document_symbols`, `hover`, `code_actions` | read | no | Language provider; hover tối đa 4000 ký tự; outline fallback sang grammar có sẵn (`ast:<language>`); chỉ liệt kê code action, **không áp dụng**. |
-| `ast_search` | read | no | Tìm cấu trúc với metavariable `$A`/`$$A` trên 57 ngôn ngữ (18 builtin, 39 tải theo yêu cầu), gồm buffer chưa lưu; file thiếu grammar ở `missingGrammars`, đếm file lỗi cú pháp. |
+| `document_symbols`, `hover`, `code_actions` | read | no | Language provider; hover tối đa 4000 ký tự; outline fallback sang grammar có sẵn (`ast:<language>`), liệt kê cả khai báo trong include guard, namespace và module; chỉ liệt kê code action, **không áp dụng**. |
+| `ast_search` | read | no | Tìm cấu trúc với metavariable `$A`/`$$A` trên 57 ngôn ngữ (18 builtin, 39 tải theo yêu cầu), gồm buffer chưa lưu; file thiếu grammar ở `missingGrammars`, đếm file lỗi cú pháp; `filesTruncated` khi glob có nhiều hơn 2000 file được tìm. |
 | `ast_grammars` | read | no | Trạng thái grammar `linked`, `installed`, `notInstalled`, `invalid` (checksum không khớp); không tự tải. |
 | `ast_grammar_install` | network | yes | Tải một grammar Wasm phiên bản đã pin từ `stencil-hq/wasm-grammars` vào private storage, xác minh size/SHA-256, cài nguyên tử; cần `codemcp.ast.downloadGrammars` và approval; không gửi dữ liệu project. |
 | `git_status`, `git_diff`, `git_log` | read | no | Git read-only với option cố định; không pager/external diff/textconv; validate pathspec sau `--`. |
@@ -32,9 +32,9 @@ trên danh mục này) và `execute` (chạy code, hoặc gọi một công cụ
 | `changes_list` | read | no | Liệt kê edit do caller này thực hiện trong activation: operation, tool, before/after revision, thêm/xóa dòng, unsaved, evidence `verified` hoặc `observed`; không trả source text/đổi của caller khác. |
 | `git_commit_plan` | read | no | Kiểm tra kế hoạch commit: message phù hợp thay đổi, hunk tồn tại, không claim file trùng/credential/build output/local state, không lấy staged của user trừ `includeStaged`, đúng dependency, không detached/merging. `draftId` + `message` tạo plan từ draft. Không stage. |
 | `git_commit_apply` | write | per permission mode (asked in Ask for Approval and Auto Execute, automatic in Trusted Workspace and Full Control, denied in Read Only) | Tạo commit qua alternate index khởi đầu từ HEAD, **không đụng user index/staged**, recheck HEAD/branch/index cho từng commit, chạy hooks, verify parents và paths; báo commit nào đã tạo khi dừng; không push/amend/reset/retry/switch. |
-| `edit_file` | write | yes | Edit exact-match dưới dạng một `WorkspaceEdit`; `expectedVersion` từ chối stale; `save` tùy chọn. |
+| `edit_file` | write | yes | Edit exact-match dưới dạng một `WorkspaceEdit`; `expectedVersion` và `expectedRevision` từ chối stale; `save` tùy chọn; nội dung mới dùng kiểu xuống dòng của file. Như mọi công cụ sửa file, từ chối file không phải UTF-8 và file có nội dung mới trên đĩa mà editor chưa nạp; trả `revisionAfter`, và `changedOnSave` khi việc lưu làm đổi nhiều hơn phần sửa. |
 | `edit_lines` | write | yes | Sửa theo anchor `LINE#HASH` lấy qua `read_file anchors`; anchor cũ khiến toàn bộ edit bị từ chối và trả anchor mới; giữ CRLF/newline, có `expectedRevision`/`expectedVersion`, dùng editor API. |
-| `lsp_rename`, `ast_rewrite` | read | no | Chỉ preview: trả proposal gồm file, số edit, unified diff; chưa thay đổi gì. |
+| `lsp_rename`, `ast_rewrite` | read | no | Chỉ preview: trả proposal gồm file, số edit, unified diff; chưa thay đổi gì. `ast_rewrite` báo `truncated` và `filesTruncated` khi proposal không bao phủ mọi kết quả khớp. |
 | `edit_apply` | write | yes, every time | Áp dụng proposal nguyên tử toàn bộ qua editor; từ chối nếu file hoặc buffer đổi sau preview, caller/activation khác; proposal hết hạn 10 phút. |
 | `write_file` | write | yes | Tạo file hoặc ghi đè khi `overwrite`; file đang mở tôn trọng `expectedVersion`. |
 | `delete_path` | write | yes | File chuyển vào Trash khi host hỗ trợ; folder bị xóa vĩnh viễn; folder không trống cần `recursive` và prompt nêu rủi ro. |
@@ -214,7 +214,7 @@ View của một lượt chạy có `runId`, `title`, `state`, `principal`, `wor
 
 - `skill_list`/`skill_read` có SKILL.md revision; `skill_read` với `expectedRevision` cũ vẫn trả nhưng `outdated:true`. Precedence: project roots trước personal, `.github` > `.claude` > `.agents`, bản bị che liệt kê trong `shadows`.
 - `memory_update`/`memory_delete` nhận `expectedRevision`; revision cũ → `Conflict`, không thay đổi.
-- `project_context` chứa `digest` cho từng source, result có `revision`. `mode:"manifest"` chỉ trả digest; `mode:"delta"` + `known` chỉ trả phần đổi, phần còn lại ở `unchanged`. Editor/diagnostic không cache nên unsaved buffer xuất hiện ngay trong delta.
+- `project_context` chứa `digest` cho từng source, result có `revision`. `mode:"manifest"` chỉ trả digest; `mode:"delta"` + `known` chỉ trả phần đổi, phần còn lại ở `unchanged`, source không còn nội dung ở `emptied`. Editor/diagnostic không cache nên unsaved buffer xuất hiện ngay trong delta.
 - `wait` chờ điều mà `action` nêu, mỗi lời gọi tối đa 25 giây; câu trả lời chưa phải cuối cùng nêu lời gọi tiếp theo trong `next`. Subagent không dùng được tool này.
   - `approval` (`approvalId`): quyết định của chủ sở hữu cho lời gọi đã trả `pending_approval`, kèm kết quả của lời gọi đó; không truyền id thì liệt kê các phê duyệt đang mở của bạn. Xem [Chờ phê duyệt](../guides/permissions-and-operations.md#chờ-phê-duyệt).
   - `workspace` (`generation` lấy từ `workspace_info`, bắt buộc): `changed` khi một lần kích hoạt khác đang hoạt động, trả ngay nếu việc đó xảy ra trước lời gọi; `unchanged` khi handoff kết thúc mà không đổi; còn lại là `waiting` kèm `state` (`active`, `transferring`, `blocked`, `none`). Dùng được cả khi không có workspace nào hoạt động. Kết nối được duyệt cho workspace khác chỉ được báo là đã đổi.

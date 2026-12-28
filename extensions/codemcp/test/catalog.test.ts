@@ -472,14 +472,14 @@ describe("edit containment and what the editor really did", () => {
       expect(readFileSync(join(a, "sv1.ts"), "utf8")).toBe("const w = 1;\n");
       expect(readFileSync(join(a, "sv2.ts"), "utf8")).toBe("const v = 1;\n");
       // nothing saved at all
-      open.set(u1, { text: "const v = 1;\n", dirty: false, version: 1 });
-      open.set(u2, { text: "const v = 1;\n", dirty: false, version: 1 });
+      mk("sv1.ts");
+      mk("sv2.ts");
       editor.refuseSave.add(u1);
       const p2 = sc(await rename([{ uri: u1, edits }, { uri: u2, edits }]));
       expect(sc(await apply(p2["proposalId"] as string, true))).toMatchObject({ status: "applied_not_saved", saved: false });
       // a provider rewrote the text right after the edit: applied, but not verified
       editor.refuseSave.clear();
-      open.set(u1, { text: "const v = 1;\n", dirty: false, version: 1 });
+      mk("sv1.ts");
       editor.diverge.add(u1);
       const p3 = sc(await rename([{ uri: u1, edits }]));
       const out = await apply(p3["proposalId"] as string, true);
@@ -502,6 +502,46 @@ describe("edit containment and what the editor really did", () => {
       const r = sc(await run("edit_file", { path: "sv3.ts", edits: [{ oldText: "let n = 1;", newText: "let n = 2;" }], save: true }));
       expect(r).toMatchObject({ saved: false, saveFailed: true, dirty: true });
     } finally { editor.refuseSave.clear(); open.delete(u); }
+  });
+});
+
+describe("limits are said, not hidden", () => {
+  const listing = async <T>(paths: string[], f: () => Promise<T>): Promise<T> => {
+    const real = editor.findFiles;
+    editor.findFiles = async (_root, _glob, max) => paths.slice(0, max);
+    try { return await f(); } finally { editor.findFiles = real; }
+  };
+  const absent = (n: number): string[] => Array.from({ length: n }, (_, i) => `gone/${i}.ts`);
+
+  for (const [tool, args, limit] of [["search_text", { query: "limitcall" }, 5000], ["ast_search", { pattern: "limitcall($A)" }, 2000], ["ast_rewrite", { pattern: "limitcall($A)", replacement: "x($A)" }, 2000]] as const) {
+    it(`${tool} says when the glob holds more files than the ${limit} it looks at`, async () => {
+      writeFileSync(join(a, "limits.ts"), "limitcall(1);\n");
+      const exact = sc(await listing(["limits.ts", ...absent(limit - 1)], () => run(tool, args)));
+      expect(exact).toMatchObject({ filesTruncated: false, truncated: false });
+      expect(exact["hint"]).toBeUndefined();
+      const more = await listing(["limits.ts", ...absent(limit)], () => run(tool, args));
+      expect(sc(more)).toMatchObject({ filesTruncated: true, truncated: false });
+      expect(JSON.stringify(more.content)).toContain(`first ${limit} files`);
+    }, 60_000);
+  }
+
+  it("ast_rewrite says when more matches remain, and only then", async () => {
+    writeFileSync(join(a, "two.ts"), "limitcall(1);\nlimitcall(2);\n");
+    writeFileSync(join(a, "three.ts"), "limitcall(3);\n");
+    const of = (paths: string[], maxResults: number) => listing(paths, () => run("ast_rewrite", { pattern: "limitcall($A)", replacement: "x($A)", maxResults }));
+    const one = await run("ast_rewrite", { path: "two.ts", pattern: "limitcall($A)", replacement: "x($A)", maxResults: 1 });
+    expect(sc(one)).toMatchObject({ truncated: true, editCount: 1 });
+    expect(String(one.content[0]!["text"])).toMatch(/NOT COMPLETE: more matches remain/);
+    expect(sc(await of(["two.ts", "three.ts"], 2))).toMatchObject({ truncated: true, editCount: 2, fileCount: 1 });
+    expect(sc(await of(["two.ts", "limits.ts"], 3))).toMatchObject({ truncated: false, editCount: 3 });
+    writeFileSync(join(a, "none.ts"), "other();\n");
+    expect(sc(await of(["two.ts", "none.ts"], 2))).toMatchObject({ truncated: false, editCount: 2 });
+  });
+
+  it("ast_rewrite refuses a template in the wrong metavariable form, over a glob too", async () => {
+    for (const where of [{ path: "two.ts" }, { glob: "*.ts" }]) {
+      await expect(run("ast_rewrite", { ...where, pattern: "limitcall($$$ARGS)", replacement: "x($ARGS)" })).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("write `$$$ARGS`") });
+    }
   });
 });
 

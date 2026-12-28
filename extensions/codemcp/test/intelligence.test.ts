@@ -289,6 +289,24 @@ describe("revisions and incremental context", () => {
     }
   });
 
+  it("a delta names a source the caller holds that has become empty", async () => {
+    editor.diagnosticsList = [{ uri: `${uriOf(work)}/src/app.ts`, line: 1, column: 7, severity: "error", message: "x is wrong" }];
+    const include = ["diagnostics", "tree"];
+    const held = sc(await run("project_context", { include, mode: "manifest" }))["sources"] as { id: string; digest: string }[];
+    const known = Object.fromEntries(held.map((s) => [s.id, s.digest]));
+    expect(Object.keys(known).sort()).toEqual(["diagnostics", "tree"]);
+    const same = await run("project_context", { include, mode: "delta", known });
+    expect(sc(same)).toMatchObject({ unchanged: ["diagnostics", "tree"], emptied: [] });
+    expect(text(same)).toContain("nothing changed");
+    editor.diagnosticsList = [];
+    const gone = await run("project_context", { include, mode: "delta", known });
+    expect(sc(gone)).toMatchObject({ unchanged: ["tree"], emptied: ["diagnostics"] });
+    expect(text(gone)).toContain("now empty; discard what you hold of: diagnostics");
+    expect(text(gone)).not.toContain("nothing changed");
+    // not held: nothing to take back
+    expect(sc(await run("project_context", { include, mode: "delta", known: { tree: known["tree"] } }))["emptied"]).toEqual([]);
+  });
+
   it("serves a manifest and a delta whose content follows real unsaved buffer changes", async () => {
     cache.clear();
     open.clear();

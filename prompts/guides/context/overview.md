@@ -34,7 +34,7 @@ Cached sources are refreshed when files or documents change and on every workspa
 - `mode`:
   - `full` (default): text of every source.
   - `manifest`: per-source `bytes`, `budget`, `origin` and `digest` only, no text. Cheap; use it first.
-  - `delta`: pass `known` (map of source id to the 16-hex digest you hold); only sources whose digest differs are returned, the others are listed as `unchanged`.
+  - `delta`: pass `known` (map of source id to the 16-hex digest you hold); only sources whose digest differs are returned, the others are listed as `unchanged`. A source you hold that has no content any more is listed in `emptied`: discard your copy.
 - The answer has a `revision`: a hash over all digests that changes when any source changed.
 
 ## When to use

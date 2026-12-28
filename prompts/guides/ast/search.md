@@ -30,7 +30,7 @@ Examples: `console.log($A)`; `$OBJ.map($$$ARGS)`; `if ($COND) { return $X; }`; P
 
 ## Choosing files and language
 
-- `path`: one file. `glob`: many files (default `**/*`, at most 2000 files considered). Neither: the whole root. Globs must be relative, with no `..` or backslashes.
+- `path`: one file. `glob`: many files (default `**/*`, at most 2000 files considered; `filesTruncated: true` when the glob holds more, so narrow it). Neither: the whole root. Globs must be relative, with no `..` or backslashes.
 - The language comes from each file's extension. `language` (a name or alias from `ast_grammars`) restricts the search to files of that language. An unknown name is `InvalidRequest`.
 - Files over 1 MiB, binary files and credential files are skipped; unsaved editor buffers are searched instead of disk content.
 
@@ -51,16 +51,16 @@ When a grammar is missing:
 
 ## Results of ast_search
 
-`matches` (each with `path`, `language`, `kind`, line/column span, clipped `text` and `captures` by metavariable name), `count`, `scannedFiles`, `skippedFiles`, `patternInvalidFor`, `missingGrammars`, `truncated` (the `maxResults` limit, default 100, was hit). `filesWithParseErrors` counts files that contain syntax errors: the parser recovers, but matches there may be missing or odd.
+`matches` (each with `path`, `language`, `kind`, line/column span, clipped `text` and `captures` by metavariable name), `count`, `scannedFiles`, `skippedFiles`, `patternInvalidFor`, `missingGrammars`, `truncated` (the `maxResults` limit, default 100, was hit), `filesTruncated` (more files match the glob than were searched: an empty result proves nothing). `filesWithParseErrors` counts files that contain syntax errors: the parser recovers, but matches there may be missing or odd.
 
 ## ast_rewrite: preview, then apply
 
-`ast_rewrite { pattern, replacement, path|glob, language }` changes nothing. It returns a proposal: `proposalId`, per-file unified diffs and counts, `skippedNestedMatches` (matches inside another match are left out; run the rewrite again to reach them) and `filesWithParseErrors`. Then `edit_apply { proposalId }` applies it as one all-or-nothing change (see `codemcp://help/files/editing`: 10-minute expiry, staleness, saving).
+`ast_rewrite { pattern, replacement, path|glob, language }` changes nothing. It returns a proposal: `proposalId`, per-file unified diffs and counts, `skippedNestedMatches` (matches inside another match are left out; run the rewrite again to reach them), `filesWithParseErrors`, `skippedFiles` (unreadable, over 1 MiB, not UTF-8 or not parsable) and `missingGrammars`. `truncated: true` means more matches remain than `maxResults`, `filesTruncated: true` that the glob holds more files than were searched: either way the proposal is not the whole change. Then `edit_apply { proposalId }` applies it as one all-or-nothing change (see `codemcp://help/files/editing`: 10-minute expiry, staleness, saving).
 
-- The replacement is a template that may use the pattern's metavariables (`$A`, `$$$ARGS`). A metavariable the pattern does not define is an error.
+- The replacement is a template that may use the pattern's metavariables (`$A`, `$$$ARGS`). Use each in the form the pattern has: `$$$ARGS` stays `$$$ARGS`. The other form, or a metavariable the pattern does not define, is an error.
 - A rewrite that would leave a file with syntax errors it did not have is refused (`InvalidRequest`); fix the template.
 - A pattern that matches nothing is `InvalidRequest` "the pattern matches nothing".
-- Default `maxResults` is 200 edits across files.
+- Default `maxResults` is 200 edits across files. When `truncated`, apply the proposal and run the rewrite again.
 - Credential files are never rewritten.
 
 Example: replace `console.log($A)` with `logger.debug($A)` in `src/**/*.ts`:

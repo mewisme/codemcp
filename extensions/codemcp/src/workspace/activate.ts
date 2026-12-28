@@ -27,7 +27,9 @@ export function vscodeFileAccess(): FileAccess {
   return {
     openDocument: (uri) => {
       const doc = findOpen(uri);
-      return doc ? { text: doc.getText(), dirty: doc.isDirty, version: doc.version } : undefined;
+      if (!doc) return undefined;
+      const { encoding } = doc as { encoding?: unknown }; // public API since VS Code 1.100
+      return { text: doc.getText(), dirty: doc.isDirty, version: doc.version, ...(typeof encoding === "string" ? { encoding } : {}) };
     },
     readDisk: async (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
     stat: async (uri) => {

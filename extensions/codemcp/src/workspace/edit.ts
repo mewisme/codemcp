@@ -1,8 +1,8 @@
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import { isMissingGrammar, missingGrammarError, type AstApi } from "./ast.js";
 import type { ToolCtx } from "./catalog.js";
-import type { FileEdit } from "./editor-api.js";
-import { resolveTarget, revisionOf, type ToolResult } from "./files.js";
+import type { DocOutcome, FileEdit } from "./editor-api.js";
+import { editableText, resolveTarget, revisionOf, type ToolResult } from "./files.js";
 import { containingRoots } from "./roots.js";
 import { PATH_DENIED } from "./pathpolicy.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
@@ -52,7 +52,7 @@ const need = (c: ToolCtx): EditApi => {
   return c.edit;
 };
 
-/** A file's text as the editor sees it now; `version` is null for a file that is not open. */
+/** A file's text to compute an edit from; `version` is null for a file that is not open. */
 export interface TextSnapshot {
   text: string;
   version: number | null;
@@ -60,12 +60,13 @@ export interface TextSnapshot {
 }
 
 export async function snapshot(c: ToolCtx, uri: string): Promise<TextSnapshot> {
-  const open = c.files.openDocument(uri);
-  if (open) return { text: open.text, version: open.version, revision: revisionOf(new TextEncoder().encode(open.text)) };
-  const bytes = await c.files.readDisk(uri);
-  if (bytes.subarray(0, 8000).includes(0)) throw new ProtocolError("InvalidRequest", "file looks binary; only text files can be edited");
-  return { text: new TextDecoder().decode(bytes), version: null, revision: revisionOf(bytes) };
+  const now = await editableText(c.files, uri, c.signal);
+  return { text: now.text(), version: now.open?.version ?? null, revision: revisionOf(now.bytes) };
 }
+
+/** The revision of the text a document holds after an edit and its save, as `read_file` reports it. */
+export const resultRevision = (out: DocOutcome): string => revisionOf(out.savedText ?? out.editedText);
+export const CHANGED_ON_SAVE = " Saving changed the file further (for example a formatter): read it again before the next edit.";
 
 /** `edit_lines`: edits validated against line anchors, applied through the editor. */
 export async function editLines(a: Record<string, unknown>, c: ToolCtx): Promise<ToolResult> {
@@ -84,11 +85,10 @@ export async function editLines(a: Record<string, unknown>, c: ToolCtx): Promise
   const applied = edit.applyAnchored(before.text, JSON.stringify(a["edits"]));
   const save = a["save"] === true;
   const out = await c.editor.applyTextEdits(t.uri, applied.replacements, { baseText: before.text, expectedVersion: before.version ?? undefined, save });
-  const after = revisionOf(new TextEncoder().encode(applied.newText));
   const saveFailed = save && out.saved !== true;
   return {
-    content: [{ type: "text", text: `Edited ${t.rel}: ${a["edits"] instanceof Array ? a["edits"].length : 0} anchored edit(s), +${applied.linesAdded} -${applied.linesRemoved} lines; document version ${out.version}${out.dirty ? " (unsaved)" : ""}.${saveFailed ? " The save did NOT succeed: the change is applied in the editor but not written." : ""}${out.verified ? "" : " The editor's text differs from the intended result; read the file again."}` }],
-    structuredContent: { path: t.rel, root: t.rootIndex, applied: applied.replacements.length, linesAdded: applied.linesAdded, linesRemoved: applied.linesRemoved, revisionBefore: before.revision, revisionAfter: after, version: out.version, dirty: out.dirty, verified: out.verified, saved: save && !saveFailed, ...(saveFailed ? { saveFailed: true } : {}) },
+    content: [{ type: "text", text: `Edited ${t.rel}: ${a["edits"] instanceof Array ? a["edits"].length : 0} anchored edit(s), +${applied.linesAdded} -${applied.linesRemoved} lines; document version ${out.version}${out.dirty ? " (unsaved)" : ""}.${saveFailed ? " The save did NOT succeed: the change is applied in the editor but not written." : ""}${out.verified ? "" : " The editor's text differs from the intended result; read the file again."}${out.savedText === undefined ? "" : CHANGED_ON_SAVE}` }],
+    structuredContent: { path: t.rel, root: t.rootIndex, applied: applied.replacements.length, linesAdded: applied.linesAdded, linesRemoved: applied.linesRemoved, revisionBefore: before.revision, revisionAfter: resultRevision(out), version: out.version, dirty: out.dirty, verified: out.verified, saved: save && !saveFailed, ...(saveFailed ? { saveFailed: true } : {}), ...(out.savedText === undefined ? {} : { changedOnSave: true }) },
   };
 }
 
@@ -225,7 +225,7 @@ async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[], pre
     const snap = await snapshot(c, f.uri);
     if (snap.text !== baseText) throw new ProtocolError("Conflict", `${relPath} changed while the edit was being prepared; try again`);
     const newText = applyOffsets(snap.text, f.edits);
-    out.push({ ...f, expectedVersion: snap.version ?? f.expectedVersion, rel: relPath, root, revision: snap.revision, diff: edit.diff(relPath, snap.text, newText), newRevision: revisionOf(new TextEncoder().encode(newText)) });
+    out.push({ ...f, expectedVersion: snap.version ?? f.expectedVersion, rel: relPath, root, revision: snap.revision, diff: edit.diff(relPath, snap.text, newText), newRevision: revisionOf(newText) });
   }
   return out;
 }
@@ -267,6 +267,10 @@ export async function lspRename(a: Record<string, unknown>, c: ToolCtx, env: Exe
   return describe(c.proposals.create(env, "rename", files));
 }
 
+/** Most files of a glob one rewrite looks at, and the longest text it parses. */
+const MAX_FILES = 2000;
+const MAX_FILE_CHARS = 1_048_576;
+
 /** `ast_rewrite`: a structural rewrite of one file or a glob as a proposal. */
 export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const edit = need(c);
@@ -284,22 +288,33 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
   else {
     const glob = typeof a["glob"] === "string" ? a["glob"] : "**/*";
     if (glob.includes("\\") || glob.startsWith("/") || glob.includes("..")) throw new ProtocolError("InvalidRequest", "glob must be relative without '..' or backslashes");
-    candidates = await c.editor.findFiles(root, glob, 2000);
+    candidates = await c.editor.findFiles(root, glob, MAX_FILES + 1);
   }
+  const filesTruncated = candidates.length > MAX_FILES;
+  if (filesTruncated) candidates.length = MAX_FILES;
   const files: FileEdit[] = [];
   let total = 0;
+  let truncated = false;
+  const missing = new Set<string>();
   const notes = { skippedNested: 0, skippedFiles: 0, filesWithParseErrors: 0, introducesParseErrors: [] as string[] };
   for (const rel of candidates) {
+    if (c.signal.aborted) throw new ProtocolError("Cancelled", "cancelled");
     const lang = ast.languageFor(rel);
     if (!lang || (only !== undefined && lang !== only) || isSensitivePath(splitRelative(rel))) continue;
     const uri = `${root.uri.replace(/\/+$/, "")}/${rel.split("/").map(encodeURIComponent).join("/")}`;
     let snap;
     try {
       snap = await snapshot(c, uri);
-    } catch {
+    } catch (e) {
+      if (typeof a["path"] === "string" || c.signal.aborted) throw e;
+      notes.skippedFiles++;
       continue;
     }
-    if (snap.text.length > 1_048_576) continue;
+    if (snap.text.length > MAX_FILE_CHARS) {
+      if (typeof a["path"] === "string") throw new ProtocolError("InvalidRequest", "file is too large to rewrite (limit 1 MiB)");
+      notes.skippedFiles++;
+      continue;
+    }
     let r: { edits: { startByte: number; endByte: number; newText: string }[]; skippedNested: number; hasParseErrors: boolean; introducesParseErrors: boolean; truncated: boolean };
     try {
       r = JSON.parse(ast.rewrite(lang, snap.text, String(a["pattern"]), typeof a["replacement"] === "string" ? a["replacement"] : "", max - total + 1, uri)) as typeof r;
@@ -307,15 +322,20 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
       const err = nativeFailure(e);
       if (isMissingGrammar(err)) {
         if (typeof a["path"] === "string") throw missingGrammarError(err);
+        missing.add(lang);
         continue;
       }
-      if (err.code !== "InvalidRequest" || typeof a["path"] === "string") throw err;
+      // What is wrong with the replacement is wrong for every file.
+      if (err.code !== "InvalidRequest" || typeof a["path"] === "string" || err.message.startsWith("the replacement ")) throw err;
       // A pattern that is invalid for one language is not invalid for the others; anything else is about this one file
       // (it could not be parsed or is too large), and the others still can.
       if (!/pattern/.test(err.message)) notes.skippedFiles++;
       else if (only !== undefined) throw err;
       continue;
     }
+    // The limit is reached, and here is another match: the proposal does not cover them all.
+    if (r.truncated || r.edits.length > max - total) truncated = true;
+    if (truncated && total >= max) break;
     notes.skippedNested += r.skippedNested;
     if (r.hasParseErrors) notes.filesWithParseErrors++;
     if (r.introducesParseErrors) notes.introducesParseErrors.push(rel);
@@ -324,13 +344,16 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
     const edits = r.edits.slice(0, max - total).map((e) => ({ start: utf16At(bytes, e.startByte), end: utf16At(bytes, e.endByte), newText: e.newText }));
     total += edits.length;
     files.push({ uri, edits, baseText: snap.text, expectedVersion: snap.version ?? undefined });
-    if (total >= max) break;
+    if (truncated) break;
   }
-  if (files.length === 0) throw new ProtocolError("InvalidRequest", notes.skippedFiles > 0 ? `the pattern matches nothing (${notes.skippedFiles} file(s) could not be parsed)` : "the pattern matches nothing");
+  if (files.length === 0) throw new ProtocolError("InvalidRequest", notes.skippedFiles > 0 ? `the pattern matches nothing (${notes.skippedFiles} file(s) could not be read or parsed)` : filesTruncated ? `the pattern matches nothing in the first ${MAX_FILES} files, and more match the glob; narrow glob` : missing.size > 0 ? `the pattern matches nothing (not searched, no grammar installed: ${[...missing].join(", ")})` : "the pattern matches nothing");
   if (notes.introducesParseErrors.length > 0) throw new ProtocolError("InvalidRequest", `the replacement would introduce syntax errors in ${notes.introducesParseErrors.slice(0, 5).join(", ")}; fix the template`);
   const proposal = c.proposals.create(env, "rewrite", await toProposalFiles(c, edit, files, rootIdx));
   const d = describe(proposal);
-  return { ...d, structuredContent: { ...d.structuredContent, skippedNestedMatches: notes.skippedNested, filesWithParseErrors: notes.filesWithParseErrors, skippedFiles: notes.skippedFiles } };
+  // Said before the diffs: a caller that applies the proposal must know that it is not the whole change.
+  const partial = [truncated ? `more matches remain beyond maxResults (${max}); after applying this proposal, run the rewrite again` : "", filesTruncated ? `only the first ${MAX_FILES} files of the glob were searched; narrow glob` : ""].filter(Boolean).join("; ");
+  const content = partial === "" ? d.content : [{ type: "text", text: `NOT COMPLETE: ${partial}.` }, ...d.content];
+  return { content, structuredContent: { ...d.structuredContent, truncated, filesTruncated, skippedNestedMatches: notes.skippedNested, filesWithParseErrors: notes.filesWithParseErrors, skippedFiles: notes.skippedFiles, missingGrammars: [...missing] } };
 }
 
 /** `edit_apply`: applies a proposal if nothing it was based on has changed. */
@@ -362,7 +385,7 @@ export async function editApply(a: Record<string, unknown>, c: ToolCtx, env: Exe
   // What the editor reported, file by file: an edit is applied, a save is a separate fact, and neither is assumed.
   const rows = p.files.map((f) => {
     const d = out.docs[f.uri];
-    return { path: f.rel, root: f.root, revisionBefore: f.revision, revisionAfter: f.newRevision, version: d?.version ?? null, dirty: d?.dirty ?? null, verified: d?.verified === true, saved: save ? d?.saved === true : false };
+    return { path: f.rel, root: f.root, revisionBefore: f.revision, revisionAfter: d ? resultRevision(d) : f.newRevision, version: d?.version ?? null, dirty: d?.dirty ?? null, verified: d?.verified === true, saved: save ? d?.saved === true : false, ...(d?.savedText === undefined ? {} : { changedOnSave: true }) };
   });
   const unverified = rows.filter((r) => !r.verified).map((r) => r.path);
   const notSaved = save ? rows.filter((r) => !r.saved).map((r) => r.path) : [];
@@ -370,6 +393,6 @@ export async function editApply(a: Record<string, unknown>, c: ToolCtx, env: Exe
   const note = p.onApplied?.(allSaved);
   const status = unverified.length > 0 ? "applied_unverified" : save ? (notSaved.length === 0 ? "applied_saved" : notSaved.length === rows.length ? "applied_not_saved" : "applied_partially_saved") : "applied_unsaved";
   const structured = { proposalId: p.id, kind: p.kind, status, applied: p.files.reduce((n, f) => n + f.edits.length, 0), files: rows, saved: allSaved, ...(notSaved.length > 0 ? { notSaved } : {}), ...(unverified.length > 0 ? { unverified } : {}) };
-  const warn = [notSaved.length > 0 ? `NOT SAVED (still unsaved in the editor): ${notSaved.join(", ")}.` : "", unverified.length > 0 ? `The editor's text differs from the intended result in: ${unverified.join(", ")}; check these files.` : ""].filter(Boolean).join(" ");
+  const warn = [notSaved.length > 0 ? `NOT SAVED (still unsaved in the editor): ${notSaved.join(", ")}.` : "", unverified.length > 0 ? `The editor's text differs from the intended result in: ${unverified.join(", ")}; check these files.` : "", rows.some((r) => r.changedOnSave) ? CHANGED_ON_SAVE.trim() : ""].filter(Boolean).join(" ");
   return { content: [{ type: "text", text: `Applied proposal ${p.id}: ${structured.applied} edit(s) in ${p.files.length} file(s)${save ? (allSaved ? ", saved" : "") : " (unsaved)"}.${warn ? ` ${warn}` : ""}${note ? ` ${note}` : ""}` }], structuredContent: structured };
 }

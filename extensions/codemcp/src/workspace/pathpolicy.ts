@@ -252,9 +252,13 @@ export function guardEditor(inner: EditorApi, g: PathGuard): EditorApi {
       return { openDocuments: a.openDocuments.filter((d) => g.allowsUri("read", d.uri)), ...(showable ? { activeFile: a.activeFile, ...(a.activeDirty !== undefined ? { activeDirty: a.activeDirty } : {}), ...(a.selection !== undefined ? { selection: a.selection } : {}) } : {}) };
     },
     async findFiles(root, glob, max) {
-      const found = await inner.findFiles(root, glob, Math.max(max, FIND_OVERFETCH));
       const index = g.roots.find((r) => r.uri === root.uri)?.index ?? 0;
-      return found.filter((rel) => g.allows("read", index, rel.split("/"))).slice(0, max);
+      // Fewer than `max` paths must mean that there are no more, so a list cut before it was filtered is asked for again, longer.
+      for (let limit = Math.max(max, FIND_OVERFETCH); ; limit *= 4) {
+        const found = await inner.findFiles(root, glob, limit);
+        const allowed = found.filter((rel) => g.allows("read", index, rel.split("/")));
+        if (allowed.length >= max || found.length < limit) return allowed.slice(0, max);
+      }
     },
     diagnostics: () =>
       inner.diagnostics().filter((d) => g.allowsUri("read", d.uri)).map((d) => (d.related ? { ...d, related: d.related.filter((r) => g.allowsUri("read", r.uri)) } : d)),
