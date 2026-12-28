@@ -148,16 +148,16 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     logSettings: () => {
       const c = vscode.workspace.getConfiguration("codemcp");
       const hours = c.get<number>("logs.retentionHours", 24);
-      return { enabled: c.get<boolean>("logs.enabled", true), autoCleanup: c.get<boolean>("logs.autoCleanup", true), logInput: c.get<boolean>("logs.logInput", false), retentionMs: (Number.isFinite(hours) ? Math.min(168, Math.max(1, hours)) : 24) * 60 * 60_000 };
+      return { enabled: c.get<unknown>("logs.enabled") === true, autoCleanup: c.get<unknown>("logs.autoCleanup") === true, logInput: c.get<unknown>("logs.logInput") === true, retentionMs: (Number.isFinite(hours) ? Math.min(168, Math.max(1, hours)) : 24) * 60 * 60_000 };
     },
     identity: IDENTITY,
-    grammarFetch: () => (vscode.workspace.getConfiguration("codemcp").get<boolean>("ast.downloadGrammars", true) ? grammarFetch : undefined),
+    grammarFetch: () => (vscode.workspace.getConfiguration("codemcp").get<unknown>("ast.downloadGrammars") === true ? grammarFetch : undefined),
     native,
     now: () => Date.now(),
     files: vscodeFileAccess(),
     editor: vscodeEditor(context.subscriptions),
     home: os.homedir(),
-    capabilitiesEnabled: () => vscode.workspace.getConfiguration("codemcp").get<boolean>("capabilities.enabled", true),
+    capabilitiesEnabled: () => vscode.workspace.getConfiguration("codemcp").get<unknown>("capabilities.enabled") === true,
     scratch: path.join(context.globalStorageUri.fsPath, "scratch"),
     memory: (identity) => openMemory(identity),
     plans: (identity) => openPlans(identity),
