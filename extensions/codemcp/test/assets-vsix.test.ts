@@ -23,7 +23,7 @@ describe("VSIX contents policy", () => {
   });
 
   it("names the Camoufox browser, its bundle, release archives and program files as forbidden", () => {
-    for (const n of ["extension/bin/camoufox.exe", "extension/bin/camoufox", "extension/bin/camoufox-bin", "extension/browser/CAMOUFOX.EXE", "extension/Camoufox.app/Contents/MacOS/camoufox", "extension/Camoufox.app/Contents/Info.plist", "extension/x/camoufox-152.0.4-beta.30-win.x86_64.zip", "extension/x/camoufox-152.0.4-beta.30-lin.arm64.zip", "extension/camoufox.cfg", "extension/browser/omni.ja", "extension/fonts/../camoucfg.jvv"]) {
+    for (const n of ["extension/bin/camoufox.exe", "extension/bin/camoufox", "extension/bin/camoufox-bin", "extension/browser/CAMOUFOX.EXE", "extension/Camoufox.app/Contents/MacOS/camoufox", "extension/Camoufox.app/Contents/Info.plist", "extension/x/camoufox-152.0.4-beta.30-win.x86_64.zip", "extension/x/camoufox-152.0.4-beta.30-lin.arm64.zip", "extension/camoufox.cfg", "extension/browser/omni.ja", "extension/fonts/../camoucfg.jvv", "extension/bin/camoucat.exe", "extension/bin/camoucat", "extension/Camoucat.app/Contents/Info.plist", "extension/x/camoucat-159.0-beta.48-win.x86_64.zip"]) {
       expect(forbiddenRuntimeAsset(n), n).toBeTypeOf("string");
     }
   });
