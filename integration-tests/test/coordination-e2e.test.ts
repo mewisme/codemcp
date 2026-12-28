@@ -1,7 +1,8 @@
 // End-to-end in Node: several "windows" (real Supervisor + Coordination + real WorkspaceHost) against the REAL gateway
 // binary over the real local pipe. Only the VS Code command transport is replaced by a direct call into the host.
 const PAIR = "0123456789abcdef".repeat(4);
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,7 +44,8 @@ const dirs: string[] = [];
 const wins: Win[] = [];
 afterEach(async () => {
   await Promise.all(wins.splice(0).map((w) => w.sup.stop()));
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  // Not `rmSync`: Windows frees the folder of an ended process a moment after it, and only `rm` retries.
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function stateEnv(): { env: NodeJS.ProcessEnv; dir: string } {

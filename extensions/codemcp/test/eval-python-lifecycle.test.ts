@@ -61,9 +61,13 @@ describe("python kernel: interrupt and timeout", () => {
       "import subprocess, sys, time",
       "child = subprocess.Popen([sys.executable, '-c', 'import signal, time\\ntry:\\n    signal.signal(signal.SIGTERM, signal.SIG_IGN)\\nexcept Exception:\\n    pass\\ntime.sleep(600)'])",
       "print('CHILD', child.pid, flush=True)",
+      // The loop is a function so that the interrupt cannot land outside the `try`, on the jump back of the loop.
+      "def spin():",
+      "    while True:",
+      "        time.sleep(0.05)",
       "while True:",
       "    try:",
-      "        time.sleep(0.05)",
+      "        spin()",
       "    except KeyboardInterrupt:",
       "        pass",
     ].join("\n");
