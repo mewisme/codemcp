@@ -75,7 +75,10 @@ export async function ensurePrivateDir(dir: string): Promise<void> {
 /** What `readJson` answers for a file that exists but could not be read; its content is unknown, so nobody may treat it as damaged. */
 export const UNREADABLE = Symbol("unreadable");
 
-const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
+const BUSY: Partial<Record<string, true>> = { EPERM: true, EBUSY: true, EACCES: true };
+
+/** Windows refused a file operation because someone has the file, or something inside the directory, open. */
+export const isBusy = (e: unknown): boolean => process.platform === "win32" && BUSY[(e as NodeJS.ErrnoException).code ?? ""] === true;
 
 /**
  * Runs one file operation again while Windows refuses it because someone else has the file or directory open for a moment (a window
@@ -86,7 +89,7 @@ export async function whileBusy<T>(fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
     } catch (e) {
-      if (process.platform !== "win32" || attempt > 12 || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      if (attempt > 12 || !isBusy(e)) throw e;
       await new Promise((r) => setTimeout(r, 10 * attempt));
     }
   }
@@ -150,13 +153,48 @@ export interface LeaseRecord {
 
 export const INSTALL_MARKER = ".codemcp-install.json";
 
+/** The process that holds a lease renews its file this often. */
+export const LEASE_HEARTBEAT_MS = 2 * 60_000;
+const LEASE_STALE_MS = 10 * 60_000;
+/** A lease that looks old is dead only when it is still not renewed this long after it was first seen old (the computer may have slept). */
+const LEASE_CONFIRM_MS = 5 * 60_000;
+
+/**
+ * Whether a lease that no check of its process could rule out was given up: its process renews it while it lives, so one that stays
+ * unrenewed belongs to a pid that now names another program or to a host name that is gone.
+ */
+export class StaleLeases {
+  private readonly suspects = new Map<string, { mtimeMs: number; since: number }>();
+
+  abandoned(file: string, mtimeMs: number): boolean {
+    const now = Date.now();
+    if (now - mtimeMs < LEASE_STALE_MS) {
+      this.suspects.delete(file);
+      return false;
+    }
+    const seen = this.suspects.get(file);
+    if (seen?.mtimeMs !== mtimeMs) {
+      this.suspects.set(file, { mtimeMs, since: now });
+      return false;
+    }
+    if (now - seen.since < LEASE_CONFIRM_MS) return false;
+    this.suspects.delete(file);
+    return true;
+  }
+}
+
 /** Per-asset directory layout. Everything is derived from the asset id (validated by the registry) and an install's relative `dir`. */
 export class AssetPaths {
   constructor(readonly root: string, readonly id: string) {}
   get dir(): string { return path.join(this.root, this.id); }
   get state(): string { return path.join(this.dir, "state.json"); }
+  /** Guards `state.json`, the published versions, the trash and the leases. Held for moments, never across a request or an extraction. */
   get lock(): string { return path.join(this.dir, ".lock"); }
+  /** Held by the one installer of this asset for its whole run; guards the staging area and the kept downloads. Taken before `lock`. */
+  get installLock(): string { return path.join(this.dir, ".install.lock"); }
   get staging(): string { return path.join(this.dir, ".staging"); }
+  /** Unfinished downloads, each named after the digest of the whole archive. */
+  get downloads(): string { return path.join(this.dir, ".downloads"); }
   get trash(): string { return path.join(this.dir, ".trash"); }
   get leases(): string { return path.join(this.dir, ".leases"); }
   install(ref: Pick<InstallRef, "dir">): string { return path.join(this.dir, ...ref.dir.split("/")); }
@@ -170,7 +208,7 @@ export async function writeLease(paths: AssetPaths, rec: LeaseRecord): Promise<{
   return { file };
 }
 
-export async function readLeases(paths: AssetPaths, isLive: (r: LeaseRecord) => boolean): Promise<Set<string>> {
+export async function readLeases(paths: AssetPaths, isLive: (r: LeaseRecord) => boolean, stale: StaleLeases): Promise<Set<string>> {
   const live = new Set<string>();
   let names: string[];
   try {
@@ -183,7 +221,9 @@ export async function readLeases(paths: AssetPaths, isLive: (r: LeaseRecord) => 
     const v = await readJson(file);
     if (isObj(v) && typeof v["pid"] === "number" && typeof v["host"] === "string" && typeof v["dir"] === "string") {
       const rec: LeaseRecord = { pid: v["pid"], host: v["host"], dir: v["dir"] };
-      if (isLive(rec)) live.add(rec.dir);
+      const mtimeMs = (await stat(file).catch(() => undefined))?.mtimeMs;
+      if (mtimeMs === undefined) continue; // released meanwhile
+      if (isLive(rec) && !stale.abandoned(file, mtimeMs)) live.add(rec.dir);
       else await rm(file, { force: true });
     } else if (v !== UNREADABLE && Date.now() - ((await stat(file).catch(() => undefined))?.mtimeMs ?? 0) > 10_000) {
       // not a lease record and not being written right now

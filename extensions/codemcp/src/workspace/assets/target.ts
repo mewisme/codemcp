@@ -12,7 +12,12 @@ export interface HostFacts {
   avx2?: boolean | undefined;
 }
 
-export function detectHost(): HostFacts {
+let detected: HostFacts | undefined;
+
+/** This host. It cannot change while the process runs, and on Linux finding out takes a full Node diagnostic report. */
+export const detectHost = (): HostFacts => (detected ??= inspectHost());
+
+function inspectHost(): HostFacts {
   const facts: HostFacts = { platform: process.platform, arch: process.arch };
   if (process.platform === "linux") {
     try {

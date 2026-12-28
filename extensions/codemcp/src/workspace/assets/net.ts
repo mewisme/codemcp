@@ -225,12 +225,16 @@ export const sleepMs = (ms: number, signal: AbortSignal): Promise<void> =>
     signal.addEventListener("abort", onAbort, { once: true });
   });
 
-/** Repeats `fn` after exponential backoff with full jitter, only for failures marked retryable (idempotent GETs). */
-export async function withRetry<T>(fn: () => Promise<T>, o: RetryOptions, signal: AbortSignal): Promise<T> {
+/**
+ * Repeats `fn` after exponential backoff with full jitter, only for failures marked retryable (idempotent GETs). `advanced` says that
+ * the failed attempt got further than any before it: the count then starts again, so only attempts in a row without progress add up.
+ */
+export async function withRetry<T>(fn: () => Promise<T>, o: RetryOptions, signal: AbortSignal, advanced: () => boolean = () => false): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await fn();
     } catch (e) {
+      if (advanced()) attempt = 1;
       if (!isAssetError(e) || !e.retryable || attempt >= o.attempts) throw e;
       const cap = Math.min(o.maxMs, o.baseMs * 2 ** (attempt - 1));
       await o.sleep(Math.floor(o.random() * cap), signal);
@@ -262,8 +266,8 @@ export interface DownloadOptions {
   expectedSize: number;
   onProgress?: (received: number, total: number | undefined) => void;
   /**
-   * Keep what arrived when the transfer fails in a way a retry can fix (a dropped connection, a stall, a short body), and let the next
-   * call on the same `dest` continue from there with a `Range` request. The hash always covers the whole file, so a server that
+   * Keep what arrived when the transfer is cancelled or fails in a way a retry can fix (a dropped connection, a stall, a short body),
+   * and let the next call on the same `dest` continue from there with a `Range` request. The hash always covers the whole file, so a server that
    * ignores or botches the range is harmless: it is answered by starting over.
    */
   resume?: boolean;
@@ -285,12 +289,18 @@ function parseContentRange(v: string | null): { start: number; end: number; tota
 
 /**
  * Streams a body into `dest` (mode 0600), hashing it as it arrives. The partial file is removed on any failure, except that with
- * `resume` a retryable failure leaves it for the next attempt. `expectedSize` is the GitHub-reported size: more or fewer bytes
+ * `resume` a retryable failure or a cancellation leaves it for the next attempt. `expectedSize` is the GitHub-reported size: more or fewer bytes
  * than that is an error, so the hash is of exactly the asset that was resolved.
  */
 export async function downloadToFile(url: string, dest: string, policy: NetPolicy, signal: AbortSignal, opts: DownloadOptions): Promise<{ sha256: string; bytes: number }> {
   let have = opts.resume === true ? ((await stat(dest).catch(() => undefined))?.size ?? 0) : 0;
-  if (have >= opts.expectedSize) {
+  if (have === opts.expectedSize && have > 0) {
+    // everything had arrived when the last run ended
+    const hash = createHash("sha256");
+    await hashPrefix(hash, dest, have, signal);
+    return { sha256: hash.digest("hex"), bytes: have };
+  }
+  if (have > opts.expectedSize) {
     await unlink(dest).catch(() => undefined);
     have = 0;
   }
@@ -326,7 +336,7 @@ export async function downloadToFile(url: string, dest: string, policy: NetPolic
     await done.close();
     return { sha256: hash.digest("hex"), bytes };
   } catch (e) {
-    const keep = opts.resume === true && isAssetError(e) && e.retryable;
+    const keep = opts.resume === true && isAssetError(e) && (e.retryable || e.code === "cancelled");
     await fh?.close().catch(() => undefined);
     if (!keep) await unlink(dest).catch(() => undefined);
     throw e;

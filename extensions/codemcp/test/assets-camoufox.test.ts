@@ -1,7 +1,8 @@
 // The Camoufox asset definition against the real Asset Manager and a scripted GitHub: platform mapping, the pinned release and its
 // digest rules, hostile archives, resume/cancel/supersede/offline of a large download. The archive is a small stand-in with the real
 // shape (flat layout, helper files, executables); the real release is checked by the opt-in live test.
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { open as openFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CAMOUFOX, type AssetDefinition, type AssetStatus } from "../src/workspace/assets/index.js";
@@ -45,6 +46,8 @@ const states = (m: ReturnType<typeof make>): AssetStatus["state"][] => { const o
 const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
 const dirOf = (): string => join(env.root, "camoufox");
 const staged = (root: string): string[] => (existsSync(join(root, "camoufox", ".staging")) ? readdirSync(join(root, "camoufox", ".staging")) : []);
+/** The downloads kept for a later run, by name and size. */
+const kept = (): [string, number][] => (existsSync(join(dirOf(), ".downloads")) ? readdirSync(join(dirOf(), ".downloads")).map((n) => [n, statSync(join(dirOf(), ".downloads", n)).size]) : []);
 
 describe("the definition", () => {
   it("maps each supported host to the asset the release publishes and the executable inside it", () => {
@@ -262,7 +265,78 @@ describe("a large download", () => {
     e.cleanup();
   });
 
-  it("gives up honestly when the connection keeps failing, and leaves nothing behind", async () => {
+  it("continues in a later run from what an interrupted one kept: a failing connection, or a window that closed", async () => {
+    const zip = archive();
+    env.gh.add(release(TAG, 1, zip));
+    env.gh.behavior = { chunkSize: 128, failAfterBytes: 400, failTimes: 3 };
+    await expect(make().ensure("camoufox")).rejects.toMatchObject({ code: "network" });
+    expect(kept()).toEqual([[`${sha256(zip)}.partial`, 400]]);
+
+    let reached = false;
+    env.gh.behavior = { chunkSize: 128, supportRange: true, beforeChunk: async (i, signal) => { if (i === 2) { reached = true; await new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true })); } } };
+    const closing = make();
+    const cut = closing.ensure("camoufox").catch((e: unknown) => e);
+    for (let i = 0; i < 400 && !reached; i++) await new Promise((r) => setTimeout(r, 5));
+    closing.dispose();
+    expect(await cut).toMatchObject({ code: "cancelled" });
+    expect(env.gh.ranges).toEqual([400]);
+    const [[, size]] = kept() as [[string, number]];
+    expect(size).toBeGreaterThan(400);
+
+    env.gh.behavior = { supportRange: true };
+    await expect(make().ensure("camoufox")).resolves.toMatchObject({ digest: sha256(zip) });
+    expect(env.gh.ranges).toEqual([400, size]);
+    expect(kept()).toEqual([]);
+  });
+
+  it("does not count attempts that got further towards giving up", async () => {
+    const zip = archive([{ name: "fonts/more.ttf", data: Buffer.from(Array.from({ length: 9000 }, (_, i) => (i * 7 + (i >> 3)) & 255)), method: 0 }]);
+    env.gh.add(release(TAG, 1, zip));
+    env.gh.behavior = { chunkSize: 500, failAfterBytes: 1000, supportRange: true };
+    await expect(make().ensure("camoufox")).resolves.toMatchObject({ digest: sha256(zip) });
+    expect(env.gh.ranges.length).toBeGreaterThan(5);
+  });
+
+  it("starts over once when the kept part does not fit, and drops one of another archive or one nobody continued", async () => {
+    const zip = archive();
+    env.gh.add(release(TAG, 1, zip));
+    env.gh.behavior = { chunkSize: 128, failAfterBytes: 400, failTimes: 3 };
+    await expect(make().ensure("camoufox")).rejects.toMatchObject({ code: "network" });
+    const file = join(dirOf(), ".downloads", `${sha256(zip)}.partial`);
+    writeFileSync(file, Buffer.alloc(400, 1));
+    writeFileSync(join(dirOf(), ".downloads", `${"a".repeat(64)}.partial`), "other");
+    env.gh.behavior = { supportRange: true };
+    await expect(make().ensure("camoufox")).resolves.toMatchObject({ digest: sha256(zip) });
+    expect(env.gh.ranges).toEqual([400]);
+    expect(kept()).toEqual([]);
+
+    writeFileSync(file, "x");
+    await make().cleanup("camoufox");
+    expect(kept()).toHaveLength(1);
+    utimesSync(file, 1, 1);
+    await make().cleanup("camoufox");
+    expect(kept()).toEqual([]);
+  });
+
+  it.runIf(process.platform === "win32")("refuses to reinstall a browser that is running before it downloads anything", async () => {
+    env.gh.add(release());
+    const m = make();
+    const h = await m.ensure("camoufox");
+    const downloads = env.gh.count("/download/");
+    const running = await openFile(join(h.path, "..", "fonts", "a.ttf"), "r");
+    try {
+      await expect(m.reinstall("camoufox")).rejects.toMatchObject({ code: "in_use", message: expect.stringContaining("browser windows") });
+    } finally {
+      await running.close();
+    }
+    expect(env.gh.count("/download/")).toBe(downloads);
+    expect(await m.installedPath("camoufox")).toBe(h.path);
+    expect(await m.status("camoufox")).toMatchObject({ error: { code: "in_use" }, active: { tag: TAG } });
+    await expect(m.reinstall("camoufox")).resolves.toMatchObject({ path: h.path });
+    expect(env.gh.count("/download/")).toBe(downloads + 1);
+  });
+
+  it("gives up honestly when the connection keeps failing, and publishes nothing", async () => {
     env.gh.add(release());
     env.gh.behavior = { chunkSize: 128, failAfterBytes: 400 };
     const m = make();
@@ -286,6 +360,7 @@ describe("a large download", () => {
     expect(await m.status("camoufox")).toMatchObject({ state: "cancelled" });
     expect(m.operations()).toEqual([]);
     expect(staged(env.root)).toEqual([]);
+    expect(kept()).toEqual([]);
     // the same call works again afterwards
     env.gh.behavior = {};
     await expect(m.ensure("camoufox", { userInitiated: true })).resolves.toMatchObject({ tag: TAG });

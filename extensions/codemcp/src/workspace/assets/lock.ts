@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { open, readFile, stat, unlink } from "node:fs/promises";
+import { open, readFile, stat, unlink, utimes } from "node:fs/promises";
 import * as os from "node:os";
 import { AssetError, cancelled } from "./errors.js";
 import { sleepMs } from "./net.js";
+import { whileBusy } from "./store.js";
 
 interface LockRecord {
   pid: number;
@@ -45,6 +46,25 @@ export interface Lock {
 const UNOWNED_GRACE_MS = 10_000;
 /** The break mutex is held for microseconds; one older than this was left by a process that died inside it. */
 const BREAK_STALE_MS = 30_000;
+/** A holder renews its lock file's modification time this often. */
+const HEARTBEAT_MS = 10_000;
+/** A lock not renewed for this long is suspected dead ... */
+const STALE_MS = 3 * 60_000;
+/** ... and is dead when a waiter that was itself running saw no renewal for this long. A computer that wakes up finds every lock old. */
+const CONFIRM_MS = 3 * HEARTBEAT_MS;
+
+/** Renews `file` while `mine` says it is still ours. `stop` resolves once no renewal can touch the file any more. */
+export function heartbeat(file: string, everyMs: number, mine: () => Promise<boolean>): { stop(): Promise<void> } {
+  let beat: Promise<void> = Promise.resolve();
+  const timer = setInterval(() => {
+    beat = beat.then(async () => {
+      if (!(await mine())) return clearInterval(timer);
+      const now = new Date();
+      await utimes(file, now, now);
+    }).catch(() => undefined);
+  }, everyMs).unref();
+  return { stop: () => { clearInterval(timer); return beat; } };
+}
 
 async function readRecord(file: string): Promise<LockRecord | "unreadable" | undefined> {
   let text: string;
@@ -84,12 +104,13 @@ async function tryCreate(file: string, rec: LockRecord): Promise<boolean> {
 }
 
 /**
- * Removes `file` only when its owner is verifiably dead: a record naming a process on THIS host that no longer exists
- * (or a file nobody ever finished writing). A live owner, or one on another host, is never displaced, however long it
- * holds the lock. Breakers serialise on `file.break`, and re-read the record under it, so a lock that was re-acquired
- * in between is never removed.
+ * Removes `file` only when its owner is dead: a record naming a process on THIS host that no longer exists, a file nobody ever
+ * finished writing, or (`abandoned`) a lock its holder stopped renewing. The last one covers what a pid cannot: a pid the system
+ * gave to another process, and a host name that will not come back. A holder that renews is never displaced, however long it holds
+ * the lock. Breakers serialise on `file.break`, and re-read the record under it, so a lock that was re-acquired in between is never
+ * removed.
  */
-async function breakIfDead(file: string, seen: LockRecord | "unreadable", d: LockDeps): Promise<boolean> {
+async function breakIfDead(file: string, seen: LockRecord | "unreadable", abandoned: boolean, d: LockDeps): Promise<boolean> {
   const mutex = `${file}.break`;
   const mine: LockRecord = { pid: d.pid, host: d.host, nonce: randomBytes(8).toString("hex"), startedAt: d.now() };
   if (!(await tryCreate(mutex, mine))) {
@@ -105,7 +126,8 @@ async function breakIfDead(file: string, seen: LockRecord | "unreadable", d: Loc
       const age = await stat(file).then((s) => d.now() - s.mtimeMs, () => 0);
       if (age < UNOWNED_GRACE_MS) return false;
     } else if (now.host !== d.host || d.isAlive(now.pid)) {
-      return false;
+      const age = abandoned ? await stat(file).then((s) => d.now() - s.mtimeMs, () => 0) : 0;
+      if (age < STALE_MS) return false;
     }
     await unlink(file).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== "ENOENT") throw e;
@@ -121,19 +143,33 @@ export async function acquireLock(file: string, opts: { signal: AbortSignal; tim
   const rec: LockRecord = { pid: deps.pid, host: deps.host, nonce: randomBytes(12).toString("hex"), startedAt: deps.now() };
   const deadline = deps.now() + opts.timeoutMs;
   const poll = opts.pollMs ?? 150;
+  // The lock as last seen, and how long this process has watched it unchanged. The time is added up from the waits themselves: the
+  // clock also moves while the computer sleeps, when no holder can renew anything.
+  let watched = { key: "", ms: 0 };
   for (;;) {
     if (opts.signal.aborted) throw cancelled();
     if (await tryCreate(file, rec)) {
+      const mine = async (): Promise<boolean> => {
+        const cur = await readRecord(file);
+        return cur !== undefined && cur !== "unreadable" && cur.nonce === rec.nonce;
+      };
+      const beating = heartbeat(file, HEARTBEAT_MS, mine);
       return {
         release: async () => {
-          const cur = await readRecord(file);
-          if (cur !== undefined && cur !== "unreadable" && cur.nonce === rec.nonce) await unlink(file).catch(() => undefined);
+          await beating.stop();
+          if (await mine()) await whileBusy(() => unlink(file)).catch(() => undefined);
         },
       };
     }
     const seen = await readRecord(file);
-    if (seen !== undefined && (await breakIfDead(file, seen, deps))) continue;
+    const mtime = await stat(file).then((s) => s.mtimeMs, () => undefined);
+    const key = seen === undefined || seen === "unreadable" ? "" : `${seen.nonce}:${mtime}`;
+    if (key !== watched.key) watched = { key, ms: 0 };
+    const abandoned = key !== "" && mtime !== undefined && watched.ms >= CONFIRM_MS;
+    if (seen !== undefined && (await breakIfDead(file, seen, abandoned, deps))) continue;
     if (deps.now() >= deadline) throw new AssetError("busy", "another CodeMCP window is still installing this asset", { retryable: true });
-    await deps.sleep(poll + Math.floor(deps.random() * poll), opts.signal);
+    const wait = poll + Math.floor(deps.random() * poll);
+    await deps.sleep(wait, opts.signal);
+    watched.ms += wait;
   }
 }

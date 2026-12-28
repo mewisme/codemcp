@@ -1,10 +1,10 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUN, createAssetManager, type AssetStatus } from "../src/workspace/assets/index.js";
 import { readJson, writeJsonAtomic } from "../src/workspace/assets/store.js";
-import { variantsFor, type HostFacts } from "../src/workspace/assets/target.js";
+import { detectHost, variantsFor, type HostFacts } from "../src/workspace/assets/target.js";
 import type { AssetDefinition } from "../src/workspace/assets/types.js";
 import { bunResolverFromAssets, createBunBackend } from "../src/workspace/eval/bun/index.js";
 import type { KernelSpec } from "../src/workspace/eval/types.js";
@@ -259,6 +259,28 @@ describe("ETag, TTL, rate limits and offline behaviour", () => {
     expect(fresh.provenance.stale).toBe(false);
   });
 
+  it("keeps running the installed version whatever GitHub answers instead of a release, and asks once", async () => {
+    const page = Buffer.from("<html>Sign in to the network</html>");
+    const cases: [string, string, () => void][] = [
+      ["404", "release_not_found", () => { env.gh.apiStatus = 404; }],
+      ["403 of a proxy", "http_error", () => { env.gh.apiStatus = 403; }],
+      ["a sign-in page", "metadata_invalid", () => { env.gh.behavior.intercept = (req) => (req.url.includes("api.github.com") ? { status: 200, headers: { get: () => null }, body: (async function* () { yield page; })() } : undefined); }],
+      ["a prerelease", "prerelease", () => { env.gh.add({ ...rel("1.5.0", 2), prerelease: true }); }],
+    ];
+    for (const [label, code, break_] of cases) {
+      env.cleanup();
+      env = setupEnv();
+      env.gh.add(rel("1.4.5", 1));
+      const first = await env.mgr.ensure("bun");
+      env.clock.t += 2 * DAY;
+      break_();
+      const asked = env.gh.count("api.github.com");
+      for (let i = 0; i < 3; i++) expect(await env.mgr.ensure("bun"), label).toMatchObject({ path: first.path, provenance: { stale: true } });
+      expect(env.gh.count("api.github.com"), label).toBe(asked + 1);
+      expect(await env.mgr.status("bun"), label).toMatchObject({ state: "ready", error: { code, retryAtMs: expect.any(Number) }, active: { version: "1.4.5" } });
+    }
+  });
+
   it("reports a rate limit with its reset time when nothing is installed", async () => {
     env.gh.apiStatus = 403;
     env.gh.apiHeaders = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1900000000" };
@@ -428,6 +450,73 @@ describe("single flight, cancellation, recovery", () => {
     expect(env.mgr.operations()).toEqual([]);
   });
 
+  it("a kernel gets the installed version at once while an update downloads, here or in another window", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    await env.mgr.ensure("bun");
+    env.gh.add(rel("1.5.0", 2));
+    env.clock.t += 2 * DAY;
+    const g = gate();
+    let reached = false;
+    env.gh.behavior = { chunkSize: 64, beforeChunk: async (i) => { if (i === 2) { reached = true; await g.p; } } };
+    const updating = env.mgr.ensure("bun");
+    await untilTrue(() => reached);
+    const other = env.make();
+    for (const m of [env.mgr, other]) {
+      const at = Date.now();
+      const h = await m.ensure("bun", { lease: true });
+      expect(Date.now() - at).toBeLessThan(1000);
+      expect(h.version).toBe("1.4.5");
+      await h.lease!.release();
+      // nor does a clean-up wait for the download, or disturb it
+      expect((await m.cleanup("bun")).removed).toEqual([]);
+    }
+    g.open();
+    expect((await updating).version).toBe("1.5.0");
+    other.dispose();
+  });
+
+  it("a kernel start begins a due update without waiting for it, and does not repeat one that failed", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    await env.mgr.ensure("bun");
+    env.gh.add(makeRelease("1.5.0", 2, ROOTS, Buffer.from("BROKEN")));
+    env.clock.t += 2 * DAY;
+    for (let i = 0; i < 3; i++) {
+      const h = await env.mgr.ensure("bun", { lease: true });
+      expect(h.version).toBe("1.4.5");
+      await h.lease!.release();
+      await untilTrue(() => env.mgr.operations().length === 0);
+    }
+    expect(env.gh.count("/download/")).toBe(1 + 2); // the broken release was tried once, in both builds
+    env.gh.add(rel("1.6.0", 3));
+    env.clock.t += 2 * DAY;
+    expect((await env.mgr.ensure("bun", { lease: true })).version).toBe("1.4.5");
+    await untilTrue(() => env.mgr.operations().length === 0);
+    expect((await env.mgr.status("bun")).active?.version).toBe("1.6.0");
+  });
+
+  it("looks at the host once and tells listeners about a download a few times, not once per chunk", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    env.gh.behavior = { chunkSize: 16 };
+    let looks = 0;
+    const m = env.make({ host: () => { looks++; return LINUX_GLIBC; } });
+    const seen: number[] = [];
+    m.onDidChange((e) => { if (e.status.progress?.phase === "downloading") seen.push(e.status.progress.receivedBytes); });
+    await m.ensure("bun");
+    const size = env.gh.releases.get("bun-v1.4.5")!.assets[0]!.archive.length;
+    expect(size / 16).toBeGreaterThan(10);
+    expect(looks).toBe(1);
+    expect(seen.length).toBeLessThanOrEqual(3); // the clock stands still: the start, the first chunk, the end
+    expect(seen.at(-1)).toBe(size);
+    expect(detectHost()).toBe(detectHost());
+  });
+
+  it.runIf(process.platform === "win32")("finishes an install although something still has a new file open, without downloading again", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    const m = env.make({ smokeTests: { bun: async ({ executable }) => { const fh = await open(executable, "r"); setTimeout(() => void fh.close(), 100); } } });
+    await expect(m.ensure("bun")).resolves.toMatchObject({ version: "1.4.5" });
+    expect(env.gh.count("/download/")).toBe(1);
+  });
+
   it("cancelling a running update leaves the installed version usable and cleans the partial download", async () => {
     env.gh.add(rel("1.4.5", 1));
     await env.mgr.ensure("bun");
@@ -444,6 +533,7 @@ describe("single flight, cancellation, recovery", () => {
     const st = await env.mgr.status("bun");
     expect(st).toMatchObject({ state: "cancelled", active: { version: "1.4.5" } });
     expect(readdirSync(join(bunDir(), ".staging"))).toEqual([]);
+    expect(readdirSync(join(bunDir(), ".downloads"))).toEqual([]);
     expect(existsSync(join(bunDir(), "1.5.0"))).toBe(false);
     const still = await env.mgr.ensure("bun", { channel: "installed" });
     expect(readFileSync(still.path).toString().endsWith("1.4.5")).toBe(true);
@@ -535,6 +625,36 @@ describe("leases, cleanup, repair and storage", () => {
     expect(after.removed.some((r) => r.startsWith("1.0.0"))).toBe(true);
     expect(existsSync(old.path)).toBe(false);
     expect(await versions()).toEqual(["1.3.0"]);
+  });
+
+  it("gives up a lease nobody renews although its pid is alive or its host unknown, but not right after a sleep", async () => {
+    await releaseVersions(["1.0.0"]);
+    const held = await env.mgr.ensure("bun", { lease: true });
+    const dir = join(bunDir(), ".leases");
+    const [name] = readdirSync(dir);
+    const { dir: version } = JSON.parse(readFileSync(join(dir, name!), "utf8")) as { dir: string };
+    writeFileSync(join(dir, "gone.json"), JSON.stringify({ pid: process.pid, host: "a-container-that-was-rebuilt", dir: version }));
+    await releaseVersions(["1.1.0"]);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const minutes = (n: number): void => { vi.setSystemTime(Date.now() + n * 60_000); };
+      await held.lease!.release();
+      minutes(60); // the first look after a long sleep proves nothing
+      await env.mgr.cleanup("bun");
+      expect(existsSync(held.path)).toBe(true);
+      utimesSync(join(dir, "gone.json"), new Date(), new Date()); // renewed after waking up
+      minutes(6);
+      await env.mgr.cleanup("bun");
+      expect(existsSync(held.path)).toBe(true);
+      minutes(60);
+      await env.mgr.cleanup("bun");
+      minutes(6);
+      await env.mgr.cleanup("bun");
+      expect(existsSync(held.path)).toBe(false);
+      expect(readdirSync(dir)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ignores a lease whose process is gone", async () => {

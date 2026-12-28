@@ -37,6 +37,10 @@ Download đang chạy là **operation** (loại `Program download`) trên Operat
 
 Chương trình đã cài trên kênh mới nhất (Camoufox, Bun ở `latest`, Python tải về) được tự cập nhật, cả khi khởi động lẫn khi cửa sổ mở lâu: hết khoảng kiểm tra cập nhật thì bản mới được tải, xác minh, chạy thử rồi thành bản đang dùng. Không cập nhật khi `codemcp.assets.autoDownload` tắt hoặc runtime đó bị tắt; Bun đã pin vẫn giữ pin. Chỉ giữ bản đang dùng: bản cũ bị xóa khi không còn kernel nào dùng và (trên Windows) không còn đang chạy; trên macOS/Linux, Camoufox cũ được giữ 24 giờ sau khi cài bản mới. Không còn roll back.
 
+Cập nhật không làm cell phải chờ: kernel khởi động bằng bản đã cài trong khi bản mới đang tải, dù tải ở cửa sổ này hay cửa sổ khác. Khi GitHub không cho biết được release nào (mất mạng, rate limit, trang của proxy hay trang đăng nhập, release bị rút lại), bản đã cài vẫn chạy, trang nêu lý do và CodeMCP sẽ hỏi lại sau. Chỉ xem trang này thì không tải gì.
+
+Bản tải bị ngắt (mất kết nối, máy ngủ, đóng cửa sổ) được giữ lại và lần sau tải tiếp từ chỗ đó; phần không ai tải tiếp bị xóa sau 7 ngày, còn **Cancel download** xóa ngay. **Reinstall** kiểm tra trước xem chương trình có đang chạy không: nếu có kernel đang dùng, hoặc trên Windows còn cửa sổ Camoufox đang mở, nó dừng trước khi tải và cho biết cần đóng gì.
+
 ## Python
 
 Khi workspace chưa được tin cậy, CodeMCP không chạy Python nào nằm trong thư mục của workspace, kể cả interpreter đã cấu hình; CodeMCP tìm lại khi bạn cấp trust.
@@ -59,7 +63,7 @@ Setting có hiệu lực tức thì không cần reload. Runtime được probe 
 
 ## Trình duyệt Camoufox
 
-Camoufox là một bản tải riêng và lớn (khoảng 1,3 GB, 2,6 GB trên đĩa sau khi giải nén), lưu trong private storage riêng của extension, không bao giờ nằm trong VSIX hay project. Nó do chính extension host chạy gateway quản lý, tách khỏi manager của Bun và Python, với cùng các kiểm tra: cài release mới nhất không phải prerelease của `mewisme/camoucat-mirror`, chỉ nhận SHA-256 do GitHub công bố, chỉ giải nén khi mọi entry là file/thư mục thường nằm trong thư mục cài (không link, không thoát đường dẫn, có giới hạn dung lượng và số lượng), chương trình phải báo đúng version của release trước khi dùng. Tải bị ngắt sẽ tiếp tục từ chỗ dừng; **Cancel download** xóa phần đã tải. Có bản dựng cho Windows x64, Linux x64/arm64 (glibc) và macOS x64/arm64; hệ khác thì trang báo rõ và không tải gì. Cài nền theo `codemcp.assets.autoDownload`; tắt thì dùng **Retry** để cài khi cần. Khi bản cài sẵn sàng, gateway được báo vị trí chương trình; nếu bị xóa, gateway được báo là không còn.
+Camoufox là một bản tải riêng và lớn (khoảng 1,3 GB, 2,6 GB trên đĩa sau khi giải nén), lưu trong private storage riêng của extension, không bao giờ nằm trong VSIX hay project. Nó do chính extension host chạy gateway quản lý, tách khỏi manager của Bun và Python, với cùng các kiểm tra: cài release mới nhất không phải prerelease của `mewisme/camoucat-mirror`, chỉ nhận SHA-256 do GitHub công bố, chỉ giải nén khi mọi entry là file/thư mục thường nằm trong thư mục cài (không link, không thoát đường dẫn, có giới hạn dung lượng và số lượng), chương trình phải báo đúng version của release trước khi dùng. Tải bị ngắt sẽ tiếp tục từ chỗ dừng, kể cả sau khi đóng cửa sổ; **Cancel download** xóa phần đã tải. Có bản dựng cho Windows x64, Linux x64/arm64 (glibc) và macOS x64/arm64; hệ khác thì trang báo rõ và không tải gì. Cài nền theo `codemcp.assets.autoDownload`; tắt thì dùng **Retry** để cài khi cần. Khi bản cài sẵn sàng, gateway được báo vị trí chương trình; nếu bị xóa, gateway được báo là không còn.
 
 ## Lưu ý
 

@@ -52,6 +52,14 @@ the active one. Nothing is updated while `codemcp.assets.autoDownload` is off or
 pinned. Only the active version is kept. A superseded one is deleted once no kernel uses it and, on Windows, once it is no longer
 running; on macOS and Linux an older Camoufox stays for 24 hours after the new one was installed. There is no roll back.
 
+An update never holds up a cell: a kernel starts on the installed version while the new one downloads, in this window or another. When
+GitHub cannot name a release (no network, a rate limit, a proxy or sign-in page, a release it withdrew), the installed version keeps
+running, the page shows the reason, and CodeMCP asks again later. Looking at this page never downloads anything.
+
+An interrupted download (a lost connection, a sleeping computer, a closed window) is kept and the next attempt continues from there;
+a part nobody continues is deleted after 7 days, and **Cancel download** deletes it at once. **Reinstall** first checks that the
+program is not running: with a leased kernel, or on Windows any open Camoufox window, it stops before downloading and says what to close.
+
 ## Python
 
 While the workspace is not trusted, no Python inside its folders is started, not even a configured one; CodeMCP looks again when
@@ -81,7 +89,7 @@ not valid is ignored, the page says which and why, and the previous valid choice
 
 ## The Camoufox browser
 
-Camoufox is a separate, large download (about 1.3 GB, 2.6 GB on disk once unpacked), kept in its own private storage in the extension's global storage and never in the VSIX or your project. It is owned by the same extension host that runs the gateway, apart from the Bun and Python manager, and uses the same checks: the newest release of `mewisme/camoucat-mirror` that is not a prerelease is installed, only GitHub's published SHA-256 is accepted, the archive is unpacked only if every entry is a plain file or directory inside the install (no links, no escapes, size and count limits), the program must report the release version before it is used. A download that drops continues from where it stopped; **Cancel download** removes what was fetched. Builds exist for Windows x64, Linux x64 and arm64 (glibc), and macOS x64 and arm64; on any other system the page says so and nothing is downloaded. Background installation follows `codemcp.assets.autoDownload`; with it off, **Retry** installs on demand. Once an install is ready the gateway is told where the program is; if it is removed, the gateway is told it is gone.
+Camoufox is a separate, large download (about 1.3 GB, 2.6 GB on disk once unpacked), kept in its own private storage in the extension's global storage and never in the VSIX or your project. It is owned by the same extension host that runs the gateway, apart from the Bun and Python manager, and uses the same checks: the newest release of `mewisme/camoucat-mirror` that is not a prerelease is installed, only GitHub's published SHA-256 is accepted, the archive is unpacked only if every entry is a plain file or directory inside the install (no links, no escapes, size and count limits), the program must report the release version before it is used. A download that drops continues from where it stopped, also after the window was closed; **Cancel download** removes what was fetched. Builds exist for Windows x64, Linux x64 and arm64 (glibc), and macOS x64 and arm64; on any other system the page says so and nothing is downloaded. Background installation follows `codemcp.assets.autoDownload`; with it off, **Retry** installs on demand. Once an install is ready the gateway is told where the program is; if it is removed, the gateway is told it is gone.
 
 ## Good to know
 

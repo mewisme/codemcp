@@ -85,7 +85,7 @@ export interface AssetProvenance {
   tag: string;
   assetName: string;
   archiveSha256: string;
-  /** True when the version is an earlier install standing in because the network could not be used. */
+  /** True when the version is an earlier install standing in: the newest one could not be looked up, or its installation still runs. */
   stale: boolean;
 }
 
@@ -153,7 +153,7 @@ export interface AssetStatus {
   provenance?: AssetProvenance;
   installedVersions: AssetInstallInfo[];
   lastCheckedAt?: number;
-  /** The network or GitHub could not be used on the last check; an installed version (if any) is in use. */
+  /** The last check got no usable answer from GitHub (see `error`); an installed version (if any) is in use. */
   offline?: boolean;
   error?: { code: AssetError["code"]; message: string; retryAtMs?: number };
 }
@@ -167,7 +167,10 @@ export interface EnsureOptions {
   signal?: AbortSignal;
   /** Overrides the definition's channel for this call (`installed` never touches the network). */
   channel?: AssetChannel;
-  /** Return a lease protecting the returned version from cleanup. */
+  /**
+   * Return a lease protecting the returned version from cleanup, because the caller is about to run it. When a usable version is
+   * installed it is returned at once and a due update runs in the background, unless `userInitiated` or `force` asks to wait for it.
+   */
   lease?: boolean;
   /** A user asked for this: allowed even when automatic downloads are off. */
   userInitiated?: boolean;
