@@ -247,7 +247,8 @@ export class CloudflareTunnels {
     this.wanted = s.enabled && blocker === undefined;
     if (!this.wanted) {
       // Another editor may have set the tunnel up: settings that were never made here do not end it.
-      if (named["configured"] === true && (push === "stop" || before || this.d.namedOff())) status = await this.ask("stop", { mode: "named", ...onAttach(push) });
+      // Sent whatever the status says: a configure still under way in the gateway is dropped by it, and shows nothing yet.
+      if (push === "stop" || before || this.d.namedOff()) status = await this.ask("stop", { mode: "named", ...onAttach(push) });
       this.set({ namedEnabled: s.enabled, hasNamedToken, ...this.slots(status), ...(blocker !== undefined ? { blocker } : {}) });
       return { reached: true };
     }

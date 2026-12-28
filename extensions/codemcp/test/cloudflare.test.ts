@@ -123,6 +123,17 @@ describe("CloudflareTunnels", () => {
     expect(h.t.view().blocker).toContain("token");
   });
 
+  it("stops the named tunnel on disable even when the status does not show it yet", async () => {
+    const h = harness();
+    await h.t.sync();
+    // A configure the gateway is still working on: its status shows nothing configured.
+    h.st.gw = { ...h.st.gw, named: { configured: false } };
+    h.st.settings = { ...h.st.settings, enabled: false };
+    h.st.calls.length = 0;
+    await h.t.sync();
+    expect(m(h.st)).toEqual(["status", "stop"]);
+  });
+
   it("reports a refused configuration as a blocker instead of throwing, and keeps the token out of it", async () => {
     const h = harness();
     h.st.refuse = "OAuth must be enabled and running before it can be published";
