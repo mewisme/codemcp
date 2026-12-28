@@ -126,7 +126,7 @@ describe("What's New actions through the page protocol", () => {
     for (const b of buttons.values()) await press(cc, b as Press);
     expect(cc.counters().ccDropped).toBe(0);
     expect(editor.ran).toContainEqual(["workbench.action.openSettings", "codemcp.mcp.mode"]);
-    expect(editor.ran).toContainEqual(["openExternal", "https://example.invalid/repo/blob/v0.5.0-vsc/docs/reference/mcp-modes.md"]);
+    expect(editor.ran).toContainEqual(["openExternal", "https://example.invalid/repo/blob/v0.5.0/docs/reference/mcp-modes.md"]);
   });
 
   it("refuses targets that are not a release action on screen", async () => {

@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Overview
-CodeMCP exposes the **one active workspace** of Microsoft VS Code (Stable and Insiders) to MCP clients (local HTTP, OpenAI Secure MCP Tunnel, Cloudflare tunnels). It is an extension, not a standalone program: a managed Rust gateway, a UI extension half (local machine) and a workspace extension half (where the project lives: local, SSH, WSL, container) with a NAPI module. Both halves ship in `extensions/codemcp` (`extensionKind: ["workspace","ui"]`). Branch `vscode` is an independent history; `legacy` is an unrelated Go product and must not be touched.
+CodeMCP exposes the **one active workspace** of Microsoft VS Code (Stable and Insiders) to MCP clients (local HTTP, OpenAI Secure MCP Tunnel, Cloudflare tunnels). It is an extension, not a standalone program: a managed Rust gateway, a UI extension half (local machine) and a workspace extension half (where the project lives: local, SSH, WSL, container) with a NAPI module. Both halves ship in `extensions/codemcp` (`extensionKind: ["workspace","ui"]`). The default branch (`vscode`, to be renamed `main`) is an independent history; `legacy` is a discontinued, unrelated Go product (its tags end in `-legacy`) and must not be touched.
 
 ## Architecture & Data Flow
 ```text
@@ -102,7 +102,7 @@ node scripts/dev-ctl.mjs cycle           # build, install into the user's Stable
 One row in `gateway/src/resources.rs` `FAMILIES` + one `ResourceHandler` in `workspace/resources.ts` with the same id, template, MIME (`resources-parity.test.ts`). Handlers read only through `READ_DELEGATES` (all `read` tools; never pick a tool from the URI) or a store with owner checks. Paging/checksum/`Conflict` live in `resourceRead`. Unknown, foreign and expired ids fail identically. Update `prompts/guides/context/resources.md` and `docs/reference/resources.md`.
 
 ### Changelog, releases, commits
-- New entries go under `## Unreleased` (Added/Changed/Fixed/Removed). A `## <ver> - <date>` section is created from it only when the release is cut. A section whose tag `v<ver>-vsc` exists is immutable, even for wording.
+- New entries go under `## Unreleased` (Added/Changed/Fixed/Removed). A `## <ver> - <date>` section is created from it only when the release is cut. A section whose tag `v<ver>` exists is immutable, even for wording.
 - A request to release or prepare the next version includes every step of **Cutting a release** below; see also `docs/development/releasing.md`.
 - Conventional Commits with component scope (`gateway`, `mcp`, `workspace`, `ui`, `subagent`, `browser`, …); describe the diff; no phases/plans/roadmap; tests ship with code; never commit secrets, local paths, logs, `.local/`, `dist-vsix/`. The worktree is shared: commit only your own paths. Push/tag/release only when asked.
 - With JS `String.replace`, use a replacer function when the replacement contains `$`. rustfmt reflows lines: re-read before patching.
@@ -159,7 +159,7 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 ## Important Files
 - Entry points: `crates/gateway/src/{main,run}.rs`, `crates/native-workspace/src/lib.rs`, `extensions/codemcp/src/extension.ts` → `workspace/activate.ts`, `ui/activate.ts`.
 - Core: `gateway/src/{backend,hub,conn,governance,tools,config}.rs`, `coordinator/src/{store,lock}.rs`, `mcp/src/{server,facade}.rs`, `extensions/codemcp/src/workspace/{host,catalog,fsguard,files,git,runner,native}.ts`, `extensions/codemcp/src/ui/{bridge,coordination,approvals,models,panels,gateway}.ts`.
-- Config: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `tsconfig.base.json`, `eslint.config.mjs`, `vitest.config.mts`, `deny.toml`, `pnpm-workspace.yaml`, `.github/workflows/{vscode-ci,release}.yml`, `extensions/codemcp/package.json`.
+- Config: `Cargo.toml`, `.cargo/config.toml`, `rust-toolchain.toml`, `tsconfig.base.json`, `eslint.config.mjs`, `vitest.config.mts`, `deny.toml`, `pnpm-workspace.yaml`, `.github/workflows/{ci,release}.yml`, `extensions/codemcp/package.json`.
 - Scripts: `scripts/{build-native,bundle,package,verify-vsix,verify-release-set,vsix-policy,release,release-notes,prompts,sync-versions,check-l10n,verify-notices,components,native-binaries,check-node-floor,workflow-policy,dev-ctl}.mjs`; `live-oauth.mjs` needs a running editor, never in CI.
 
 ## Runtime/Tooling Preferences
@@ -167,7 +167,7 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 - `engines.vscode ^1.82.0` and `@types/vscode` 1.82.0: newer APIs don't compile; feature-detect in try/catch. Public stable APIs only; no editor-brand detection. Node 18.15 floor: `AbortSignal.any` via `workspace/abort-any.ts`, no `Promise.withResolvers`.
 - Targets `win32-x64`, `linux-x64`, `darwin-arm64`; one `.node` + gateway per target. Release builds remap paths (`trim-paths`, `CFLAGS`). Extension and gateway versions and protocol must match.
 - CI jobs: `checks`, `rust-tests`, `integration`, `build-test` (push only), `live-provisioning` (advisory), `audit`; Python 3.12, Bun 1.4.5, `CODEMCP_REQUIRE_RUNTIMES=1`; actions SHA-pinned.
-- `release.yml`: tag `v<ver>-vsc` on `vscode`, matching versions, green CI for the commit; publish gated by `vars.CODEMCP_RELEASE_ENABLED`.
+- `release.yml`: tag `v<ver>` on the default branch, matching versions, green CI for the commit; publish gated by `vars.CODEMCP_RELEASE_ENABLED`.
 
 ## Testing & QA
 - **Frameworks/layers:** `cargo test --workspace` · vitest (`packages/*/test`, `extensions/*/test`, `integration-tests/test`; no coverage config) · host suites (`integration-tests/host/suite-*.cjs`) · smoke and WSL runs.

@@ -74,7 +74,7 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 
 ## Continuous integration
 
-`.github/workflows/vscode-ci.yml` runs on Linux, Windows and macOS runners: version check, notices check, build, lint,
+`.github/workflows/ci.yml` runs on Linux, Windows and macOS runners: version check, notices check, build, lint,
 typecheck, tests, host suites on VS Code 1.82.0, Stable and Insiders, packaging, `verify:vsix`, clean-install smoke, checksums
 and SBOM, and uploads the packages as artifacts. A separate job runs `pnpm audit --prod` and `cargo deny check`. Nothing in it
 publishes.

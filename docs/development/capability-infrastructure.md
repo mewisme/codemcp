@@ -42,7 +42,7 @@ skills) are built, what was decided, what is not supported, and how to back out.
   envelope), and the workspace host filters its answer by name, not by reading the assembled text.
 
 The official client conformance suite is pinned in `package.json`; `pnpm test:conformance` runs it against
-`codemcp-upstream` (CI: `vscode-ci`, `tests` jobs). Its only expected failures are the multi round-trip request checks,
+`codemcp-upstream` (CI: `ci`, `tests` jobs). Its only expected failures are the multi round-trip request checks,
 listed in `scripts/conformance-upstream.mjs`.
 
 ## Unsupported

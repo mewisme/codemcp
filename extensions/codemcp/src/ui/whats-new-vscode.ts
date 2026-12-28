@@ -25,7 +25,7 @@ export function registerWhatsNew(d: WhatsNewCommandDeps): vscode.Disposable[] {
     vscode.commands.registerCommand("codemcp.release.run", async (ref: unknown) => {
       const found = typeof ref === "string" ? d.whatsNew.find(ref) : undefined;
       if (found?.action.type === "openSetting") await vscode.commands.executeCommand("workbench.action.openSettings", found.action.params.setting);
-      else if (found?.action.type === "openDoc") await vscode.env.openExternal(vscode.Uri.parse(`${d.repository}/blob/v${found.release.version}-vsc/${found.action.params.path}`));
+      else if (found?.action.type === "openDoc") await vscode.env.openExternal(vscode.Uri.parse(`${d.repository}/blob/v${found.release.version}/${found.action.params.path}`));
     }),
     vscode.commands.registerCommand("codemcp.release.done", async (ref: unknown) => { if (typeof ref === "string") await d.whatsNew.markDone(ref); }),
     vscode.commands.registerCommand("codemcp.release.undo", async (ref: unknown) => { if (typeof ref === "string") await d.whatsNew.undoDone(ref); }),

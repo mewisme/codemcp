@@ -13,12 +13,12 @@
 </p>
 
 <p align="center">
-  <strong>Ngôn ngữ:</strong> <a href="https://github.com/mewisme/codemcp/blob/vscode/extensions/codemcp/README.md">English</a> · <strong>Tiếng Việt</strong> · <a href="../../index.md">Mục lục tài liệu</a>
+  <strong>Ngôn ngữ:</strong> <a href="https://github.com/mewisme/codemcp/blob/HEAD/extensions/codemcp/README.md">English</a> · <strong>Tiếng Việt</strong> · <a href="../../index.md">Mục lục tài liệu</a>
 </p>
 
 Kết nối ChatGPT, Claude hoặc MCP client khác với dự án đang mở trong VS Code. AI có thể đọc và tìm kiếm code, chỉnh sửa, chạy lệnh/test, dùng Git và debug **trực tiếp thông qua editor**, với mọi thay đổi cần bạn phê duyệt theo chế độ mặc định.
 
-[![Xem video giới thiệu CodeMCP (75 giây): cho AI vào, giữ chìa khóa](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/codemcp-cover.jpg)](https://youtu.be/bZFc7Q0v4Qk)
+[![Xem video giới thiệu CodeMCP (75 giây): cho AI vào, giữ chìa khóa](https://raw.githubusercontent.com/mewisme/codemcp/HEAD/docs/images/codemcp-cover.jpg)](https://youtu.be/bZFc7Q0v4Qk)
 
 Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insiders), local/WSL/SSH/Dev Container.
 
@@ -94,7 +94,7 @@ Approval và OAuth consent là **trang editor**, không có toast trước. Tran
 
 ## Kết nối MCP client
 
-**Hướng dẫn ChatGPT:** [English](https://github.com/mewisme/codemcp/blob/vscode/docs/connections/chatgpt-setup.md) · [Tiếng Việt](../../connections/chatgpt-setup.md).
+**Hướng dẫn ChatGPT:** [English](https://github.com/mewisme/codemcp/blob/HEAD/docs/connections/chatgpt-setup.md) · [Tiếng Việt](../../connections/chatgpt-setup.md).
 
 | Transport | Ý nghĩa |
 | --- | --- |

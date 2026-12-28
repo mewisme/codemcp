@@ -112,7 +112,7 @@ Mọi cuộc gọi đều đi qua gateway để kiểm tra rate limit, ràng bu�
 
 ## Đóng góp, bảo mật và giấy phép
 
-- Đóng góp: [CONTRIBUTING.md](../../CONTRIBUTING.md) (phát triển tại nhánh `vscode`); quy tắc: [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md); hỗ trợ: [SUPPORT.md](../../SUPPORT.md).
+- Đóng góp: [CONTRIBUTING.md](../../CONTRIBUTING.md) (phát triển tại nhánh mặc định); quy tắc: [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md); hỗ trợ: [SUPPORT.md](../../SUPPORT.md).
 - Báo cáo vấn đề bảo mật riêng tư theo [SECURITY.md](../../SECURITY.md), không đăng công khai.
 - Giấy phép [MIT](../../LICENSE); thông báo bên thứ ba: [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
 - Lịch sử phát hành: [CHANGELOG.md](../../CHANGELOG.md).

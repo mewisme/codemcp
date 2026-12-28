@@ -207,7 +207,7 @@ describe("release workflow", () => {
     const docs = commit("docs only");
     expect(gate(green, [green]).status).toBe(0);
     expect(gate(docs, [green]).status).toBe(0);
-    expect(gate(docs, []).stderr).toContain("No green vscode-ci run");
+    expect(gate(docs, []).stderr).toContain("No green ci run");
     git("mv", "build.mjs", "SUPPORT.md");
     const renamed = gate(commit("rename"), [green]);
     expect(renamed.status).toBe(1);

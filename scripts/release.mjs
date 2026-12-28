@@ -15,9 +15,9 @@ const out = join(root, "dist-vsix");
 const JSZip = createRequire(join(root, "package.json"))("jszip");
 const sh = (cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-// The VSC suffix is ONLY for the Git tag/Release; it never changes the VSIX version.
+// The Git tag/Release is the version with a `v` prefix.
 const releaseTag = process.env.CODEMCP_RELEASE_TAG ?? null;
-if (releaseTag !== null && releaseTag !== `v${pkg.version}-vsc`) throw new Error(`unexpected release tag ${releaseTag} for version ${pkg.version}`);
+if (releaseTag !== null && releaseTag !== `v${pkg.version}`) throw new Error(`unexpected release tag ${releaseTag} for version ${pkg.version}`);
 const commit = sh("git", ["rev-parse", "HEAD"]);
 const dirty = sh("git", ["status", "--porcelain"]) !== "";
 

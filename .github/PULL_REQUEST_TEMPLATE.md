@@ -10,6 +10,6 @@
 - [ ] `CHANGELOG.md` updated for user-visible changes
 - [ ] Docs updated; new user-visible strings have Vietnamese entries (`node scripts/check-l10n.mjs`)
 - [ ] No secrets, tokens, logs, personal paths or real-project data
-- [ ] Targets the `vscode` branch
+- [ ] Targets the default branch
 
 See [CONTRIBUTING.md](../CONTRIBUTING.md).

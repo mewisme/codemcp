@@ -2,29 +2,29 @@
 
 **Ngôn ngữ:** [English](../../development/releasing.md) · **Tiếng Việt**.
 
-Extension CodeMCP cho Microsoft Visual Studio Code dùng một ID: `mewisme.codemcp`. Nhánh `vscode` có lịch sử Git **độc lập** với sản phẩm khác ở nhánh `legacy`. **Không tạo tag không có hậu tố và không sửa nhánh `legacy` để phát hành extension.**
+Extension CodeMCP cho Microsoft Visual Studio Code dùng một ID: `mewisme.codemcp`. Nhánh mặc định có lịch sử Git **độc lập** với sản phẩm đã ngừng ở nhánh `legacy`. **Không tạo tag `-legacy` và không sửa nhánh `legacy` để phát hành extension.**
 
-Extension đã có trang phát hành trên [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) và [Open VSX](https://open-vsx.org/extension/mewisme/codemcp). Các phần bootstrap dưới đây giải thích điều kiện của lần phát hành đầu; dùng chính sách OIDC cho các bản tiếp theo.
+Extension đã có trang phát hành trên [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) và [Open VSX](https://open-vsx.org/extension/mewisme/codemcp).
 
 ## Quy tắc version và tag
 
-| Thành phần | Bootstrap đầu tiên | Ví dụ bản tiếp theo |
-| --- | --- | --- |
-| Git tag và GitHub Release | `v0.1.0-vsc` | `v1.0.0-vsc` |
-| Extension, Rust, TypeScript | `0.1.0` | `1.0.0` |
-| Extension ID | `mewisme.codemcp` | `mewisme.codemcp` |
-| Workflow | `.github/workflows/release.yml` | Cùng workflow |
+| Thành phần | Ví dụ |
+| --- | --- |
+| Git tag và GitHub Release | `v1.0.0` |
+| Extension, Rust, TypeScript | `1.0.0` |
+| Extension ID | `mewisme.codemcp` |
+| Workflow | `.github/workflows/release.yml` |
 
-Hậu tố **`-vsc` chỉ dùng cho Git tag và GitHub Release**, không thêm vào `package.json`, `Cargo.toml` hay manifest VSIX. Pre-release công khai là một khái niệm khác và chưa có auto-prerelease.
+Tag là version thêm tiền tố `v`. Tag đuôi `-legacy` thuộc sản phẩm đã ngừng. Pre-release công khai là một khái niệm khác và chưa có auto-prerelease.
 
 ## Workflow
 
-`.github/workflows/release.yml` xây và phát hành trên cả **Microsoft Marketplace**, **Open VSX** và tạo **GitHub Release**. Chỉ chạy khi push tag `vX.Y.Z-vsc`. Preflight từ chối nếu:
+`.github/workflows/release.yml` xây và phát hành trên cả **Microsoft Marketplace**, **Open VSX** và tạo **GitHub Release**. Chỉ chạy khi push tag `vX.Y.Z`. Preflight từ chối nếu:
 
-- Commit gắn tag không nằm trên lịch sử `origin/vscode`;
+- Commit gắn tag không nằm trên lịch sử nhánh mặc định;
 - Các component không đồng bộ version;
 - Release notes chưa bỏ trạng thái unreleased;
-- Không có run `vscode-ci` green ở đúng commit (hoặc ancestor green gần nhất chỉ khác file CI bỏ qua như `CHANGELOG.md`, community files, issue templates, `CODEOWNERS`);
+- Không có run `ci` green ở đúng commit (hoặc ancestor green gần nhất chỉ khác file CI bỏ qua như `CHANGELOG.md`, community files, issue templates, `CODEOWNERS`);
 - Các blocker còn lại chưa được owner sign-off. **CI green không tự miễn trừ blocker.**
 
 Workflow build và smoke-test `win32-x64`, `linux-x64`, `darwin-arm64` trên OS runner riêng. Lint/typecheck/test suites không chạy lặp lại trong release vì preflight yêu cầu CI green trước. Sau đó tổng hợp artifact, kiểm tra VSIX/release set, tạo `SHA256SUMS.txt`, `SBOM.cdx.json`, `release-manifest.json`, `RELEASE_NOTES.md`.
@@ -33,28 +33,9 @@ Workflow build và smoke-test `win32-x64`, `linux-x64`, `darwin-arm64` trên OS 
 
 Hai job `publish-microsoft` và `publish-open-vsx` gửi **cùng các file VSIX đã xác minh**, mỗi registry một job; mỗi job cần một lần phê duyệt của environment. Chỉ khi **cả hai** thành công mới tạo GitHub Release chứa VSIX `win32-x64`, `linux-x64`, `darwin-arm64`, checksum, SBOM và manifest. Nếu một registry thất bại, workflow fail và không giả vờ tạo release hoàn tất. Publish đa registry không phải giao dịch nguyên tử, nên có thể chỉ thành công một nơi; khi đó [chạy lại job bị lỗi](#phục-hồi-khi-release-lỗi).
 
-## Lần phát hành đầu: `v0.1.0-vsc`
+## Publish: cả hai store dùng OIDC
 
-**Microsoft Marketplace** sử dụng OIDC ngay từ phiên bản đầu. **Open VSX** yêu cầu một access token ban đầu để đăng ký phiên bản đang active; trusted publishing chỉ đăng ký được sau khi namespace/extension đã có phiên bản đầu.
-
-1. Xác minh publisher ID `mewisme` tại https://marketplace.visualstudio.com/manage.
-2. Trong **Trusted Publishing** của publisher Microsoft, tạo policy có repository owner `mewisme`, repository `codemcp`, workflow `release.yml`, environment `marketplace-production`. Tên workflow phải khớp tuyệt đối. Với private repo, token exchange phải diễn ra trong 48 giờ sau khi lập policy.
-3. Tại https://open-vsx.org đăng nhập bằng Eclipse, ký Publisher Agreement, xác minh namespace `mewisme` và tạo Open VSX access token tạm.
-4. GitHub **Settings → Environments**: tạo `marketplace-production`, thêm reviewer, giới hạn deployment ref theo tag đã duyệt, thêm environment variable `CODEMCP_RELEASE_ENABLED=true` và secret `OVSX_BOOTSTRAP_PAT`. **Không commit hoặc in secret**; khả năng sử dụng reviewer tùy loại repo/plan.
-5. Trên nhánh `vscode`, hoàn thiện security audit blocker, changelog `## 0.1.0` (không còn unreleased), docs/listing/compatibility, `pnpm versions:check` và CI green đúng SHA.
-6. Push commit đã review; đợi `vscode-ci` của **chính commit đó** green, rồi tạo annotated tag và push. Protected environment sẽ yêu cầu approval trước upload.
-
-Lệnh PowerShell, mỗi lệnh một dòng:
-
-```powershell
-git switch vscode
-git tag -a v0.1.0-vsc -m "Release v0.1.0-vsc"
-git push origin v0.1.0-vsc
-```
-
-Sau khi cả hai store hiển thị bản đầu và GitHub assets khớp, cấu hình trusted publishing cho Open VSX rồi **thu hồi/xóa `OVSX_BOOTSTRAP_PAT`**.
-
-## Các release sau: cả hai store dùng OIDC
+Publisher Microsoft `mewisme` có policy **Trusted Publishing** cho repository `mewisme/codemcp`, workflow `release.yml`, environment `marketplace-production`. GitHub environment `marketplace-production` có reviewer bắt buộc, chỉ deploy tag `v*.*.*` và giữ biến `CODEMCP_RELEASE_ENABLED=true`.
 
 Trong Open VSX **Settings → Trusted Publishers**, đăng ký repository `mewisme/codemcp`, workflow `release.yml`, GitHub Environment `marketplace-production`. Namespace đã xác minh phải sở hữu extension; với private repo có thể cần `OVSX_REGISTRATION_CODE` tạm ở lần trusted exchange đầu.
 
@@ -68,8 +49,8 @@ GitHub Actions job cần `permissions: id-token: write`. **Cả hai** trusted pu
 ```powershell
 pnpm versions:set 1.0.0
 pnpm versions:check
-git tag -a v1.0.0-vsc -m "Release v1.0.0-vsc"
-git push origin v1.0.0-vsc
+git tag -a v1.0.0 -m "Release v1.0.0"
+git push origin v1.0.0
 ```
 
 `versions:set` sửa file: **phải commit thay đổi và chờ CI green trước khi tạo tag**. Đây là ví dụ quy trình, không phải yêu cầu phát hành ngay.
@@ -83,7 +64,7 @@ git push origin v1.0.0-vsc
 - Registry có thể còn đang kiểm tra file đã nhận. Khi đó file trông như còn thiếu và lần upload lỗi vì version đã tồn tại. Đợi registry hiển thị version rồi chạy lại job bị lỗi.
 - Để xem registry còn thiếu gì, không cần credential và không publish: đặt `SHA256SUMS.txt` của release vào một thư mục rồi chạy `node scripts/published-vsix.mjs microsoft <thư mục>` hoặc `node scripts/published-vsix.mjs open-vsx <thư mục>`.
 - Không dùng `--skip-duplicate`: bỏ qua version đã có mà không kiểm tra byte có thể che giấu sai khác.
-- Nếu cần sửa release đã công khai, phát hành **patch version mới** với tag `-vsc` mới.
+- Nếu cần sửa release đã công khai, phát hành **patch version mới** với tag mới.
 
 ## Kiểm tra local (không publish)
 

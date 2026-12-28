@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="https://raw.githubusercontent.com/mewisme/codemcp/vscode/assets/branding/png/light/codemcp-wordmark-light-1024.png" width="360" alt="CodeMCP for Visual Studio Code">
+  <img src="https://raw.githubusercontent.com/mewisme/codemcp/HEAD/assets/branding/png/light/codemcp-wordmark-light-1024.png" width="360" alt="CodeMCP for Visual Studio Code">
 </h1>
 
 <p align="center">
@@ -10,13 +10,13 @@
 </p>
 
 <p align="center">
-  <strong>Language:</strong> English · <a href="https://github.com/mewisme/codemcp/blob/vscode/docs/vi/extensions/codemcp/README.md">Tiếng Việt</a> · <a href="https://github.com/mewisme/codemcp/blob/vscode/docs/README.md">Documentation</a>
+  <strong>Language:</strong> English · <a href="https://github.com/mewisme/codemcp/blob/HEAD/docs/vi/extensions/codemcp/README.md">Tiếng Việt</a> · <a href="https://github.com/mewisme/codemcp/blob/HEAD/docs/README.md">Documentation</a>
 </p>
 
 Connect ChatGPT, Claude or any other AI client to the project you have open in VS Code. It can read and search your code, make
 edits, run commands and tests, use Git and debug, all through your editor, and every change waits for your approval first.
 
-[![Watch the 75-second CodeMCP launch video: let AI in, keep the keys](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/codemcp-cover.jpg)](https://youtu.be/bZFc7Q0v4Qk)
+[![Watch the 75-second CodeMCP launch video: let AI in, keep the keys](https://raw.githubusercontent.com/mewisme/codemcp/HEAD/docs/images/codemcp-cover.jpg)](https://youtu.be/bZFc7Q0v4Qk)
 
 Works with **Microsoft Visual Studio Code** (1.82 or newer, Stable or Insiders), on your machine, WSL, SSH or a Dev Container.
 
@@ -106,7 +106,7 @@ Trust, argument validation, rate limits and the audit trail apply in every mode.
 
 ## Connect a client
 
-**ChatGPT setup:** [English guide](https://github.com/mewisme/codemcp/blob/vscode/docs/connections/chatgpt-setup.md) · [Hướng dẫn tiếng Việt](https://github.com/mewisme/codemcp/blob/vscode/docs/vi/connections/chatgpt-setup.md).
+**ChatGPT setup:** [English guide](https://github.com/mewisme/codemcp/blob/HEAD/docs/connections/chatgpt-setup.md) · [Hướng dẫn tiếng Việt](https://github.com/mewisme/codemcp/blob/HEAD/docs/vi/connections/chatgpt-setup.md).
 
 | Transport | Notes |
 | --- | --- |
@@ -170,7 +170,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 - **Cloudflare tunnel cannot connect:** check the published hostname route and OAuth mode. The embedded Named connector has no origin port; a restarted Quick Tunnel has a new
   address you must give the client again.
 - **`execute` says a runtime is missing:** open Control Center → Runtimes and Assets to install Bun or Python, or choose a Python interpreter.
-- Copy diagnostics from the Control Center About page when you report an issue. More cases: [Troubleshooting](https://github.com/mewisme/codemcp/blob/vscode/docs/troubleshooting.md).
+- Copy diagnostics from the Control Center About page when you report an issue. More cases: [Troubleshooting](https://github.com/mewisme/codemcp/blob/HEAD/docs/troubleshooting.md).
 
 ## Requirements
 
@@ -182,11 +182,11 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 
 ## Learn more
 
-- [Documentation](https://github.com/mewisme/codemcp/blob/vscode/docs/README.md) · [Tài liệu tiếng Việt](https://github.com/mewisme/codemcp/blob/vscode/docs/vi/index.md)
-- [Quick start](https://github.com/mewisme/codemcp/blob/vscode/docs/getting-started/quick-start.md)
-- [Tool catalogue and approvals](https://github.com/mewisme/codemcp/blob/vscode/docs/reference/tools.md)
-- [Connections: local HTTP, OpenAI tunnel, Cloudflare, OAuth](https://github.com/mewisme/codemcp/blob/vscode/docs/connections/overview.md)
-- [Telegram integration (private bot chat, opt-in)](https://github.com/mewisme/codemcp/blob/vscode/docs/integrations/telegram.md)
-- [Permissions and operations](https://github.com/mewisme/codemcp/blob/vscode/docs/guides/permissions-and-operations.md)
-- [Security model](https://github.com/mewisme/codemcp/blob/vscode/docs/concepts/security.md)
-- [Configuration reference](https://github.com/mewisme/codemcp/blob/vscode/docs/reference/configuration.md)
+- [Documentation](https://github.com/mewisme/codemcp/blob/HEAD/docs/README.md) · [Tài liệu tiếng Việt](https://github.com/mewisme/codemcp/blob/HEAD/docs/vi/index.md)
+- [Quick start](https://github.com/mewisme/codemcp/blob/HEAD/docs/getting-started/quick-start.md)
+- [Tool catalogue and approvals](https://github.com/mewisme/codemcp/blob/HEAD/docs/reference/tools.md)
+- [Connections: local HTTP, OpenAI tunnel, Cloudflare, OAuth](https://github.com/mewisme/codemcp/blob/HEAD/docs/connections/overview.md)
+- [Telegram integration (private bot chat, opt-in)](https://github.com/mewisme/codemcp/blob/HEAD/docs/integrations/telegram.md)
+- [Permissions and operations](https://github.com/mewisme/codemcp/blob/HEAD/docs/guides/permissions-and-operations.md)
+- [Security model](https://github.com/mewisme/codemcp/blob/HEAD/docs/concepts/security.md)
+- [Configuration reference](https://github.com/mewisme/codemcp/blob/HEAD/docs/reference/configuration.md)

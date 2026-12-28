@@ -1,8 +1,8 @@
-name: vscode-ci
+name: ci
 
 on:
   push:
-    branches: [vscode]
+    branches: [main, vscode]
     paths-ignore:
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
@@ -13,7 +13,7 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/CODEOWNERS"
   pull_request:
-    branches: [vscode]
+    branches: [main, vscode]
     paths-ignore:
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
@@ -31,7 +31,7 @@ permissions:
 # (gh api repos/<owner>/<repo>/commits/<tag> --jq .sha), change both, and let this workflow prove it.
 
 concurrency:
-  group: vscode-ci-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

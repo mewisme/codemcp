@@ -42,7 +42,7 @@ skills) được xây dựng thế nào, đã quyết định gì, chưa hỗ tr
   host lọc câu trả lời theo tên, không đọc lại văn bản đã ghép.
 
 Bộ kiểm tra conformance client chính thức được ghim trong `package.json`; `pnpm test:conformance` chạy nó với
-`codemcp-upstream` (CI: `vscode-ci`, job `tests`). Lỗi dự kiến duy nhất là các kiểm tra multi round-trip request, liệt kê
+`codemcp-upstream` (CI: `ci`, job `tests`). Lỗi dự kiến duy nhất là các kiểm tra multi round-trip request, liệt kê
 trong `scripts/conformance-upstream.mjs`.
 
 ## Chưa hỗ trợ

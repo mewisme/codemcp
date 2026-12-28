@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes are made on the latest release and on the `vscode` branch. Older versions are not patched.
+Security fixes are made on the latest release and on the default branch. Older versions are not patched.
 
 ## Reporting a vulnerability
 
