@@ -358,7 +358,7 @@ fn export_and_import_are_explicit_validated_and_additive() {
         ..mem("transient", Source::Assistant)
     })
     .unwrap();
-    let doc = a.export().unwrap();
+    let doc = a.export(None).unwrap();
     assert_eq!(
         doc["memories"].as_array().unwrap().len(),
         1,
@@ -408,6 +408,50 @@ fn export_and_import_are_explicit_validated_and_additive() {
         ),
         (Some(false), Some(0.7))
     );
+}
+
+#[test]
+fn an_export_is_paged_without_gaps_or_repeats() {
+    let (a, _) = store("exp-pages");
+    for i in 0..400 {
+        a.save(mem(
+            &format!("entry {i} {}", "\u{1f600} ".repeat(1000)),
+            Source::User,
+        ))
+        .unwrap();
+    }
+    let (b, _) = store("exp-pages-into");
+    let (mut after, mut pages) = (None, 0);
+    loop {
+        let page = a.export(after).unwrap();
+        assert!(page.to_string().len() < 700 * 1024);
+        b.import(&page).unwrap();
+        pages += 1;
+        after = page["next"].as_i64();
+        if after.is_none() {
+            break;
+        }
+    }
+    assert!(pages > 2, "{pages}");
+    let texts = |s: &Store| -> Vec<Value> {
+        let (mut all, mut after) = (Vec::new(), None);
+        loop {
+            let page = s.export(after).unwrap();
+            all.extend(
+                page["memories"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|m| m["text"].clone()),
+            );
+            after = page["next"].as_i64();
+            if after.is_none() {
+                return all;
+            }
+        }
+    };
+    assert_eq!(texts(&a).len(), 400);
+    assert_eq!(texts(&a), texts(&b));
 }
 
 #[test]

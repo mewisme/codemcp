@@ -2790,12 +2790,14 @@ export interface Messages {
   "ui.manage.memory_database_of_the_previous_workspace": undefined;
   "ui.manage.no_memories_yet": undefined;
   "ui.manage.no_skills_found_in_github_skills": undefined;
+  "ui.manage.not_a_memory_export": undefined;
   "ui.manage.not_loaded": undefined;
   "ui.manage.select_a_memory_to_edit_verify": undefined;
   "ui.manage.skills_found": undefined;
   "ui.manage.the_file_is_too_large_to": undefined;
   "ui.manage.the_other_database_is_only_read": undefined;
   "ui.manage.this_window_is_not_attached_to": undefined;
+  "ui.manage.too_many_memories": { max: Arg };
   "ui.manage.truncated": undefined;
   "ui.manage.unverified_claim_from_confidence": { confidence: Arg; principal: Arg; source: Arg };
   "ui.manage.verified_by_you": undefined;

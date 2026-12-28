@@ -16,6 +16,8 @@ use std::path::Path;
 pub const SCHEMA_VERSION: i64 = 1;
 /// Longest memory text in characters.
 pub const MAX_TEXT: usize = 8192;
+/// Most JSON bytes of entries in one export page (a single larger entry still makes a page): it fits in one message frame.
+const EXPORT_PAGE_BYTES: usize = 512 * 1024;
 /// Most workspace/user entries a store holds; session entries are evicted first, others are never dropped silently.
 pub const MAX_ENTRIES: i64 = 5000;
 /// Session entries kept before the oldest are evicted.
@@ -582,15 +584,28 @@ impl Store {
         )?)
     }
 
-    /// Export of durable entries (workspace and user scope) as a JSON document; secrets cannot be in it.
-    pub fn export(&self) -> Result<Value, MemError> {
+    /// One page of the export of durable entries (workspace and user scope), oldest first; secrets cannot be in it. A page
+    /// is a document [`Store::import`] takes. `next` is the `after` of the following page, absent on the last one.
+    pub fn export(&self, after: Option<i64>) -> Result<Value, MemError> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM memories WHERE scope != 'session' ORDER BY rowid"
+            "SELECT {COLS} FROM memories WHERE scope != 'session' AND rowid > ?1 ORDER BY rowid"
         ))?;
-        let rows = stmt
-            .query_map([], row_json)?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(json!({"format": "codemcp-memory", "version": 1, "memories": rows}))
+        let mut rows = stmt.query_map([after.unwrap_or(0)], row_json)?;
+        let (mut page, mut bytes, mut next) = (Vec::new(), 0, None);
+        for row in rows.by_ref() {
+            let row = row?;
+            bytes += row.to_string().len();
+            if bytes > EXPORT_PAGE_BYTES && !page.is_empty() {
+                next = page.last().map(|r: &Value| r["seq"].clone());
+                break;
+            }
+            page.push(row);
+        }
+        let mut doc = json!({"format": "codemcp-memory", "version": 1, "memories": page});
+        if let Some(next) = next {
+            doc["next"] = next;
+        }
+        Ok(doc)
     }
 
     /// Imports a document produced by [`Store::export`]. Entries are re-validated (size, secrets), get new ids, are marked
@@ -605,6 +620,8 @@ impl Store {
         if items.len() > 5000 {
             return Err(MemError::Invalid("too many entries".into()));
         }
+        // One commit for the whole document. A full store keeps what fitted before it was full.
+        let tx = self.conn.unchecked_transaction()?;
         let (mut added, mut skipped) = (0, 0);
         for m in items {
             let scope = m["scope"]
@@ -643,10 +660,14 @@ impl Store {
             };
             match self.save(n) {
                 Ok(_) => added += 1,
-                Err(MemError::Full) => return Err(MemError::Full),
+                Err(MemError::Full) => {
+                    tx.commit()?;
+                    return Err(MemError::Full);
+                }
                 Err(_) => skipped += 1,
             }
         }
+        tx.commit()?;
         Ok(json!({"added": added, "skipped": skipped}))
     }
 
@@ -792,7 +813,7 @@ pub fn dispatch(
                 args.get("expectedRevision").and_then(Value::as_i64),
             )
             .map(|()| json!({"deleted": true})),
-        "export" => store.export(),
+        "export" => store.export(args.get("after").and_then(Value::as_i64)),
         "import" => store.import(
             args.get("document")
                 .ok_or_else(|| MemError::Invalid("document is required".into()))?,

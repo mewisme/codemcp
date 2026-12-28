@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { confirmPick } from "./flow-vscode.js";
+import { MAX_MEMORY_FILE_BYTES, exportMemory, importMemory } from "./memory-transfer.js";
 import { t } from "../i18n.js";
 
 export interface ManageDeps {
@@ -63,7 +64,7 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       const text = await vscode.window.showInputBox({ title: t("ui.manage.add_a_memory"), prompt: t("ui.manage.credentials_and_secrets_are_refused"), ignoreFocusOut: true });
       if (text) await mem("save", { text, kind: "fact", confidence: 1 }, store);
     } else if (pick.action === "export") {
-      const doc = await mem("export", {}, store);
+      const doc = await exportMemory((method, args) => mem(method, args, store));
       const uri = await vscode.window.showSaveDialog({ title: t("ui.manage.export_codemcp_memory"), filters: { JSON: ["json"] }, saveLabel: t("common.export") });
       if (uri) await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(JSON.stringify(doc, null, 2)));
     } else if (pick.action === "import") {
@@ -71,11 +72,11 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       const file = picked?.[0];
       if (!file) return;
       const bytes = await vscode.workspace.fs.readFile(file);
-      if (bytes.byteLength > 8 * 1024 * 1024) throw new Error(t("ui.manage.the_file_is_too_large_to"));
+      if (bytes.byteLength > MAX_MEMORY_FILE_BYTES) throw new Error(t("ui.manage.the_file_is_too_large_to"));
       const doc = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
       const ok = await confirmPick(t("ui.manage.import_memories_into_this_workspace"), t("ui.manage.entries_are_re_checked_credentials_are"), t("ui.manage.import"));
       if (ok) {
-        const r = await mem("import", { document: doc }, store);
+        const r = await importMemory((method, args) => mem(method, args, store), doc);
         void vscode.window.showInformationMessage(t("ui.manage.codemcp_imported_memories_skipped", { imported: String(r["added"]), skipped: String(r["skipped"]) }));
       }
     } else if (pick.action === "adopt") {
