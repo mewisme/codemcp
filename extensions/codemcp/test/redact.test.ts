@@ -29,6 +29,10 @@ describe("maskSecrets", () => {
     expect(out).toContain("Bearer ***");
   });
 
+  it("masks a private key that is the value of a secret-looking name", () => {
+    expect(maskSecrets("secret: -----BEGIN PRIVATE KEY-----\nMIIEow\n-----END PRIVATE KEY-----\nnext", [])).toBe("secret: ***\nnext");
+  });
+
   it("leaves ordinary output alone", () => {
     expect(maskSecrets("hello world 12345 build ok", [])).toBe("hello world 12345 build ok");
   });
@@ -90,6 +94,38 @@ describe("StreamMasker", () => {
       expect(all).not.toContain("abcdefghijklmnopqrstuvwx");
       expect(all.length).toBeGreaterThanOrEqual(text.length - token.length);
     }
+  });
+
+  it("masks a long line exactly as if it had arrived whole, wherever a chunk ends and the secret is", () => {
+    const secret = "correct horse battery staple";
+    const words = "word ".repeat(600);
+    for (const token of [`Bearer abcdefghijklmnopqrstuv`, secret, "password = hunter2hunter2"]) {
+      for (let at = 0; at < words.length; at += 95) {
+        const text = `${words.slice(0, at)} ${token} ${words.slice(at)}\nnext line\n`;
+        const whole = maskSecrets(text, [secret]);
+        // A long line is released up to a space some 512 characters before its end, so those ends matter most.
+        for (let end = 1; end < text.length; end += Math.abs(end - at - 530) < 40 ? 1 : 71) {
+          const out = through([text.slice(0, end), text.slice(end)], [secret]);
+          if (out !== whole) expect.fail(`${token} at ${at}, chunk end ${end}`);
+        }
+      }
+    }
+  });
+
+  it("treats a secret with line breaks, and a value on the line after its name, as one piece", () => {
+    const secret = "first-line\nsecond-line\nthird-line";
+    for (const text of [`a\n${secret}\nb\n`, "a\nAuthorization: Bearer\n  abcdefghijklmnopqrstuv\nb\n", "a\ntoken:\nhunter2hunter2\nb\n", "a\ntoken\nb\n"]) {
+      const whole = maskSecrets(text, [secret]);
+      for (let i = 1; i < text.length; i++) for (let j = i; j < text.length; j += 3) expect(through([text.slice(0, i), text.slice(i, j), text.slice(j)], [secret])).toBe(whole);
+    }
+  });
+
+  it("shows nothing of a value that outgrows the cap, and goes on after it", () => {
+    const m = new StreamMasker([], 1024);
+    let out = m.push("token=");
+    for (let i = 0; i < 20; i++) out += m.push("Zq9".repeat(100));
+    out += m.push("Zq9 after\n") + m.flush();
+    expect(out).toBe("token=*** after\n");
   });
 
   it("never releases any part of a key block that does not end", () => {

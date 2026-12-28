@@ -18,6 +18,10 @@ export function safeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION)/i;
 const TOKEN_PATTERNS: RegExp[] = [
+  // Key blocks first: `secret: -----BEGIN ...` would otherwise lose its header to the key=value pattern and keep its body.
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  // A key block that never ends in this text: everything from its header on is key material.
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$/g,
   /\bsk-[A-Za-z0-9_-]{16,}/g, // OpenAI-style keys
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
   /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key ids
@@ -25,10 +29,13 @@ const TOKEN_PATTERNS: RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWTs
   /(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi,
   /((?:password|passwd|secret|api[_-]?key|token)["']?\s*[=:]\s*["']?)[^\s"']{8,}/gi, // key=value / key: value
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  // A key block that never ends in this text: everything from its header on is key material.
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$/g,
 ];
+/** The patterns whose matches have an end of their own; an unfinished key block is followed separately. */
+const ENDING_PATTERNS = TOKEN_PATTERNS.filter((_p, i) => i !== 1);
+/** Text that a following value would turn into a match: `Bearer` or a key name, with what may stand between it and the value. */
+const AWAITS_VALUE = /(?:bearer\s+|(?:password|passwd|secret|api[_-]?key|token)["']?\s*(?:([=:])\s*["']?)?)$/i;
+/** Ends a value that was cut off because it outgrew the cap. */
+const VALUE_END = /[\s"']/;
 const PEM_HEADER = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_FOOTER = /-----END [A-Z ]*PRIVATE KEY-----/;
 /** Longest tail kept while a key block is being suppressed: enough to recognise a footer split across two chunks. */
@@ -62,21 +69,64 @@ export function maskSecrets(text: string, secrets: string[]): string {
   return out;
 }
 
+interface Span {
+  start: number;
+  end: number;
+}
+
 /**
  * Masks a stream of output chunks so that a secret split across chunk boundaries is still masked. Text is released
  * only up to the last line break (a partial line is held back), a private-key block is held until its end, and a very
- * long line is released at a whitespace boundary far enough from its end that no token can straddle the cut.
- * A key block that outgrows the cap is replaced by one placeholder and then suppressed, with only a few bytes of state,
- * until its footer is seen: nothing after the cap is ever released as if it were ordinary text.
+ * long line is released at a whitespace boundary far from its end. No cut is made inside something that is masked, or may
+ * still become so: a known secret with spaces or line breaks and `Bearer <token>` are released whole or not at all.
+ * A key block or value that outgrows the cap is replaced by one placeholder and then suppressed, with only a few bytes of
+ * state, until its end is seen: nothing after the cap is ever released as if it were ordinary text.
  * `flush()` releases whatever is held when the stream ends; a key block still open then yields the placeholder only.
  */
 export class StreamMasker {
   private carry = "";
-  private suppressing = false;
+  /** What ends the text being suppressed; undefined while nothing is. */
+  private suppressing: typeof PEM_FOOTER | typeof VALUE_END | undefined;
   private readonly overlap: number;
 
   constructor(private readonly secrets: string[], private readonly cap = 64 * 1024) {
     this.overlap = Math.max(512, ...secrets.map((s) => s.length + 64));
+  }
+
+  /** A known secret or token of `data` that a cut at `cut` would split, or one that `data` may only have begun. */
+  private straddling(data: string, cut: number): Span | undefined {
+    let first: Span | undefined;
+    const add = (start: number, end: number): void => {
+      if (start < cut && end > cut && (first === undefined || start < first.start)) first = { start, end };
+    };
+    const last = data.charAt(cut - 1);
+    for (const s of this.secrets) {
+      if (!s.includes(last)) continue;
+      const from = Math.max(0, cut - s.length + 1);
+      const at = data.slice(from, cut + s.length - 1).indexOf(s);
+      if (at >= 0) add(from + at, from + at + s.length);
+      // Begun before the cut and running to the end of what has arrived; infinitely long until the rest is seen.
+      for (let i = Math.max(0, data.length - s.length + 1); i < cut; i++) {
+        if (data[i] === s[0] && s.startsWith(data.slice(i))) {
+          add(i, Infinity);
+          break;
+        }
+      }
+    }
+    if (cut < data.length) {
+      for (const p of ENDING_PATTERNS) {
+        for (const m of data.matchAll(p)) {
+          if (m.index >= cut) break;
+          add(m.index, m.index + m[0].length);
+        }
+      }
+    }
+    // A name whose value has not arrived, or has only begun: `Bearer` at the end of a line, `token=` before a line break.
+    let tail = data.length;
+    while (tail > 0 && !VALUE_END.test(data.charAt(tail - 1))) tail--;
+    const name = AWAITS_VALUE.exec(data.slice(0, tail));
+    if (name !== null && (name[1] !== undefined || /^bearer/i.test(name[0]) || tail === data.length || /[=:]/.test(data.charAt(tail)))) add(name.index, Infinity);
+    return first;
   }
 
   push(text: string): string {
@@ -85,13 +135,14 @@ export class StreamMasker {
     let out = "";
     for (;;) {
       if (this.suppressing) {
-        const f = PEM_FOOTER.exec(data);
+        const f = this.suppressing.exec(data);
+        const value = this.suppressing === VALUE_END;
         if (f === null) {
-          this.carry = data.slice(-FOOTER_TAIL);
+          this.carry = value ? "" : data.slice(-FOOTER_TAIL);
           return out;
         }
-        this.suppressing = false;
-        data = data.slice(f.index + f[0].length);
+        this.suppressing = undefined;
+        data = data.slice(value ? f.index : f.index + f[0].length);
         continue;
       }
       const { open, footerEnd } = lastKeyBlock(data);
@@ -103,7 +154,7 @@ export class StreamMasker {
         if (data.length - open > this.cap) {
           // a key block that outgrows the cap: one placeholder now, the rest suppressed until its footer
           out += `${maskSecrets(data.slice(0, open), this.secrets)}***`;
-          this.suppressing = true;
+          this.suppressing = PEM_FOOTER;
           data = data.slice(open);
           continue;
         }
@@ -117,6 +168,17 @@ export class StreamMasker {
           else if (partial > this.cap) cut = limit;
         }
       }
+      let end = 0;
+      for (let s = this.straddling(data, cut); s !== undefined; s = this.straddling(data, cut)) {
+        end ||= s.end;
+        cut = s.start;
+      }
+      if (!pemOpen && data.length - cut > this.cap && end > 0) {
+        // One match outgrew the cap: released masked up to its end, or, while it goes on, cut off there and suppressed.
+        for (let s = this.straddling(data, end); s !== undefined && end < data.length; s = this.straddling(data, end)) end = s.end;
+        if (end >= data.length) this.suppressing = VALUE_END;
+        cut = Math.min(end, data.length);
+      }
       this.carry = data.slice(cut);
       return out + maskSecrets(data.slice(0, cut), this.secrets);
     }
@@ -126,7 +188,7 @@ export class StreamMasker {
     const held = this.carry;
     this.carry = "";
     if (this.suppressing) {
-      this.suppressing = false;
+      this.suppressing = undefined;
       return "";
     }
     const { open, footerEnd } = lastKeyBlock(held);
