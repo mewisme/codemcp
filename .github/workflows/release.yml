@@ -241,7 +241,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" -n release-bundle -D dist-vsix
       - run: pnpm run verify:vsix
-      - run: node scripts/verify-release-set.mjs
+      - run: node scripts/verify-release-set.mjs dist-vsix win32-x64 linux-x64 linux-arm64
       - name: Publish what the Microsoft Marketplace lacks (OIDC)
         shell: bash
         run: |
@@ -285,7 +285,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" -n release-bundle -D dist-vsix
       - run: pnpm run verify:vsix
-      - run: node scripts/verify-release-set.mjs
+      - run: node scripts/verify-release-set.mjs dist-vsix win32-x64 linux-x64 linux-arm64
       - name: Find what Open VSX lacks
         shell: bash
         run: |
