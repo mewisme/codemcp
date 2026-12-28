@@ -14,7 +14,16 @@ CodeMCP **không ghi trạng thái riêng của nó vào repository**. Mọi sta
 | Permission mode | `permissions.json` trong state dir | Theo workspace identity, mặc định Ask for Approval |
 | Bearer tokens | `tokens.json` trong state dir: tên, quyền, kết nối, hạn, thời điểm thu hồi và dùng gần nhất của từng [token được quản lý](../connections/local-http.md#bearer-token), mã băm của bí mật (không bao giờ lưu bí mật), việc system token còn được chấp nhận hay không và Bearer có được chấp nhận hay không | File hỏng thì mọi token bị từ chối cho đến khi bạn reset |
 | OAuth | `oauth/config.json` và `oauth/oauth.db` | Cấu hình không secret; hash token, client, grant; chỉ có khi bật OAuth |
-| Browser profiles | `browser-profiles/` trong state dir | Profile tạm theo session được xóa khi đóng; profile `tool-persisted` được giữ lại |
+| Browser profiles | `browser-profiles/` trong state dir | Profile tạm theo session được xóa khi đóng; profile `tool-persisted` được giữ lại, cùng cookie và phiên đăng nhập của các trang bạn dùng trong đó |
+| File của browser | `browser-artifacts/` trong state dir | `uploads` và `cookies` chứa file bạn đặt vào cho các browser tool; `exports` chứa storage state đã export (giá trị cookie và storage) và file HAR |
+| Lịch sử lệnh gọi | `trace/` trong state dir: `trace.db` và `trace-payload.db` | Mọi tool call, kèm input và kết quả đã mask trừ khi chỉ ghi metadata ([Activity](../guides/activity-and-call-history.md)); với cửa sổ remote thì nằm trên máy remote |
+| Chế độ danh sách tool | `mcp-mode` trong state dir | MCP client nhận danh sách tool ở dạng nào |
+| Danh sách tool của client | `client-catalogs.json` trong state dir | Mỗi client lấy danh sách tool nào lần gần nhất, để nhắc làm mới connector |
+| Upstream server | `capability-trust.json`, `capability-profiles.json` và `capability-servers/` trong state dir | Digest của định nghĩa server bạn đã tin cậy, capability profile đã chọn, và thư mục làm việc của các stdio server cấp người dùng |
+| Chuyển workspace | `workspace-switch.json` trong state dir | Các client còn phải được báo rằng active workspace đã đổi |
+| Plan mode | `plan-sessions.json` trong state dir | Các MCP session đang ở plan mode |
+| Work plan | `globalStorage/.../plans/<workspace identity>.sqlite` trên workspace host | Mỗi workspace identity một DB |
+| Chương trình tải về | `globalStorage/.../assets/` (Bun, Python), `browser/` (Camoufox) và `grammars/` trên workspace host | Được tải lại khi cần ([Runtimes & Assets](../guides/runtimes-and-assets.md)) |
 | Change journal | RAM của workspace host | Salted digest/author theo dòng edit; mất khi activation kết thúc |
 | Stored output | `globalStorage/.../scratch/artifacts/host-<random>/` trên workspace host | Output masked, quyền file 0600/dir 0700, tối đa 8 MiB/file, 64 MiB tổng, 1 giờ; xóa khi activation/host kết thúc, dọn thư mục crash sau 24h |
 | AST cache | RAM workspace host | Tối đa 64 parse và khoảng 64 MiB, reset theo activation |
@@ -63,5 +72,16 @@ Nếu cài đặt model endpoint hoặc subagent bị hỏng, hoặc do phiên b
 
 1. Cài extension và Trust workspace; local tools không cần cài phần mềm riêng.
 2. Với tunnel: chạy **OpenAI Tunnel: Set ID and API Key…** hoặc **Cloudflare: Set Named Tunnel Token…**. Connector Cloudflare có sẵn; Local MCP HTTP tắt cho đến khi bật `codemcp.localHttp.enabled`. Khi đổi máy, phải nhập lại secrets, chúng không được tự sync.
-3. Khi state bị mất/stale: đóng editor rồi xóa state dir. Bạn mất lịch sử activation, model endpoint cùng định tuyến và các cài đặt khác nằm trong thư mục đó; xóa memory DB chỉ làm mất riêng dữ liệu đó.
+3. Khi state điều phối bị hỏng hoặc stale: đóng mọi cửa sổ editor trên host đó, rồi chuyển `coordinator.db`, `coordinator.db-wal` và `coordinator.db-shm` ra khỏi state dir. Chỉ các file này chứa state điều phối. Bạn mất lịch sử activation, bản ghi các lệnh gọi đã xong (dùng để không chạy lại một lệnh gọi bị lặp), và việc workspace bị chặn do một thao tác chưa rõ kết quả; vì vậy hãy kiểm tra trước xem thao tác đó đã có tác động chưa.
+
+   **Đừng** xóa cả state dir vì việc này. Làm vậy còn xóa, trên host đó:
+   - mọi bearer token được quản lý, cùng toàn bộ cài đặt, client và grant OAuth, nên từng client phải kết nối lại;
+   - các profile trình duyệt đã lưu cùng cookie và phiên đăng nhập, và các file trong `browser-artifacts/`;
+   - permission mode của mọi workspace (trở về Ask for Approval);
+   - cài đặt Telegram và các tài khoản đã ghép;
+   - model endpoint cùng định tuyến, và cài đặt subagent;
+   - lịch sử lệnh gọi và cài đặt ghi lịch sử;
+   - các định nghĩa upstream server đã tin cậy, lựa chọn capability profile và chế độ danh sách tool.
+
+   Bí mật trong secret storage của editor, memory và work plan không nằm trong thư mục đó. Xóa memory DB chỉ làm mất riêng dữ liệu đó.
 4. Thu hồi quyền truy cập: dùng lệnh **Remove…** của credential, tắt tunnel hoặc đóng browser session; thu hồi bearer token được quản lý ở tab Bearer tokens. System token được tạo mới sau mỗi gateway restart (lệnh **Restart Gateway**); token được quản lý vẫn còn sau restart.

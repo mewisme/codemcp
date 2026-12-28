@@ -61,7 +61,7 @@ A Code Mode `execute` run opens on its **Source**: the code it was given (JavaSc
 
 Two SQLite files in `<state dir>/trace/` (`trace.db`: calls, events, policy; `trace-payload.db`: masked payload text). Sequence numbers are durable and never reused. A call that was open when the gateway stopped is shown as **Outcome unknown** after restart, never as completed. A damaged database is set aside (`*.corrupt-<time>`), not deleted, and a new one starts. If writing fails or the queue is full, tool calls are not delayed or failed: the Activity page shows *Recording is degraded* with the number of lost events, and a gap event is written once storage works again. If the store cannot be opened at all, the page says history is not being recorded.
 
-In a remote window (WSL, SSH, container) the gateway runs with the editor's UI side, so the history lives on the machine of your UI, and viewing it never moves it elsewhere.
+The gateway runs on the host that runs the workspace, and the history stays in its state directory there. In a remote window (WSL, SSH, container) that is the remote machine, not the computer you sit at: the recorded input and results are on the remote host, which other people may share. Your local windows and each remote host keep separate histories.
 
 ## For developers
 

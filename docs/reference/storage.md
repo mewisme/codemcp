@@ -14,7 +14,16 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 | Permission mode | `permissions.json` in the state directory | the mode per workspace identity (default Ask for Approval) |
 | Bearer tokens | `tokens.json` in the state directory: name, permissions, connections, expiry, revocation and last use of each [managed token](../connections/local-http.md#bearer-tokens), a hash of its secret (never the secret), whether the system token is still accepted and whether Bearer tokens are accepted at all | a damaged file refuses every token until you reset it |
 | OAuth | `oauth/` under the state directory: `config.json` (settings, no secret) and `oauth.db` (clients, hashed tokens, grants) | present only when OAuth was enabled |
-| Browser profiles | `browser-profiles/` under the state directory | Camoufox profiles: throw-away ones per private session (deleted when it closes) and durable `tool-persisted` ones |
+| Browser profiles | `browser-profiles/` under the state directory | Camoufox profiles: throw-away ones per private session (deleted when it closes) and durable `tool-persisted` ones, with the cookies and sign-ins of the sites you use in them |
+| Browser files | `browser-artifacts/` under the state directory | `uploads` and `cookies` hold files you put there for the browser tools; `exports` holds exported storage states (cookies and storage values) and HAR files |
+| Call history | `trace/` under the state directory: `trace.db` and `trace-payload.db` | every tool call, with its masked input and result unless capture is metadata only ([Activity](../guides/activity-and-call-history.md)); in a remote window it is on the remote host |
+| Tool list mode | `mcp-mode` in the state directory | which form of the tool list MCP clients get |
+| Tool lists of clients | `client-catalogs.json` in the state directory | which tool list each client last fetched, for the reminder to refresh a connector |
+| Upstream servers | `capability-trust.json`, `capability-profiles.json` and `capability-servers/` in the state directory | digests of the server definitions you trusted, the chosen capability profiles, and the working directories of user-level stdio servers |
+| Workspace switch | `workspace-switch.json` in the state directory | the clients that still have to be told that the active workspace was switched |
+| Plan mode | `plan-sessions.json` in the state directory | the MCP sessions that are in plan mode |
+| Work plans | `globalStorage/.../plans/<workspace identity>.sqlite` on the workspace host | one database per workspace identity |
+| Downloaded programs | `globalStorage/.../assets/` (Bun, Python), `browser/` (Camoufox) and `grammars/` on the workspace host | downloaded again when needed ([Runtimes & Assets](../guides/runtimes-and-assets.md)) |
 | Change journal | memory of the workspace host, never on disk | per-line salted digests and authors of edits made through CodeMCP; dropped with the activation (see Security) |
 | Stored command output | `globalStorage/.../scratch/artifacts/host-<random>/` on the workspace host, files `0600` in a `0700` directory | masked output of long runs; 8 MiB each, 64 MiB total, one hour, removed when the activation ends or the host closes; a directory of a crashed host is removed after 24 hours |
 | Syntax parse cache | memory of the workspace host | at most 64 parses and about 64 MiB (estimate); reset with the activation |
@@ -85,9 +94,21 @@ newer version.
 2. Tunnels: run `OpenAI Tunnel: Set ID and API Key…` or `Cloudflare: Set Named Tunnel Token…` (nothing else to install:
    the Cloudflare connector is built in). The local MCP HTTP endpoint is off until `codemcp.localHttp.enabled` is set. On a
    new machine these secrets must be entered again; they are not synced.
-3. Lost or stale state: delete the state directory while the editor is closed. You lose the activation
-   history, your model endpoints and routing, and the other settings listed above for that directory. Deleting memory files loses
-   those entries only.
+3. Damaged or stale coordination state: close every editor window on that host, then move `coordinator.db`, `coordinator.db-wal` and
+   `coordinator.db-shm` out of the state directory. Only these files hold the coordination state. You lose the activation history, the
+   record of finished calls that stops a repeated call from running twice, and the block that an operation of unknown outcome puts on
+   the workspace, so check first whether that operation took effect.
+
+   Do **not** delete the whole state directory for this. That also deletes, on that host:
+   - every managed bearer token, and all OAuth settings, clients and grants, so each client has to be connected again;
+   - the saved browser profiles with their cookies and sign-ins, and the files in `browser-artifacts/`;
+   - the permission mode of every workspace (back to Ask for Approval);
+   - the Telegram settings and paired accounts;
+   - the model endpoints and routing, and the subagent settings;
+   - the call history and its capture settings;
+   - the trusted upstream server definitions, the capability profile choices and the tool list mode.
+
+   Secrets in the editor's secret storage, memory and work plans are not in that directory. Deleting memory files loses those entries only.
 4. Revoking access: remove a credential with its `Remove…` command, disable the tunnel, or close all browser sessions;
    revoke a managed bearer token on the Bearer tokens tab. The system token is regenerated every time the gateway restarts
    (`Restart Gateway`); managed tokens survive restarts.

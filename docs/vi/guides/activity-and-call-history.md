@@ -63,7 +63,7 @@ Hai file SQLite tại `<state-dir>/trace/`: `trace.db` (call/event/policy) và `
 
 Nếu queue đầy hoặc ghi thất bại, **không làm chậm hoặc fail tool call**; Activity hiện **Recording is degraded** và số event mất. Khi lưu trữ hồi phục, ghi gap event. Nếu không mở store được, UI báo không ghi history.
 
-Trong cửa sổ remote (WSL/SSH/container), gateway ở phía UI editor, vì thế trace nằm **trên máy UI của bạn**, không tự chuyển sang máy remote.
+Gateway chạy trên host chạy workspace, và lịch sử nằm trong state dir của nó tại đó. Trong cửa sổ remote (WSL/SSH/container), đó là **máy remote**, không phải máy bạn đang ngồi: input và kết quả đã ghi nằm trên máy remote, nơi có thể có người khác dùng chung. Các cửa sổ local và mỗi máy remote có lịch sử riêng.
 
 ## Dành cho developer
 
