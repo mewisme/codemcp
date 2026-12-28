@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import { rootFsPath } from "./cwd.js";
 import { readDiff, textLines } from "./diff-lines.js";
 import { snapshot } from "./edit.js";
 import { resolveTarget, type ToolResult } from "./files.js";
-import { folderBase, isSensitivePath, splitRelative } from "./fsguard.js";
+import { canonicalSegments, folderBase, isSensitivePath, splitRelative } from "./fsguard.js";
 import { runGitRaw } from "./git.js";
 import { requireRootIndex } from "./roots.js";
 import { MAX_DIFF, diffOf, unsavedPaths, untracked, type DiffSource } from "./gitops.js";
@@ -228,10 +229,27 @@ function at(v: unknown, ...keys: string[]): unknown {
   return v;
 }
 
+/**
+ * The path below the reviewed folder that a report's URI names; undefined when it lies outside or cannot be read. A file URI is
+ * absolute and has to lie in the folder; anything else is relative to it.
+ */
+function reportedPath(uri: string, folder: string, files: ToolCtx["files"]): string | undefined {
+  let rel: string;
+  try {
+    if (/^file:/i.test(uri)) return canonicalSegments(folder, fileURLToPath(uri), files.caseInsensitive, files.pathSep)?.join("/") || undefined;
+    rel = decodeURIComponent(uri);
+  } catch {
+    if (/^file:/i.test(uri)) return undefined;
+    rel = uri; // a tool that writes plain paths: a percent sign is part of the name
+  }
+  rel = rel.replace(/\\/g, "/");
+  return /^[A-Za-z]:/.test(rel) || rel.split("/").some((p) => p === ".." || p === "") ? undefined : rel;
+}
+
 /** `review_import`: findings from a SARIF 2.1.0 report the caller supplies. Paths outside the workspace are dropped. */
 export async function reviewImport(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
-  requireRootIndex(c.roots, r.rootUri); // refused before anything is added to the review
+  const folder = rootFsPath(c.roots, requireRootIndex(c.roots, r.rootUri)); // refused before anything is added to the review
   const raw = typeof a["sarif"] === "string" ? a["sarif"] : "";
   if (raw.length === 0 || raw.length > 1_000_000) throw new ProtocolError("InvalidRequest", "sarif must be a JSON document of at most 1 MB");
   let doc: unknown;
@@ -255,11 +273,9 @@ export async function reviewImport(a: Args, c: ToolCtx, env: ExecutionEnvelope):
       if (!isRecord(x)) throw new ProtocolError("InvalidRequest", `sarif: result ${j + 1} of run ${i + 1} is not an object`);
       const loc = at(x, "locations", "0", "physicalLocation");
       const named = at(loc, "artifactLocation", "uri");
-      const uri = typeof named === "string" ? named : "";
+      const path = reportedPath(typeof named === "string" ? named : "", folder, c.files);
       const line = at(loc, "region", "startLine");
-      const rel = uri.replace(/^file:\/\/\//, "").replace(/\\/g, "/");
-      const parts = rel.split("/");
-      if (!Number.isInteger(line) || (line as number) < 1 || rel === "" || rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || parts.some((p) => p === ".." || p === "")) {
+      if (!Number.isInteger(line) || (line as number) < 1 || path === undefined) {
         dropped++;
         continue;
       }
@@ -267,7 +283,7 @@ export async function reviewImport(a: Args, c: ToolCtx, env: ExecutionEnvelope):
       const rule = x["ruleId"];
       const message = at(x, "message", "text");
       const title = `${tool}${typeof rule === "string" && rule !== "" ? ` ${rule}` : ""}: ${typeof message === "string" ? message : "finding"}`.slice(0, 200);
-      found.push({ id: fid("imported", rel, line as number, title), severity, title, path: parts.join("/"), line: line as number, confidence: 0.6, evidence: `Imported from ${tool}; not verified by CodeMCP.`, source: "imported", lineText: r.added.get(parts.join("/"))?.get(line as number) ?? null });
+      found.push({ id: fid("imported", path, line as number, title), severity, title, path, line: line as number, confidence: 0.6, evidence: `Imported from ${tool}; not verified by CodeMCP.`, source: "imported", lineText: r.added.get(path)?.get(line as number) ?? null });
     }
   }
   const imported = Math.min(found.length, Math.max(0, MAX_FINDINGS - r.findings.length));

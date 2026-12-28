@@ -4,6 +4,7 @@ import { GitDraftStore } from "../src/workspace/drafts.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
@@ -281,6 +282,20 @@ describe("static review", () => {
     expect(findings(out)[0]).toMatchObject({ source: "imported", severity: "P1", path: "app.ts", line: 2 });
     expect(JSON.stringify(sc(out))).not.toContain("someone");
     await expect(run("review_import", { reviewId: id, sarif: "{" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("maps absolute file URIs of a SARIF report into the reviewed folder and drops those outside", async () => {
+    writeFileSync(join(repo, "my file.ts"), "const a = 1;\n");
+    const id = sc(await run("review_diff", {}))["reviewId"] as string;
+    const at = (uri: string): unknown => ({ level: "error", message: { text: `at ${uri.length}` }, locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 1 } } }] });
+    const inside = pathToFileURL(join(repo, "my file.ts")).href;
+    const outside = ["file:///home/ci/work/app.ts", pathToFileURL(join(base, "elsewhere", "app.ts")).href, `${uriOf(repo)}/../app.ts`, "file:///%zz", "%2e%2e/app.ts"];
+    const out = await run("review_import", { reviewId: id, sarif: JSON.stringify({ runs: [{ results: [at(inside), at("my%20file.ts"), ...outside.map(at)] }] }) });
+    expect(sc(out)).toMatchObject({ imported: 2, droppedLocations: outside.length });
+    expect(findings(out).map((f) => [f.path, f.line, f.stale])).toEqual([["my file.ts", 1, false], ["my file.ts", 1, false]]);
+    // the lines are those of the reviewed file, so a change is noticed
+    writeFileSync(join(repo, "my file.ts"), "const b = 1;\n");
+    expect(findings(await run("review_status", { reviewId: id })).every((f) => f.stale)).toBe(true);
   });
 
   it("refuses a SARIF report of another shape whole, without the findings before the fault", async () => {
