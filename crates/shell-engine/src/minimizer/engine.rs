@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::minimizer::{
-	MinimizerConfig, MinimizerCtx, MinimizerOutput, detect, filters,
+	MinimizerConfig, MinimizerCtx, MinimizerOutput, detect, failure, filters,
 	pipeline::{self, CompiledPipeline, PipelineRegistry},
 	plan,
 };
@@ -334,7 +334,8 @@ fn apply_identity(
 			rust_output,
 			label,
 		);
-		return ensure_success_visible(overlaid, exit_code).with_original(captured);
+		return ensure_outcome_visible(overlaid, identity, captured, exit_code)
+			.with_original(captured);
 	}
 
 	if let Some(pipeline) = resolve_pipeline(config, &identity.program, subcommand) {
@@ -349,8 +350,10 @@ fn apply_identity(
 		if text == captured {
 			return MinimizerOutput::passthrough(captured).labeled("pipeline-noop");
 		}
-		return ensure_success_visible(
+		return ensure_outcome_visible(
 			MinimizerOutput::transformed(text, captured.len()).labeled("pipeline"),
+			identity,
+			captured,
 			exit_code,
 		)
 		.with_original(captured);
@@ -360,12 +363,40 @@ fn apply_identity(
 	MinimizerOutput::passthrough(captured).labeled("unsupported")
 }
 
-fn ensure_success_visible(output: MinimizerOutput, exit_code: i32) -> MinimizerOutput {
-	if exit_code == 0 && output.changed && output.text.trim().is_empty() {
-		output.with_text("OK\n".to_string())
-	} else {
-		output
+/// A condensed success is never blank, and a condensed failure never loses the
+/// lines that say what went wrong.
+fn ensure_outcome_visible(
+	mut output: MinimizerOutput,
+	identity: &detect::CommandIdentity,
+	captured: &str,
+	exit_code: i32,
+) -> MinimizerOutput {
+	if !output.changed {
+		return output;
 	}
+	if exit_code == 0 {
+		if output.text.trim().is_empty() {
+			return output.with_text("OK\n".to_string());
+		}
+		return output;
+	}
+	if reports_difference(identity, exit_code) && !output.text.trim().is_empty() {
+		return output;
+	}
+	let text = std::mem::take(&mut output.text);
+	let text = failure::keep_cause(captured, text.into()).into_owned();
+	if text == captured {
+		return MinimizerOutput::passthrough(captured).labeled(output.filter);
+	}
+	output.with_text(text)
+}
+
+/// Whether the exit code is an answer rather than a failure: `git diff
+/// --exit-code` exits 1 when there are changes.
+fn reports_difference(identity: &detect::CommandIdentity, exit_code: i32) -> bool {
+	exit_code == 1
+		&& matches!(identity.program.as_str(), "git" | "yadm")
+		&& identity.subcommand.as_deref() == Some("diff")
 }
 
 /// Per-program label for telemetry. Returns one of a fixed static set so the

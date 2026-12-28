@@ -8,6 +8,7 @@
 pub mod config;
 pub mod detect;
 pub mod engine;
+mod failure;
 pub mod filters;
 pub mod primitives;
 

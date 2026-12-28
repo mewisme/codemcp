@@ -151,6 +151,58 @@ describe("optimizeOutput with the native minimizer", () => {
     expect(bad.text).toContain("test result: FAILED");
   });
 
+  // One failed run per tool: ordinary progress around a decisive line the tool's filter need not know.
+  const failures: [command: string, exit: number, progress: string, cause: string][] = [
+    ["cargo build", 101, "   Compiling crate v0.1.", "error: linking with `cc` failed: exit status: 1"],
+    ["cargo test", 101, "test suite::case ... ok", "error: test failed, to rerun pass `--lib`"],
+    ["go build ./...", 1, "go: downloading example.com/mod v1.0.", "/usr/bin/ld: cannot find -lsqlite3: No such file or directory"],
+    ["go test ./...", 1, "ok  \texample.com/pkg\t0.01s", "panic: runtime error: index out of range [3] with length 3"],
+    ["./gradlew build", 1, "> Task :compileJava", "Could not resolve com.example:lib:1.2.3, repository unreachable"],
+    ["mvn package", 1, "[INFO] Building module", "[ERROR] Failed to execute goal: Source option 5 is no longer supported"],
+    ["dotnet build", 1, "  Restored project.csproj", "MSBUILD : error MSB1009: Project file does not exist."],
+    ["cmake --build .", 1, "[ 10%] Building CXX object a.cpp.o", "main.cpp:(.text+0x5): undefined reference to `foo()'"],
+    ["ninja", 1, "[1/200] Building C object", "ninja: error: loading 'build.ninja': No such file or directory"],
+    ["pytest", 3, "tests/test_a.py ......", "INTERNALERROR> ImportError: cannot import name 'x' from 'conftest'"],
+    ["rspec", 1, "  does the ordinary thing", "LoadError: cannot load such file -- spec_helper_missing"],
+    ["rake build", 1, "compiling part", "rake aborted! Don't know how to build task 'assets:pack'"],
+    ["npx jest", 1, "PASS src/a.test.ts", "Test suite failed to run: Cannot find module './gone' from 'src/b.test.ts'"],
+    ["npx vitest run", 1, " \u2713 src/a.test.ts (3 tests)", "Error: No test suite found in file src/empty.test.ts"],
+    ["npx tsc -p .", 2, "TSFILE: out/a.js", "error TS5058: The specified path does not exist: 'tsconfig.gone.json'."],
+    ["npx eslint .", 2, "checked file", "Oops! ConfigError: ESLint couldn't find the plugin \"eslint-plugin-gone\"."],
+    ["npm install", 1, "npm http fetch GET 200 https://registry/x", "npm error code ERESOLVE could not resolve peer dep"],
+    ["pnpm install", 1, "Progress: resolved 10, reused 10", "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\""],
+    ["pip install x", 1, "Collecting package", "ERROR: Could not find a version that satisfies the requirement x"],
+    ["bundle install", 5, "Using gem 1.", "Gem::Ext::BuildError: ERROR: Failed to build gem native extension."],
+    ["docker build .", 1, "#5 extracting sha256:abc", "failed to solve: process \"/bin/sh -c make\" did not complete: exit code: 2"],
+    ["kubectl apply", 1, "deployment.apps/web unchanged", "error: unable to recognize \"x.yaml\": no matches for kind \"Foo\""],
+    ["helm repo update", 1, "...Successfully got an update from the \"a\" chart repository", "Error: repo gone not found"],
+    ["terraform apply", 1, "aws_vpc.main: Refreshing state... [id=vpc]", "Error: Invalid provider configuration"],
+    ["make", 2, "gcc -c -O2 unit.c", "ld: symbol(s) not found for architecture arm64"],
+    ["just build", 1, "building part", "error: Recipe `build` failed on line 12 with exit code 1"],
+    ["turbo build", 1, "app:build: compiled part", "web#build: command (/work/web) exited (1), Failed"],
+    ["ansible-playbook site.yml", 2, "changed: [web01]", "fatal: [web02]: UNREACHABLE! => {\"msg\": \"Permission denied\"}"],
+    ["gcc main.c", 1, "main.c: In function 'main':", "main.c:9:1: error: expected ';' before '}' token"],
+    ["rustc main.rs", 1, "  |", "  = note: undefined reference to `missing_symbol'"],
+    ["brew install foo", 1, "==> Downloading https://example.com/bottle", "Error: No available formula with the name \"foo\"."],
+    ["composer install", 2, "  - Installing symfony/part", "Your requirements could not be resolved: conflict with php 7.4"],
+    ["uv pip install x", 1, " + package==1.0.", "error: Failed to fetch: `https://pypi.org/simple/x/`"],
+    ["gh run view", 1, "\u2713 step done", "could not find any workflow run: HTTP 404: Not Found"],
+    ["aws s3 sync . s3://b", 1, "upload: ./a to s3://b/a", "fatal error: Unable to locate credentials"],
+    ["psql -f x.sql", 3, "INSERT 0 1", "psql:x.sql:9: ERROR:  relation \"users\" does not exist"],
+  ];
+  it.each(failures)("keeps the decisive line of a failed `%s`", (command, exitCode, progress, cause) => {
+    const lines = Array.from({ length: 240 }, (_, i) => `${progress} ${i}`);
+    for (const at of [0, 120, 240]) {
+      const text = [...lines.slice(0, at), cause, ...lines.slice(at)].join("\n") + "\n";
+      expect(optimizeOutput(base({ command, exitCode, text })).text).toContain(cause);
+    }
+  });
+
+  it("does not answer a failed run of an unknown shape with nothing", () => {
+    const text = Array.from({ length: 60 }, (_, i) => `a line no filter has seen, with number ${i} at its end`).join("\n") + "\n";
+    expect(optimizeOutput(base({ command: "./gradlew build", exitCode: 1, text })).text).toContain("number 59 at its end");
+  });
+
   it("drops git status hints, keeps the paths it lists and says how many it left out", () => {
     const files = Array.from({ length: 60 }, (_, i) => `\tmodified:   src/file-${i}.ts`).join("\n");
     const text = `On branch main\nChanges not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n  (use "git restore <file>..." to discard changes in working directory)\n${files}\n\nno changes added to commit (use "git add" and/or "git commit -a")\n`;

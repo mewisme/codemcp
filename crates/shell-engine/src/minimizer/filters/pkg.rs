@@ -72,7 +72,7 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerO
 	// Success no-op short-circuits, moved here from defs/poetry-install.toml and
 	// defs/uv-sync.toml so they fire regardless of overlay ordering. Each is
 	// scoped per (program, subcommand) so unrelated package managers are
-	// untouched. A non-empty message means ensure_success_visible leaves it
+	// untouched. A non-empty message means ensure_outcome_visible leaves it
 	// as-is (no bare 'OK' rewrite).
 	if exit_code == 0
 		&& let Some(message) = success_up_to_date_short_circuit(ctx, &cleaned)
