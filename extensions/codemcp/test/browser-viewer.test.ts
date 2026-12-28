@@ -392,3 +392,61 @@ describe("long text and modifier keys", () => {
     expect(click(16)).toBeUndefined();
   });
 });
+
+describe("what is left after a view ended", () => {
+  /** A rig whose `viewer.info` answers what the session is like now. */
+  function session() {
+    const now: { info: Json | Error } = { info: { mode: "headless", tabIds: ["t1", "t2"], activeTabId: "t1", status: "ready" } };
+    const c = new ViewerController({
+      request: (m) => {
+        if (m !== "viewer.info") return Promise.resolve(m === "viewer.open" ? { streamId: "vw-1", tabId: "t1" } : {});
+        return now.info instanceof Error ? Promise.reject(now.info) : Promise.resolve(now.info);
+      },
+      log: () => undefined,
+      sink: { state: () => undefined, frame: () => undefined },
+    }, "br-1");
+    const end = async (reason: string): Promise<void> => { c.handleEvent("viewer.ended", { streamId: "vw-1", reason }); await new Promise((res) => setTimeout(res, 0)); };
+    return { c, now, end };
+  }
+  const gone = new ProtocolError("InvalidRequest", "no such browser session");
+
+  it("counts the other tabs of a closed one, also while the closed one is still listed", async () => {
+    const s = session();
+    await s.c.start();
+    await s.end("tab_closed");
+    expect(s.c.state()).toMatchObject({ phase: "ended", reason: "tab_closed", remaining: 1 });
+  });
+  it("says none is left when the closed tab was the only one", async () => {
+    const s = session();
+    await s.c.start();
+    s.now.info = { mode: "headless", tabIds: [], activeTabId: "t1", status: "ready" };
+    await s.end("tab_closed");
+    expect(s.c.state().remaining).toBe(0);
+  });
+  it("says none is left when the session is gone", async () => {
+    const s = session();
+    await s.c.start();
+    s.now.info = gone;
+    await s.end("tab_closed");
+    expect(s.c.state().remaining).toBe(0);
+    await s.c.restart();
+    expect(s.c.state()).toMatchObject({ phase: "unavailable", remaining: 0 });
+  });
+  it("promises nothing when the session cannot be asked", async () => {
+    const s = session();
+    await s.c.start();
+    s.now.info = new ProtocolError("TransportUnavailable", "gateway pipe closed");
+    await s.end("tab_closed");
+    expect(s.c.state().remaining).toBeUndefined();
+    await s.c.restart();
+    expect(s.c.state()).toMatchObject({ phase: "unavailable", remaining: undefined });
+  });
+  it("reconnects to a listed tab when the active one stopped working", async () => {
+    const s = session();
+    await s.c.start();
+    await s.end("tab_closed");
+    s.now.info = { mode: "headless", tabIds: ["t2"], activeTabId: "t1", status: "ready" };
+    await s.c.restart();
+    expect(s.c.state()).toMatchObject({ phase: "streaming", tabs: ["t2"] });
+  });
+});

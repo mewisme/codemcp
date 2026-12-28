@@ -4441,11 +4441,13 @@ export interface Messages {
   "web.tokens.quick_tunnel": undefined;
   "web.tokens.requested_permissions": undefined;
   "web.viewer.a_browser_window_is_open_on_the_computer_that_runs_codemcp_focus_it_to_see_and_use_the_page_nothing_is_streamed_here": undefined;
+  "web.viewer.close": undefined;
   "web.viewer.connecting_to_the_browser": undefined;
   "web.viewer.focus_window": undefined;
   "web.viewer.headed": undefined;
   "web.viewer.headless": undefined;
   "web.viewer.live_picture_of_the_browser_page": undefined;
+  "web.viewer.no_session_left": undefined;
   "web.viewer.nothing_changed": undefined;
   "web.viewer.notice_agent_busy": undefined;
   "web.viewer.notice_control_failed": undefined;
@@ -4453,6 +4455,8 @@ export interface Messages {
   "web.viewer.notice_input_refused": undefined;
   "web.viewer.notice_other_viewer": undefined;
   "web.viewer.notice_unavailable_here": undefined;
+  "web.viewer.one_tab_left": undefined;
+  "web.viewer.open_browser": undefined;
   "web.viewer.reason_closed": undefined;
   "web.viewer.reason_failed": undefined;
   "web.viewer.reason_gateway_gone": undefined;
@@ -4465,9 +4469,11 @@ export interface Messages {
   "web.viewer.session_value": { value: Arg };
   "web.viewer.tab": undefined;
   "web.viewer.tab_of": { index: Arg; total: Arg };
+  "web.viewer.tabs_left": { count: Arg };
   "web.viewer.take_control": undefined;
   "web.viewer.the_agent_is_waiting": undefined;
   "web.viewer.the_agent_keeps_working": undefined;
+  "web.viewer.the_browser_tab_was_closed": undefined;
   "web.viewer.the_live_view_ended": undefined;
   "web.viewer.the_live_view_is_not_available": undefined;
   "web.viewer.the_picture_appears_in_a_moment": undefined;

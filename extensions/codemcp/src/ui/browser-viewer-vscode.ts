@@ -95,6 +95,7 @@ export class BrowserViewers implements vscode.Disposable {
       case "focus": await c.focusWindow(); return;
       case "retry": await c.restart(); return;
       case "close": entry.panel.dispose(); return;
+      case "browser": await vscode.commands.executeCommand("codemcp.controlCenter.open", "browser"); return;
     }
   }
 

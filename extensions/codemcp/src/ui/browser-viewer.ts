@@ -40,6 +40,8 @@ export interface ViewerState {
   controlling: boolean;
   notice: ViewerNotice | undefined;
   reason: EndReason | undefined;
+  /** Tabs the gateway said are still open once the view ended or could not start: 0 means no session is left to watch; undefined means not verified. */
+  remaining: number | undefined;
 }
 
 /** One input event as the page describes it, in frame pixels; the gateway validates it again. `modifiers`: 1 Alt, 2 Control, 4 Shift, 8 Meta. */
@@ -102,7 +104,7 @@ export class ViewerController {
 
   constructor(private readonly d: ViewerDeps, sessionId: string) {
     if (!SESSION_ID.test(sessionId)) throw new Error("not a session id");
-    this.st = { phase: "starting", sessionId, mode: "unknown", tabs: [], tab: "", controlling: false, notice: undefined, reason: undefined };
+    this.st = { phase: "starting", sessionId, mode: "unknown", tabs: [], tab: "", controlling: false, notice: undefined, reason: undefined, remaining: undefined };
   }
 
   state(): ViewerState { return this.st; }
@@ -132,21 +134,24 @@ export class ViewerController {
   private async open(tab: string | undefined): Promise<void> {
     if (this.disposed) return;
     const epoch = ++this.epoch;
-    this.set({ phase: "starting", notice: undefined, reason: undefined, controlling: false });
+    this.set({ phase: "starting", notice: undefined, reason: undefined, remaining: undefined, controlling: false });
     let info: Record<string, unknown>;
     try {
       info = await this.d.request("viewer.info", { sessionId: this.st.sessionId });
     } catch (e) {
-      if (epoch === this.epoch) this.set({ phase: "unavailable", notice: "unavailable_here" });
+      // InvalidRequest: the gateway has no such session for this window. Any other failure says nothing about the session.
+      if (epoch === this.epoch) this.set({ phase: "unavailable", notice: "unavailable_here", remaining: e instanceof ProtocolError && e.code === "InvalidRequest" ? 0 : undefined });
       this.d.log(`viewer: the session could not be read: ${e instanceof Error ? e.message : "error"}`);
       return;
     }
     if (epoch !== this.epoch) return;
     const tabs = tabsOf(info);
     const active = str(info["activeTabId"], 32) ?? "";
-    const wanted = tab !== undefined && tabs.includes(tab) ? tab : active;
+    // The active tab may be one that stopped working and is not listed any more.
+    const wanted = tab !== undefined && tabs.includes(tab) ? tab : tabs.includes(active) ? active : (tabs[0] ?? "");
     const mode: ViewerMode = info["mode"] === "headless" ? "headless" : info["mode"] === "headed" ? "headed" : "unknown";
-    if (info["status"] === "closing") { this.set({ phase: "ended", mode, tabs, tab: wanted, reason: "session_closed" }); return; }
+    if (info["status"] === "closing") { this.set({ phase: "ended", mode, tabs, tab: wanted, reason: "session_closed", remaining: 0 }); return; }
+    if (tabs.length === 0) { this.set({ phase: "unavailable", mode, tabs, tab: wanted, remaining: 0 }); return; }
     if (mode !== "headless") { this.set({ phase: mode === "headed" ? "headed" : "unavailable", mode, tabs, tab: wanted }); return; }
     const early = this.early = new Map<string, { method: string; payload: Record<string, unknown> }>();
     try {
@@ -323,7 +328,25 @@ export class ViewerController {
     this.stream = undefined;
     this.awaiting = undefined;
     this.queue = [];
-    this.set({ phase: "ended", controlling: false, reason, notice: undefined });
+    this.set({ phase: "ended", controlling: false, reason, notice: undefined, remaining: reason === "session_closed" ? 0 : undefined });
+    // Without a gateway or in another workspace there is nothing to ask; "session closed" needs no asking.
+    if (reason !== "session_closed" && reason !== "gateway_gone" && reason !== "workspace_changed") void this.verifyRemaining();
+  }
+
+  /** Asks what is left of the session after its view ended, so the page only offers to reconnect to a tab that exists. */
+  private async verifyRemaining(): Promise<void> {
+    const epoch = this.epoch;
+    let info: Record<string, unknown>;
+    try {
+      info = await this.d.request("viewer.info", { sessionId: this.st.sessionId });
+    } catch (e) {
+      if (epoch === this.epoch && e instanceof ProtocolError && e.code === "InvalidRequest") this.set({ remaining: 0 });
+      return;
+    }
+    if (epoch !== this.epoch) return;
+    // The tab that just closed may still be listed for a moment.
+    const tabs = tabsOf(info).filter((id) => this.st.reason !== "tab_closed" || id !== this.st.tab);
+    this.set({ remaining: info["status"] === "closing" ? 0 : tabs.length });
   }
 
   /** The panel closed: unsubscribe cleanly and never talk to the page again. */
@@ -345,7 +368,8 @@ export type ViewerPageMessage =
   | { type: "tab"; tab: string }
   | { type: "focus" }
   | { type: "retry" }
-  | { type: "close" };
+  | { type: "close" }
+  | { type: "browser" };
 
 /** Strict decoder of what the page may send: the exact shape or nothing. */
 export function decodeViewerMessage(raw: unknown): ViewerPageMessage | undefined {
@@ -356,6 +380,7 @@ export function decodeViewerMessage(raw: unknown): ViewerPageMessage | undefined
     case "focus": return only(o, ["type"]) ? { type: "focus" } : undefined;
     case "retry": return only(o, ["type"]) ? { type: "retry" } : undefined;
     case "close": return only(o, ["type"]) ? { type: "close" } : undefined;
+    case "browser": return only(o, ["type"]) ? { type: "browser" } : undefined;
     case "ack": { const seq = int(o["seq"]); return only(o, ["type", "seq"]) && seq !== undefined ? { type: "ack", seq } : undefined; }
     case "control": return only(o, ["type", "on"]) && typeof o["on"] === "boolean" ? { type: "control", on: o["on"] } : undefined;
     case "tab": { const tab = str(o["tab"], 32); return only(o, ["type", "tab"]) && tab !== undefined && TAB_ID.test(tab) ? { type: "tab", tab } : undefined; }

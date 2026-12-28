@@ -36,7 +36,7 @@ const noticeText = (n: ViewerNotice): string => {
 
 function Card({ icon, title, text, children }: { icon: string; title: string; text: string; children?: React.ReactNode }) {
   return (
-    <div className="cc-empty mx-auto mt-10 max-w-md gap-2" role="status">
+    <div className="cc-empty w-full max-w-md gap-2" role="status">
       <Icon name={icon} className="text-2xl text-muted-foreground" />
       <h1 className="cc-empty-title m-0">{title}</h1>
       <p className="cc-empty-text">{text}</p>
@@ -45,8 +45,33 @@ function Card({ icon, title, text, children }: { icon: string; title: string; te
   );
 }
 
-function Retry() {
-  return <Button onClick={() => { send({ type: "retry" }); }}><Icon name="sync" />{t("web.viewer.try_again")}</Button>;
+/** Fills the space left in the viewer and puts its one card in the middle of it. */
+function Centered({ children }: { children: React.ReactNode }) {
+  return <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4">{children}</div>;
+}
+
+/** Close, and the way on: retry while there may be something to watch, the Browser page once no session is left. */
+function Actions({ s }: { s: ViewerState }) {
+  return (
+    <div className="flex flex-wrap justify-center gap-2 pt-2">
+      <Button variant="outline" onClick={() => { send({ type: "close" }); }}>{t("web.viewer.close")}</Button>
+      {s.remaining === 0
+        ? <Button onClick={() => { send({ type: "browser" }); }}><Icon name="browser" />{t("web.viewer.open_browser")}</Button>
+        : <Button onClick={() => { send({ type: "retry" }); }}><Icon name="sync" />{t("web.viewer.try_again")}</Button>}
+    </div>
+  );
+}
+
+function Ended({ s }: { s: ViewerState }) {
+  const tabClosed = s.reason === "tab_closed" && s.remaining !== 0;
+  let text = reasonText(s.reason);
+  if (s.remaining === 0) text = `${text} ${t("web.viewer.no_session_left")}`;
+  else if (tabClosed && s.remaining !== undefined) text = s.remaining === 1 ? t("web.viewer.one_tab_left") : t("web.viewer.tabs_left", { count: s.remaining });
+  return (
+    <Card icon="debug-disconnect" title={tabClosed ? t("web.viewer.the_browser_tab_was_closed") : t("web.viewer.the_live_view_ended")} text={text}>
+      <Actions s={s} />
+    </Card>
+  );
 }
 
 /** The session and, when it has more than one, the tab being watched. */
@@ -74,19 +99,25 @@ export function ViewerPage() {
   const s = useSyncExternalStore(subscribeState, getState);
   if (!s) return <p className="p-4 text-muted-foreground">{t("web.viewer.connecting_to_the_browser")}</p>;
   switch (s.phase) {
-    case "starting": return <Card icon="sync" title={t("web.viewer.connecting_to_the_browser")} text={t("web.viewer.the_picture_appears_in_a_moment")} />;
+    case "starting": return <div className="flex h-screen flex-col"><Centered><Card icon="sync" title={t("web.viewer.connecting_to_the_browser")} text={t("web.viewer.the_picture_appears_in_a_moment")} /></Centered></div>;
     case "headed":
       return (
-        <div className="flex flex-col">
+        <div className="flex h-screen flex-col">
           <Toolbar s={s} />
-          <Card icon="window" title={t("web.viewer.this_session_has_a_window_of_its_own")} text={t("web.viewer.a_browser_window_is_open_on_the_computer_that_runs_codemcp_focus_it_to_see_and_use_the_page_nothing_is_streamed_here")}>
-            <Button onClick={() => { send({ type: "focus" }); }}><Icon name="window" />{t("web.viewer.focus_window")}</Button>
-            {s.notice !== undefined && <p className="m-0 text-destructive" role="alert">{noticeText(s.notice)}</p>}
-          </Card>
+          <Centered>
+            <Card icon="window" title={t("web.viewer.this_session_has_a_window_of_its_own")} text={t("web.viewer.a_browser_window_is_open_on_the_computer_that_runs_codemcp_focus_it_to_see_and_use_the_page_nothing_is_streamed_here")}>
+              <Button onClick={() => { send({ type: "focus" }); }}><Icon name="window" />{t("web.viewer.focus_window")}</Button>
+              {s.notice !== undefined && <p className="m-0 text-destructive" role="alert">{noticeText(s.notice)}</p>}
+            </Card>
+          </Centered>
         </div>
       );
-    case "unavailable": return <Card icon="warning" title={t("web.viewer.the_live_view_is_not_available")} text={s.notice !== undefined ? noticeText(s.notice) : t("web.viewer.this_session_cannot_be_watched")}><Retry /></Card>;
-    case "ended": return <Card icon="debug-disconnect" title={t("web.viewer.the_live_view_ended")} text={reasonText(s.reason)}><Retry /></Card>;
+    case "unavailable": {
+      let text = s.notice !== undefined ? noticeText(s.notice) : t("web.viewer.this_session_cannot_be_watched");
+      if (s.remaining === 0) text = t("web.viewer.no_session_left");
+      return <div className="flex h-screen flex-col"><Centered><Card icon="warning" title={t("web.viewer.the_live_view_is_not_available")} text={text}><Actions s={s} /></Card></Centered></div>;
+    }
+    case "ended": return <div className="flex h-screen flex-col"><Centered><Ended s={s} /></Centered></div>;
     case "streaming":
       return (
         <div className="@container/viewer flex h-screen min-h-0 flex-col">
