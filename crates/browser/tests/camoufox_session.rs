@@ -80,8 +80,9 @@ async fn open_snapshot_click_type_screenshot_close() {
         .await
         .expect("type");
     assert_eq!(after.title, "clicked");
-    let png = m.screenshot("o", Some(1), &info.id).await.expect("shot");
-    assert!(png.len() > 100);
+    let shot = m.screenshot("o", Some(1), &info.id).await.expect("shot");
+    assert_eq!(shot.mime, "image/png");
+    assert!(shot.data.len() > 100);
     m.close("o", &info.id).await;
     assert_eq!(m.count(), 0);
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;

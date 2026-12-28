@@ -30,8 +30,8 @@ pub use registry::{
     ResourceTemplateDef, ToolDef, is_dynamic_name, parse_resource_uri,
 };
 pub use server::{
-    Backend, BoxFuture, CallCtx, CodeMode, Era, HeaderView, Ingress, McpServer, PromptOutput,
-    Reply, Surface, TaskOp, ToolFailure, ToolOutput,
+    Backend, BoxFuture, CallCtx, CodeMode, Era, HeaderView, Ingress, MAX_RESULT_BYTES, McpServer,
+    PromptOutput, Reply, Surface, TaskOp, ToolFailure, ToolOutput,
 };
 pub use session::SessionStore;
 

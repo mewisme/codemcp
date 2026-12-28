@@ -14,6 +14,11 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "fs"] }
 
+[[test]]
+# Its own executable also stands for a browser that never becomes ready, so it has its own `main`.
+name = "abandoned_open"
+harness = false
+
 [lints]
 workspace = true
 

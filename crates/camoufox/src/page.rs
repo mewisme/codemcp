@@ -110,6 +110,13 @@ impl Page {
             .detached
     }
 
+    /// Whether the tab is gone, now or within `timeout`.
+    pub async fn closes_within(&self, timeout: Duration) -> bool {
+        self.wait_for("tab to close", timeout, |s| s.detached.then_some(()))
+            .await
+            .is_ok()
+    }
+
     /// Current main-frame URL as last reported by the browser.
     pub fn url(&self) -> String {
         self.state
@@ -320,6 +327,11 @@ impl Page {
 
     /// Captures a PNG of the visible viewport (or the whole document with `full_page`).
     pub async fn screenshot(&self, full_page: bool) -> Result<Vec<u8>> {
+        self.capture(full_page, None).await
+    }
+
+    /// Captures the viewport or the whole document as a JPEG of `jpeg_quality` (0-100), or as a PNG without one.
+    pub async fn capture(&self, full_page: bool, jpeg_quality: Option<u8>) -> Result<Vec<u8>> {
         let dims = self
             .evaluate(
                 "({w: Math.max(document.documentElement.scrollWidth, innerWidth), h: Math.max(document.documentElement.scrollHeight, innerHeight), iw: innerWidth, ih: innerHeight})",
@@ -331,15 +343,15 @@ impl Page {
         } else {
             (num("iw"), num("ih"))
         };
-        let reply = self
-            .call(
-                "Page.screenshot",
-                json!({
-                    "mimeType": "image/png",
-                    "clip": {"x": 0, "y": 0, "width": w, "height": h},
-                }),
-            )
-            .await?;
+        let mut params = json!({
+            "mimeType": "image/png",
+            "clip": {"x": 0, "y": 0, "width": w, "height": h},
+        });
+        if let Some(quality) = jpeg_quality {
+            params["mimeType"] = json!("image/jpeg");
+            params["quality"] = json!(quality);
+        }
+        let reply = self.call("Page.screenshot", params).await?;
         let data = reply
             .get("data")
             .and_then(Value::as_str)

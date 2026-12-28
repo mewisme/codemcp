@@ -334,7 +334,8 @@ struct CodeFacade {
     tools: Registry,
 }
 
-const MAX_RESULT_BYTES: usize = 900 * 1024;
+/// Largest serialised tool result; a larger one is refused after the tool ran.
+pub const MAX_RESULT_BYTES: usize = 900 * 1024;
 
 impl McpServer {
     /// Creates a server around a registry and a backend.

@@ -232,8 +232,9 @@ pub fn links_js(limit: usize, offset: usize) -> String {
     )
 }
 
-/// The images of the document; with `include_data` each is fetched in the page and returned as base64 up to `max_bytes`.
-pub fn images_js(limit: usize, include_data: bool, max_bytes: usize) -> String {
+/// The images of the document; with `include_data` each is fetched in the page and returned as base64 up to `max_bytes`
+/// each and `budget` together. An image left out says why in `dataSkipped`.
+pub fn images_js(limit: usize, include_data: bool, max_bytes: usize, budget: usize) -> String {
     format!(
         r#"(async () => {{
   const toB64 = (blob) => new Promise((res, rej) => {{ const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('read failed')); r.readAsDataURL(blob); }});
@@ -247,7 +248,7 @@ pub fn images_js(limit: usize, include_data: bool, max_bytes: usize) -> String {
     if (found.length >= {limit}) break;
   }}
   const out = [];
-  let budget = 4 * 1024 * 1024;
+  let budget = {budget};
   for (const f of found) {{
     const e = {{ src: f.src, alt: f.alt, width: f.width, height: f.height }};
     if ({include_data}) {{
@@ -258,7 +259,8 @@ pub fn images_js(limit: usize, include_data: bool, max_bytes: usize) -> String {
           const blob = await resp.blob();
           e.mimeType = blob.type || 'application/octet-stream';
           e.bytes = blob.size;
-          if (blob.size > {max_bytes} || blob.size > budget) e.dataSkipped = 'max_bytes_exceeded';
+          if (blob.size > {max_bytes}) e.dataSkipped = 'max_bytes_exceeded';
+          else if (blob.size > budget) e.dataSkipped = 'result_full';
           else {{ budget -= blob.size; e.data = await toB64(blob); }}
         }}
       }} catch (err) {{ e.dataSkipped = 'fetch_failed'; }}

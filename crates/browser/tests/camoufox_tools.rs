@@ -72,6 +72,17 @@ async fn site() -> u16 {
                         "text/html",
                         b"<title>slowlink</title><a href=\"/slow\">next</a>".to_vec(),
                     )
+                } else if path.starts_with("/opener") {
+                    (
+                        "text/html",
+                        b"<title>opener</title><a href=\"/two\" target=_blank>blank</a><button onclick=\"window.open('/closer')\">popup</button><button onclick=\"for(let i=0;i<12;i++)window.open('/two')\">many</button>".to_vec(),
+                    )
+                } else if path.starts_with("/closer") {
+                    (
+                        "text/html",
+                        b"<title>closer</title><button onclick=\"window.close()\">bye</button>"
+                            .to_vec(),
+                    )
                 } else if path.starts_with("/pixel.png") {
                     ("image/png", PNG.to_vec())
                 } else if path.starts_with("/hangpage") {
@@ -88,6 +99,19 @@ async fn site() -> u16 {
                 } else {
                     ("text/html", MAIN.as_bytes().to_vec())
                 };
+                // Leads to the same server under another name: another origin.
+                if path == "/" && req.contains("Host: localhost") {
+                    let to = req
+                        .lines()
+                        .find_map(|l| l.strip_prefix("Host: localhost"))
+                        .unwrap_or_default();
+                    let _ = s
+                        .write_all(
+                            format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1{to}/two\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes(),
+                        )
+                        .await;
+                    return;
+                }
                 let extra = if path.starts_with("/dl") {
                     "Content-Disposition: attachment; filename=\"x.bin\"\r\n"
                 } else {
@@ -705,6 +729,112 @@ async fn input_reading_and_script_tools() {
         BrowserError::Denied(_)
     ));
     e.m.close("o", &plain.id).await;
+    let _ = std::fs::remove_dir_all(e.root);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_the_site_opens_are_tabs_of_the_session() {
+    let Some(e) = env("popups", 1).await else {
+        return;
+    };
+    let s = open(&e, "/opener", false).await;
+    let t = tgt(&s.id, None);
+    let ids = |v: &Value| -> Vec<String> {
+        v["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["tabId"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let click = async |tab: Option<&str>, name: &str| {
+        let t = tgt(&s.id, tab);
+        let snap = e.m.snapshot_in(&t, 0, false).await.unwrap();
+        let r = find(&snap, |x| x["name"] == name).to_owned();
+        e.m.click_in(&t, Pick::Ref(&r), None, None).await.unwrap()
+    };
+
+    // A link with a target: the click names the new tab and stays on its own page.
+    let after = click(None, "blank").await;
+    assert_eq!(after.opened_tabs, ["t2"]);
+    assert_eq!(
+        (after.tab_id.as_str(), after.title.as_str()),
+        ("t1", "opener")
+    );
+    assert_eq!(ids(&e.m.list_tabs(&t).await.unwrap()), ["t1", "t2"]);
+    let snap =
+        e.m.snapshot_in(&tgt(&s.id, Some("t2")), 0, false)
+            .await
+            .unwrap();
+    assert_eq!(snap["title"], "two");
+    e.m.close_tab(&tgt(&s.id, Some("t2"))).await.unwrap();
+
+    // A sign-in style window that closes itself: the click in it ends on the page that is left.
+    assert_eq!(click(Some("t1"), "popup").await.opened_tabs, ["t3"]);
+    let back = click(Some("t3"), "bye").await;
+    assert_eq!(
+        (back.tab_id.as_str(), back.title.as_str()),
+        ("t1", "opener")
+    );
+    assert_eq!(ids(&e.m.list_tabs(&t).await.unwrap()), ["t1"]);
+
+    // More pages than a session may have tabs: the rest is closed and counted.
+    let many = click(None, "many").await;
+    assert_eq!(many.opened_tabs.len(), codemcp_browser::MAX_TABS - 1);
+    assert_eq!(many.refused_tabs, 3);
+    assert_eq!(e.m.summaries()[0].tab_ids.len(), codemcp_browser::MAX_TABS);
+    assert!(e.m.new_tab(&t, None).await.is_err(), "the session is full");
+
+    // They end with the session.
+    let pid = e.m.process_id("o", &s.id).unwrap();
+    e.m.close("o", &s.id).await;
+    assert!(!running(pid));
+    let _ = std::fs::remove_dir_all(e.root);
+}
+
+fn running(pid: u32) -> bool {
+    let out = if cfg!(windows) {
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+    } else {
+        std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "pid="])
+            .output()
+    };
+    String::from_utf8_lossy(&out.unwrap().stdout).contains(&pid.to_string())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn local_storage_is_not_written_where_an_origin_redirects_to() {
+    let Some(e) = env("storage-redirect", 1).await else {
+        return;
+    };
+    let s = open(&e, "/two", false).await;
+    let t = tgt(&s.id, None);
+    let asked = e.base.replace("127.0.0.1", "localhost");
+    let items = vec![("token".to_owned(), "S3".to_owned())];
+    let refused = msg(e
+        .m
+        .import_local_storage(&t, &[(asked.clone(), items)])
+        .await
+        .unwrap_err());
+    assert!(
+        refused.contains(&asked) && refused.contains(&e.base) && !refused.contains("S3"),
+        "{refused}"
+    );
+    // The open tab is on the origin the redirect leads to.
+    let left =
+        e.m.evaluate(
+            &t,
+            "localStorage.getItem('token')",
+            Duration::from_secs(10),
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(left["value"], Value::Null);
+    e.m.close("o", &s.id).await;
     let _ = std::fs::remove_dir_all(e.root);
 }
 

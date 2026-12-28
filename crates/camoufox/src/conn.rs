@@ -7,7 +7,7 @@ use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{Mutex, broadcast, oneshot};
+use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 
 /// An unsolicited protocol message.
 #[derive(Debug, Clone)]
@@ -20,6 +20,18 @@ pub struct Event {
     pub params: Value,
 }
 
+/// A page target the browser attached to, with a receiver that has seen nothing the target reported yet.
+pub(crate) struct Attached {
+    pub(crate) session_id: String,
+    pub(crate) target_id: String,
+    /// The target was opened by another page (a link with a target, `window.open`).
+    pub(crate) has_opener: bool,
+    pub(crate) events: broadcast::Receiver<Event>,
+}
+
+/// Who is told about attached targets (nobody until [`Connection::watch_targets`]).
+type Watcher = std::sync::Arc<StdMutex<Option<mpsc::UnboundedSender<Attached>>>>;
+
 type Pending = StdMutex<Option<HashMap<i64, oneshot::Sender<Result<Value>>>>>;
 
 /// Request/response correlation and event fan-out for one browser.
@@ -28,6 +40,7 @@ pub struct Connection {
     pending: std::sync::Arc<Pending>,
     next_id: AtomicI64,
     events: broadcast::Sender<Event>,
+    watcher: Watcher,
 }
 
 /// Largest accepted frame; a larger one means a broken peer.
@@ -42,13 +55,28 @@ impl Connection {
         let pending: std::sync::Arc<Pending> =
             std::sync::Arc::new(StdMutex::new(Some(HashMap::new())));
         let (events, _) = broadcast::channel(4096);
-        tokio::spawn(read_loop(read, pending.clone(), events.clone()));
+        let watcher = Watcher::default();
+        tokio::spawn(read_loop(
+            read,
+            pending.clone(),
+            events.clone(),
+            watcher.clone(),
+        ));
         Self {
             writer: Mutex::new(Box::new(write)),
             pending,
             next_id: AtomicI64::new(1),
             events,
+            watcher,
         }
+    }
+
+    /// Every page target attached from now on. The reader subscribes for each one before it reads the next frame, so
+    /// no event of a page is lost however late the page is taken up. A later call replaces the earlier receiver.
+    pub(crate) fn watch_targets(&self) -> mpsc::UnboundedReceiver<Attached> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.watcher.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+        rx
     }
 
     /// Subscribes to events; lagging receivers see `RecvError::Lagged`.
@@ -129,6 +157,7 @@ async fn read_loop(
     mut read: impl AsyncRead + Unpin,
     pending: std::sync::Arc<Pending>,
     events: broadcast::Sender<Event>,
+    watcher: Watcher,
 ) {
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = vec![0u8; 64 * 1024];
@@ -140,7 +169,7 @@ async fn read_loop(
         buffer.extend_from_slice(&chunk[..n]);
         while let Some(end) = buffer.iter().position(|b| *b == 0) {
             let frame: Vec<u8> = buffer.drain(..=end).collect();
-            dispatch(&frame[..frame.len() - 1], &pending, &events);
+            dispatch(&frame[..frame.len() - 1], &pending, &events, &watcher);
         }
         if buffer.len() > MAX_FRAME {
             break;
@@ -152,7 +181,27 @@ async fn read_loop(
     }
 }
 
-fn dispatch(frame: &[u8], pending: &Pending, events: &broadcast::Sender<Event>) {
+/// Tells the watcher about a new page target.
+fn announce(params: &Value, events: &broadcast::Sender<Event>, watcher: &Watcher) {
+    let info = &params["targetInfo"];
+    let (Some(session), Some(target), Some("page")) = (
+        params["sessionId"].as_str(),
+        info["targetId"].as_str(),
+        info["type"].as_str(),
+    ) else {
+        return;
+    };
+    if let Some(tx) = &*watcher.lock().unwrap_or_else(|e| e.into_inner()) {
+        let _ = tx.send(Attached {
+            session_id: session.to_owned(),
+            target_id: target.to_owned(),
+            has_opener: info["openerId"].is_string(),
+            events: events.subscribe(),
+        });
+    }
+}
+
+fn dispatch(frame: &[u8], pending: &Pending, events: &broadcast::Sender<Event>, watcher: &Watcher) {
     let Ok(message) = serde_json::from_slice::<Value>(frame) else {
         return;
     };
@@ -178,6 +227,9 @@ fn dispatch(frame: &[u8], pending: &Pending, events: &broadcast::Sender<Event>) 
         return;
     }
     if let Some(method) = message.get("method").and_then(Value::as_str) {
+        if method == "Browser.attachedToTarget" {
+            announce(&message["params"], events, watcher);
+        }
         let _ = events.send(Event {
             session_id: message
                 .get("sessionId")

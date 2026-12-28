@@ -306,7 +306,7 @@ async fn crashes_leave_no_private_data_and_keep_persisted_data() {
     assert_eq!(reaped, vec![private.id.clone()]);
     assert_eq!(private_entries(&root), 0);
 
-    // The whole gateway dies mid-session: its browsers die with it (kill-on-close), the files are left behind.
+    // Sessions nobody closes (the manager is gone): the browsers die with them, and so do the disposable files.
     let left = m.open(spec("c", &url)).await.expect("left behind");
     assert_eq!(private_entries(&root), 1);
     let pid_left = m.process_id("c", &left.id).unwrap();
@@ -314,11 +314,16 @@ async fn crashes_leave_no_private_data_and_keep_persisted_data() {
     drop(m);
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert!(!alive(pid_left) && !alive(pid_durable));
-    assert_eq!(
-        private_entries(&root),
-        1,
-        "crash leaves the disposable profile"
-    );
+    for _ in 0..50 {
+        if private_entries(&root) == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(private_entries(&root), 0);
+    // A gateway process that is killed cleans nothing up: its disposable profile stays on disk.
+    let orphan = root.join("profiles").join("private").join("pt_orphan");
+    std::fs::create_dir_all(&orphan).unwrap();
     // The next start sweeps it, keeps the durable profile and lets the durable profile be opened again.
     let m2 = manager(&root, exe);
     assert_eq!(private_entries(&root), 0, "swept at startup");

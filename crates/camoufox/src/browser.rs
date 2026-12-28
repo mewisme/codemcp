@@ -43,6 +43,34 @@ pub struct Browser {
     user_agent: String,
     persistent: bool,
     downloads: Arc<std::sync::Mutex<Vec<Value>>>,
+    own: Arc<OwnTargets>,
+}
+
+/// Targets this client asked for, so a page something else opened can be told apart from them.
+#[derive(Default)]
+struct OwnTargets {
+    /// Held (shared) while a tab is being opened: its id is known only once the browser answered.
+    opening: tokio::sync::RwLock<()>,
+    ids: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+impl OwnTargets {
+    fn ids(&self) -> std::sync::MutexGuard<'_, std::collections::HashSet<String>> {
+        self.ids
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Kills a browser whose launch was abandoned: nobody else would end the process.
+struct KillUnlessReady(Option<Process>);
+
+impl Drop for KillUnlessReady {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 {
+            p.kill_tree();
+        }
+    }
 }
 
 impl Browser {
@@ -71,6 +99,7 @@ impl Browser {
             env: options.env.clone(),
         })?;
         let process = spawned.process.clone();
+        let mut abandoned = KillUnlessReady(Some(process.clone()));
 
         let (ready_tx, mut ready_rx) = watch::channel(false);
         let stdout = spawned.stdout;
@@ -98,7 +127,6 @@ impl Browser {
                 .await
                 .is_err()
             {
-                process.kill_tree();
                 return Err(Error::Timeout("the browser did not open its pipe".into()));
             }
         }
@@ -121,13 +149,7 @@ impl Browser {
                 .await
         }
         .await;
-        let info = match handshake {
-            Ok(info) => info,
-            Err(error) => {
-                process.kill_tree();
-                return Err(error);
-            }
-        };
+        let info = handshake?;
         let text = |k: &str| {
             info.get(k)
                 .and_then(Value::as_str)
@@ -136,6 +158,7 @@ impl Browser {
         };
         let downloads = Arc::new(std::sync::Mutex::new(Vec::new()));
         track_downloads(&conn, downloads.clone());
+        abandoned.0 = None;
         Ok(Self {
             conn,
             process,
@@ -143,6 +166,7 @@ impl Browser {
             user_agent: text("userAgent"),
             persistent: options.persistent,
             downloads,
+            own: Arc::default(),
         })
     }
 
@@ -205,6 +229,29 @@ impl Browser {
         self.conn.call(None, method, params, COMMAND_TIMEOUT).await
     }
 
+    /// Pages that open from now on without [`Self::new_page`] or [`Self::new_page_in`]: links that open a new tab,
+    /// `window.open`, windows a person opens. The channel ends with the browser; a later call replaces the earlier one.
+    pub fn opened_pages(&self) -> tokio::sync::mpsc::UnboundedReceiver<Page> {
+        let mut targets = self.conn.watch_targets();
+        let (conn, own) = (Arc::downgrade(&self.conn), self.own.clone());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(t) = targets.recv().await {
+                if !t.has_opener {
+                    drop(own.opening.write().await);
+                    if own.ids().remove(&t.target_id) {
+                        continue;
+                    }
+                }
+                let Some(conn) = conn.upgrade() else { return };
+                if tx.send(Page::attach(conn, t.session_id, t.events)).is_err() {
+                    return;
+                }
+            }
+        });
+        rx
+    }
+
     /// Subscribes to browser-wide events (downloads, targets).
     pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<crate::conn::Event> {
         self.conn.subscribe()
@@ -233,15 +280,20 @@ impl Browser {
         if let Some(id) = context_id {
             params["browserContextId"] = Value::String(id);
         }
-        let reply = self
-            .conn
-            .call(None, "Browser.newPage", params, COMMAND_TIMEOUT)
-            .await?;
-        let target = reply
-            .get("targetId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::Protocol("newPage returned no targetId".into()))?
-            .to_owned();
+        let target = {
+            let _opening = self.own.opening.read().await;
+            let reply = self
+                .conn
+                .call(None, "Browser.newPage", params, COMMAND_TIMEOUT)
+                .await?;
+            let target = reply
+                .get("targetId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| Error::Protocol("newPage returned no targetId".into()))?
+                .to_owned();
+            self.own.ids().insert(target.clone());
+            target
+        };
         let wait = async {
             loop {
                 match events.recv().await {

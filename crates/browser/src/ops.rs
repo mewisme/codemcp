@@ -7,7 +7,7 @@
 
 use crate::driver::CfTab;
 use crate::error::BrowserError;
-use crate::manager::{Manager, Pick, Session, SessionInfo, Tgt, valid_selector};
+use crate::manager::{MAX_IMAGE_BYTES, Manager, Pick, Session, SessionInfo, Tgt, valid_selector};
 use crate::page::{
     CONSENT_JS, ElementRef, images_js, links_js, ref_names_js, scroll_js, select_js, snapshot_js,
     table_rows_js, valid_ref,
@@ -91,29 +91,129 @@ fn prune_tree(node: &Value, depth: usize, budget: &mut usize) -> Value {
     Value::Object(out)
 }
 
+/// Whether `c` can only group digits: an apostrophe or one of the spaces that never break.
+fn groups_only(c: char) -> bool {
+    matches!(c, '\'' | '\u{2019}' | '\u{a0}' | '\u{202f}' | '\u{2009}')
+}
+
+/// Whether the lengths of digit groups are those of a grouped number: 1,234,567 or, as in India, 12,34,567.
+fn grouped(groups: &[&str]) -> bool {
+    let [first, middle @ .., last] = groups else {
+        return false;
+    };
+    (1..=3).contains(&first.len())
+        && !first.starts_with('0')
+        && last.len() == 3
+        && (middle.iter().all(|g| g.len() == 3)
+            || (first.len() <= 2 && middle.iter().all(|g| g.len() == 2)))
+}
+
+/// Reads digits with separators between them as plain `digits[.digits]`; `None` when the separators fit no number (a
+/// version, a date). A lone comma groups when exactly three digits follow (1,234) and is a decimal comma otherwise
+/// (12,50); a lone point is always a decimal point.
+fn plain_number(run: &str) -> Option<String> {
+    let groups: Vec<&str> = run.split(|c: char| !c.is_ascii_digit()).collect();
+    let marks: Vec<char> = run.chars().filter(|c| !c.is_ascii_digit()).collect();
+    let Some((&last, earlier)) = marks.split_last() else {
+        return Some(run.to_owned());
+    };
+    let decimal = if earlier.is_empty() {
+        last == '.' || (last == ',' && !grouped(&groups))
+    } else {
+        !groups_only(last) && !earlier.contains(&last)
+    };
+    let (whole, fraction) = if decimal {
+        let (fraction, whole) = groups.split_last()?;
+        (whole, Some(*fraction))
+    } else {
+        (groups.as_slice(), None)
+    };
+    let same = marks[..whole.len() - 1].windows(2).all(|w| w[0] == w[1]);
+    if whole.len() > 1 && !(same && grouped(whole)) {
+        return None;
+    }
+    let whole = whole.concat();
+    Some(match fraction {
+        Some(f) => format!("{whole}.{f}"),
+        None => whole,
+    })
+}
+
+/// Whether the text before a number makes it negative: a minus that stands for a sign (`-5`, `- 5`, `-$5`, `$-5`), not
+/// one between two words (`item-5`).
+fn negative(before: &str) -> bool {
+    let currency =
+        |c: char| !c.is_alphanumeric() && !c.is_whitespace() && c != '-' && c != '\u{2212}';
+    matches!(before.trim_end(), "-" | "\u{2212}")
+        || before
+            .trim_end_matches(currency)
+            .strip_suffix(['-', '\u{2212}'])
+            .is_some_and(|b| !b.ends_with(char::is_alphanumeric))
+}
+
+/// The one number of a text, with its currency or unit ignored, as `[-]digits[.digits][e±digits]`. `None` when the text
+/// holds none, more than one (a range, `5 of 10`, a date), or something that is not a plain number.
+fn only_number(text: &str) -> Option<String> {
+    let start = text.find(|c: char| c.is_ascii_digit())?;
+    let mut end = start;
+    while let Some(c) = text[end..].chars().next() {
+        let next = end + c.len_utf8();
+        let joins = matches!(c, '.' | ',') || groups_only(c);
+        if c.is_ascii_digit() || (joins && text[next..].starts_with(|c: char| c.is_ascii_digit())) {
+            end = next;
+        } else {
+            break;
+        }
+    }
+    let mut number = plain_number(&text[start..end])?;
+    let mut before = &text[..start];
+    // `.5`
+    if let Some(b) = before.strip_suffix('.')
+        && !number.contains('.')
+        && !b.ends_with(char::is_alphanumeric)
+    {
+        number.insert_str(0, "0.");
+        before = b;
+    }
+    let mut rest = &text[end..];
+    if let Some(e) = rest.strip_prefix(['e', 'E']) {
+        let digits = e.strip_prefix(['+', '-']).unwrap_or(e);
+        let n = digits.bytes().take_while(u8::is_ascii_digit).count();
+        if n > 0 && !digits[n..].starts_with(char::is_alphanumeric) {
+            number.push('e');
+            number.push_str(&e[..e.len() - digits.len() + n]);
+            rest = &digits[n..];
+        }
+    }
+    if rest.contains(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    if negative(before) {
+        number.insert(0, '-');
+    }
+    Some(number)
+}
+
+/// A number without a fraction (`12` and `12.00`, not `12.5`).
+fn whole_number(number: &str) -> Option<i64> {
+    let digits = match number.split_once('.') {
+        Some((whole, fraction)) if fraction.bytes().all(|b| b == b'0') => whole,
+        _ => number,
+    };
+    digits.parse().ok()
+}
+
 /// Converts a raw value to the JSON type a schema property asks for; `None` when it does not fit.
 fn coerce(raw: &str, ty: Option<&str>) -> Option<Value> {
     let t = raw.trim();
     match ty {
         None | Some("string") => Some(json!(t)),
-        Some("number") => {
-            let cleaned: String = t
-                .chars()
-                .filter(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
-                .collect();
-            cleaned
-                .parse::<f64>()
-                .ok()
-                .filter(|f| f.is_finite())
-                .map(|f| json!(f))
-        }
-        Some("integer") => {
-            let cleaned: String = t
-                .chars()
-                .filter(|c| c.is_ascii_digit() || *c == '-')
-                .collect();
-            cleaned.parse::<i64>().ok().map(|i| json!(i))
-        }
+        Some("number") => only_number(t)?
+            .parse::<f64>()
+            .ok()
+            .filter(|f| f.is_finite())
+            .map(|f| json!(f)),
+        Some("integer") => whole_number(&only_number(t)?).map(|i| json!(i)),
         Some("boolean") => match t.to_ascii_lowercase().as_str() {
             "true" | "yes" | "1" => Some(json!(true)),
             "false" | "no" | "0" => Some(json!(false)),
@@ -246,6 +346,7 @@ impl Manager {
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
         let c = &s.conn;
+        c.sweep();
         if c.tab_list().len() >= MAX_TABS {
             return Err(BrowserError::Capacity(format!(
                 "a session may have at most {MAX_TABS} tabs; close one first"
@@ -277,6 +378,9 @@ impl Manager {
         let active = c.active_id();
         let mut out = Vec::new();
         for tab in c.tab_list() {
+            if tab.page.is_closed() {
+                continue;
+            }
             let r = tokio::time::timeout(
                 Duration::from_secs(3),
                 tab.page
@@ -317,6 +421,7 @@ impl Manager {
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
         let c = &s.conn;
+        c.sweep();
         let tab = c
             .tab(id)
             .ok_or_else(|| invalid("no such tab in this session"))?;
@@ -769,7 +874,7 @@ impl Manager {
     }
 
     /// The images of the document; with `include_data` each is fetched inside the page (its cookies apply) and
-    /// returned as base64 up to `max_bytes` each and 4 MiB together.
+    /// returned as base64 up to `max_bytes` each and [`MAX_IMAGE_BYTES`] together; an image left out says why.
     pub async fn images(
         &self,
         t: &Tgt<'_>,
@@ -781,7 +886,8 @@ impl Manager {
             let js = images_js(
                 limit.clamp(1, 20),
                 include_data,
-                max_bytes.clamp(1, 2 * 1024 * 1024),
+                max_bytes.clamp(1, MAX_IMAGE_BYTES),
+                MAX_IMAGE_BYTES,
             );
             let r = self
                 .read(&s, tab.page.evaluate_raw(&js, Duration::from_secs(60)))
@@ -980,8 +1086,9 @@ impl Manager {
         Ok(n)
     }
 
-    /// Seeds localStorage for http(s) origins by visiting each origin in a short-lived tab of the session. The values
-    /// are credentials-grade data: they are never echoed.
+    /// Seeds localStorage for http(s) origins by visiting each origin in a short-lived tab of the session. An origin that
+    /// redirects to another one fails the call before anything is written there. The values are credentials-grade data:
+    /// they are never echoed.
     pub async fn import_local_storage(
         &self,
         t: &Tgt<'_>,
@@ -1011,12 +1118,13 @@ impl Manager {
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
         let c = &s.conn;
+        c.sweep();
         if c.tab_list().len() >= MAX_TABS {
             return Err(BrowserError::Capacity("close a tab first".to_owned()));
         }
         let mut total = 0;
         let previous = c.active_id();
-        for (origin, items) in origins {
+        for (done, (origin, items)) in origins.iter().enumerate() {
             self.fence_effect(&s).await?;
             let tab = self
                 .cancellable(&s, async {
@@ -1024,22 +1132,33 @@ impl Manager {
                 })
                 .await?;
             let result = async {
-                self.effect(&s, tab.page.goto(&format!("{}/", origin.trim_end_matches('/')), Duration::from_secs(30)))
+                let site = format!("{}/", origin.trim_end_matches('/'));
+                self.effect(&s, tab.page.goto(&site, Duration::from_secs(30)))
                     .await?;
                 let list: Vec<[&str; 2]> = items.iter().map(|(k, v)| [k.as_str(), v.as_str()]).collect();
+                // Compared and written in one script: the page cannot move to another origin in between.
                 let js = format!(
-                    "(() => {{ for (const [k, v] of {}) localStorage.setItem(k, v); return localStorage.length; }})()",
-                    serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned())
+                    "(() => {{ if (location.origin !== new URL({}).origin) return location.origin; for (const [k, v] of {}) localStorage.setItem(k, v); return true; }})()",
+                    json!(site),
+                    json!(list)
                 );
-                self.effect(&s, tab.page.evaluate(&js)).await.map(|_| ())
+                let written = self.effect(&s, tab.page.evaluate(&js)).await?;
+                if written != true {
+                    return Err(BrowserError::Refused(format!(
+                        "{origin} leads to {}, so nothing was written for it ({done} of {} origins were seeded before it); name the origin the site really uses",
+                        written.as_str().unwrap_or("another origin"),
+                        origins.len()
+                    )));
+                }
+                Ok(())
             }
             .await;
             let _ = tab.page.close().await;
             c.drop_tab(&tab.id);
+            c.set_active(&previous);
             result?;
             total += items.len();
         }
-        c.set_active(&previous);
         Ok(total)
     }
 
@@ -1187,37 +1306,7 @@ impl Manager {
                 .ok_or_else(|| invalid("no such tab in this session"))?,
             None => c.active_tab(),
         };
-        let requests = tab.page.observed(|o| o.requests());
-        let strip = |u: &str| u.split(['?', '#']).next().unwrap_or("").to_owned();
-        let pairs = |h: &Value| -> Vec<Value> {
-            h.as_object()
-                .into_iter()
-                .flatten()
-                .map(|(k, v)| json!({"name": k, "value": v}))
-                .collect()
-        };
-        let entries: Vec<Value> = requests
-            .iter()
-            .map(|r| {
-                let at = r["atMs"].as_u64().unwrap_or(0);
-                let done = r["finishedAtMs"].as_u64().unwrap_or(at);
-                json!({
-                    "startedDateTime": format!("+{at}ms"),
-                    "time": done.saturating_sub(at),
-                    "request": {"method": r["method"], "url": strip(r["url"].as_str().unwrap_or("")), "httpVersion": r["protocol"].as_str().unwrap_or(""),
-                                "headers": pairs(&r["requestHeaders"]), "queryString": [], "cookies": [], "headersSize": -1, "bodySize": -1},
-                    "response": {"status": r["status"].as_u64().unwrap_or(0), "statusText": r["statusText"].as_str().unwrap_or(""),
-                                 "httpVersion": r["protocol"].as_str().unwrap_or(""), "headers": pairs(&r["responseHeaders"]), "cookies": [],
-                                 "content": {"size": r["bodySize"].as_u64().unwrap_or(0), "mimeType": r["responseHeaders"]["content-type"].as_str().unwrap_or("")},
-                                 "redirectURL": "", "headersSize": -1, "bodySize": r["bodySize"].as_i64().unwrap_or(-1)},
-                    "cache": {}, "timings": {"send": 0, "wait": done.saturating_sub(at), "receive": 0},
-                    "_failed": r["failed"],
-                })
-            })
-            .collect();
-        Ok(
-            json!({"log": {"version": "1.2", "creator": {"name": "codemcp", "version": "1"}, "pages": [], "entries": entries}}),
-        )
+        Ok(har_document(&tab.page.observed(|o| o.requests())))
     }
 
     /// Downloads the session's browser reported.
@@ -1232,5 +1321,112 @@ impl Manager {
                             "url": d["url"].as_str().map(|u| u.split(['?', '#']).next().unwrap_or("").to_owned())}))
             .collect();
         Ok(json!({"downloads": rows, "untrusted": true}))
+    }
+}
+
+/// Recorded requests as a HAR 1.2 document, without query strings.
+fn har_document(requests: &[Value]) -> Value {
+    let strip = |u: &str| u.split(['?', '#']).next().unwrap_or("").to_owned();
+    let pairs = |h: &Value| -> Vec<Value> {
+        h.as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| json!({"name": k, "value": v}))
+            .collect()
+    };
+    let entries: Vec<Value> = requests
+        .iter()
+        .map(|r| {
+            let at = r["atMs"].as_u64().unwrap_or(0);
+            let done = r["finishedAtMs"].as_u64().unwrap_or(at);
+            json!({
+                "startedDateTime": format!("+{at}ms"),
+                "time": done.saturating_sub(at),
+                "request": {"method": r["method"], "url": strip(r["url"].as_str().unwrap_or("")), "httpVersion": r["protocol"].as_str().unwrap_or(""),
+                            "headers": pairs(&r["requestHeaders"]), "queryString": [], "cookies": [], "headersSize": -1, "bodySize": -1},
+                "response": {"status": r["status"].as_u64().unwrap_or(0), "statusText": r["statusText"].as_str().unwrap_or(""),
+                             "httpVersion": r["protocol"].as_str().unwrap_or(""), "headers": pairs(&r["responseHeaders"]), "cookies": [],
+                             "content": {"size": r["bodySize"].as_u64().unwrap_or(0), "mimeType": r["responseHeaders"]["content-type"].as_str().unwrap_or("")},
+                             "redirectURL": "", "headersSize": -1, "bodySize": r["bodySize"].as_i64().unwrap_or(-1)},
+                "cache": {}, "timings": {"send": 0, "wait": done.saturating_sub(at), "receive": 0},
+                "_failed": r["failed"],
+            })
+        })
+        .collect();
+    json!({"log": {"version": "1.2", "creator": {"name": "codemcp", "version": "1"}, "pages": [], "entries": entries}})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codemcp_camoufox::observe::Observed;
+
+    #[test]
+    fn a_number_is_read_whole_or_not_at_all() {
+        // (text, as number, as integer)
+        let table: &[(&str, Value, Value)] = &[
+            // Currency and units.
+            ("12", json!(12.0), json!(12)),
+            ("$12.50", json!(12.5), Value::Null),
+            ("$12.00", json!(12.0), json!(12)),
+            ("10 EUR", json!(10.0), json!(10)),
+            ("10EUR", json!(10.0), json!(10)),
+            ("5kg each", json!(5.0), json!(5)),
+            ("Price: 3 e", json!(3.0), json!(3)),
+            ("75%", json!(75.0), json!(75)),
+            ("Only 7.", json!(7.0), json!(7)),
+            ("rating .5", json!(0.5), Value::Null),
+            // Group separators and decimal commas.
+            ("1,234", json!(1234.0), json!(1234)),
+            ("1,234,567.89", json!(1_234_567.89), Value::Null),
+            ("1.234.567", json!(1_234_567.0), json!(1_234_567)),
+            ("1.234,56 €", json!(1234.56), Value::Null),
+            ("1\u{202f}234,50", json!(1234.5), Value::Null),
+            ("1'234.00", json!(1234.0), json!(1234)),
+            ("12,34,567", json!(1_234_567.0), json!(1_234_567)),
+            ("12,50", json!(12.5), Value::Null),
+            ("0,125", json!(0.125), Value::Null),
+            // Signs and exponents.
+            ("-5", json!(-5.0), json!(-5)),
+            ("- 5", json!(-5.0), json!(-5)),
+            ("-$5.25", json!(-5.25), Value::Null),
+            ("$-5", json!(-5.0), json!(-5)),
+            ("\u{2212}3 °C", json!(-3.0), json!(-3)),
+            ("item-5", json!(5.0), json!(5)),
+            ("1.5e3", json!(1500.0), Value::Null),
+            // More than one number, or none.
+            ("5 of 10", Value::Null, Value::Null),
+            ("10-20", Value::Null, Value::Null),
+            ("$5 - $10", Value::Null, Value::Null),
+            ("2024-05-01", Value::Null, Value::Null),
+            ("1.2.3", Value::Null, Value::Null),
+            ("3:45", Value::Null, Value::Null),
+            ("1 234", Value::Null, Value::Null),
+            ("free", Value::Null, Value::Null),
+            ("", Value::Null, Value::Null),
+        ];
+        for (text, number, integer) in table {
+            let read = |ty| coerce(text, Some(ty)).unwrap_or(Value::Null);
+            assert_eq!(&read("number"), number, "number in {text:?}");
+            assert_eq!(&read("integer"), integer, "integer in {text:?}");
+        }
+    }
+
+    #[test]
+    fn a_har_document_holds_no_query_string_anywhere() {
+        let mut o = Observed::default();
+        o.apply(
+            "Network.requestWillBeSent",
+            &json!({"requestId": "1", "method": "GET", "url": "https://a.test/in?code=S3",
+                "headers": [{"name": "Referer", "value": "https://a.test/reset?t=S3"}]}),
+        );
+        o.apply(
+            "Network.responseReceived",
+            &json!({"requestId": "1", "status": 302, "statusText": "Found",
+                "headers": [{"name": "Location", "value": "https://b.test/cb?code=S3#S3"}]}),
+        );
+        let har = har_document(&o.requests()).to_string();
+        assert!(har.contains("https://b.test/cb"), "{har}");
+        assert!(!har.contains('?') && !har.contains("S3"), "{har}");
     }
 }

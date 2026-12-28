@@ -547,6 +547,120 @@ async fn profiles_flow(exe: String) {
     g.shutdown().await;
 }
 
+/// Bytes of one picture of the picture page: under the per-image default, and three of them over one answer.
+const PICTURE: usize = 250_000;
+
+/// `/`: noise that no PNG can compress, two screens high. `/tall`: longer than any one picture. `/pictures`: three
+/// images.
+fn picture_site() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            std::thread::spawn(move || {
+                let mut b = [0u8; 4096];
+                let n = s.read(&mut b).unwrap_or(0);
+                let req = String::from_utf8_lossy(&b[..n]).to_string();
+                let (kind, body) = if req.starts_with("GET /img") {
+                    ("image/png", vec![7u8; PICTURE])
+                } else if req.starts_with("GET /pictures") {
+                    let page = "<title>p</title><img src=/img1><img src=/img2><img src=/img3>";
+                    ("text/html", page.into())
+                } else if req.starts_with("GET /tall") {
+                    (
+                        "text/html",
+                        "<title>t</title><div style='height:40000px'>x</div>".into(),
+                    )
+                } else {
+                    let page = "<title>n</title><body style='margin:0'><script>const c=document.createElement('canvas');c.width=1200;c.height=1500;const x=c.getContext('2d');const d=x.createImageData(1200,1500);for(let i=0;i<d.data.length;i++)d.data[i]=i%4===3?255:Math.random()*256;x.putImageData(d,0,0);document.body.append(c)</script>";
+                    ("text/html", page.into())
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(&body);
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pictures_that_exceed_a_result_are_shrunk_or_named_never_lost() {
+    let Some(exe) = exe() else { return };
+    within(pictures_flow(exe)).await;
+}
+
+async fn pictures_flow(exe: String) {
+    let dir = temp_state_dir("browser-cf-pictures");
+    let g = start(cfg(&dir)).await.unwrap();
+    let (r, _) = window();
+    let w = Client::connect(&dir, "wa", r).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let cfgr = w
+        .request(
+            "browser.configure",
+            json!({"camoufoxExecutable": exe, "allowPrivateNetwork": true}),
+        )
+        .await;
+    assert!(cfgr.error.is_none(), "{cfgr:?}");
+    let m = endpoint_of(&dir);
+    let base = picture_site();
+    let o = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
+    let sid = o["structuredContent"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let shot = tool(
+        &m,
+        "browser_screenshot",
+        json!({"sessionId": sid, "fullPage": true}),
+    )
+    .await;
+    assert_eq!(shot["isError"], false, "{}", code(&shot));
+    assert_eq!(shot["content"][0]["mimeType"], "image/jpeg");
+    assert_eq!(shot["structuredContent"]["mimeType"], "image/jpeg");
+
+    let go = async |path: &str| {
+        let to = json!({"sessionId": sid, "url": format!("{base}{path}")});
+        assert_eq!(tool(&m, "browser_navigate", to).await["isError"], false);
+    };
+    go("/tall").await;
+    let long = tool(
+        &m,
+        "browser_screenshot",
+        json!({"sessionId": sid, "fullPage": true}),
+    )
+    .await;
+    let why = long["structuredContent"]["error"]["message"]
+        .as_str()
+        .unwrap_or("");
+    assert!(why.contains("without fullPage"), "{why}");
+
+    go("/pictures").await;
+    let imgs = tool(
+        &m,
+        "browser_images",
+        json!({"sessionId": sid, "includeData": true}),
+    )
+    .await;
+    assert_eq!(imgs["isError"], false, "{}", code(&imgs));
+    let content = imgs["content"].as_array().unwrap();
+    assert_eq!(content.iter().filter(|c| c["type"] == "image").count(), 2);
+    assert_eq!(
+        imgs["structuredContent"]["images"][2]["dataSkipped"],
+        "result_full"
+    );
+    let text = content[0]["text"].as_str().unwrap();
+    assert!(text.contains("1 image(s) were left out"), "{text}");
+    g.shutdown().await;
+}
+
 /// Earlier releases signed their web agents in with a profile of its own kind. It may still be there, with sign-ins in it:
 /// no client reaches it and the owner can delete it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -588,7 +702,16 @@ async fn a_leftover_sign_in_profile_is_out_of_reach_of_clients_and_the_owner_del
         )
         .await;
     assert!(grant.error.is_some());
+    let before = w.request("profiles.list", json!({})).await.payload;
+    let mode = w
+        .request(
+            "profiles.setMode",
+            json!({"profileId": "pm_old", "headless": false, "restart": true}),
+        )
+        .await;
+    assert!(mode.error.is_some(), "{mode:?}");
     let list = w.request("profiles.list", json!({})).await.payload;
+    assert_eq!(list, before, "a refused change changes nothing");
     assert_eq!(list["profiles"][0]["kind"], "managed-agent", "{list}");
     let unconfirmed = w
         .request("profiles.delete", json!({"profileId": "pm_old"}))

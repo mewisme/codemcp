@@ -69,17 +69,21 @@ Everything from a page (visible text, element names, titles, links, console line
 - `browser_snapshot`: URL, title, page text, interactive elements with refs `e1`, `e2`, ... and table ids. Long text is paged with `offset`.
 - `browser_actionables`, `browser_links`, `browser_images`, `browser_table_rows`, `browser_extract`, `browser_ax`, `browser_screenshot`, `browser_console`, `browser_network`, `browser_downloads` read without changing anything; `browser_emulate` changes colour scheme, motion, media, time zone and locale; `browser_export_har` saves recorded requests to the user's exports folder.
 - A **ref** belongs to one tab and one snapshot. A new snapshot (or `browser_actionables`), a navigation or a reload makes older refs fail; snapshot again.
-- URLs in results drop query and fragment where they identify the page; network records never include credential headers.
+- `browser_extract` reads a number only when the element's name holds exactly one: `$12.50` is 12.5, `1,234` is 1234, `5 of 10` is null, and `integer` gives null for a value with a fraction. Read the name as `string` when you need the parts.
+- `browser_screenshot` returns a JPEG when the PNG would be too large. A page longer than 32767 pixels, or one too detailed even as a JPEG, fails with what to do instead: leave out `fullPage` and scroll.
+- `browser_images` with `includeData` returns at most 614400 bytes of images in one answer; `dataSkipped` says why an image has no bytes.
+- URLs in results drop query and fragment where they identify the page; network records and HAR files never include credential headers, and the addresses in their other headers have no query or fragment.
 
 ## Acting
 - Only `http` and `https` URLs without embedded credentials are accepted. `file:`, `chrome:`, `devtools:`, `javascript:`, `data:` and `view-source:` are refused.
 - Navigation and uploads are network operations; clicks, keys, scrolling, drags and the like are control; both follow the permission mode. Reading and closing never ask.
 - Input is real mouse and keyboard input. `browser_click` takes one of `ref`, `selector` or `coordinates`; `expectedRole` and `expectedName` make it refuse a target that changed. `browser_type` takes at most 300 characters per call, because the owner is shown all of it before it is typed.
+- When a click or a submit makes the page open another page, the result names it in `openedTabs`. It is a tab of the session but not the active one: pass its `tabId`. Pages beyond the tab limit are closed (`closedNewTabs`).
 - Dialogs never block the page: by default alerts are accepted and confirms dismissed; `browser_console` lists them.
 
 ## Scripts and credentials (privileged)
 - `browser_evaluate` and `browser_init_script` run your JavaScript. By default they run in an isolated world that sees the DOM but not variables the page defined; `mainWorld` (only for a session opened with it) runs where the page can observe and tamper with the script. The permission mode decides whether the user is asked; a prompt shows the complete script and covers that one call only.
-- `browser_export_storage_state` writes cookies and localStorage to a file in the user's exports folder and returns counts only. `browser_import_cookies` and `browser_upload` read plain file names from the user's cookies and uploads folders, never paths. `browser_import_local_storage` takes values from you. None of these ever returns a cookie or storage value.
+- `browser_export_storage_state` writes cookies and localStorage to a file in the user's exports folder and returns counts only. `browser_import_cookies` and `browser_upload` read plain file names from the user's cookies and uploads folders, never paths. `browser_import_local_storage` takes values from you and fails, writing nothing there, for an origin that redirects to another one. None of these ever returns a cookie or storage value.
 
 ## Login
 The user signs in themselves in a visible window. Typing into a password field is refused and password values are never read. There is no MFA, CAPTCHA, passkey or bot-check automation. If a page needs a login, ask the user to sign in (or to grant a profile that already is), then `browser_snapshot` again.

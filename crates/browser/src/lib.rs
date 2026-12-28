@@ -18,8 +18,8 @@ pub use adapter::{AdapterStatus, BoxFut, Cap, Capabilities};
 pub use codemcp_camoufox::ScreencastOptions;
 pub use error::BrowserError;
 pub use manager::{
-    Config, CurrentGeneration, Manager, OpenExtras, OpenSpec, Pick, ProfileChoice, SessionInfo,
-    SessionSummary, Settings, Snapshot, Tgt,
+    Config, CurrentGeneration, MAX_IMAGE_BYTES, Manager, OpenExtras, OpenSpec, Pick, ProfileChoice,
+    Screenshot, SessionInfo, SessionSummary, Settings, Snapshot, Tgt,
 };
 pub use ops::{Emulation, MAX_RESULT_BYTES, MAX_TABS};
 pub use policy::{NetGuard, check_url, host_port, judge_host, non_public, origin_of};

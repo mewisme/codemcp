@@ -5,12 +5,12 @@
 //! effect is fenced AGAIN against the live workspace generation, immediately before it is sent to the browser.
 
 use crate::adapter::{AdapterStatus, Cap, Capabilities, camoufox_capabilities};
-use crate::driver::{CfLaunch, Conn, launch_camoufox};
+use crate::driver::{CfLaunch, CfTab, Conn, ProfileHold, TabMark, launch_camoufox};
 use crate::error::BrowserError;
 use crate::page::{ElementRef, focus_js, locate_js, snapshot_js, valid_ref};
 use crate::policy::{NetGuard, check_url};
 use crate::profile::{
-    ProfileError, ProfileKind, ProfileLease, ProfileManager, ProfileRecord, effective_headless,
+    ProfileError, ProfileKind, ProfileManager, ProfileRecord, effective_headless,
 };
 use crate::proxy::PinProxy;
 use serde_json::{Value, json};
@@ -179,6 +179,46 @@ pub struct SessionInfo {
     pub tab_id: String,
     /// Opaque profile id (Camoufox sessions).
     pub profile_id: Option<String>,
+    /// Tabs the page opened because of this click or submit; they do not become the active tab.
+    pub opened_tabs: Vec<String>,
+    /// Further pages it opened that were closed because the session had no room for another tab.
+    pub refused_tabs: usize,
+}
+
+/// A picture of a page, small enough for a tool result.
+#[derive(Debug, Clone)]
+pub struct Screenshot {
+    /// The picture, base64-encoded.
+    pub data: String,
+    /// `image/png`, or `image/jpeg` when the PNG was too large.
+    pub mime: &'static str,
+}
+
+/// Raw image bytes one answer may carry: base64 makes them a third larger, and the whole answer has a limit.
+pub const MAX_IMAGE_BYTES: usize = 600 * 1024;
+
+/// Captures as PNG, then as JPEG of falling quality until the picture fits [`MAX_IMAGE_BYTES`].
+async fn capture_to_fit<F: Future<Output = Result<Vec<u8>, BrowserError>>>(
+    capture: impl Fn(Option<u8>) -> F,
+) -> Result<Screenshot, BrowserError> {
+    use base64::Engine as _;
+    for jpeg_quality in [None, Some(80), Some(50), Some(25)] {
+        let bytes = capture(jpeg_quality).await?;
+        if bytes.len() <= MAX_IMAGE_BYTES {
+            return Ok(Screenshot {
+                data: base64::engine::general_purpose::STANDARD.encode(bytes),
+                mime: if jpeg_quality.is_some() {
+                    "image/jpeg"
+                } else {
+                    "image/png"
+                },
+            });
+        }
+    }
+    Err(BrowserError::InvalidRequest(
+        "the picture of this page is too large to return, even as a low-quality JPEG; take it without fullPage, scroll and take the parts one by one, or set a smaller viewport"
+            .to_owned(),
+    ))
 }
 
 /// Registry row for diagnostics (no page content).
@@ -291,6 +331,40 @@ struct Inner {
     net: Arc<NetGuard>,
     /// The filtering proxy, started with the first browser that needs it.
     proxy: tokio::sync::OnceCell<PinProxy>,
+}
+
+/// One of the places for a session, taken while its browser starts. Dropping it gives the place back, also when the
+/// caller stopped waiting.
+struct LaunchSlot(Arc<Inner>);
+
+impl Drop for LaunchSlot {
+    fn drop(&mut self) {
+        self.0.launching.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A registered session whose caller has not been told its id yet. Dropped before [`Self::hand_over`] it closes the
+/// session: nobody else could.
+struct Unclaimed {
+    manager: Manager,
+    session: Option<Arc<Session>>,
+}
+
+impl Unclaimed {
+    fn hand_over(mut self) {
+        self.session = None;
+    }
+}
+
+impl Drop for Unclaimed {
+    fn drop(&mut self) {
+        let Some(s) = self.session.take() else { return };
+        let known = lock(&self.manager.inner.sessions).remove(&s.id).is_some();
+        if known && let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let m = self.manager.clone();
+            rt.spawn(async move { m.shut(&s).await });
+        }
+    }
 }
 
 /// A started engine connection and what it runs on.
@@ -411,13 +485,9 @@ impl Manager {
             task_id: None,
             url: None,
         };
-        self.admit(&spec)?;
-        let id = self.new_id();
-        self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.connect(&spec, &OpenExtras::default()).await;
-        self.inner.launching.fetch_sub(1, Ordering::SeqCst);
-        made?.conn.shut().await;
-        let _ = id;
+        let _slot = self.admit(&spec)?;
+        let made = self.connect(&spec, &OpenExtras::default()).await?;
+        made.conn.shut().await;
         Ok(())
     }
 
@@ -444,16 +514,13 @@ impl Manager {
             check_url(u)?;
             self.inner.net.check(u).await?;
         }
-        self.admit(&spec)?;
+        let slot = self.admit(&spec)?;
         let id = self.new_id();
-        self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.connect(&spec, &extras).await;
-        self.inner.launching.fetch_sub(1, Ordering::SeqCst);
         let Connected {
             conn,
             profile,
             headless,
-        } = made?;
+        } = self.connect(&spec, &extras).await?;
         let (closing, _) = watch::channel(false);
         let session = Arc::new(Session {
             id: id.clone(),
@@ -473,14 +540,30 @@ impl Manager {
             gens: Mutex::default(),
             human: Mutex::default(),
         });
-        lock(&self.inner.sessions).insert(id.clone(), session.clone());
-        if let Some(u) = spec.url
-            && let Err(e) = self.navigate(spec.owner, spec.generation, &id, u).await
         {
-            self.close(spec.owner, &id).await;
-            return Err(e);
+            // The place becomes the session's own in one step.
+            let mut sessions = lock(&self.inner.sessions);
+            sessions.insert(id.clone(), session.clone());
+            drop(slot);
         }
-        self.describe(&session).await
+        let unclaimed = Unclaimed {
+            manager: self.clone(),
+            session: Some(session.clone()),
+        };
+        let shown = match spec.url {
+            Some(u) => self.navigate(spec.owner, spec.generation, &id, u).await,
+            None => self.describe(&session).await,
+        };
+        match shown {
+            Ok(info) => {
+                unclaimed.hand_over();
+                Ok(info)
+            }
+            Err(e) => {
+                self.close(spec.owner, &id).await;
+                Err(e)
+            }
+        }
     }
 
     fn new_id(&self) -> String {
@@ -490,8 +573,8 @@ impl Manager {
         format!("br-{nonce:08x}")
     }
 
-    /// The limits on open sessions.
-    fn admit(&self, spec: &OpenSpec<'_>) -> Result<(), BrowserError> {
+    /// Takes a place for one more session, within the limits on open sessions.
+    fn admit(&self, spec: &OpenSpec<'_>) -> Result<LaunchSlot, BrowserError> {
         let s = lock(&self.inner.sessions);
         let launching = usize::try_from(self.inner.launching.load(Ordering::SeqCst)).unwrap_or(0);
         if s.len() + launching >= self.inner.cfg.max_sessions {
@@ -506,7 +589,8 @@ impl Manager {
                 "you already have {cap} browser sessions open; close one first"
             )));
         }
-        Ok(())
+        self.inner.launching.fetch_add(1, Ordering::SeqCst);
+        Ok(LaunchSlot(self.inner.clone()))
     }
 
     async fn connect(
@@ -548,8 +632,9 @@ impl Manager {
             ProfileChoice::Private => {
                 let headless = mode(self.settings().private_headless, true)?;
                 let (pid, dir, lease) = pm.new_private().map_err(profile_failure)?;
+                let hold = ProfileHold::new(dir, true, lease);
                 let conn = self
-                    .start_camoufox(exe, dir, false, headless, lease, extras.main_world)
+                    .start_camoufox(exe, hold, headless, extras.main_world)
                     .await?;
                 Ok(Connected {
                     conn,
@@ -563,9 +648,9 @@ impl Manager {
                     .map_err(profile_failure)?;
                 let headless = mode(rec.headless, rec.allow_mode_override)?;
                 let lease = pm.acquire(&rec.id).map_err(profile_failure)?;
-                let dir = pm.dir_of(&rec);
+                let hold = ProfileHold::new(pm.dir_of(&rec), false, lease);
                 let conn = self
-                    .start_camoufox(exe, dir, true, headless, lease, extras.main_world)
+                    .start_camoufox(exe, hold, headless, extras.main_world)
                     .await?;
                 Ok(Connected {
                     conn,
@@ -579,18 +664,14 @@ impl Manager {
     async fn start_camoufox(
         &self,
         exe: PathBuf,
-        profile: PathBuf,
-        keep_profile: bool,
+        profile: ProfileHold,
         headless: bool,
-        lease: ProfileLease,
         main_world: bool,
     ) -> Result<Conn, BrowserError> {
         launch_camoufox(CfLaunch {
             exe,
             profile,
-            keep_profile,
             headless,
-            lease,
             main_world,
             env: std::collections::BTreeMap::new(),
             proxy: self.filter_proxy().await?,
@@ -751,6 +832,8 @@ impl Manager {
                 .chars()
                 .take(200)
                 .collect(),
+            opened_tabs: Vec::new(),
+            refused_tabs: 0,
         })
     }
 
@@ -822,8 +905,10 @@ impl Manager {
         }
     }
 
-    /// Makes `tab` the one operations act on (the session's active tab when `None`).
+    /// Makes `tab` the one operations act on (the session's active tab when `None`). Tabs that closed since the last
+    /// operation are forgotten first.
     pub(crate) fn select_tab(&self, s: &Session, tab: Option<&str>) -> Result<(), BrowserError> {
+        s.conn.sweep();
         let Some(tab) = tab else { return Ok(()) };
         if s.conn.set_active(tab) {
             Ok(())
@@ -1000,13 +1085,34 @@ impl Manager {
         };
         let tab = s.conn.active_tab();
         let mark = tab.page.input_mark();
+        let tabs = s.conn.tab_mark();
         self.mouse(&s, "mouseMoved", x, y).await?;
         self.mouse(&s, "mousePressed", x, y).await?;
-        self.mouse(&s, "mouseReleased", x, y).await?;
+        if let Err(e) = self.mouse(&s, "mouseReleased", x, y).await {
+            // A click that closes its own page (the end of a pop-up) worked, though the page could not confirm it.
+            if !tab.page.closes_within(INPUT_GRACE).await || s.conn.is_closed() {
+                return Err(e);
+            }
+        }
+        self.after_input(&s, &tab, mark, &tabs).await
+    }
+
+    /// Waits for what a click or a submit leads to and describes it: the page, and the tabs it opened. When the page
+    /// closed itself, the tab that is active now is described.
+    async fn after_input(
+        &self,
+        s: &Session,
+        tab: &CfTab,
+        mark: u64,
+        tabs: &TabMark,
+    ) -> Result<SessionInfo, BrowserError> {
         tab.page
             .settle_after_input(mark, INPUT_GRACE, INPUT_LOAD_TIMEOUT)
             .await;
-        self.describe(&s).await
+        s.conn.sweep();
+        let mut info = self.describe(s).await?;
+        (info.opened_tabs, info.refused_tabs) = s.conn.opened_since(tabs);
+        Ok(info)
     }
 
     /// Types into an input of the latest snapshot. Password fields are refused: signing in is the user's job.
@@ -1097,6 +1203,7 @@ impl Manager {
         if submit {
             let tab = s.conn.active_tab();
             let mark = tab.page.input_mark();
+            let tabs = s.conn.tab_mark();
             for down in [true, false] {
                 self.fence_effect(&s).await?;
                 s.conn
@@ -1104,37 +1211,46 @@ impl Manager {
                     .await
                     .map_err(|e| self.failed(&s, &e, true))?;
             }
-            tab.page
-                .settle_after_input(mark, INPUT_GRACE, INPUT_LOAD_TIMEOUT)
-                .await;
+            return self.after_input(&s, &tab, mark, &tabs).await;
         }
         self.describe(&s).await
     }
 
-    /// PNG of the visible page, base64-encoded.
+    /// The visible page as a picture.
     pub async fn screenshot(
         &self,
         owner: &str,
         generation: Option<u64>,
         id: &str,
-    ) -> Result<String, BrowserError> {
+    ) -> Result<Screenshot, BrowserError> {
         self.screenshot_in(&Tgt::new(owner, generation, id), false)
             .await
     }
 
-    /// PNG of the viewport, or of the whole scrollable page with `full_page`, of the named tab.
+    /// The viewport of the named tab, or the whole scrollable page with `full_page`: a PNG, or a JPEG when the PNG is
+    /// larger than [`MAX_IMAGE_BYTES`].
     pub async fn screenshot_in(
         &self,
         t: &Tgt<'_>,
         full_page: bool,
-    ) -> Result<String, BrowserError> {
+    ) -> Result<Screenshot, BrowserError> {
         let s = self.session(t.owner, t.generation, t.session).await?;
         let _g = self.lock_op(&s).await?;
         self.select_tab(&s, t.tab)?;
-        s.conn
-            .screenshot(full_page)
-            .await
-            .map_err(|e| self.failed(&s, &e, false))
+        let s = &s;
+        capture_to_fit(|jpeg_quality| async move {
+            s.conn.capture(full_page, jpeg_quality).await.map_err(|e| {
+                if e.contains("screenshot larger than") {
+                    BrowserError::InvalidRequest(
+                        "the page is too long for one picture (at most 32767 pixels a side); take it without fullPage, and scroll to take the other parts"
+                            .to_owned(),
+                    )
+                } else {
+                    self.failed(s, &e, false)
+                }
+            })
+        })
+        .await
     }
 
     /// OS process id of a session's browser (for health checks and tests).
@@ -1352,5 +1468,31 @@ impl Manager {
             }
         }
         ids
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A page whose PNG takes `png` bytes and whose JPEG takes `per_quality` bytes for each step of quality.
+    async fn shot(png: usize, per_quality: usize) -> Result<Screenshot, BrowserError> {
+        capture_to_fit(async |q| Ok(vec![0; q.map_or(png, |q: u8| usize::from(q) * per_quality)]))
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_large_screenshot_is_recompressed_until_it_fits_or_says_what_to_do() {
+        let small = shot(MAX_IMAGE_BYTES, 0).await.unwrap();
+        assert_eq!(small.mime, "image/png");
+        assert_eq!(small.data.len(), MAX_IMAGE_BYTES / 3 * 4);
+        let large = shot(MAX_IMAGE_BYTES + 1, 10_000).await.unwrap();
+        assert_eq!(large.mime, "image/jpeg");
+        assert!(large.data.len() <= MAX_IMAGE_BYTES / 3 * 4);
+        let e = shot(MAX_IMAGE_BYTES + 1, MAX_IMAGE_BYTES)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("without fullPage"), "{e}");
     }
 }
