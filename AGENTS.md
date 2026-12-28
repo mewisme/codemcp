@@ -116,6 +116,7 @@ CHANGELOG is the source; What's New is derived from it. Do all steps in the same
 5. `extensions/codemcp/src/releases.ts`: statically import the new file and add it to `RELEASES`. Never edit the file of a tagged version.
 6. Entries added to CHANGELOG after the JSON was written: repeat steps 2–4 before tagging.
 7. Verify: `pnpm versions:check`, `pnpm exec vitest run extensions/codemcp/test/whats-new.test.ts`, `node scripts/release-notes.mjs <ver>`.
+8. Commit as `chore(release): <ver>`. **The commit that is tagged, whose `ci` run is the last one before the release, is such a commit**: its subject names the run in Actions and is what the tag points at, so it is never a `fix`, `test`, `ci` or `docs` commit, nor a "prepare" one. Land everything else before it. If `ci` fails on it or anything has to land after it, fix in ordinary commits, end with a new `chore(release): <ver>` commit (with the notes brought up to date, or `git commit --allow-empty` when nothing in them changes) and push them **in one push**, so the run is that commit's. Tag only that commit, after its `Release gate` job passed; hold unrelated commits back until the tag is pushed.
 
 ## Approvals, Consent, Authentication
 - Approval and OAuth consent are **direct Webview pages**, never toasts or Quick Picks (`ui/approval-detail.ts` + `approval-vscode.ts`; `oauth-consent.ts`/`oauth-vscode.ts`). A page posts one exact shape, once, from the bound panel; close, expiry, lease loss, host disconnect or unopenable page = Deny. One page at a time.
