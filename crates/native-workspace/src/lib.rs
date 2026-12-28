@@ -44,9 +44,11 @@ pub fn validate_envelope(raw: String) -> Result<String> {
 fn ast_err(e: &codemcp_ast::AstError) -> Error {
     use codemcp_ast::AstError as A;
     let code = match e {
-        A::BadPattern(_) | A::TooLarge(_) | A::UnknownVariable(_) | A::ParseFailed => {
-            "InvalidRequest"
-        }
+        A::BadPattern(_)
+        | A::TooLarge(_)
+        | A::UnknownVariable(_)
+        | A::WrongVariableForm { .. }
+        | A::ParseFailed => "InvalidRequest",
         // A downloaded grammar that is missing or invalid: the language exists but cannot be used yet.
         A::GrammarNotInstalled(_) | A::GrammarInvalid(..) => "UnsupportedCapability",
     };

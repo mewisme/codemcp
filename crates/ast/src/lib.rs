@@ -5,6 +5,8 @@
 //! matches a list of nodes.
 
 use ast_grep_core::Pattern;
+use ast_grep_core::matcher::PatternNode;
+use ast_grep_core::meta_var::MetaVariable;
 use language::grammar::LanguageGrammar;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -37,6 +39,16 @@ pub enum AstError {
     /// The replacement names a metavariable the pattern does not define.
     #[error("the replacement uses `${0}`, which the pattern does not define")]
     UnknownVariable(String),
+    /// The replacement uses a metavariable in the other form (one node or a list) than the pattern captures it in.
+    #[error(
+        "the replacement uses `{used}`, but the pattern captures it as `{captured}`; write `{captured}`"
+    )]
+    WrongVariableForm {
+        /// The metavariable as the replacement writes it.
+        used: String,
+        /// The metavariable as the pattern writes it.
+        captured: String,
+    },
     /// The source is larger than the limit.
     #[error("source is larger than {0} bytes")]
     TooLarge(usize),
@@ -257,13 +269,12 @@ pub(crate) fn search_with(
         let env = m.get_env();
         let mut captures = BTreeMap::new();
         for var in env.get_matched_variables() {
-            use ast_grep_core::meta_var::MetaVariable as V;
             let (name, nodes) = match var {
-                V::Capture(name, _) => {
+                MetaVariable::Capture(name, _) => {
                     let one: Vec<_> = env.get_match(&name).into_iter().cloned().collect();
                     (name, one)
                 }
-                V::MultiCapture(name) => {
+                MetaVariable::MultiCapture(name) => {
                     let all = env.get_multiple_matches(&name);
                     (name, all)
                 }
@@ -299,7 +310,8 @@ pub(crate) fn has_error<D: ast_grep_core::Doc>(root: &ast_grep_core::Node<'_, D>
     root.dfs().any(|n| n.is_error() || n.is_missing())
 }
 
-/// Lists the declarations of `source` as a tree: top-level items with their direct members, imports left out.
+/// Lists the declarations of `source` as a tree, imports left out: top-level items (also those inside preprocessor
+/// conditions) with their direct members, and what namespaces and modules declare with its own members.
 pub fn outline(
     lang: SupportLang,
     source: &str,
@@ -323,32 +335,46 @@ pub(crate) fn outline_with(
     let pos = Positions::new(source);
     let mut budget = limits.max_results;
     let mut truncated = false;
-    let mut symbols = Vec::new();
-    for item in outline::outline_of(parsed.grep(), source, lang)
-        .into_iter()
-        .filter(|i| !i.is_import)
-    {
-        if budget == 0 {
-            truncated = true;
-            break;
-        }
-        budget -= 1;
-        let mut children = Vec::new();
-        for m in item.members {
-            if budget == 0 {
-                truncated = true;
-                break;
-            }
-            budget -= 1;
-            children.push(node_of(&pos, m.entry, Vec::new()));
-        }
-        symbols.push(node_of(&pos, item.entry, children));
-    }
+    let symbols = nodes_of(
+        &pos,
+        outline::outline_of(parsed.grep(), source, lang),
+        &mut budget,
+        &mut truncated,
+    );
     Ok(OutlineResult {
         symbols,
         truncated,
         has_parse_errors: parsed.has_error(),
     })
+}
+
+/// Outline nodes of `items` and everything below them, as long as `budget` (nodes) lasts.
+fn nodes_of(
+    pos: &Positions<'_>,
+    items: Vec<outline::Item>,
+    budget: &mut usize,
+    truncated: &mut bool,
+) -> Vec<OutlineNode> {
+    let mut out = Vec::new();
+    for item in items.into_iter().filter(|i| !i.is_import) {
+        if *budget == 0 {
+            *truncated = true;
+            break;
+        }
+        *budget -= 1;
+        *truncated |= item.items_cut;
+        let mut children = nodes_of(pos, item.items, budget, truncated);
+        for m in item.members {
+            if *budget == 0 {
+                *truncated = true;
+                break;
+            }
+            *budget -= 1;
+            children.push(node_of(pos, m.entry, Vec::new()));
+        }
+        out.push(node_of(pos, item.entry, children));
+    }
+    out
 }
 
 fn node_of(pos: &Positions<'_>, e: outline::Entry, children: Vec<OutlineNode>) -> OutlineNode {
@@ -392,8 +418,9 @@ pub struct RewriteResult {
     pub introduces_parse_errors: bool,
 }
 
-/// Names of the metavariables a replacement template uses (`$A` and `$$$A`).
-fn template_variables(template: &str) -> Vec<String> {
+/// The metavariables a replacement template uses: name, and whether it is the list form (`$$$A`) or the single one (`$A`).
+/// Reads the template as ast-grep does when it fills it in, digits first in a name included.
+fn template_variables(template: &str) -> Vec<(&str, bool)> {
     let bytes = template.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -405,14 +432,12 @@ fn template_variables(template: &str) -> Vec<String> {
             }
             let start = j;
             while j < bytes.len()
-                && (bytes[j].is_ascii_uppercase()
-                    || bytes[j] == b'_'
-                    || (j > start && bytes[j].is_ascii_digit()))
+                && (bytes[j].is_ascii_uppercase() || bytes[j] == b'_' || bytes[j].is_ascii_digit())
             {
                 j += 1;
             }
             if j > start {
-                out.push(template[start..j].to_owned());
+                out.push((&template[start..j], start - i >= 3));
             }
             i = j.max(i + 1);
         } else {
@@ -420,6 +445,45 @@ fn template_variables(template: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The named metavariables of a pattern with their form, as [`template_variables`] gives them.
+fn pattern_variables<'p>(node: &'p PatternNode, out: &mut Vec<(&'p str, bool)>) {
+    match node {
+        PatternNode::MetaVar { meta_var } => match meta_var {
+            MetaVariable::Capture(name, _) => out.push((name, false)),
+            MetaVariable::MultiCapture(name) => out.push((name, true)),
+            MetaVariable::Dropped(_) | MetaVariable::Multiple => {}
+        },
+        PatternNode::Terminal { .. } => {}
+        PatternNode::Internal { children, .. } => {
+            for child in children {
+                pattern_variables(child, out);
+            }
+        }
+    }
+}
+
+/// Refuses a template variable the pattern does not capture in that very form: filling it in would insert nothing and so
+/// drop the captured code.
+fn check_template(pattern: &Pattern, template: &str) -> Result<(), AstError> {
+    let mut captured = Vec::new();
+    pattern_variables(&pattern.node, &mut captured);
+    let spell = |name: &str, list: bool| format!("{}{name}", if list { "$$$" } else { "$" });
+    for (name, list) in template_variables(template) {
+        if captured.contains(&(name, list)) {
+            continue;
+        }
+        return Err(if captured.contains(&(name, !list)) {
+            AstError::WrongVariableForm {
+                used: spell(name, list),
+                captured: spell(name, !list),
+            }
+        } else {
+            AstError::UnknownVariable(name.to_owned())
+        });
+    }
+    Ok(())
 }
 
 /// Computes the edits that replace every match of `pattern` with `replacement` (a template using the pattern's
@@ -452,13 +516,7 @@ pub(crate) fn rewrite_with(
     if pat.has_error() {
         return Err(AstError::BadPattern(lang.canonical_name()));
     }
-    let defined = pat.defined_vars();
-    if let Some(unknown) = template_variables(replacement)
-        .into_iter()
-        .find(|v| !defined.contains(v.as_str()))
-    {
-        return Err(AstError::UnknownVariable(unknown));
-    }
+    check_template(&pat, replacement)?;
     let parsed = parse()?;
     let root = parsed.grep().root();
     let pos = Positions::new(source);

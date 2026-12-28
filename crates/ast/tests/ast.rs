@@ -258,3 +258,152 @@ fn rewrite_handles_nested_matches_unknown_variables_and_broken_results() {
     .unwrap();
     assert!(none.edits.is_empty() && none.new_text == RUST);
 }
+
+/// The outline as `kind name[children]`, in order.
+fn shape(lang: SupportLang, src: &str) -> String {
+    fn list(nodes: &[codemcp_ast::OutlineNode]) -> String {
+        let all: Vec<_> = nodes
+            .iter()
+            .map(|n| {
+                let below = if n.children.is_empty() {
+                    String::new()
+                } else {
+                    format!("[{}]", list(&n.children))
+                };
+                format!("{} {}{below}", n.kind, n.name)
+            })
+            .collect();
+        all.join(", ")
+    }
+    list(&outline(lang, src, &Limits::default()).unwrap().symbols)
+}
+
+#[test]
+fn outline_reads_declarations_inside_include_guards_and_other_conditions() {
+    let header = r#"#ifndef SHAPES_H
+#define SHAPES_H
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+struct point {
+    int x;
+#if WIDE
+    long y;
+#endif
+};
+typedef struct { int w; } size;
+extern int count;
+int area(const struct point *p);
+char *name(void);
+#if defined(_WIN32)
+void on_windows(void);
+#elif defined(__APPLE__)
+void on_mac(void);
+#else
+static inline int elsewhere(void) { return 1; }
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+"#;
+    for lang in [SupportLang::C, SupportLang::Cpp] {
+        assert_eq!(
+            shape(lang, header),
+            "struct point[field x, field y], typeParameter size, variable count, function area, function name, \
+             function on_windows, function on_mac, function elsewhere",
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn outline_nests_what_namespaces_and_modules_declare() {
+    let cpp = shape(
+        SupportLang::Cpp,
+        "namespace a {\nclass B { public: void m(); int f; };\nvoid d();\nnamespace b { struct C { int x; }; }\n}\nnamespace x::y { enum E { One }; }\nnamespace {\nint hidden;\n}\nextern \"C\" int g(int);\nextern \"C\" { int h(void); }\ntemplate <typename T> class V {};\n",
+    );
+    assert_eq!(
+        cpp,
+        "namespace a[class B[field m, field f], function d, namespace b[struct C[field x]]], \
+         namespace x::y[enum E[enumMember One]], namespace namespace {[variable hidden], function g, function h, class V"
+    );
+    let rust = shape(
+        SupportLang::Rust,
+        "mod m {\n    use std::fmt;\n    pub struct S { a: i32 }\n    impl S { fn new() -> S { S { a: 1 } } }\n    fn f() {}\n    mod inner { pub enum E { One } }\n}\nmod elsewhere;\n",
+    );
+    assert_eq!(
+        rust,
+        "module m[struct S[field a], class S[constructor new], function f, module inner[enum E[enumMember One]]], module elsewhere"
+    );
+    let ts = shape(
+        SupportLang::TypeScript,
+        "namespace N { class C { m() {} } function f() {} }\nexport namespace P { export interface I { a: number } }\ndeclare module \"x\" { export function g(): void; }\ndeclare function h(): void;\ndeclare global { interface Window { a: 1 } }\n",
+    );
+    assert_eq!(
+        ts,
+        "namespace N[class C[method m], function f], namespace P[interface I[property a]], module \"x\"[function g], \
+         function h, interface Window[property a]"
+    );
+}
+
+#[test]
+fn outline_of_deep_nesting_is_bounded_and_says_so() {
+    let nested = format!(
+        "{}fn f() {{}}{}",
+        "mod m { ".repeat(2000),
+        " }".repeat(2000)
+    );
+    let o = outline(SupportLang::Rust, &nested, &Limits::default()).unwrap();
+    assert!(o.truncated && o.symbols.len() == 1);
+
+    // every `#elif` nests one level deeper in the tree, yet all of them belong to the file
+    let mut chain = String::from("#if A\nint f(void);\n");
+    for i in 0..150 {
+        chain.push_str(&format!("#elif B{i}\nint f{i}(void);\n"));
+    }
+    chain.push_str("#endif\n");
+    let o = outline(SupportLang::C, &chain, &Limits::default()).unwrap();
+    assert!(!o.truncated);
+    assert_eq!(o.symbols.len(), 151);
+    assert_eq!(o.symbols[150].name, "f149");
+}
+
+#[test]
+fn a_template_must_use_a_metavariable_in_the_form_the_pattern_captures_it() {
+    let run = |pattern: &str, template: &str| {
+        rewrite(
+            SupportLang::TypeScript,
+            "foo(1, 2);\nfoo(3);\n",
+            pattern,
+            template,
+            &Limits::default(),
+        )
+        .map(|r| r.new_text)
+    };
+    let wrong = |used: &str, captured: &str| {
+        Err(AstError::WrongVariableForm {
+            used: used.into(),
+            captured: captured.into(),
+        })
+    };
+    assert_eq!(run("foo($$$ARGS)", "bar($ARGS)"), wrong("$ARGS", "$$$ARGS"));
+    assert_eq!(run("foo($A)", "bar($$$A)"), wrong("$$$A", "$A"));
+    assert_eq!(
+        run("foo($$$ARGS)", "bar($ARGS)").unwrap_err().to_string(),
+        "the replacement uses `$ARGS`, but the pattern captures it as `$$$ARGS`; write `$$$ARGS`"
+    );
+    assert_eq!(
+        run("foo($$$ARGS)", "bar($$$ARGS)").unwrap(),
+        "bar(1, 2);\nbar(3);\n"
+    );
+    assert_eq!(run("foo($A)", "bar($A)").unwrap(), "foo(1, 2);\nbar(3);\n");
+    // ast-grep reads `$1` as a metavariable too and would insert nothing for it
+    assert_eq!(
+        run("foo($A)", "bar($1)"),
+        Err(AstError::UnknownVariable("1".into()))
+    );
+}

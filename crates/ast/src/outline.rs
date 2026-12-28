@@ -4,7 +4,8 @@
 //!
 //! Symbol outlines: a file's top-level items (imports,
 //! types, functions, variables) and each item's direct members, read off the
-//! tree-sitter tree by node kind.
+//! tree-sitter tree by node kind. Local change: preprocessor conditions and
+//! similar wrappers are looked through, and namespaces and modules hold items.
 
 use ast_grep_core::tree_sitter::LanguageExt;
 use serde::Serialize;
@@ -138,7 +139,16 @@ pub struct Item {
     pub is_exported: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<Member>,
+    /// What a namespace or module declares, in place of members.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Item>,
+    /// The body was not read: it is nested deeper than [`MAX_DEPTH`].
+    #[serde(skip)]
+    pub items_cut: bool,
 }
+
+/// Deepest nesting of namespaces and modules that is read; bounds recursion on hostile sources.
+const MAX_DEPTH: usize = 32;
 
 /// One direct member of an item.
 #[derive(Clone, Debug, Serialize)]
@@ -163,17 +173,69 @@ pub fn outline_of(
     let root = parsed.root();
     let root = root.get_inner_node();
     let bytes = source.as_bytes();
+    items_in(root, bytes, lang, 0)
+}
+
+/// The items declared directly in `parent`: the file, or the body of a namespace or module.
+fn items_in(parent: Node<'_>, source: &[u8], lang: SupportLang, depth: usize) -> Vec<Item> {
     let mut items = Vec::new();
-    let mut cursor = root.walk();
-    for node in root.named_children(&mut cursor) {
-        collect_items(node, bytes, lang, &mut items);
+    for node in declared_in(parent) {
+        collect_items(node, source, lang, depth, &mut items);
     }
     items
 }
 
+/// Nodes that only group declarations: what they hold belongs to the scope around them.
+fn is_wrapper(kind: &str) -> bool {
+    matches!(
+        kind,
+        "preproc_if"
+            | "preproc_ifdef"
+            | "preproc_elif"
+            | "preproc_elifdef"
+            | "preproc_else"
+            | "linkage_specification"
+            | "ambient_declaration"
+    )
+}
+
+/// The named children of `parent` in source order, with wrappers replaced by what they hold. A loop, not a recursion:
+/// every `#elif` nests one level deeper.
+fn declared_in(parent: Node<'_>) -> Vec<Node<'_>> {
+    fn open<'t>(node: Node<'t>, wrapper: bool, todo: &mut Vec<(Node<'t>, bool)>) {
+        let from = todo.len();
+        let mut cursor = node.walk();
+        todo.extend(
+            node.named_children(&mut cursor)
+                .map(|child| (child, wrapper)),
+        );
+        todo[from..].reverse();
+    }
+    let mut out = Vec::new();
+    let mut todo = Vec::new();
+    open(parent, false, &mut todo);
+    while let Some((node, in_wrapper)) = todo.pop() {
+        if is_wrapper(node.kind()) {
+            open(node, true, &mut todo);
+        } else if in_wrapper && matches!(node.kind(), "declaration_list" | "statement_block") {
+            // `extern "C" { ... }` and `declare global { ... }` keep their declarations in a block.
+            open(node, false, &mut todo);
+        } else {
+            out.push(node);
+        }
+    }
+    out
+}
+
 /// Items `node` (a direct child of the file, or of a wrapper like
 /// `export`, a decorator or a template) declares.
-fn collect_items(node: Node<'_>, source: &[u8], lang: SupportLang, items: &mut Vec<Item>) {
+fn collect_items(
+    node: Node<'_>,
+    source: &[u8],
+    lang: SupportLang,
+    depth: usize,
+    items: &mut Vec<Item>,
+) {
     let kind = node.kind();
     if kind.contains("comment") {
         return;
@@ -182,7 +244,7 @@ fn collect_items(node: Node<'_>, source: &[u8], lang: SupportLang, items: &mut V
         let declarations = declarations_of(node, source);
         if declarations.is_empty() {
             // `export { a, b }`, `export * from "./x"`, `export default value`.
-            let mut item = item(node, source, lang, SymbolType::Module, false);
+            let mut item = item(node, source, lang, depth, SymbolType::Module, false);
             item.entry.name = node
                 .child_by_field_name("source")
                 .map_or_else(|| "exports".to_owned(), |from| text(from, source));
@@ -192,7 +254,7 @@ fn collect_items(node: Node<'_>, source: &[u8], lang: SupportLang, items: &mut V
         }
         for declaration in declarations {
             let start = items.len();
-            collect_items(declaration, source, lang, items);
+            collect_items(declaration, source, lang, depth, items);
             for item in &mut items[start..] {
                 item.is_exported = true;
                 item.entry.signature = signature(node, declaration, source);
@@ -209,7 +271,7 @@ fn collect_items(node: Node<'_>, source: &[u8], lang: SupportLang, items: &mut V
         .or_else(|| last_named_child(node))
     {
         let start = items.len();
-        collect_items(definition, source, lang, items);
+        collect_items(definition, source, lang, depth, items);
         for item in &mut items[start..] {
             item.entry.range = range(node);
         }
@@ -218,16 +280,46 @@ fn collect_items(node: Node<'_>, source: &[u8], lang: SupportLang, items: &mut V
     if kind == "expression_statement"
         && let Some(inner) = node.named_child(0)
     {
-        // Python's module-level `NAME = value`.
-        if inner.kind() == "assignment" {
-            collect_items(inner, source, lang, items);
+        // Python's module-level `NAME = value`, TypeScript's `namespace N { ... }`.
+        if matches!(inner.kind(), "assignment" | "internal_module") {
+            collect_items(inner, source, lang, depth, items);
         }
         return;
     }
-    let Some(symbol) = item_symbol(kind, node, source) else {
+    if is_wrapper(kind) {
+        for declaration in declared_in(node) {
+            collect_items(declaration, source, lang, depth, items);
+        }
+        return;
+    }
+    let Some(symbol) = item_symbol(kind, node, source).or_else(|| c_declaration(node, lang)) else {
         return;
     };
-    items.push(item(node, source, lang, symbol, is_import_kind(kind)));
+    items.push(item(
+        node,
+        source,
+        lang,
+        depth,
+        symbol,
+        is_import_kind(kind),
+    ));
+}
+
+/// What a C or C++ `declaration` declares: a header mostly holds function prototypes and variables.
+fn c_declaration(node: Node<'_>, lang: SupportLang) -> Option<SymbolType> {
+    if !matches!(lang, SupportLang::C | SupportLang::Cpp) || node.kind() != "declaration" {
+        return None;
+    }
+    let mut declarator = node.child_by_field_name("declarator")?;
+    loop {
+        if declarator.kind() == "function_declarator" {
+            return Some(SymbolType::Function);
+        }
+        match declarator.child_by_field_name("declarator") {
+            Some(inner) => declarator = inner,
+            None => return Some(SymbolType::Variable),
+        }
+    }
 }
 
 /// The declarations an `export` statement wraps.
@@ -239,7 +331,9 @@ fn declarations_of<'t>(export: Node<'t>, source: &[u8]) -> Vec<Node<'t>> {
     export
         .named_children(&mut cursor)
         .filter(|child| {
-            !child.kind().contains("clause") && item_symbol(child.kind(), *child, source).is_some()
+            is_wrapper(child.kind())
+                || !child.kind().contains("clause")
+                    && item_symbol(child.kind(), *child, source).is_some()
         })
         .collect()
 }
@@ -310,6 +404,7 @@ fn item(
     node: Node<'_>,
     source: &[u8],
     lang: SupportLang,
+    depth: usize,
     symbol: SymbolType,
     is_import: bool,
 ) -> Item {
@@ -319,7 +414,15 @@ fn item(
         entry_name(node, source).unwrap_or_else(|| first_line(node, source))
     };
     let is_exported = !is_import && exported_by_convention(node, &name, source, lang);
-    let members = if is_import {
+    let scope = if !is_import && matches!(symbol, SymbolType::Namespace | SymbolType::Module) {
+        body_of(node)
+    } else {
+        None
+    };
+    let items = scope
+        .filter(|_| depth < MAX_DEPTH)
+        .map_or_else(Vec::new, |body| items_in(body, source, lang, depth + 1));
+    let members = if is_import || scope.is_some() {
         Vec::new()
     } else {
         members(node, source, lang)
@@ -336,6 +439,8 @@ fn item(
         is_import,
         is_exported,
         members,
+        items,
+        items_cut: scope.is_some() && depth >= MAX_DEPTH,
     }
 }
 
@@ -396,10 +501,9 @@ fn entry_name(node: Node<'_>, source: &[u8]) -> Option<String> {
     entry_name(declarator, source).or_else(|| Some(text(declarator, source)))
 }
 
-/// The direct members of a type-like item: methods, fields, properties,
-/// variants.
-fn members(node: Node<'_>, source: &[u8], lang: SupportLang) -> Vec<Member> {
-    let Some(body) = node.child_by_field_name("body").or_else(|| {
+/// The node that holds what `node` declares inside itself.
+fn body_of(node: Node<'_>) -> Option<Node<'_>> {
+    node.child_by_field_name("body").or_else(|| {
         let mut cursor = node.walk();
         node.named_children(&mut cursor).find(|child| {
             let kind = child.kind();
@@ -408,12 +512,17 @@ fn members(node: Node<'_>, source: &[u8], lang: SupportLang) -> Vec<Member> {
                 || kind == "block"
                 || kind == "declaration_list"
         })
-    }) else {
+    })
+}
+
+/// The direct members of a type-like item: methods, fields, properties,
+/// variants.
+fn members(node: Node<'_>, source: &[u8], lang: SupportLang) -> Vec<Member> {
+    let Some(body) = body_of(node) else {
         return Vec::new();
     };
     let mut members = Vec::new();
-    let mut cursor = body.walk();
-    for child in body.named_children(&mut cursor) {
+    for child in declared_in(body) {
         let child = match child.kind() {
             "decorated_definition" => child.child_by_field_name("definition").unwrap_or(child),
             _ => child,
