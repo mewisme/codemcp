@@ -60,11 +60,22 @@ describe("a memory store larger than one message", () => {
   }, 60_000);
 });
 
+describe("a file with more entries than the store has room for", () => {
+  it("is refused before anything is saved", async () => {
+    const memories = (n: number) => ({ format: "codemcp-memory", version: 1, memories: Array.from({ length: n }, (_, i) => ({ scope: "workspace", kind: "fact", text: `entry ${i} ${"word ".repeat(80)}`, tags: [] })) });
+    await importMemory(store("ws1:full"), memories(3000));
+    await expect(importMemory(store("ws1:full"), memories(2001))).rejects.toThrow("2000");
+    expect(await store("ws1:full")("stats", {})).toMatchObject({ workspace: 3000 });
+    expect(await importMemory(store("ws1:full"), memories(2000))).toEqual({ added: 2000, skipped: 0 });
+  }, 60_000);
+});
+
 describe("a file that is not an export", () => {
   it("is refused before anything is saved; an entry no store accepts is only skipped", async () => {
     const call = vi.fn(async () => ({ added: 1, skipped: 0 }));
     for (const doc of [null, {}, { format: "codemcp-memory", version: 2, memories: [] }, { format: "codemcp-memory", version: 1, memories: Array(5001).fill({}) }]) await expect(importMemory(call, doc)).rejects.toThrow();
     expect(call).not.toHaveBeenCalled();
+    call.mockResolvedValueOnce({ workspace: 0, user: 0, maxEntries: 5000 } as never);
     expect(await importMemory(call, { format: "codemcp-memory", version: 1, memories: [{ text: "x".repeat(2_000_000) }, { text: "ok" }] })).toEqual({ added: 1, skipped: 1 });
   });
 });
