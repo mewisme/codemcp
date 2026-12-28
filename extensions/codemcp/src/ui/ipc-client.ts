@@ -4,6 +4,7 @@ import {
   type BuildIdentity, type Envelope,
 } from "@codemcp/protocol";
 import type { EndpointInfo } from "./endpoint.js";
+import { controlTimeoutMs } from "./ipc-deadlines.js";
 
 type Handler = (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
 
@@ -14,10 +15,6 @@ interface Pending {
 }
 
 const MAX_PENDING = 64;
-
-/** Requests the gateway answers only after the model provider did: they outlast the longest profile timeout (600 s). */
-const WAITS_FOR_PROVIDER: ReadonlySet<string> = new Set(["model.endpoint.discover", "model.endpoint.test"]);
-const PROVIDER_TIMEOUT_MS = 610_000;
 
 /**
  * Window → gateway connection over the local pipe/socket. Newline-delimited bounded envelopes; the first frame is
@@ -77,7 +74,7 @@ export class IpcClient {
     this.handlers.set(method, fn);
   }
 
-  request(method: string, payload: Record<string, unknown> = {}, timeoutMs = WAITS_FOR_PROVIDER.has(method) ? PROVIDER_TIMEOUT_MS : 10_000): Promise<Record<string, unknown>> {
+  request(method: string, payload: Record<string, unknown> = {}, timeoutMs = controlTimeoutMs(method)): Promise<Record<string, unknown>> {
     return this.requestRaw(method, payload, timeoutMs);
   }
 

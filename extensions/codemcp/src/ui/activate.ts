@@ -299,7 +299,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     },
     settings: namedSettings,
     attachment,
-    request: (method, payload, timeoutMs) => coordination.request(method, payload, timeoutMs),
+    request: (method, payload) => coordination.request(method, payload),
     log,
   });
   /** The private descriptor the gateway publishes only while Local MCP HTTP is on. */

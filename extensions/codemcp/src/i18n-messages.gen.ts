@@ -2704,8 +2704,10 @@ export interface Messages {
   "ui.cloudflare.set_codemcp_cloudflare_named_hostname": undefined;
   "ui.cloudflare.set_codemcp_cloudflare_named_teamdomain": undefined;
   "ui.cloudflare.store_the_tunnel_token_codemcp_cloudflare": undefined;
+  "ui.cloudflare.the_gateway_has_not_answered_yet": undefined;
   "ui.cloudflare.the_gateway_refused_the_configuration": { why: Arg };
   "ui.cloudflare.the_new_token_never_connected_restored": { why: Arg };
+  "ui.cloudflare.the_quick_tunnel_took_too_long": undefined;
   "ui.cloudflare.the_token_was_not_accepted_nothing": { why: Arg };
   "ui.control_center.codemcp_control_center": undefined;
   "ui.control_center.copied_the_mcp_url": { channel: Arg };

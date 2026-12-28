@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ProtocolError } from "@codemcp/protocol";
 import { CloudflareTunnels, deleteTokenWithConfirm, namedBlocker, namedDigest, setTokenFromDialog, type NamedSettings } from "../src/ui/cloudflare.js";
 import { cloudflareQuickHealth } from "../src/ui/models.js";
 import { GatewayFollower } from "../src/ui/runtime.js";
@@ -406,5 +407,48 @@ describe("a replaced gateway", () => {
     h.st.refuse = undefined;
     await h.t.startQuick();
     expect(h.t.view().quickBlocker).toBeUndefined();
+  });
+});
+
+describe("a gateway that answers too late", () => {
+  const late = (h: ReturnType<typeof harness>, method: string, effect: () => void): CloudflareTunnels => {
+    const inner = h.t as unknown as { d: { request(m: string, p: Record<string, unknown>): Promise<Record<string, unknown>> } };
+    const request = inner.d.request;
+    inner.d.request = async (name, payload) => {
+      if (name !== `tunnel.cloudflare.${method}`) return request(name, payload);
+      h.st.calls.push({ method: name, payload });
+      effect();
+      throw new ProtocolError("DeadlineExceeded", "gateway did not answer in time");
+    };
+    return h.t;
+  };
+  const running = (h: ReturnType<typeof harness>): void =>
+    gw(h, { state: "retrying", lastError: "edge handshake timed out (UDP may be blocked)", detail: { hostname: "mcp.example.com", configDigest: namedDigest(GOOD) } });
+
+  it("keeps the first token and shows no refusal when its status has the tunnel", async () => {
+    const h = harness({}, "");
+    await late(h, "configure", () => running(h)).setNamedToken("FIRST-TOKEN");
+    expect(h.st.token).toBe("FIRST-TOKEN");
+    expect(h.t.view()).toMatchObject({ hasNamedToken: true, named: { configured: true, state: "retrying" } });
+    expect(h.t.view().blocker).toBeUndefined();
+  });
+
+  it("keeps the token when nothing is known yet, does not call that a refusal, and clears the notice once the tunnel is there", async () => {
+    const h = harness({}, "");
+    await late(h, "configure", () => undefined).setNamedToken("FIRST-TOKEN");
+    expect(h.st.token).toBe("FIRST-TOKEN");
+    expect(h.t.view().blocker).toContain("not answered yet");
+    running(h);
+    await h.t.refresh();
+    expect(h.t.view()).toMatchObject({ named: { configured: true } });
+    expect(h.t.view().blocker).toBeUndefined();
+  });
+
+  it("stops a Quick Tunnel whose token nobody received", async () => {
+    const h = harness({ enabled: false });
+    const up = { configured: true, state: "ready", ...SLOT, detail: {}, url: "https://x.trycloudflare.com" };
+    await expect(late(h, "quick.start", () => void (h.st.gw = { ...h.st.gw, quick: up })).startQuick()).rejects.toThrow(/too long/);
+    await vi.waitFor(() => expect(h.t.view().quick.configured).toBe(false));
+    expect(h.st.calls.at(-1)).toEqual({ method: "tunnel.cloudflare.stop", payload: { mode: "quick" } });
   });
 });

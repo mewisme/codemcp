@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import { t } from "../i18n.js";
 
 /** States of an embedded Cloudflare tunnel as the gateway reports them. Only `ready` means requests can arrive. */
@@ -54,7 +54,7 @@ export interface CloudflareDeps {
   settings: () => NamedSettings;
   /** Identifies the gateway this window is attached to (its pid), or undefined while not attached. */
   attachment: () => string | undefined;
-  request(method: string, payload: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown>>;
+  request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   log(line: string): void;
   /** Waits between two looks at a replacement token's connector; one second unless a test says otherwise. */
   pause?(): Promise<void>;
@@ -130,8 +130,8 @@ const READY_POLLS = 20;
 /** Connector failures from before registration: the Edge never saw the token, so they say nothing about it. */
 const EDGE_NOT_REACHED = /^(no Edge address|cannot open a UDP socket|cannot start edge connection|edge )/;
 
-/** Starting a connector waits for its registration (and may move OAuth to it), so the gateway answers later than usual. */
-const START_TIMEOUT_MS = 45_000;
+/** The gateway did not answer in time, so what it did with the request is not known: that is not a refusal. */
+const unanswered = (e: unknown): boolean => e instanceof ProtocolError && e.code === "DeadlineExceeded";
 
 /** How one look at the gateway ended: whether it answered, and why it refused the Named Tunnel configuration if it did. */
 interface SyncResult {
@@ -146,6 +146,8 @@ export class CloudflareTunnels {
   private chain: Promise<unknown> = Promise.resolve();
   /** `<attachment>:<digest>` of the last accepted configuration: what counts as running in a gateway that reports no digest. */
   private pushed: string | undefined;
+  /** The digest of the configuration `blocker` is about; that blocker ends once the gateway runs it after all. */
+  private blocked: string | undefined;
   /** The gateway in which this window last saw the Quick Tunnel on; cleared when the owner stops it. */
   private quickOn: string | undefined;
   private quickBlocker: string | undefined;
@@ -178,9 +180,9 @@ export class CloudflareTunnels {
   }
 
   /** Sends one tunnel request. Every answer is a status, so each also tells whether the Quick Tunnel is on in this gateway. */
-  private async ask(method: string, payload: Obj, timeoutMs?: number): Promise<Obj> {
+  private async ask(method: string, payload: Obj): Promise<Obj> {
     const here = this.d.attachment();
-    const status = await this.d.request(`tunnel.cloudflare.${method}`, payload, timeoutMs);
+    const status = await this.d.request(`tunnel.cloudflare.${method}`, payload);
     if (here === undefined || here !== this.d.attachment()) return status;
     if (asSlot(status["quick"])["configured"] === true) {
       this.quickOn = here;
@@ -195,8 +197,26 @@ export class CloudflareTunnels {
     return { named: slot(status["named"]), quick: slot(status["quick"]), oauthQuick: slot(status["oauthQuick"]), quickBlocker: this.quickBlocker };
   }
 
+  /** The gateway did not answer `configure` in time: its status says whether the tunnel is there. */
+  private async unansweredConfigure(wanted: string, push: string, last: Obj): Promise<SyncResult> {
+    let status = last;
+    try {
+      status = await this.ask("status", {});
+    } catch {
+      // Nothing newer is known than what was read before.
+    }
+    const named = asSlot(status["named"]);
+    const runs = named["configured"] === true && asSlot(named["detail"])["configDigest"] === wanted;
+    if (runs) this.pushed = push;
+    this.blocked = runs ? undefined : wanted;
+    this.set({ namedEnabled: true, hasNamedToken: true, ...this.slots(status), ...(runs ? {} : { blocker: t("ui.cloudflare.the_gateway_has_not_answered_yet") }) });
+    // Not reached: whoever follows the gateway asks again.
+    return { reached: runs };
+  }
+
   private async doSync(force: boolean): Promise<SyncResult> {
     const s = this.d.settings();
+    this.blocked = undefined;
     const token = await this.d.secrets.get();
     const hasNamedToken = (token ?? "").length > 0;
     let status: Obj;
@@ -232,9 +252,13 @@ export class CloudflareTunnels {
           allowedOrigins: s.allowedOrigins,
           // Other windows push the same settings at the same moment: the gateway keeps a connector that already runs them.
           ...(force ? {} : { onlyIfChanged: true }),
-        }, START_TIMEOUT_MS);
+        });
         this.pushed = push;
       } catch (e) {
+        if (unanswered(e)) {
+          this.d.log("cloudflare configure was not answered in time");
+          return this.unansweredConfigure(wanted, push, status);
+        }
         const message = e instanceof Error ? e.message : "error";
         const why = sanitizeDiagnostic(token ? message.replaceAll(token, "[redacted]") : message);
         this.d.log(`cloudflare configure refused: ${why}`);
@@ -250,7 +274,9 @@ export class CloudflareTunnels {
     return this.serial(async () => {
       try {
         const st = await this.ask("status", {});
-        this.set({ ...this.current, ...this.slots(st), stale: false });
+        const runs = this.blocked !== undefined && asSlot(asSlot(st["named"])["detail"])["configDigest"] === this.blocked;
+        if (runs) this.blocked = undefined;
+        this.set({ ...this.current, ...this.slots(st), stale: false, ...(runs ? { blocker: undefined } : {}) });
       } catch {
         // Keep the last known view, and say that it is last known.
         if (this.current.stale !== true) this.set({ ...this.current, stale: true });
@@ -313,7 +339,20 @@ export class CloudflareTunnels {
 
   /** Starts a Quick Tunnel. The caller must have shown the "anyone with the URL" warning; the token is returned once. */
   async startQuick(): Promise<{ url: string | undefined; token: string }> {
-    return this.quickStarted(await this.ask("quick.start", { acknowledge: true }, START_TIMEOUT_MS));
+    try {
+      return this.quickStarted(await this.ask("quick.start", { acknowledge: true }));
+    } catch (e) {
+      if (!unanswered(e)) throw e;
+      this.abandonQuick();
+      throw new Error(t("ui.cloudflare.the_quick_tunnel_took_too_long"), { cause: e });
+    }
+  }
+
+  /** The token of a start that was not answered reached nobody, so the tunnel it may still bring up is stopped. The gateway does that after the start. */
+  private abandonQuick(): void {
+    void this.stopQuick().catch((e: unknown) => {
+      this.d.log(`cloudflare quick tunnel could not be stopped: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
+    });
   }
 
   private quickStarted(r: Obj): { url: string | undefined; token: string } {
@@ -333,13 +372,14 @@ export class CloudflareTunnels {
       const here = this.d.attachment();
       if (here === undefined || this.quickOn === undefined || this.quickOn === here) return undefined;
       try {
-        const r = await this.ask("quick.start", { acknowledge: true, resume: true }, START_TIMEOUT_MS);
+        const r = await this.ask("quick.start", { acknowledge: true, resume: true });
         this.quickOn = asSlot(r["quick"])["configured"] === true ? here : undefined;
         const started = this.quickStarted(r);
         return r["resumed"] === false ? undefined : started;
       } catch (e) {
         // That gateway went away as well: the next one is asked again.
         if (this.d.attachment() !== here) return undefined;
+        if (unanswered(e)) this.abandonQuick();
         const why = sanitizeDiagnostic(e instanceof Error ? e.message : "error");
         this.quickOn = undefined;
         this.quickBlocker = t("ui.cloudflare.the_gateway_refused_the_configuration", { why });

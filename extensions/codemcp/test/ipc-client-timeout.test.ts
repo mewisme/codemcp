@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import { MAX_FRAME_BYTES, encodeEnvelope, makeRequest, okResponse, parseEnvelope, type Envelope } from "@codemcp/protocol";
 import { IpcClient } from "../src/ui/ipc-client.js";
 
-describe("requests that wait for the model provider", () => {
-  it("get a deadline beyond the longest profile timeout; the others keep the short one", async () => {
+describe("the time a request gets", () => {
+  it("outlasts what its handler in the gateway waits for; the others keep the short one", async () => {
     const name = `codemcp-ipc-${process.pid}-${Math.random().toString(36).slice(2)}`;
     const endpoint = process.platform === "win32" ? name : path.join(os.tmpdir(), `${name}.sock`);
     const allowed: Record<string, number> = {};
@@ -27,10 +27,13 @@ describe("requests that wait for the model provider", () => {
     });
     await new Promise<void>((resolve) => server.listen(process.platform === "win32" ? `\\\\.\\pipe\\${endpoint}` : endpoint, resolve));
     const { client } = await IpcClient.connect({ endpoint, token: "t" } as Parameters<typeof IpcClient.connect>[0], { componentVersion: "1", protocolVersion: 1 } as unknown as Parameters<typeof IpcClient.connect>[1], "w", "Code");
-    for (const method of ["model.endpoint.discover", "model.endpoint.test", "model.endpoint.list"]) await client.request(method, {});
+    for (const method of ["model.endpoint.discover", "model.endpoint.test", "model.endpoint.list", "tunnel.cloudflare.configure", "tunnel.cloudflare.quick.start", "coordinator.deactivate", "operations.stop"]) await client.request(method, {});
     expect(allowed["model.endpoint.discover"]).toBeGreaterThan(600_000);
     expect(allowed["model.endpoint.test"]).toBeGreaterThan(600_000);
     expect(allowed["model.endpoint.list"]).toBeLessThanOrEqual(10_000);
+    // 15 s for an address and 20 s for the registration; 8 s to list the work, 15 s to end it, 10 s to confirm and 8 s to look again.
+    for (const method of ["tunnel.cloudflare.configure", "tunnel.cloudflare.quick.start"]) expect(allowed[method], method).toBeGreaterThan(35_000);
+    for (const method of ["coordinator.deactivate", "operations.stop"]) expect(allowed[method], method).toBeGreaterThan(41_000);
     client.close();
     peer?.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
