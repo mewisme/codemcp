@@ -44,10 +44,10 @@ describe("telling one's own request from someone else's", () => {
     const at = { workspace: "proj", remote: "local" };
     const view = consentView(consentModel(parseConsentRequest(payload()), at, NOW));
     const facts = view.sections.flatMap((s) => (s.kind === "facts" ? s.facts : []));
-    expect(facts[0]).toEqual({ label: "Code in the browser", value: "K7PQ-2MXB", strong: true });
     expect(facts.find((f) => f.label === "Request came from")!.value).toBe("https://acme.example");
     expect(facts.find((f) => f.label === "Started at")!.value).not.toBe("");
-    expect(view.sections[0]).toMatchObject({ kind: "alert", text: expect.stringMatching(/K7PQ-2MXB.*Deny/) });
+    expect(view.sections[0]).toMatchObject({ kind: "compare", code: "K7PQ-2MXB" });
+    expect(JSON.stringify(view).split("K7PQ-2MXB")).toHaveLength(2); // the code is shown exactly once
   });
   it.each([undefined, "", "k7pq-2mxb", "K7PQ2MXB"])("never shows a request without a readable code (%s)", (code) => {
     expect(() => parseConsentRequest(payload({ code }))).toThrow(ProtocolError);
@@ -55,6 +55,13 @@ describe("telling one's own request from someone else's", () => {
 });
 
 describe("consent flow", () => {
+  it("refuses an approval sent after the window's workspace changed, whatever was ticked", async () => {
+    const { st, consent } = rig();
+    const answer = consent.present(payload());
+    st.current = false;
+    st.panels[0]!.post(decide("approve", ["read", "write", "control"]));
+    expect(await answer).toEqual({ consentId: "consent-1234", decisionToken: TOKEN, approve: false, scopes: [] });
+  });
   it("opens the page immediately and approves exactly the checked scopes, echoing the ids", async () => {
     const { st, consent } = rig();
     const answer = consent.present(payload());

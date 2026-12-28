@@ -469,7 +469,7 @@ describe("page markup", () => {
     expect(code).toContain("<script>alert(1)</script>"); // inert text in the model, never markup
     expect(said(html)).toContain("⟦U+202E⟧");
     expect(said(html)).toContain("⟦U+0007⟧");
-    const links = v.sections.flatMap((x) => (x.kind === "previews" ? x.links : []));
+    const links = v.sections.flatMap((x) => (x.kind === "previews" ? x.links : x.kind === "code" ? (x.open ?? []) : []));
     expect(links.length).toBeGreaterThan(0);
     for (const l of links) expect(l.previewId).toMatch(/^[0-9a-f]{32}$/);
     expect(offered(v)).toContain("allowOnce");

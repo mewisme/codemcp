@@ -15,6 +15,7 @@ import { t } from "../i18n.js";
 import { parseHostPreview, planPreviews, PreviewGate, type HostPreview, type PreviewLink, type PreviewPlan, type PreviewTarget, type SnapshotRegistry } from "./approval-preview.js";
 import { randomBytes } from "node:crypto";
 import { decisionHtml, type PageContext } from "./decision-page.js";
+import { grantScope, reconcileSummary, type PageWarning, type Reconciled } from "./approval-summary.js";
 import type { DecisionView, FactView } from "./decision-model.js";
 
 /** Largest subject (proposal diff or plan) the page will show. Anything bigger is refused: the user must be able to read all of it. */
@@ -70,11 +71,21 @@ export interface DetailModel {
   workspaceName: string;
   facts: { label: string; value: string }[];
   run?: RunAsking;
+  /** The tool that asks and its permission category, named in the page header. */
+  tool?: { name: string; category: string };
+  /** How many files a proposal changes, and their language when they share a known one. */
+  changes?: string;
+  /** The gateway's lines that say something the page does not already show. */
   summary: string[];
+  /** All of the gateway's lines, kept behind a closed disclosure. */
+  details?: string[];
+  /** Short id of the request, naming the disclosure. */
+  requestId?: string;
+  warnings?: PageWarning[];
   subject: SubjectDetail | undefined;
   sessionScope: string | null;
   /** The exact command, content or code the call would run or write. */
-  exact?: { heading: string; text: string };
+  exact?: { heading: string; text: string; diff?: boolean };
   /** Read-only previews the page may ask to open. */
   previews: PreviewLink[];
   /** Notes on what is not available (never a reason to approve). */
@@ -102,27 +113,64 @@ export function wording(req: ApprovalRequest): { title: string; sentence: string
 
 export interface PreviewView { plan: PreviewPlan; links: PreviewLink[]; now: number }
 
+/** The facts about where and how it runs: the plan's, with the gateway's recognised lines in their place, the root moved to the workspace. */
+function mergedFacts(req: ApprovalRequest, where: Where, plan: PreviewPlan | undefined, r: Reconciled): DetailModel["facts"] {
+  const rootLabels: readonly string[] = [t("ui.approval_preview.workspace_folder"), t("ui.approval_preview.workspace_root_index")];
+  const planFacts = plan?.facts ?? [];
+  const named = planFacts.find((f) => rootLabels.includes(f.label));
+  const root = named !== undefined && named.label === t("ui.approval_preview.workspace_folder") ? named.value
+    : r.root !== undefined ? t("ui.approval_detail.root_value", { value: r.root }) : named?.value;
+  const replaced: Record<string, string | undefined> = { [t("ui.approval_preview.shell")]: r.shell, [t("ui.approval_preview.directory")]: r.directory };
+  return [
+    { label: t("ui.approval_detail.requested_by"), value: t("ui.approval_detail.principal_via_transport", { principal: req.principal, transport: req.transport }) },
+    { label: t("common.workspace"), value: `${where.workspace} — ${where.remote}${root === undefined ? "" : ` · ${root}`}` },
+    ...planFacts.filter((f) => !rootLabels.includes(f.label)).map((f) => ({ label: f.label, value: replaced[f.label] ?? f.value })),
+    ...r.facts,
+  ];
+}
+
+/** Display names of the editor language ids a file can get from its extension; an id that is not here is not named. */
+const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
+  rust: "Rust", json: "JSON", jsonc: "JSON with Comments", markdown: "Markdown", python: "Python", typescript: "TypeScript", typescriptreact: "TypeScript JSX",
+  javascript: "JavaScript", javascriptreact: "JavaScript JSX", shellscript: "Shell Script", powershell: "PowerShell", bat: "Batch", toml: "TOML", yaml: "YAML",
+  html: "HTML", css: "CSS", scss: "SCSS", go: "Go", c: "C", cpp: "C++", java: "Java", kotlin: "Kotlin", csharp: "C#", ruby: "Ruby", php: "PHP", swift: "Swift",
+  sql: "SQL", xml: "XML", ini: "INI", diff: "Diff", lua: "Lua", vue: "Vue", svelte: "Svelte", dockerfile: "Dockerfile", makefile: "Makefile",
+};
+
+/** "1 file · JavaScript", from the per-file documents of a proposal; nothing when the host sent none. */
+function changedFiles(plan: PreviewPlan | undefined): string | undefined {
+  const files = plan?.specs.filter((s) => s.action === "diff") ?? [];
+  if (files.length === 0) return undefined;
+  const count = t("ui.approval_detail.files", { count: files.length });
+  const first = files[0]!.languageId;
+  const language = files.every((f) => f.languageId === first) ? LANGUAGE_NAMES[first] : undefined;
+  return language === undefined ? count : `${count} · ${language}`;
+}
+
 export function detailModel(req: ApprovalRequest, where: Where, subject: SubjectDetail | undefined, run?: RunApprovalInfo, view?: PreviewView): DetailModel {
+  // The plan's Shell fact of a command names the host's platform shell; the bundled engine is never a name of it.
+  const shellName = req.preview?.engine === undefined ? view?.plan.facts.find((f) => f.label === t("ui.approval_preview.shell"))?.value : undefined;
+  const changes = changedFiles(view?.plan);
+  const r = reconcileSummary(req, shellName === t("ui.approval_preview.not_reported_by_the_workspace_host") ? undefined : shellName, subject?.kind === "proposal" ? subject.id : undefined);
   return {
     previews: view?.links ?? [],
     notes: view?.plan.notes ?? [],
-    ...(view?.plan.exact !== undefined ? { exact: { heading: view.plan.exact.heading, text: view.plan.exact.text } } : {}),
+    ...(view?.plan.exact !== undefined ? { exact: { heading: view.plan.exact.heading, text: view.plan.exact.text, diff: view.plan.exact.languageId === "diff" } } : {}),
     ...(subject?.stale === true ? { blocked: t("ui.approval_detail.this_request_is_out_of_date") } : {}),
     expiresAtUnixMs: req.expiresAtUnixMs,
     remainingText: remaining(req.expiresAtUnixMs - (view?.now ?? Date.now())),
     ...(req.runId !== undefined ? { run: { runId: req.runId, known: run !== undefined, title: run?.title ?? "", model: run?.model ?? "", scopes: run?.scopes ?? [] } } : {}),
     ...wording(req),
     workspaceName: where.workspace,
-    facts: [
-      { label: t("ui.approval_detail.requested_by"), value: t("ui.approval_detail.principal_via_transport", { principal: req.principal, transport: req.transport }) },
-      { label: t("common.workspace"), value: `${where.workspace} — ${where.remote}` },
-      { label: t("ui.approval_detail.tool"), value: `${req.tool} (${req.category})` },
-      ...(view?.plan.facts ?? []),
-      { label: t("ui.approval_detail.request_id"), value: req.fingerprint.slice(0, 12) },
-    ],
-    summary: req.summary,
+    facts: mergedFacts(req, where, view?.plan, r),
+    tool: { name: req.tool, category: req.category },
+    ...(changes !== undefined ? { changes } : {}),
+    summary: r.rest,
+    details: req.summary,
+    requestId: req.fingerprint.slice(0, 12),
+    warnings: r.warnings,
     subject,
-    sessionScope: req.sessionScope,
+    sessionScope: req.sessionScope === null ? null : grantScope(req.sessionScope),
   };
 }
 
@@ -172,30 +220,56 @@ export function detailView(m: DetailModel): DecisionView {
     { label: t("presentation.model_api_page.model"), value: m.run.known ? m.run.model || t("common.none") : unknown },
     { label: t("common.permissions"), value: m.run.known ? m.run.scopes.join(", ") || t("common.none") : unknown },
   ];
-  const sections: DecisionView["sections"] = [{ kind: "facts", facts: m.facts }];
+  // What runs or changes comes first, the facts about it below (design p04, p05); a subagent's request says so before both.
+  const sections: DecisionView["sections"] = [];
   if (m.run !== undefined) sections.push({ kind: "subagent", heading: t("presentation.pages.subagent"), warning: t("ui.approval_detail.a_subagent_run_asks_for_this"), facts: runFacts });
   // The language is only named in "Label: value" rows and the title, never guessed from the code itself.
   const named = [m.title, ...m.facts.map((f) => f.value), ...m.summary.filter((l) => !l.includes("\n"))].join(" ");
-  if (m.exact !== undefined) sections.push({ kind: "code", heading: m.exact.heading, text: m.exact.text, diff: false, language: named });
-  // The same code once: a summary block is left out only when it is the exact text, character for character.
-  sections.push(...summarySections(m.summary).filter((s) => !(s.kind === "code" && m.exact !== undefined && s.text === m.exact.text)));
-  // A native diff is opened from the change it shows; every other preview stays in its own list.
-  const diffs = m.subject === undefined ? [] : m.previews.filter((p) => p.action === "diff");
-  const links = m.previews.filter((p) => !diffs.includes(p));
+  // Each block opens what belongs to it from its own toolbar; only the rest stays in a list of its own.
+  const open = (links: PreviewLink[]): { open?: { previewId: string; label: string; title: string }[] } => {
+    const diffs = links.filter((p) => p.action === "diff");
+    return links.length === 0 ? {} : { open: links.map((p) => ({
+      previewId: p.previewId,
+      label: p.action === "diff" ? (diffs.length === 1 ? t("ui.approval_detail.open_native_diff") : p.label) : p.languageId === "diff" ? t("ui.approval_detail.view_patch") : p.label,
+      title: p.label,
+    })) };
+  };
+  const exactLinks = m.exact === undefined ? [] : m.previews.filter((p) => p.of === "exact");
+  // The diffs come first, then the patch they were made from.
+  const subjectLinks = m.subject === undefined ? [] : m.previews.filter((p) => p.of === "subject").sort((a, b) => (a.action === "diff" ? 0 : 1) - (b.action === "diff" ? 0 : 1));
+  if (m.exact !== undefined) sections.push({ kind: "code", heading: m.exact.heading, text: m.exact.text, diff: m.exact.diff === true, language: named, ...open(exactLinks) });
   if (m.subject) {
     sections.push({
-      kind: "code", heading: m.subject.kind === "proposal" ? t("ui.approval_detail.edit_proposal", { proposal: m.subject.id }) : t("ui.approval_detail.commit_plan", { plan: m.subject.id }), text: m.subject.text, diff: true,
+      kind: "code", heading: m.subject.kind === "proposal" ? t("ui.approval_detail.edit_proposal", { proposal: m.subject.id }) : t("ui.approval_detail.commit_plan", { plan: m.subject.id }), text: m.subject.text, diff: m.subject.kind === "proposal",
       label: t("ui.approval_detail.proposed_change"),
-      ...(diffs.length > 0 ? { open: diffs.map((p) => ({ previewId: p.previewId, label: diffs.length === 1 ? t("ui.approval_detail.open_native_diff") : p.label, title: p.label })) } : {}),
+      ...open(subjectLinks),
       ...(m.subject.stale ? { alert: t("ui.approval_detail.this_is_out_of_date_applying") } : {}),
     });
   }
+  sections.push({ kind: "facts", facts: m.facts });
+  // The same code once: a summary block is left out only when it is the exact text, character for character.
+  sections.push(...summarySections(m.summary).filter((s) => !(s.kind === "code" && m.exact !== undefined && s.text === m.exact.text)));
+  for (const w of m.warnings ?? []) sections.push({ kind: "alert", role: "note", text: w.text, ...(w.detail !== undefined ? { detail: w.detail } : {}) });
+  const links = m.previews.filter((p) => !exactLinks.includes(p) && !subjectLinks.includes(p));
   if (links.length > 0 || m.notes.length > 0) sections.push({ kind: "previews", heading: t("ui.approval_detail.review_in_the_editor"), links: links.map((p) => ({ previewId: p.previewId, label: p.label })), notes: m.notes });
+  if (m.details !== undefined && m.requestId !== undefined) {
+    sections.push({
+      kind: "details",
+      summary: m.subject?.kind === "proposal" ? t("ui.approval_detail.proposal_details", { id: m.subject.id }) : t("ui.approval_detail.gateway_details", { id: m.requestId }),
+      facts: [
+        ...(m.tool !== undefined ? [{ label: t("ui.approval_detail.tool"), value: `${m.tool.name} (${m.tool.category})` }] : []),
+        { label: t("ui.approval_detail.request_id"), value: m.requestId },
+      ],
+      ...(m.details.length > 0 ? { lines: m.details } : {}),
+    });
+  }
   if (m.blocked !== undefined) sections.push({ kind: "alert", role: "alert", text: m.blocked });
   return {
     page: "approval",
     title: m.title,
     workspace: m.workspaceName,
+    ...(m.tool !== undefined ? { tool: m.tool.name } : {}),
+    ...(m.changes !== undefined ? { meta: m.changes } : {}),
     lead: m.sentence,
     scope: m.blocked === undefined ? t("ui.approval_detail.allow_once_applies_only_to_this_request") : t("ui.approval_detail.this_request_can_only_be_denied"),
     note: t("ui.approval_detail.no_changes_applied"),

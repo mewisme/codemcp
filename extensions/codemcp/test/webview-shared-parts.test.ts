@@ -51,13 +51,15 @@ describe("the code viewer's tokenizer", () => {
 });
 
 describe("a diff in the code viewer", () => {
-  const classes = (text: string): [string, string][] => [...renderToStaticMarkup(createElement(CodeViewer, { text, title: "Diff", diff: true })).matchAll(/<span class="cm-code-line ?([^"]*)">([^<]*)<\/span>/g)].map((m) => [m[2]!, m[1]!]);
+  /** Each line as the sign of its gutter followed by its text, with its colour. */
+  const classes = (text: string): [string, string][] => [...renderToStaticMarkup(createElement(CodeViewer, { text, title: "Diff", diff: true })).matchAll(/<span class="cm-code-line cm-diff-line ?([^"]*)">(.*?)<span class="cm-diff-text">([^<]*)<\/span><\/span>/g)]
+    .map((m) => [(/cm-diff-sign">([^<]*)</.exec(m[2]!)?.[1] ?? "") + m[3]!, m[1]!.replace("cm-diff-meta", "")]);
   const added = "cm-code-added";
   const removed = "cm-code-removed";
 
   it("colours changed lines that look like file headers, and no real header", () => {
     expect(classes("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old note\n+++ y\n same\n--- a/r.sql\n+++ b/r.sql\n@@ -1 +1 @@\n-x\n+y")).toEqual([
-      ["--- a/q.sql", ""], ["+++ b/q.sql", ""], ["@@ -1,2 +1,2 @@", ""], ["--- old note", removed], ["+++ y", added], [" same", ""],
+      ["--- a/q.sql", ""], ["+++ b/q.sql", ""], ["@@ -1,2 +1,2 @@", ""], ["--- old note", removed], ["+++ y", added], ["same", ""],
       ["--- a/r.sql", ""], ["+++ b/r.sql", ""], ["@@ -1 +1 @@", ""], ["-x", removed], ["+y", added],
     ]);
   });

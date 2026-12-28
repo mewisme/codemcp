@@ -11,7 +11,11 @@ export interface FactView { label: string; value: string; /** Shown in bold. */ 
 export interface ScopeView { scope: string; word: string; help: string; high: boolean; requested: boolean; checked: boolean; /** Offered as a checkbox (everything the server offers); otherwise shown disabled and never granted. */ offered: boolean }
 
 export type SectionView =
-  | { kind: "alert"; /** `alert` interrupts, `note` does not. */ role: "alert" | "note"; text: string }
+  | { kind: "alert"; /** `alert` interrupts, `note` does not. */ role: "alert" | "note"; text: string; /** A second, quieter paragraph. */ detail?: string }
+  /** A code to compare with the one another screen shows; drawn once, large. */
+  | { kind: "compare"; heading: string; text: string; code: string }
+  /** Facts most people never need, behind a closed disclosure. */
+  | { kind: "details"; summary: string; facts: FactView[]; /** Text shown as it came, one line or block each. */ lines?: string[] }
   | { kind: "facts"; facts: FactView[] }
   /** One paragraph; line breaks are kept. */
   | { kind: "text"; text: string }
@@ -40,6 +44,10 @@ export interface DecisionActions {
 }
 
 export interface DecisionView {
+  /** The tool that asks, named beside the product in the header. */
+  tool?: string;
+  /** A short fact about the subject, beside the title. */
+  meta?: string;
   page: DecisionPage;
   title: string;
   /** Shown at the right of the page header. */

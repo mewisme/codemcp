@@ -7,8 +7,10 @@
 //   - OAuth rebind and Telegram pairing review: `{type:"decide", choice}` (approve | deny).
 //   - work-plan review: `{type:"decide", choice}` (approve | reject | close; reject may carry `comment`). Closing decides nothing.
 // One decision only: after it is posted every control is disabled and nothing else is posted. A countdown that reaches zero
-// disables Allow and Approve (Deny stays). Consent needs at least one scope; the `control` scope selects every other one and
-// locks them. Escape denies, except on the Telegram review, where closing decides nothing.
+// disables Allow and Approve (Deny stays). Escape denies, except on the Telegram review, where closing decides nothing.
+// Consent offers every scope the server offers, whether or not the client asked for it (the requested ones are preselected,
+// `control` never is) and needs at least one ticked. Ticking `control` temporarily selects every offered scope and locks the
+// others; unticking it restores exactly the last manual selection, limited to what is still offered.
 import type { DecisionPage, DecisionView } from "./decision-model.js";
 
 export type Choice = "allowOnce" | "allowSession" | "deny" | "approve" | "approveEnd" | "reject" | "close";
@@ -32,6 +34,8 @@ export interface DecisionState {
   expired: boolean;
   /** Ticked permissions (consent only). */
   picked: readonly string[];
+  /** What the person ticked by hand, without `control`: restored when `control` is unticked. */
+  manual: readonly string[];
   /** What the person typed for the agent (work-plan review only); sent with Reject. */
   comment: string;
 }
@@ -53,7 +57,7 @@ function settle(offered: readonly string[], picked: readonly string[]): string[]
 export function initialState(view: DecisionView): DecisionState {
   const offered = offeredScopes(view);
   const preset = view.sections.flatMap((s) => (s.kind === "pick" ? s.rows.filter((r) => r.offered && r.checked).map((r) => r.scope) : []));
-  return { sent: false, expired: false, picked: settle(offered, preset), comment: "" };
+  return { sent: false, expired: false, picked: settle(offered, preset), manual: offered.filter((o) => o !== CONTROL && preset.includes(o)), comment: "" };
 }
 
 /** A box is locked while Control is ticked (Control itself stays free so it can be unticked). */
@@ -104,10 +108,12 @@ export class DecisionController {
   setScope(scope: string, on: boolean): void {
     const st = this.state;
     if (st.sent || !this.offered.includes(scope) || isLocked(st, scope)) return;
-    const picked = scope === CONTROL
-      ? (on ? [...this.offered] : st.picked.filter((p) => p !== CONTROL))
-      : (on ? [...new Set([...st.picked, scope])] : st.picked.filter((p) => p !== scope));
-    this.set({ ...st, picked: this.offered.filter((o) => picked.includes(o)) });
+    if (scope === CONTROL) {
+      this.set({ ...st, picked: on ? [...this.offered] : this.offered.filter((o) => st.manual.includes(o)) });
+      return;
+    }
+    const manual = this.offered.filter((o) => (o === scope ? on : st.manual.includes(o)));
+    this.set({ ...st, manual, picked: manual });
   }
 
   /** The text typed for the agent. Ignored once decided and past the longest comment. */

@@ -6,7 +6,7 @@
 //     cannot be opened or rendered, and an unreadable page message are all `approve: false` (always an answer, never a hang);
 //   - only the host decides: the page can post exactly `{type:"decide", choice, scopes}`, the message counts only when it comes
 //     from the page opened for THIS request, once, while the request is live, and the scopes must be a subset of what was
-//     requested AND allowed;
+//     offered by the server (the client's request only preselects; the person may add more); `control` grants every offered one;
 //   - the decision token never leaves this module: it is not part of the page model, the page HTML, any message, a log line or
 //     a notification, only of the answer the gateway receives.
 //   - the page's other message type, `openPreview`, belongs to approvals; this gate ignores it.
@@ -87,23 +87,24 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
 /** What the consent page shows, as the model the page renders. */
 export function consentView(m: ConsentModel): DecisionView {
   const facts: FactView[] = [
-    { label: t("ui.oauth_consent.code_in_the_browser"), value: m.code, strong: true },
-    { label: t("ui.oauth_consent.started_at"), value: m.started },
-    { label: t("ui.oauth_consent.request_came_from"), value: m.requestOrigin === "" ? t("common.not_reported") : m.requestOrigin },
     { label: t("common.client"), value: m.client },
     { label: t("ui.oauth_consent.who_it_says_it_is"), value: m.identity + (m.dynamic ? `. ${t("ui.oauth_consent.anyone_can_register_under_any_name")}` : "") },
-    { label: t("common.client_id"), value: m.clientId },
+    { label: t("ui.oauth_consent.request_came_from"), value: m.requestOrigin === "" ? t("common.not_reported") : m.requestOrigin },
+    { label: t("ui.oauth_consent.started_at"), value: m.started },
     { label: t("ui.oauth_consent.redirect_address"), value: m.redirectUri, strong: true },
     { label: t("ui.oauth_consent.redirect_host"), value: m.redirectHost === "" ? t("ui.oauth_consent.none") : m.redirectHost, strong: true },
     { label: t("common.workspace"), value: m.workspace },
     ...(m.resource !== "" ? [{ label: t("ui.oauth_consent.mcp_resource"), value: m.resource }] : []),
   ];
-  const sections: DecisionView["sections"] = [];
+  const sections: DecisionView["sections"] = [
+    { kind: "compare", heading: t("ui.oauth_consent.compare_heading"), text: t("ui.oauth_consent.compare_hint"), code: m.code },
+    { kind: "facts", facts },
+  ];
   if (m.loopback) sections.push({ kind: "alert", role: "alert", text: t("ui.oauth_consent.the_response_goes_to_an_address", { redirectHost: m.redirectHost }) });
-  sections.push({ kind: "alert", role: "note", text: t("ui.oauth_consent.compare_the_code", { code: m.code }) }, { kind: "facts", facts });
   sections.push(m.scopes.length > 0
     ? { kind: "pick", legend: t("ui.oauth_consent.permissions_to_grant"), hint: t("ui.oauth_consent.tick_what_this_client_may_do"), rows: m.scopes.map((s) => ({ scope: s.scope, word: s.word, help: s.help, high: s.high, requested: s.requested, checked: s.checked, offered: s.offered })) }
     : { kind: "alert", role: "alert", text: t("ui.oauth_consent.this_server_offers_no_permission_so") });
+  sections.push({ kind: "details", summary: t("ui.oauth_consent.registration_details"), facts: [{ label: t("common.client_id"), value: m.clientId }] });
   return {
     page: "oauth-consent",
     title: m.title,

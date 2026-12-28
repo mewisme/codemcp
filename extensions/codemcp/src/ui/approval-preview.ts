@@ -71,6 +71,8 @@ export interface PreviewSpec {
   text?: string;
   before?: string;
   after?: string;
+  /** Which block of the page the button belongs to: the exact subject or the stored proposal or plan. */
+  of?: "exact" | "subject";
 }
 
 /** What the workspace host answered to `inspect.approvalPreview`; every field is optional and checked. */
@@ -167,42 +169,42 @@ export function planPreviews(req: ApprovalRequest, subject: { kind: "proposal" |
           const folder = host?.roots?.[src.root];
           plan.facts.push(folder === undefined ? { label: t("ui.approval_preview.workspace_root_index"), value: String(src.root) } : { label: t("ui.approval_preview.workspace_folder"), value: `${folder} (${src.root})` });
         }
-        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang), languageId: lang, text });
+        plan.specs.push({ action: "open", of: "exact", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang), languageId: lang, text });
         break;
       }
       case "file": {
         const lang = languageForPath(src.path ?? "");
         const ext = (src.path ?? "").split(/[\\/]/).pop() ?? "";
         plan.exact = { heading: src.overwrite === true ? t("ui.approval_preview.complete_new_content_replaces", { replaces: src.path ?? "" }) : t("ui.approval_preview.complete_content_of_the_new_file", { file: src.path ?? "" }), text, languageId: lang };
-        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang, ext), languageId: lang, text });
+        plan.specs.push({ action: "open", of: "exact", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, lang, ext), languageId: lang, text });
         break;
       }
       case "code": {
         const lang = languageForCode(src.language ?? "");
         plan.exact = { heading: t("ui.approval_preview.exact_code"), text, languageId: lang };
         plan.facts.push({ label: t("ui.approval_preview.runtime"), value: src.runtime === "python" ? "Python" : src.language === "ts" ? "Bun (TypeScript)" : "Bun (JavaScript)" });
-        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName("cell", lang), languageId: lang, text });
+        plan.specs.push({ action: "open", of: "exact", label: t("ui.approval_preview.open_in_editor"), name: safeName("cell", lang), languageId: lang, text });
         break;
       }
       case "json":
         plan.exact = { heading: t("ui.approval_preview.exact_edits_as_requested"), text, languageId: "json" };
-        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, "json"), languageId: "json", text });
+        plan.specs.push({ action: "open", of: "exact", label: t("ui.approval_preview.open_in_editor"), name: safeName(req.tool, "json"), languageId: "json", text });
         break;
       case "patch":
         plan.exact = { heading: t("ui.approval_preview.exact_patch"), text, languageId: "diff" };
-        plan.specs.push({ action: "open", label: t("ui.approval_preview.open_in_editor"), name: safeName("patch", "diff"), languageId: "diff", text });
+        plan.specs.push({ action: "open", of: "exact", label: t("ui.approval_preview.open_in_editor"), name: safeName("patch", "diff"), languageId: "diff", text });
         break;
     }
   }
   if (subject !== undefined) {
     const lang = subject.kind === "proposal" ? "diff" : "markdown";
-    plan.specs.push({ action: "open", label: subject.kind === "proposal" ? t("ui.approval_preview.open_complete_patch_in_editor") : t("ui.approval_preview.open_plan_in_editor"), name: safeName(subject.kind === "proposal" ? "proposal" : "commit-plan", lang), languageId: lang, text: subject.text });
+    plan.specs.push({ action: "open", of: "subject", label: subject.kind === "proposal" ? t("ui.approval_preview.open_complete_patch_in_editor") : t("ui.approval_preview.open_plan_in_editor"), name: safeName(subject.kind === "proposal" ? "proposal" : "commit-plan", lang), languageId: lang, text: subject.text });
     if (subject.kind === "proposal") {
       const files = host?.files ?? [];
       files.forEach((f, i) => {
         const language = languageForPath(f.path);
         const folder = host?.roots?.[f.root];
-        plan.specs.push({ action: "diff", label: t("ui.approval_preview.open_diff", { diff: i + 1, count: files.length, path: folder === undefined ? f.path : `${folder}: ${f.path}` }), name: safeName(f.path, language, f.path.split(/[\\/]/).pop() ?? "file"), languageId: language, before: f.before, after: f.after });
+        plan.specs.push({ action: "diff", of: "subject", label: t("ui.approval_preview.open_diff", { diff: i + 1, count: files.length, path: folder === undefined ? f.path : `${folder}: ${f.path}` }), name: safeName(f.path, language, f.path.split(/[\\/]/).pop() ?? "file"), languageId: language, before: f.before, after: f.after });
       });
       if (files.length === 0) plan.notes.push(host?.filesNote ?? t("ui.approval_preview.per_file_before_and_after_documents"));
     } else {
@@ -223,6 +225,7 @@ export interface PreviewLink {
   action: "open" | "diff";
   label: string;
   languageId: string;
+  of?: "exact" | "subject";
 }
 
 interface Snapshot { owner: string; name: string; languageId: string; text: string; sha256: string; bytes: number }
@@ -260,7 +263,7 @@ export class SnapshotRegistry {
       const a = this.put(owner, spec.name, spec.languageId, spec.after);
       this.items.set(previewId, { owner, target: { action: "diff", previewId, title: spec.label, before: b, after: a } });
     }
-    return { previewId, action: spec.action, label: spec.label, languageId: spec.languageId };
+    return { previewId, action: spec.action, label: spec.label, languageId: spec.languageId, ...(spec.of !== undefined ? { of: spec.of } : {}) };
   }
 
   /** The item `previewId` of `owner`, only while it is live. */

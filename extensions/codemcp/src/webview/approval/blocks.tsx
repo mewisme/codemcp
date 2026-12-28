@@ -30,11 +30,47 @@ export function Facts({ facts, label }: { facts: FactView[]; label?: string }) {
   );
 }
 
-export function Notice({ role, children }: { role: "alert" | "note"; children: string }) {
+export function Compare({ s }: { s: Of<"compare"> }) {
+  return (
+    <section aria-label={s.heading} className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-l-4 border-l-primary px-3 py-2">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h2 className="m-0 flex items-center gap-1.5 text-[length:1em] font-semibold"><Icon name="shield" />{s.heading}</h2>
+        <p className="m-0 text-muted-foreground [overflow-wrap:anywhere]">{s.text}</p>
+      </div>
+      <strong className="select-all text-[length:1.9em] font-bold tracking-widest [font-family:var(--vscode-editor-font-family,monospace)]">{s.code}</strong>
+    </section>
+  );
+}
+
+export function Details({ s }: { s: Of<"details"> }) {
+  return (
+    <details className="min-w-0">
+      <summary className="cursor-pointer text-muted-foreground [overflow-wrap:anywhere]">{s.summary}</summary>
+      <div className="mt-2 flex min-w-0 flex-col gap-2">
+        <Facts facts={s.facts} />
+        {s.lines !== undefined && <pre className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere] [font-family:var(--vscode-editor-font-family,monospace)]">{s.lines.join("\n")}</pre>}
+      </div>
+    </details>
+  );
+}
+
+/** What Approve would grant, next to the buttons so it stays in view while the page scrolls. */
+export function SelectionSummary({ s, picked }: { s: Of<"pick">; picked: readonly string[] }) {
+  const rows = s.rows.filter((r) => r.offered && picked.includes(r.scope));
+  const extra = rows.filter((r) => !r.requested);
+  return (
+    <div role="status" className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
+      <p className="m-0 font-semibold">{rows.length === 0 ? t("web.consent.nothing_selected") : t("web.consent.will_grant", { value: rows.map((r) => r.word).join(", ") })}</p>
+      {extra.length > 0 && <p className="m-0 text-warning">{t("web.consent.added_beyond_request", { value: extra.map((r) => r.word).join(", ") })}</p>}
+    </div>
+  );
+}
+
+export function Notice({ role, children, detail }: { role: "alert" | "note"; children: string; detail?: string }) {
   return (
     <Alert role={role} className={cn("cc-decision-notice flex items-start gap-2 font-medium", role === "alert" && "border-l-4 border-l-warning")}>
       <Icon name={role === "alert" ? "warning" : "info"} className={cn("cc-decision-notice-icon", role === "alert" && "text-warning")} />
-      <span className="min-w-0 leading-5 [overflow-wrap:anywhere]">{children}</span>
+      <span className="min-w-0 leading-5 [overflow-wrap:anywhere]">{children}{detail !== undefined && <span className="block font-normal text-muted-foreground">{detail}</span>}</span>
     </Alert>
   );
 }
@@ -44,24 +80,22 @@ export function Code({ s, c }: { s: Of<"code">; c: DecisionController }) {
   const sent = c.snapshot().sent;
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={s.label ?? s.heading}>
-      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 className="cc-decision-label">{s.label ?? s.heading}</h2>
-        {s.open?.map((p) => (
-          <Button key={p.previewId} type="button" variant="link" data-preview={p.previewId} title={p.title} disabled={sent} className="cc-decision-link h-auto max-w-full whitespace-normal p-0 text-left" onClick={() => { c.openPreview(p.previewId); }}>
-            <Icon name="chevron-right" />
-            <span className="[overflow-wrap:anywhere]">{p.label}</span>
-          </Button>
-        ))}
-      </div>
       {s.alert !== undefined && <Notice role="alert">{s.alert}</Notice>}
       <CodeViewer
         text={s.text}
         title={s.heading}
+        headed
         label={s.heading}
         diff={s.diff}
         language={s.diff ? "text" : languageOf(`${s.heading} ${s.language ?? ""}`)}
         numbered={!s.diff}
         wrap
+        notes={s.open?.map((p) => (
+          <Button key={p.previewId} type="button" variant="ghost" size="sm" data-preview={p.previewId} title={p.title} disabled={sent} className="h-auto min-h-7 max-w-full whitespace-normal py-0.5 text-left" onClick={() => { c.openPreview(p.previewId); }}>
+            <Icon name="link-external" />
+            <span className="[overflow-wrap:anywhere]">{p.label}</span>
+          </Button>
+        ))}
       />
     </section>
   );
@@ -168,7 +202,8 @@ export function Pick({ s, c, labels }: { s: Of<"pick">; c: DecisionController; l
                 <strong>{r.word}</strong>
                 {r.high && <Badge variant="outline" className="mx-1 align-middle text-warning">{labels.highRisk}</Badge>}
                 {" — "}{r.help}
-                {r.requested && <span className="ms-1 text-muted-foreground">{labels.askedFor}</span>}
+                <span className={cn("ms-1", r.requested ? "text-muted-foreground" : "text-warning")}>{r.requested ? labels.askedFor : t("web.consent.additional")}</span>
+                {r.scope === "control" && <span className="ms-1 text-warning">· {t("web.consent.full_access")}</span>}
               </Label>
             </div>
           );

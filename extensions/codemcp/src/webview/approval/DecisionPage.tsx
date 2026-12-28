@@ -4,14 +4,16 @@ import { cn } from "cn";
 import { Icon } from "@/components/app/icon";
 import { t } from "@/lib/i18n";
 import { Textarea } from "@/components/ui/textarea";
-import { Code, Facts, Markdown, Notice, PermissionList, Pick, Previews, Subagent } from "./blocks";
+import { Code, Compare, Details, Facts, Markdown, Notice, PermissionList, Pick, Previews, SelectionSummary, Subagent } from "./blocks";
 import { secondsLeft, type DecisionController } from "@/ui/decision-controller";
 import type { DecisionView, SectionView } from "@/ui/decision-model";
 
 function Section({ s, c, labels }: { s: SectionView; c: DecisionController; labels: DecisionView["labels"] }) {
   switch (s.kind) {
-    case "alert": return <Notice role={s.role}>{s.text}</Notice>;
+    case "alert": return <Notice role={s.role} detail={s.detail}>{s.text}</Notice>;
     case "facts": return <Facts facts={s.facts} />;
+    case "compare": return <Compare s={s} />;
+    case "details": return <Details s={s} />;
     case "text": return <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{s.text}</p>;
     case "subagent": return <Subagent s={s} />;
     case "code": return <Code s={s} c={c} />;
@@ -64,18 +66,20 @@ export function DecisionPage({ view, controller: c }: { view: DecisionView; cont
   }, [c]);
   const a = view.actions;
   const plan = view.page === "work-plan";
+  const pick = view.sections.find((s) => s.kind === "pick");
   const btn = "h-auto min-h-8 max-w-full whitespace-normal px-3.5 py-1 text-center [overflow-wrap:anywhere]";
   return (
     <div className="@container/decision cc-decision-page flex h-dvh min-h-0 w-full min-w-0 flex-col">
       <header className="cc-decision-header">
         <span className="cm-brand-mark" aria-hidden="true" />
-        <span className="font-semibold">CodeMCP</span>
+        <span className="min-w-0 truncate font-semibold">{view.tool === undefined ? "CodeMCP" : `CodeMCP · ${view.tool}`}</span>
         {view.workspace !== undefined && <span className="ms-auto min-w-0 truncate text-muted-foreground" title={view.workspace}>{view.workspace}</span>}
       </header>
       <main aria-labelledby="decision-title" tabIndex={0} className="cc-decision-content min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className="cc-decision-body mx-auto flex w-full min-w-0 flex-col">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <h1 id="decision-title" className="cc-page-title">{view.title}</h1>
+            {view.meta !== undefined && <span className="ms-auto text-muted-foreground">{view.meta}</span>}
             <span role="status" className="cc-decision-state">
               <Icon name={st.sent ? "check" : st.expired ? "circle-slash" : "clock"} />
               {st.sent ? t("web.approval.decision_sent") : st.expired ? t("web.approval.expired") : t("web.approval.awaiting_decision")}
@@ -100,6 +104,7 @@ export function DecisionPage({ view, controller: c }: { view: DecisionView; cont
           )}
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <div className="flex min-w-0 flex-col gap-0.5">
+              {pick !== undefined && <SelectionSummary s={pick} picked={st.picked} />}
               {view.note !== undefined && <p className="m-0 flex items-center gap-1.5 text-muted-foreground"><Icon name="lock" />{view.note}</p>}
               {view.countdown !== undefined && <Countdown countdown={view.countdown} c={c} />}
             </div>

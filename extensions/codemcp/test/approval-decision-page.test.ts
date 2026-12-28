@@ -88,18 +88,43 @@ describe("decision page: OAuth consent", () => {
     expect(sent).toEqual([{ type: "decide", choice: "deny", scopes: [] }]);
   });
 
-  it("control selects every permission and locks the others; unticking it frees them", () => {
+  it("control selects every permission and locks the others; unticking it restores the manual selection, repeatedly", () => {
+    const { c, sent } = rig(v);
+    c.setScope("write", true);
+    for (let i = 0; i < 3; i++) {
+      c.setScope("control", true);
+      c.setScope("control", true);
+      expect(c.snapshot().picked).toEqual(SCOPES);
+      c.setScope("write", false); // locked
+      expect(c.snapshot().picked).toEqual(SCOPES);
+      c.setScope("control", false);
+      expect(c.snapshot().picked).toEqual(["read", "write"]);
+    }
+    c.decide("approve");
+    expect(sent).toEqual([{ type: "decide", choice: "approve", scopes: ["read", "write"] }]);
+  });
+
+  it("approves every offered permission while control is ticked, and nothing once an empty selection is restored", () => {
+    const on = rig(v);
+    on.c.setScope("control", true);
+    on.c.decide("approve");
+    expect(on.sent).toEqual([{ type: "decide", choice: "approve", scopes: SCOPES }]);
+    const off = rig(v);
+    off.c.setScope("read", false);
+    off.c.setScope("control", true);
+    expect(off.c.can("approve")).toBe(true);
+    off.c.setScope("control", false);
+    expect(off.c.snapshot().picked).toEqual([]);
+    expect(off.c.decide("approve")).toBe(false);
+    expect(off.sent).toEqual([]);
+  });
+
+  it("expiry with control ticked still refuses Approve", () => {
     const { c, sent } = rig(v);
     c.setScope("control", true);
-    expect(c.snapshot().picked).toEqual(SCOPES);
-    c.setScope("write", false); // locked
-    expect(c.snapshot().picked).toEqual(SCOPES);
-    c.setScope("control", false);
-    expect(c.snapshot().picked).toEqual(["read", "write", "execute"]);
-    c.setScope("write", false);
-    c.setScope("control", true);
-    c.decide("approve");
-    expect(sent).toEqual([{ type: "decide", choice: "approve", scopes: SCOPES }]);
+    c.expire();
+    expect(c.decide("approve")).toBe(false);
+    expect(sent).toEqual([]);
   });
 
   it("ignores a scope the page never offered and every change after the decision", () => {
