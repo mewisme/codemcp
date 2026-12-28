@@ -39,12 +39,12 @@ trên danh mục này) và `execute` (chạy code, hoặc gọi một công cụ
 | `write_file` | write | yes | Tạo file hoặc ghi đè khi `overwrite`; file đang mở tôn trọng `expectedVersion`; file có thay đổi chưa lưu chỉ bị thay thế khi có tham số này. |
 | `delete_path` | write | yes | File chuyển vào Trash khi host hỗ trợ; folder bị xóa vĩnh viễn; folder không trống cần `recursive` và prompt nêu rủi ro; từ chối `.ssh`, `.gnupg`, `.aws` và `.git`. |
 | `rename_path` | write | yes | Đổi tên trong cùng root; đích chưa được tồn tại (cho phép chỉ đổi chữ hoa/thường); `dirty` cho biết còn nội dung chưa lưu trong editor; từ chối `.ssh`, `.gnupg`, `.aws`, `.git` và việc chuyển nội dung ra khỏi `.git`. |
-| `process_start` | execute | yes | Chạy command nền trong terminal CodeMCP nhìn thấy, trả `processId` ngay; review/grant exact command giống `run_command`; tối đa 8 process. |
-| `process_status`, `process_output`, `process_list` | read | no | Trạng thái `running/exited/timed_out/cancelled/unknown` và exit code; output theo absolute offset (giữ cuối 512 KiB, masked); chỉ caller/activation sở hữu xem được. |
+| `process_start` | execute | yes | Chạy command nền trong terminal CodeMCP nhìn thấy, trả `processId` ngay; review/grant exact command giống `run_command`; tối đa 8 process cùng chạy, tính chung mọi caller. |
+| `process_status`, `process_output`, `process_list` | read | no | Trạng thái `running/exited/timed_out/cancelled/unknown` và exit code; output theo absolute offset (giữ cuối 512 KiB, masked); chỉ caller/activation sở hữu xem được; một lượt chạy subagent chỉ thấy process do chính nó khởi chạy, còn client đã khởi động lượt chạy thấy cả các process đó. |
 | `process_cancel` | control | no | Stop cả process tree; `cancel` chuyển từ requested/signal sent thành confirmed khi process exit, hoặc unknown nếu không xác minh được. |
 | `test_discover` | read | no | Phát hiện entry point test npm/cargo/go/pytest qua file project; không thực thi. |
 | `test_run` | execute | yes | Chạy test command; dùng file report JUnit/TAP chỉ khi run này tạo ra nó; report cũ/thiếu/sai/không parse được sẽ được chỉ ra; fallback exit status; hỗ trợ `wait:false` và `rerunOf`. |
-| `test_status`, `test_failures` | read | no | Trạng thái test, số lượng, nguồn result; case failed hoặc output tail nếu không có report. |
+| `test_status`, `test_failures` | read | no | Trạng thái test, số lượng, nguồn result; case failed hoặc output tail nếu không có report; mọi case trong report đều được đếm, `note` cho biết khi report lớn bị cắt (giữ tối đa 5000 case failed và 5000 case khác). |
 | `test_cancel` | control | no | Cancel với cùng trạng thái như `process_cancel`. |
 | `debug_sessions`, `debug_breakpoints` | read | no | VS Code public Debug API: danh sách session kèm origin, quyền điều khiển của caller, adapter capabilities; breakpoints trong roots. |
 | `debug_launch` | execute | yes, every time | Start debug session theo tên `launch.json` hoặc inline config; luôn approval và hiển thị full config; chỉ session do chính lần launch này tạo ra mới thuộc về caller, kể cả khi `preLaunchTask` chạy lâu hơn call. |
