@@ -89,6 +89,10 @@ async fn until(mut f: impl FnMut() -> bool, what: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_window_watches_and_controls_its_own_headless_session() {
     let Ok(exe) = std::env::var("CODEMCP_CAMOUFOX_EXE") else {
+        assert!(
+            std::env::var("CODEMCP_REQUIRE_CAMOUFOX").as_deref() != Ok("1"),
+            "CODEMCP_REQUIRE_CAMOUFOX=1 but CODEMCP_CAMOUFOX_EXE is not set"
+        );
         println!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
         return;
     };
@@ -352,6 +356,10 @@ struct Rig {
 impl Rig {
     async fn new(tag: &str) -> Option<Self> {
         let Ok(exe) = std::env::var("CODEMCP_CAMOUFOX_EXE") else {
+            assert!(
+                std::env::var("CODEMCP_REQUIRE_CAMOUFOX").as_deref() != Ok("1"),
+                "CODEMCP_REQUIRE_CAMOUFOX=1 but CODEMCP_CAMOUFOX_EXE is not set"
+            );
             println!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
             return None;
         };
