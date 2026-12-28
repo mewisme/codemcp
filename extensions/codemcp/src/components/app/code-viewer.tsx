@@ -9,8 +9,27 @@ import { Button } from "@/components/ui/button";
 /** Above this many lines the text is one plain block: per-line elements would make the page slow. */
 const LINE_LIMIT = 3000;
 
-const diffClass = (l: string): string | undefined =>
-  l.startsWith("+") && !l.startsWith("+++") ? "cm-code-added" : l.startsWith("-") && !l.startsWith("---") ? "cm-code-removed" : undefined;
+/**
+ * The colour of every line of a unified diff. Inside a hunk the first character decides alone, for as many lines as the hunk says
+ * it has: a removed `-- comment` reads `--- comment` and is no file header there.
+ */
+function diffClasses(rows: readonly string[]): (string | undefined)[] {
+  let oldLeft = 0;
+  let newLeft = 0;
+  return rows.map((l) => {
+    const inHunk = oldLeft > 0 || newLeft > 0;
+    const hunk = inHunk ? null : /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(l);
+    if (hunk) { oldLeft = Number(hunk[1] ?? 1); newLeft = Number(hunk[2] ?? 1); return undefined; }
+    const sign = l[0];
+    if (inHunk && sign !== "\\") {
+      if (sign !== "+") oldLeft--;
+      if (sign !== "-") newLeft--;
+    }
+    if (sign === "+") return inHunk || !l.startsWith("+++") ? "cm-code-added" : undefined;
+    if (sign === "-") return inHunk || !l.startsWith("---") ? "cm-code-removed" : undefined;
+    return undefined;
+  });
+}
 
 /**
  * Code, output and logs in one place: theme colours, preserved white space, its own scrolling, optional wrap, and Copy
@@ -40,6 +59,7 @@ export function CodeViewer({ text, title, label, language = "text", diff = false
     if (count > LINE_LIMIT || text.length > HIGHLIGHT_LIMIT) return undefined;
     return lines(tokenize(text, diff ? "text" : language));
   }, [text, language, diff]);
+  const classes = React.useMemo(() => (diff && rows ? diffClasses(rows.map((row) => row.map((r) => r.s).join(""))) : undefined), [rows, diff]);
   React.useEffect(() => {
     if (copied === undefined) return;
     const timer = setTimeout(() => setCopied(undefined), 2000);
@@ -62,14 +82,13 @@ export function CodeViewer({ text, title, label, language = "text", diff = false
           </Button>
         </span>
       </div>
-      <pre tabIndex={0} aria-label={label ?? title} className="cm-code-body">
+      <pre role="region" tabIndex={0} aria-label={label ?? title} className="cm-code-body">
         {rows === undefined ? text : (
           <code className={cn("cm-code-lines", numbered && "cm-code-numbered")}>
             {rows.map((row, i) => {
-              const whole = diff ? diffClass(row.map((r) => r.s).join("")) : undefined;
               return (
                 <React.Fragment key={i}>
-                  <span className={cn("cm-code-line", whole)}>
+                  <span className={cn("cm-code-line", classes?.[i])}>
                     {row.map((r, j) => (r.c ? <span key={j} className={`cm-tok-${r.c}`}>{r.s}</span> : r.s))}
                   </span>
                   {i < rows.length - 1 ? "\n" : ""}

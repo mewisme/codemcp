@@ -32,7 +32,7 @@ export const MAP = {
   verified: "badge-check", "verified-filled": "badge-check", warning: "triangle-alert", watch: "timer", window: "app-window", wrap: "wrap-text", zap: "zap",
 };
 
-const ATTR = /([a-zA-Z-]+)="([^"]*)"/g;
+const ATTR = /([a-zA-Z][a-zA-Z0-9-]*)="([^"]*)"/g;
 const camel = (name) => name.replace(/-([a-z])/g, (_m, c) => c.toUpperCase());
 
 /** The child elements of one lucide SVG as `[tag, attributes]`; anything that is not a plain self-closing shape is refused. */
@@ -41,7 +41,9 @@ function shapes(file) {
   const body = svg.slice(svg.indexOf(">", svg.indexOf("<svg")) + 1, svg.lastIndexOf("</svg>"));
   const out = [];
   const rest = body.replace(/<(path|circle|rect|line|polyline|polygon|ellipse)\b([^<>]*?)\/>/g, (_m, tag, attrs) => {
-    out.push([tag, Object.fromEntries([...attrs.matchAll(ATTR)].map((a) => [camel(a[1]), a[2]]))]);
+    const read = [...attrs.matchAll(ATTR)].map((a) => [camel(a[1]), a[2]]);
+    if (read.length === 0) throw new Error(`${file}.svg has a <${tag}> whose attributes the generator cannot read`);
+    out.push([tag, Object.fromEntries(read)]);
     return "";
   });
   if (rest.trim() !== "" || out.length === 0) throw new Error(`${file}.svg has markup the generator does not accept`);

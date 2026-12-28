@@ -13,8 +13,10 @@ const PY = "and|as|assert|async|await|break|class|continue|def|del|elif|else|exc
 const SH = "case|do|done|elif|else|esac|fi|for|function|if|in|then|until|while|export|local|return";
 
 const NUMBER = String.raw`(?<number>\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b)`;
-const STRING = String.raw`(?<string>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\`(?:[^\`\\]|\\.)*\`)`;
-const CALL = String.raw`(?<call>\b[A-Za-z_$][\w$]*(?=\())`;
+// A string that never ends is still one token, to the end of its line (a template string: of the text), and an escape outside a
+// string is plain text. Otherwise every quote of a long line would be tried as a start and read the rest of the line again.
+const STRING = String.raw`(?<plain>\\[^\n])|(?<string>"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|\`(?:[^\`\\]|\\[\s\S])*\`?)`;
+const CALL = String.raw`(?<call>(?<![\w$])[A-Za-z_$][\w$]*(?=\())`;
 
 const GRAMMAR: Record<Exclude<Language, "text">, string> = {
   javascript: String.raw`(?<comment>\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|${STRING}|(?<keyword>\b(?:${JS})\b)|${NUMBER}|${CALL}`,
@@ -43,7 +45,7 @@ export function tokenize(text: string, language: Language): Token[] {
   let at = 0;
   for (const m of text.matchAll(new RegExp(GRAMMAR[language], "g"))) {
     const found = Object.entries(m.groups!).find(([, v]) => v !== undefined);
-    if (!found || m[0] === "") continue;
+    if (!found || found[0] === "plain") continue;
     if (m.index > at) out.push({ s: text.slice(at, m.index) });
     out.push({ c: (found[0] === "triple" ? "string" : found[0]) as TokenClass, s: m[0] });
     at = m.index + m[0].length;

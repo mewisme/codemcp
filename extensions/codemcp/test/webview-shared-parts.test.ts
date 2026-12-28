@@ -1,4 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CodeViewer } from "../src/components/app/code-viewer.js";
+import { Progress } from "../src/components/ui/progress.js";
 import { barMode } from "../src/lib/bar-mode.js";
 import { languageOf, lines, tokenize, HIGHLIGHT_LIMIT } from "../src/lib/highlight.js";
 
@@ -23,11 +27,48 @@ describe("the code viewer's tokenizer", () => {
     expect(tokens.find((t) => t.s.includes("not a comment"))?.c).toBe("string");
     expect(tokens.find((t) => t.s === "// real")?.c).toBe("comment");
   });
+  it("takes a string that never ends to the end of its line, and an escape outside a string as text", () => {
+    expect(tokenize("echo \"a \\\" b\nif x", "shell")).toEqual([{ s: "echo " }, { c: "string", s: "\"a \\\" b" }, { s: "\n" }, { c: "keyword", s: "if" }, { s: " x" }]);
+    expect(tokenize("echo \\\"hi 3", "shell")).toEqual([{ s: "echo \\\"hi " }, { c: "number", s: "3" }]);
+  });
+  it("stays fast on a long line of quotes that never pair up", () => {
+    const lines = { bare: "\\\"".repeat(45_000), unclosed: `"${"\\\"".repeat(45_000)}`, single: `'${"\\'".repeat(45_000)}`, template: `\`${"\\`".repeat(45_000)}`, names: "a$".repeat(45_000) };
+    for (const [name, text] of Object.entries(lines)) {
+      for (const language of ["javascript", "typescript", "python", "shell", "json"] as const) {
+        const from = performance.now();
+        const tokens = tokenize(text, language);
+        expect(performance.now() - from, `${name}, ${language}`).toBeLessThan(500);
+        expect(tokens.map((t) => t.s).join("")).toBe(text);
+      }
+    }
+  });
   it("leaves large payloads plain and only names a language the hint states", () => {
     const big = "x".repeat(HIGHLIGHT_LIMIT + 1);
     expect(tokenize(big, "javascript")).toEqual([{ s: big }]);
     expect(languageOf("execute · Bun")).toBe("javascript");
     expect(languageOf("Write file")).toBe("text");
+  });
+});
+
+describe("a diff in the code viewer", () => {
+  const classes = (text: string): [string, string][] => [...renderToStaticMarkup(createElement(CodeViewer, { text, title: "Diff", diff: true })).matchAll(/<span class="cm-code-line ?([^"]*)">([^<]*)<\/span>/g)].map((m) => [m[2]!, m[1]!]);
+  const added = "cm-code-added";
+  const removed = "cm-code-removed";
+
+  it("colours changed lines that look like file headers, and no real header", () => {
+    expect(classes("--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old note\n+++ y\n same\n--- a/r.sql\n+++ b/r.sql\n@@ -1 +1 @@\n-x\n+y")).toEqual([
+      ["--- a/q.sql", ""], ["+++ b/q.sql", ""], ["@@ -1,2 +1,2 @@", ""], ["--- old note", removed], ["+++ y", added], [" same", ""],
+      ["--- a/r.sql", ""], ["+++ b/r.sql", ""], ["@@ -1 +1 @@", ""], ["-x", removed], ["+y", added],
+    ]);
+  });
+  it("colours a preview without hunks by its signs", () => {
+    expect(classes("--- a/x\n+++ b/x\n-one\n+two")).toEqual([["--- a/x", ""], ["+++ b/x", ""], ["-one", removed], ["+two", added]]);
+  });
+});
+
+describe("a progress bar", () => {
+  it("tells assistive technology its value", () => {
+    expect(renderToStaticMarkup(createElement(Progress, { value: 42, "aria-label": "Download" }))).toContain('aria-valuenow="42"');
   });
 });
 
