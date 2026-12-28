@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bundleKey, definitionKey, parseSnapshot } from "../src/ui/capabilities-model.js";
 import { CapabilityCredentials, type CredentialName } from "../src/ui/capability-credentials.js";
 import { CapabilityFlows, lineDiff, OAUTH_REDIRECT_URI, pointerOffset, redirectParams, sourceLocation, type CapabilityFlowDeps } from "../src/ui/capability-flows.js";
-import { rawDefinition, rawServer, rawSnapshot } from "./support/capabilities.js";
+import { rawDefinition, rawServer, rawSnapshot, withoutCanParse } from "./support/capabilities.js";
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), "codemcp-cap-flows-")); });
@@ -200,6 +200,23 @@ describe("OAuth", () => {
       { method: "capabilities.oauth.complete", payload: { state: "s1", code: "c1", iss: "https://issuer.example" } },
     ]);
     expect(stored).toEqual([["work", { accessToken: "at" }]]);
+  });
+
+  it("opens the sign-in on the Node of the oldest supported editor, which has no URL.canParse", async () => {
+    vi.stubGlobal("URL", withoutCanParse());
+    try {
+      const h = harness({ confirms: [true, true] }, oauth);
+      const opened: string[] = [];
+      h.deps.openExternal = async (url) => { opened.push(url); return true; };
+      let url = "https://issuer.example/authorize";
+      h.deps.request = async () => ({ url, state: "s1", issuer: "https://issuer.example" });
+      await h.flows.authorize("docs");
+      url = "https://";
+      await h.flows.authorize("docs");
+      expect(opened).toEqual(["https://issuer.example/authorize"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("completes nothing for an address of another authorization", async () => {

@@ -13,3 +13,10 @@ export const rawDefinition = (over: Record<string, unknown> = {}): Record<string
 });
 
 export const rawSnapshot = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ revision: "sha256:r1", protocol: "2026-07-28", servers: [rawServer()], definitions: [rawDefinition()], diagnostics: [], profile: { available: [] }, ...over });
+
+/** `URL` as Node 18.15 has it, for `vi.stubGlobal`. */
+export function withoutCanParse(): typeof URL {
+  const Old = class extends URL {};
+  Object.defineProperty(Old, "canParse", { value: undefined });
+  return Old;
+}

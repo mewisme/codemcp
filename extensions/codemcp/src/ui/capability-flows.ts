@@ -69,6 +69,16 @@ export interface Destination { target: EditTarget; label: string }
 /** Where the browser is sent back after an authorization. Nothing listens there: the person copies the address. */
 export const OAUTH_REDIRECT_URI = "http://127.0.0.1:33419/codemcp/oauth";
 const SECURE_URL = /^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i;
+/** An address that parses and is HTTPS, or HTTP on this machine. (`URL.canParse` is newer than the Node of the oldest supported editor.) */
+export function isSecureUrl(value: string): boolean {
+  if (!SECURE_URL.test(value)) return false;
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Where a definition may be written: global, and both project layers of every local folder of a trusted window. */
 export function destinations(d: Pick<CapabilityFlowDeps, "trusted" | "roots" | "globalDir">): Destination[] {
@@ -478,7 +488,7 @@ export class CapabilityFlows {
       const url = isObject(begun) && typeof begun["url"] === "string" ? begun["url"] : "";
       const state = isObject(begun) && typeof begun["state"] === "string" ? begun["state"] : "";
       const issuer = isObject(begun) && typeof begun["issuer"] === "string" ? begun["issuer"] : "";
-      if (!SECURE_URL.test(url) || !URL.canParse(url)) throw new ProtocolError("InvalidRequest", t("capabilities.oauth.bad_url"));
+      if (!isSecureUrl(url)) throw new ProtocolError("InvalidRequest", t("capabilities.oauth.bad_url"));
       if (!SECURE_URL.test(issuer)) throw new ProtocolError("InvalidRequest", t("capabilities.oauth.no_issuer"));
       // Who will be asked for the sign-in is said before anything opens.
       if (!(await this.d.ui.confirm(t("capabilities.oauth.issuer_title", { name: server.alias }), t("capabilities.oauth.issuer_detail", { issuer: exact(issuer), address: exact(new URL(url).origin) }), t("capabilities.oauth.open")))) return;

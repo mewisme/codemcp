@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node-host", "vscode"],
+    "composite": false,
+    "declaration": false,
+    "sourceMap": false,
+    "noEmit": true,
+    "resolveJsonModule": true
+  },
+  "include": ["src", "l10n/*.json", "releases/*.json"],
+  "exclude": ["src/components", "src/hooks", "src/lib", "src/theme", "src/webview", "src/workspace/eval/bun"]
+}

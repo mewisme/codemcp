@@ -14,7 +14,7 @@ import { createMcpServerAdapter, mcpServerTarget, type McpRoot } from "../src/ui
 import type { McpServerDraft, McpServerView } from "../src/ui/editors/kinds/mcp-server-types.js";
 import type { EditorTarget } from "../src/ui/editors/protocol.js";
 import { parseSnapshot } from "../src/ui/capabilities-model.js";
-import { rawServer, rawSnapshot } from "./support/capabilities.js";
+import { rawServer, rawSnapshot, withoutCanParse } from "./support/capabilities.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -211,6 +211,19 @@ describe("mcp-server editor", () => {
       schemaVersion: 1, servers: { web: { transport: "streamableHttp", url: "https://example.test/mcp", auth: { type: "bearer", credentialRef: "web" } } },
     });
     expect(await submit({ ...draft, id: "tool", destination: "project|file:///r0" }, false)).toMatchObject({ type: "errors", errors: { id: expect.any(String) } });
+  });
+
+  it("checks an address on the Node of the oldest supported editor, which has no URL.canParse", async () => {
+    vi.stubGlobal("URL", withoutCanParse());
+    try {
+      const s = setup();
+      const { loaded } = await s.open({});
+      const errors = (url: string) => s.adapter.describe({ ...loaded.draft, id: "web", transport: "streamableHttp", url }, loaded).errors;
+      expect(errors("https://example.test/mcp")).toEqual({});
+      for (const bad of ["https://", "http://example.test/mcp"]) expect(errors(bad), bad).toEqual({ url: t("capabilities.add.url_invalid") });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("refuses more arguments than the gateway takes, but still opens a longer list to shorten it", async () => {

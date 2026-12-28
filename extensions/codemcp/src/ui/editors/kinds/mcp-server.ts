@@ -8,7 +8,7 @@ import { applyServerEdit, editMcpText, readMcpFile, type EditTarget, type McpFil
 import { PROJECT_LAYOUT, type ConfigScope, type GlobalDir } from "../../../workspace/capabilities/layout.js";
 import { readContained } from "../../../workspace/capabilities/read.js";
 import { isSecretEnv, secretArgs, urlHasSecret } from "../../../workspace/capabilities/secrets.js";
-import { destinations, lineDiff } from "../../capability-flows.js";
+import { destinations, isSecureUrl, lineDiff } from "../../capability-flows.js";
 import { isObject, LOCK_PATHS, parseLocks, SERVER_ID, trustState, type CapServer, type CapSnapshot } from "../../capabilities-model.js";
 import { CREDENTIAL_REF } from "../../capability-credentials.js";
 import type { EditorAdapter, Loaded, Outcome } from "../adapter.js";
@@ -52,7 +52,6 @@ interface Destination { key: string; label: string; file: string; target: EditTa
 
 const KEYS = ["destination", "id", "transport", "url", "command", "args", "auth", "authName", "credentialRef"];
 const AUTHS: Record<McpTransport, readonly McpAuth[]> = { stdio: ["none", "env"], streamableHttp: ["none", "bearer", "header", "oauth"] };
-const SECURE_URL = /^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])([:/]|$)/i;
 const AUTH_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
 /** The gateway's limit (`capability-config` `MAX_ARGS`); a longer list may still be opened, to be shortened. */
 const MAX_ARGS = 64;
@@ -168,7 +167,7 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
       else if (!valid) errors[field] = message;
     };
     if (mode === "create") need("id", draft.id, SERVER_ID.test(draft.id), t("capabilities.add.id_invalid"));
-    if (draft.transport === "streamableHttp") need("url", draft.url, SECURE_URL.test(draft.url) && URL.canParse(draft.url), t("capabilities.add.url_invalid"));
+    if (draft.transport === "streamableHttp") need("url", draft.url, isSecureUrl(draft.url), t("capabilities.add.url_invalid"));
     else need("command", draft.command, true, "");
     if (draft.transport === "stdio" && draft.args.length > MAX_ARGS) errors["args"] = t("editor.mcp.too_many_args", { max: MAX_ARGS });
     if (mode === "create" && draft.auth !== "none") {

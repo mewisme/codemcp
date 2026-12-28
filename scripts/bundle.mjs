@@ -26,7 +26,7 @@ await build({
   bundle: true,
   platform: "node",
   format: "cjs",
-  target: "node20",
+  target: "node18.15", // the Node of the oldest supported editor (VS Code 1.82)
   external: ["vscode"],
   sourcemap: false,
   minify: false,
