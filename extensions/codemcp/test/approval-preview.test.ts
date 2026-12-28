@@ -4,7 +4,7 @@ import {
   MAX_OWNER_BYTES, PreviewGate, SnapshotRegistry, languageForCode, languageForPath, languageForShell, parseHostPreview, planPreviews, safeName, snapshotIdOf,
   type PreviewSpec,
 } from "../src/ui/approval-preview.js";
-import type { ApprovalRequest, PreviewSource } from "../src/ui/approvals.js";
+import { parseRequest, type ApprovalRequest, type PreviewSource } from "../src/ui/approvals.js";
 
 const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
 const src = (text: string, over: Partial<PreviewSource> = {}): PreviewSource => ({ kind: "command", complete: true, bytes: Buffer.byteLength(text, "utf8"), sha256: sha(text), text, ...over });
@@ -37,7 +37,10 @@ describe("languages come from the verified source", () => {
 
   it("names the isolated copy and the chosen folder of an experiment, and nothing the gateway did not send", () => {
     const facts = (over: Partial<PreviewSource>) => Object.fromEntries(planPreviews(req("experiment_prepare", src("cargo bench", over)), undefined, { roots: ["app", "lib"] }).facts.map((f) => [f.label, f.value]));
-    expect(facts({ root: 1, isolated: true })).toMatchObject({ "Directory": "(an isolated copy of the workspace folder)", "Workspace folder": "lib (1)" });
+    // As the gateway sends it, through the parser of the request.
+    const sent = parseRequest({ ...req("experiment_prepare", null), preview: { ...src("cargo bench"), root: 1, isolated: true, shell: "embedded bash engine (bundled; not a sandbox)" } });
+    expect(sent.preview).toMatchObject({ root: 1, isolated: true, engine: "embedded" });
+    expect(facts(sent.preview ?? {})).toMatchObject({ "Directory": "(an isolated copy of the workspace folder)", "Workspace folder": "lib (1)" });
     expect(Object.keys(facts({}))).toEqual(["Shell"]);
   });
 
