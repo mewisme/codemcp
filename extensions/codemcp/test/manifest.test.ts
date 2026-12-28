@@ -57,6 +57,10 @@ describe("manifest contract", () => {
     expect(offers([...all.flatMap((r) => [r.open, ...r.buttons.map((b) => b.key)]), ...m.view.header.menu.map((a) => a.key)])).toBe(false);
     expect(all.filter((r) => offers(r.menu.map((a) => a.key))).map((r) => r.id)).toEqual(["ws.gateway"]);
   });
+  it("no setting can come from the files of a workspace", () => {
+    const open = Object.entries(settings).filter(([k, s]) => k.startsWith("codemcp.") && s.scope !== "machine" && s.scope !== "application").map(([k]) => k);
+    expect(open).toEqual([]);
+  });
   it("Local MCP HTTP is a machine-scoped setting that defaults to off, with commands", () => {
     expect(settings["codemcp.localHttp.enabled"]).toMatchObject({ default: false, scope: "machine" });
     for (const c of ["codemcp.localHttp.enable", "codemcp.localHttp.disable"]) expect(commands.has(c), c).toBe(true);

@@ -1293,6 +1293,7 @@
           "codemcp.openai.enabled": {
             "type": "boolean",
             "default": false,
+            "scope": "machine",
             "description": "%config.openai.enabled.description%"
           },
           "codemcp.mcp.mode": {

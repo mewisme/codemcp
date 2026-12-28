@@ -13,7 +13,8 @@ needed. Nothing is provisioned for you: you bring an existing tunnel ID and API 
 2. Run **CodeMCP: OpenAI Tunnel: Set ID and API Key…**. The ID is stored in the `codemcp.openai.tunnelId` setting; the
    key goes into the editor's secret storage and nowhere else.
 3. **CodeMCP: OpenAI Tunnel: Test Connection** reconnects and reports `connected` or `credentials rejected`.
-   `codemcp.openai.enabled` (or the Enable/Disable commands) turns the connection on and off.
+   `codemcp.openai.enabled` (or the Enable/Disable commands) turns the connection on and off. It is a user setting: a
+   workspace's `.vscode/settings.json` cannot change it.
 
 The status tree shows `connected`, `reconnecting` (with the coarse error kind and retry time), `credentials rejected`
 or why the tunnel is not running.

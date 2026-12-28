@@ -8,7 +8,7 @@ CodeMCP kết nối Rust gateway với **OpenAI Secure MCP Tunnel**, để ChatG
 
 1. Truy cập [OpenAI Tunnels](https://platform.openai.com/settings/organization/tunnels), tạo/chọn tunnel và sao chép **Tunnel ID**. Tạo [API key](https://platform.openai.com/settings/organization/api-keys) có quyền **Tunnels Read + Use**. Xem [hướng dẫn từng bước](chatgpt-setup.md#1-cách-a--openai-secure-mcp-tunnel).
 2. Trong **Control Center → Connections → OpenAI**, hoặc chạy **CodeMCP: OpenAI Tunnel: Set ID and API Key…**, nhập ID và key. Tunnel ID lưu tại setting `codemcp.openai.tunnelId`; key chỉ lưu trong SecretStorage của editor.
-3. Bật `codemcp.openai.enabled` hoặc lệnh Enable; chọn **CodeMCP: OpenAI Tunnel: Test Connection**. Kết quả có thể là `connected` hoặc `credentials rejected`. Có thể tắt bằng Disable.
+3. Bật `codemcp.openai.enabled` hoặc lệnh Enable (đây là setting của người dùng; `.vscode/settings.json` của workspace không đổi được); chọn **CodeMCP: OpenAI Tunnel: Test Connection**. Kết quả có thể là `connected` hoặc `credentials rejected`. Có thể tắt bằng Disable.
 
 Cây trạng thái phân biệt `connected`, `reconnecting` (kèm loại lỗi khái quát và thời điểm thử lại), `credentials rejected` và lý do tunnel không chạy.
 
