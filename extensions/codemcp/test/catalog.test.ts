@@ -184,6 +184,12 @@ describe("read tools", () => {
     expect(sc(await run("search_text", { query: "answer", maxResults: 1 }))).toMatchObject({ truncated: true });
   });
 
+  it("search_text cuts a long line before a character that does not fit, not inside it", async () => {
+    writeFileSync(join(a, "src", "long.txt"), `needle${"x".repeat(293)}\u{1f600}tail\n`);
+    const matches = sc(await run("search_text", { query: "needle", glob: "src/long.txt" }))["matches"] as { text: string }[];
+    expect(matches.map((m) => m.text)).toEqual([`needle${"x".repeat(293)}`]);
+  });
+
   it("diagnostics, symbols, definitions and references only expose locations inside the roots", async () => {
     editor.diagnosticsList = [
       { uri: `${uriOf(a)}/src/main.ts`, line: 3, column: 5, severity: "error", message: "boom", source: "ts", code: "2304" },

@@ -50,6 +50,12 @@ describe("round trip and correlation", () => {
     expect(unwrapResponse(res, "r1")).toEqual({ pong: true });
     expect(res.windowInstanceId).toBe("w1");
   });
+  it("encodes text that was cut inside a character as JSON every parser accepts", () => {
+    const req = makeRequest("r1", "m", { cut: "ab\ud83d", tail: "\ude00c", whole: "\u{1f600}", literal: "C:\\ud83d\\", "key\ud83d": 1 });
+    const frame = encodeEnvelope(req);
+    expect(frame).toContain('{"cut":"ab\ufffd","tail":"\ufffdc","whole":"\u{1f600}","literal":"C:\\\\ud83d\\\\","key\ufffd":1}');
+    expect(parseEnvelope(frame).payload).toEqual({ cut: "ab\ufffd", tail: "\ufffdc", whole: "\u{1f600}", literal: "C:\\ud83d\\", "key\ufffd": 1 });
+  });
   it("unwrap throws the carried typed error and rejects wrong correlation", () => {
     const err = errorResponse(makeRequest("r1", "x"), "e1", { code: "NotActive", message: "none active" });
     expect(() => unwrapResponse(err, "r1")).toThrowError(expect.objectContaining({ code: "NotActive" }));

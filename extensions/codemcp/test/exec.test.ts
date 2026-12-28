@@ -71,6 +71,25 @@ describe("background processes", () => {
     await expect(run("process_output", { processId: id, offset: 99999 })).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
+  it("never splits a character between two pages", async () => {
+    const id = sc(await run("process_start", { shell: "native", command: node("process.stdout.write('a'+String.fromCodePoint(0x1f600).repeat(3)+'b')") }))["processId"] as string;
+    await until(async () => sc(await run("process_status", { processId: id }))["state"] !== "running");
+    for (const maxChars of [1, 2, 3]) {
+      const pages: string[] = [];
+      for (let offset = 0, done = false; !done; ) {
+        const page = await run("process_output", { processId: id, offset, maxChars });
+        pages.push(String(page.content[0]?.["text"]));
+        expect(sc(page)["nextOffset"]).toBeGreaterThan(offset);
+        offset = sc(page)["nextOffset"] as number;
+        done = sc(page)["done"] === true;
+      }
+      expect(pages.join("")).toBe("a\u{1f600}\u{1f600}\u{1f600}b");
+      expect(pages.join("|")).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+    }
+    // An offset inside a character begins with that character.
+    expect(await run("process_output", { processId: id, offset: 2, maxChars: 2 })).toMatchObject({ structuredContent: { offset: 1, nextOffset: 3 } });
+  });
+
   it("cancels in stages and confirms only after the whole tree has exited", async () => {
     const marker = join(base, "grandchild.txt").replace(/\\/g, "/");
     const grandchild = `require('child_process').spawn(process.execPath,['-e','setInterval(()=>require(\\'fs\\').writeFileSync(${JSON.stringify(marker)},String(Date.now())),40)'],{stdio:'ignore'});setInterval(()=>{},1000)`;

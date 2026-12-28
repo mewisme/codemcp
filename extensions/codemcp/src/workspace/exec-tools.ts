@@ -1,4 +1,4 @@
-import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import { ProtocolError, charBoundary, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import { resolveCwd, rootFsPath } from "./cwd.js";
 import { sourceRevisionOf } from "./gitops.js";
@@ -90,8 +90,11 @@ export async function processOutput(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   const offset = num(a, "offset", r.droppedChars);
   const max = Math.min(num(a, "maxChars", 20_000), 100_000);
   if (offset < 0 || offset > r.totalChars) throw new ProtocolError("InvalidRequest", `offset must be between 0 and ${r.totalChars}`);
-  const from = Math.max(offset, r.droppedChars);
-  const text = r.output.slice(from - r.droppedChars, from - r.droppedChars + max);
+  const start = charBoundary(r.output, Math.max(offset - r.droppedChars, 0));
+  const end = charBoundary(r.output, start + max);
+  // A page smaller than the next character still takes it whole, or the reader would never get past it.
+  const text = r.output.slice(start, end > start || max < 1 ? end : start + 2);
+  const from = start + r.droppedChars;
   const next = from + text.length;
   const mode = outputModeOf(a, "raw");
   // Only a finished process read whole (from the first kept character to the end) is condensed; pages stay raw and offset-based.

@@ -154,9 +154,26 @@ export function parseEnvelope(raw: string | Uint8Array): Envelope {
   return env;
 }
 
+/**
+ * `end`, or one unit less when a cut there would split a surrogate pair. Every bound on text that is handed out in pieces uses it, so
+ * that no piece begins or ends with half a character.
+ */
+export function charBoundary(text: string, end: number): number {
+  const split = end > 0 && end < text.length && (text.charCodeAt(end - 1) & 0xfc00) === 0xd800 && (text.charCodeAt(end) & 0xfc00) === 0xdc00;
+  return split ? end - 1 : end;
+}
+
+/**
+ * Replaces the escape of a lone surrogate in JSON text with U+FFFD. `JSON.stringify` writes one for text that was cut inside a character,
+ * and the gateway's parser refuses the whole frame for it. Escaped backslashes are consumed in pairs, so a literal `\\ud83d` stays.
+ */
+function wellFormedJson(json: string): string {
+  return json.includes("\\ud") ? json.replace(/\\(?:ud[89a-f][0-9a-f]{2}|[^])/g, (m) => (m.length === 6 ? "\ufffd" : m)) : json;
+}
+
 /** Serializes an envelope, enforcing the frame bound. */
 export function encodeEnvelope(env: Envelope): string {
-  const s = JSON.stringify(env);
+  const s = wellFormedJson(JSON.stringify(env));
   if (encoder.encode(s).byteLength > MAX_FRAME_BYTES) {
     throw new ProtocolError("PayloadTooLarge", "encoded frame too large");
   }

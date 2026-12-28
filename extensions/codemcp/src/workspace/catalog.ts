@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { ProtocolError, charBoundary, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { resolveCwd, rootFsPath } from "./cwd.js";
 import { gitCommitApply, gitCommitPlan, gitConflicts, gitDiff, gitHunks, gitResolvePreview, gitShow, type CommitPlanStore, type VcsApi } from "./gitops.js";
 import { experimentCancel, experimentCompare, experimentPrepare, experimentResults, experimentRun, type ExperimentStore, type IsolationApi } from "./experiment.js";
@@ -212,7 +212,7 @@ async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
     const lines = body.split(/\r?\n/);
     for (let i = 0; i < lines.length && matches.length < max; i++) {
       const m = scan!(lines[i]!);
-      if (m) matches.push({ path: rel, line: i + 1, column: m.index + 1, text: lines[i]!.slice(0, 300) });
+      if (m) matches.push({ path: rel, line: i + 1, column: m.index + 1, text: lines[i]!.slice(0, charBoundary(lines[i]!, 300)) });
     }
   }
   return result({ root: root.index, matches, scannedFiles: scanned, skippedFiles: skipped, truncated: matches.length >= max, filesTruncated, ...(filesTruncated ? { hint: notAllSearched(MAX_SEARCH_FILES) } : {}) });
