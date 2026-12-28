@@ -143,12 +143,17 @@ fn check_title(t: &str) -> R<String> {
     Ok(t.to_owned())
 }
 
-fn check_body(b: &str) -> R<()> {
-    if b.len() > MAX_BODY_BYTES {
+fn check_body_len(len: usize) -> R<()> {
+    if len > MAX_BODY_BYTES {
         return Err(PlanError::Full(format!(
             "the body is limited to {MAX_BODY_BYTES} bytes"
         )));
     }
+    Ok(())
+}
+
+fn check_body(b: &str) -> R<()> {
+    check_body_len(b.len())?;
     if b.contains('\0') {
         return Err(PlanError::Invalid("the body must not contain NUL".into()));
     }
@@ -386,9 +391,14 @@ fn parse_sel(a: &Value) -> R<Option<&Value>> {
 impl Store {
     fn tx(&self, grow: bool) -> R<Transaction<'_>> {
         if grow {
-            let pages: i64 = self.conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
-            let size: i64 = self.conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
-            if pages.saturating_mul(size) >= MAX_DB_BYTES {
+            let pragma = |name: &str| -> R<i64> {
+                Ok(self
+                    .conn
+                    .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?)
+            };
+            // Deleting a plan does not shrink the file: its pages are free and used again by the next write.
+            let used = pragma("page_count")? - pragma("freelist_count")?;
+            if used.saturating_mul(pragma("page_size")?) >= MAX_DB_BYTES {
                 return Err(PlanError::Conflict(
                     "the plan database is full; delete or purge plans first".into(),
                 ));
@@ -1336,6 +1346,12 @@ fn apply_edits(body: &str, edits: Option<&Value>) -> R<String> {
                 "edit {i}: find text occurs {count} times; make it unique or set all"
             )));
         }
+        // Checked before the text is built: a short `find` with a long `replace` can multiply it past any memory.
+        let len = count
+            .checked_mul(replace.len())
+            .and_then(|added| added.checked_add(out.len() - count * find.len()))
+            .unwrap_or(usize::MAX);
+        check_body_len(len)?;
         out = out.replace(find, replace);
     }
     Ok(out)

@@ -962,3 +962,58 @@ fn submitted_session_handle_lifecycle() {
     .unwrap();
     assert_eq!(handle(&s), Value::Null);
 }
+
+#[test]
+fn a_patch_that_would_outgrow_the_body_limit_is_refused_before_it_is_built() {
+    let (s, _) = store("patch-bomb");
+    let body = "a".repeat(200_000);
+    let r = asst(&s, "create", json!({"title": "T", "body": body})).unwrap();
+    let id = r["plan"]["planId"].as_str().unwrap();
+    // Built, this text would take 4 TB.
+    let e = asst(
+        &s,
+        "patch",
+        json!({"planId": id, "expectedRevision": 1, "edits": [
+            {"find": "a", "replace": "b".repeat(20_000_000), "all": true}]}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code(), "Conflict", "{e:?}");
+    assert!(e.to_string().contains("262144"), "{e}");
+    let head = asst(&s, "read", json!({"planId": id})).unwrap();
+    assert_eq!(head["revision"], 1);
+    // Exactly the limit is still allowed.
+    let fits = asst(
+        &s,
+        "patch",
+        json!({"planId": id, "expectedRevision": 1, "edits": [
+            {"find": body, "replace": "c".repeat(MAX_BODY_BYTES)}]}),
+    )
+    .unwrap();
+    assert_eq!(fits["bodyBytes"], MAX_BODY_BYTES);
+}
+
+#[test]
+fn purging_plans_makes_room_in_a_full_database() {
+    let (s, _) = store("full");
+    let mut ids = Vec::new();
+    let full = 'fill: loop {
+        let body = |n: i64| format!("{n:08}{}", "x".repeat(MAX_BODY_BYTES - 8));
+        let r = match asst(&s, "create", json!({"title": "T", "body": body(0)})) {
+            Ok(r) => r,
+            Err(e) => break e,
+        };
+        let id = r["plan"]["planId"].as_str().unwrap().to_owned();
+        ids.push(id.clone());
+        for n in 1..MAX_REVISIONS {
+            let update = json!({"planId": id, "expectedRevision": n, "body": body(n)});
+            if let Err(e) = asst(&s, "update", update) {
+                break 'fill e;
+            }
+        }
+    };
+    assert!(full.to_string().contains("database is full"), "{full}");
+    let new = json!({"title": "N", "body": BODY});
+    assert_eq!(asst(&s, "create", new.clone()).unwrap_err(), full);
+    user(&s, "purge", json!({"planId": ids[0]})).unwrap();
+    asst(&s, "create", new).unwrap();
+}
