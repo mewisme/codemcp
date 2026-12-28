@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { appendFile, open, rm, writeFile, type FileHandle } from "node:fs/promises";
+import { appendFile, open, readFile, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -181,15 +181,25 @@ async function winTool(exe: string, args: string[]): Promise<string> {
   return (await run(path, args, { timeout: WIN_TOOL_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 })).stdout;
 }
 
+/** The SIDs that SDDL writes as two letters and that can be the account a program runs as. */
+const SDDL_ACCOUNTS: Readonly<Record<string, RegExp>> = { SY: /^S-1-5-18$/, LS: /^S-1-5-19$/, NS: /^S-1-5-20$/, LA: /-500$/ };
+
+/** The saved form of the ACL is the same in every display language: protected, and one entry that allows full control, inherited by files and folders. */
+function onlyAllows(acl: string, sid: string): boolean {
+  const who = /D:P[A-Z]*\(A;OICI;FA;;;([^()]+)\)\s*$/.exec(acl)?.[1];
+  return who !== undefined && (who === sid || SDDL_ACCOUNTS[who]?.test(sid) === true);
+}
+
 /**
  * Gives `dir` an ACL with one entry, full control for the current user (by SID, so a rename or the language cannot break it), inheritance
- * removed and inherited by the files made in it; then reads the ACL back and fails unless that entry is the only one.
+ * removed and inherited by the files made in it; then reads the ACL back and fails unless that entry is the only one. What the tools
+ * print is translated on some systems, so nothing is concluded from it.
  */
-export async function protectWindowsDir(dir: string): Promise<void> {
+export async function protectWindowsDir(dir: string, runTool: typeof winTool = winTool): Promise<void> {
   // A failed tool reports which step and its exit code, never its command line (it holds paths).
   const tool = async (step: string, exe: string, args: string[]): Promise<string> => {
     try {
-      return await winTool(exe, args);
+      return await runTool(exe, args);
     } catch (e) {
       const code = typeof e === "object" && e !== null ? Reflect.get(e, "code") : undefined;
       throw new Error(`${step} failed (${typeof code === "number" || typeof code === "string" ? String(code) : "no exit code"})`, { cause: e });
@@ -202,12 +212,13 @@ export async function protectWindowsDir(dir: string): Promise<void> {
   // that removing inheritance alone would leave behind.
   await tool("icacls reset", "icacls.exe", [dir, "/reset"]);
   await tool("icacls grant", "icacls.exe", [dir, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]);
-  // Read back: exactly one entry, and it is the current user's (asked for by SID, so no name has to match).
-  const listing = await tool("icacls read-back", "icacls.exe", [dir]);
-  const entries = listing.match(/:\(/g)?.length ?? 0;
-  if (entries !== 1) throw new Error(`the folder has ${entries} access entries instead of one`);
-  const found = await tool("icacls find", "icacls.exe", [dir, "/findsid", `*${sid}`]);
-  if (!/SID Found/i.test(found) || /No files with an explicit ACE/i.test(found)) throw new Error("the one access entry is not the current user's");
+  const saved = join(dir, "acl");
+  try {
+    await tool("icacls read-back", "icacls.exe", [dir, "/save", saved]);
+    if (!onlyAllows(await readFile(saved, "utf16le"), sid)) throw new Error("the folder is not limited to the current user");
+  } finally {
+    await rm(saved, { force: true });
+  }
 }
 
 function defaultProbe(pid: number): LogProbe {

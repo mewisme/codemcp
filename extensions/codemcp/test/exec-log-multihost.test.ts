@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -228,6 +229,36 @@ describe("private storage", () => {
     const listing = execFileSync(icacls, [dir], { encoding: "utf8" });
     expect(listing.match(/:\(/g)?.length, listing).toBe(1);
     expect(listing).not.toMatch(/Everyone|Authenticated Users|BUILTIN\\Users/i);
+  });
+
+  describe("the restriction read back in another display language", () => {
+    const sid = "S-1-5-21-1-2-3-1001";
+    /** The system tools of a German Windows; the ACL they save is what `entries` says. */
+    const tools = (entries: string, user = sid) => async (exe: string, args: string[]): Promise<string> => {
+      if (exe === "whoami.exe") return `"rechner\\k","${user}"\r\n`;
+      if (args[1] === "/save") await writeFile(args[2]!, `h-1\r\nD:${entries}\r\n`, "utf16le");
+      return args[1] === "/findsid" ? `SID gefunden: ${args[0]}.\r\n` : "1 Dateien erfolgreich verarbeitet, bei 0 Dateien ist ein Verarbeitungsfehler aufgetreten.\r\n";
+    };
+
+    it("is accepted for the one entry of the current user", async () => {
+      const dir = root();
+      mkdirSync(dir, { recursive: true });
+      await protectWindowsDir(dir, tools(`PAI(A;OICI;FA;;;${sid})`));
+      await protectWindowsDir(dir, tools("PAI(A;OICI;FA;;;LA)", "S-1-5-21-1-2-3-500"));
+      expect(readdirSync(dir)).toEqual([]);
+    });
+
+    it.each([
+      ["another user's entry", "PAI(A;OICI;FA;;;S-1-5-21-1-2-3-1002)"],
+      ["a second entry", `PAI(A;OICI;FA;;;${sid})(A;OICI;FR;;;WD)`],
+      ["inherited entries let in", `AI(A;OICI;FA;;;${sid})`],
+      ["the built-in administrator while someone else runs", "PAI(A;OICI;FA;;;LA)"],
+      ["no entry", "PAI"],
+    ])("is refused for %s", async (_what, entries) => {
+      const dir = root();
+      mkdirSync(dir, { recursive: true });
+      await expect(protectWindowsDir(dir, tools(entries))).rejects.toThrow(/not limited to the current user/);
+    });
   });
 
   it("dispose abandons queued writes and leaves nothing behind", async () => {
