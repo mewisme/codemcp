@@ -166,7 +166,11 @@ mod format_modifiers {
 				// Apply modifiers to the formatted value
 				let width: usize = width_str.parse().unwrap_or(0);
 				let explicit_width = !width_str.is_empty();
-				let modified = apply_modifiers(&formatted, flags, width, spec, explicit_width)?;
+				let modified = if spec == "N" {
+					format_nanoseconds(&formatted, flags, width)?
+				} else {
+					apply_modifiers(&formatted, flags, width, spec, explicit_width)?
+				};
 				result.push_str(&modified);
 			} else {
 				// No modifiers, use formatted value as-is
@@ -183,6 +187,24 @@ mod format_modifiers {
 		let result = result.replace(placeholder, "%");
 
 		Ok(result)
+	}
+
+	/// `%N` with modifiers: a fraction, so a width keeps its first digits and
+	/// padding goes on the right. As in GNU, trailing zeros are padding too.
+	fn format_nanoseconds(digits: &str, flags: &str, width: usize) -> Result<String, FormatError> {
+		let width = if width == 0 { 9 } else { width };
+		let kept = &digits[..width.min(digits.len())];
+		let significant = kept.trim_end_matches('0').len().max(1);
+		let pad = match flags.chars().rfind(|flag| matches!(flag, '-' | '_' | '0' | '+')) {
+			Some('-') => return Ok(kept[..significant].to_string()),
+			Some('_') => ' ',
+			_ => '0',
+		};
+		let padding = width - significant;
+		let mut padded = try_alloc_padded(significant, padding, width, "N")?;
+		padded.push_str(&kept[..significant]);
+		padded.extend(std::iter::repeat_n(pad, padding));
+		Ok(padded)
 	}
 
 	/// Returns true if the specifier produces text output (default pad is space)
