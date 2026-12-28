@@ -209,8 +209,8 @@ export class BunKernel implements KernelHandle {
     if (this.worker === w) this.worker = undefined;
     if (w.expected) return;
     const run = this.run;
-    // On POSIX anything the worker left in its process group is stopped; on Windows the tree cannot be found once its root is gone.
-    const swept = process.platform === "win32" || w.root === undefined ? Promise.resolve(undefined) : terminateTree(w.root);
+    // What the worker left running is stopped before its end is reported.
+    const swept = w.root === undefined ? Promise.resolve(undefined) : terminateTree(w.root);
     if (run && run.worker === w) {
       void swept.then((termination) =>
         run.settle({

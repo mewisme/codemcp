@@ -39,7 +39,7 @@ Lệnh `python -u -X utf8 runner.py`, runner standard-library-only đi kèm tạ
 
 Cancel/timeout gửi frame `interrupt`. Kernel tạo `KeyboardInterrupt` ở main thread (POSIX `pthread_kill(SIGINT)`, Windows in-process SIGINT kể cả `time.sleep`). Nếu cell unwind bình thường: `cancelled`/`timedOut` với `stateLost:false`, globals giữ nguyên.
 
-Nếu không dừng sau grace mặc định **2 giây**, host kill cả process tree (`terminateTree`: POSIX process group; Windows `taskkill /T` và verify), trả `stateLost:true` kèm `termination` (đã xác minh). Handle tiếp theo báo `died` và manager mở kernel mới, **không chạy lại cell cũ**. Trên Windows, `subprocess.run` chờ child lâu có thể cần escalation. Kernel tự crash, `os._exit` hoặc bị kill → `died`, state lost; POSIX quét process group.
+Nếu không dừng sau grace mặc định **2 giây**, host kill cả process tree (`terminateTree`: POSIX process group; Windows `taskkill /T` và verify), trả `stateLost:true` kèm `termination` (đã xác minh). Handle tiếp theo báo `died` và manager mở kernel mới, **không chạy lại cell cũ**. Trên Windows, `subprocess.run` chờ child lâu có thể cần escalation. Kernel tự crash, `os._exit` hoặc bị kill → `died`, state lost; các tiến trình nó để lại được dừng trước và `termination` cho biết kết cục. Trên Windows, tiến trình được tìm qua tiến trình cha: tiến trình có cha đã kết thúc trước kernel thì không tìm được và vẫn chạy.
 
 ## Magics
 

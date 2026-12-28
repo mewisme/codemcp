@@ -94,8 +94,9 @@ What this does and does not stop:
   behind can no longer call CodeMCP tools or install packages: such a request fails with `Cancelled` and is never sent under the cell
   that runs by then.
 - A worker that exits on its own, or is killed from outside, ends the running cell as `died` (`stateLost: true`) and the handle's
-  `exited` promise settles; the cell is never replayed. On Linux and macOS the processes it left in its process group are stopped first
-  and the result says what became of them (`termination`). On Windows they cannot be found once the worker is gone and keep running.
+  `exited` promise settles; the cell is never replayed. The processes it left running are stopped first and the result says what became
+  of them (`termination`). On Windows a process is found through its parents: one whose own parent ended before the worker is not
+  found and keeps running.
 - `reset` replaces the worker with a new process; nothing leaks from the old globals. `dispose` kills the tree and releases the Bun
   lease.
 

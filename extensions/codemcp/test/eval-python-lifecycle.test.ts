@@ -1,4 +1,6 @@
 // interrupt, timeout, escalation to killing the process tree, kernel loss and disposal, against a real interpreter.
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { alive, run, sandbox, until, type Sandbox } from "./support/eval-python.js";
 
@@ -126,6 +128,32 @@ describe("python kernel: interrupt and timeout", () => {
     expect(t?.outcome).toBe("gone");
     expect(await until(() => !alive(pid) && !alive(child), 8000)).toBe(true);
     expect((await k.dispose())?.outcome).toBe("gone");
+  }, T);
+
+  it("stops the processes a kernel left behind when it exits on its own, also in a virtual environment", async () => {
+    sb = sandbox();
+    const own = await sb.backend.resolve(sb.root);
+    if (!own.ok) throw new Error(own.reason);
+    execFileSync(own.interpreter.executable, ["-m", "venv", "--without-pip", join(sb.root, ".venv")]);
+    const python = join(sb.root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+    const venv = sandbox({ configured: () => ({ path: python, scope: "user" }) });
+    try {
+      const spawnChild = "import os, subprocess, sys\np = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nprint(p.pid, flush=True)\n";
+      for (const box of [sb, venv]) {
+        const k = await box.start();
+        const r = await run(k, `${spawnChild}os._exit(3)`, { cwd: box.root });
+        expect(r.result).toMatchObject({ state: "died", exitCode: 3, termination: { outcome: "gone" } });
+        expect(alive(Number(r.stdout.trim()))).toBe(false);
+        // The same between cells, where the kernel's owner disposes it.
+        const idle = await box.start();
+        const left = await run(idle, `${spawnChild}import threading\nthreading.Timer(0.3, lambda: os._exit(4)).start()`, { cwd: box.root });
+        await idle.exited;
+        expect((await idle.dispose())?.outcome).toBe("gone");
+        expect(alive(Number(left.stdout.trim()))).toBe(false);
+      }
+    } finally {
+      await venv.cleanup();
+    }
   }, T);
 
   it("a kernel that exits by itself resolves exited and reports died on the next cell", async () => {

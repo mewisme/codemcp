@@ -50,7 +50,7 @@ Nonce không nằm trong argv/env; host gửi trong `hello` đầu, worker giữ
 
 - `execute` áp dụng `timeoutMs` và abort signal. Ban đầu interrupt hợp tác: cell async đợi promise/timer/fetch có thể dừng `cancelled`/`timedOut` mà **giữ globals**.
 - Nếu cell sync không trả lời sau grace (ví dụ `while(true){}`), kill worker và toàn bộ descendant qua process-tree killer. Result `stateLost:true` cùng termination `gone`/`survivors`/`unknown`; cell sau khởi động mới. Promise do cell cancelled để lại có thể tiếp tục trong worker nếu nó chưa bị kill, cho tới khi session được reset. Phần việc mà một cell đã kết thúc để lại không còn gọi CodeMCP tool hay cài package được: yêu cầu đó báo `Cancelled` và không bao giờ được gửi dưới danh nghĩa cell đang chạy.
-- Worker tự exit/bị kill ngoài → `died`, `stateLost:true`, resolve `exited`; không replay. Trên Linux và macOS, các tiến trình nó để lại trong process group được dừng trước và result cho biết kết cục (`termination`). Trên Windows không tìm được chúng khi worker đã mất, nên chúng vẫn chạy.
+- Worker tự exit/bị kill ngoài → `died`, `stateLost:true`, resolve `exited`; không replay. Các tiến trình nó để lại được dừng trước và result cho biết kết cục (`termination`). Trên Windows, tiến trình được tìm qua tiến trình cha: tiến trình có cha đã kết thúc trước worker thì không tìm được và vẫn chạy.
 - `reset` khởi động worker mới, xóa mọi globals; `dispose` kill tree và trả Bun lease.
 
 ## Packages

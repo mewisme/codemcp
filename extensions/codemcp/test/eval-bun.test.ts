@@ -250,10 +250,10 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     expect((await r.run(k, "1")).result.state).toBe("died");
   }, 30000);
 
-  it.skipIf(process.platform === "win32")("stops the processes a worker left behind when it exits on its own, and says what became of them", async () => {
+  it("stops the processes a worker left behind when it exits on its own, and says what became of them", async () => {
     const r = rig();
     const k = await r.start();
-    const { result, out } = await r.run(k, "const child = Bun.spawn(['/bin/sleep', '120'], { stdout: 'ignore', stderr: 'ignore' });\nconsole.log(child.pid);\nawait new Promise((r) => setTimeout(r, 200));\nprocess.exit(3);");
+    const { result, out } = await r.run(k, "const child = Bun.spawn([process.execPath, '-e', 'setTimeout(() => {}, 120000)'], { stdout: 'ignore', stderr: 'ignore' });\nconsole.log(child.pid);\nawait new Promise((r) => setTimeout(r, 200));\nprocess.exit(3);");
     expect(result).toMatchObject({ state: "died", exitCode: 3, stateLost: true, termination: { outcome: "gone" } });
     expect(await waitGone(Number(out.stdout.trim()))).toBe(true);
     await k.exited;

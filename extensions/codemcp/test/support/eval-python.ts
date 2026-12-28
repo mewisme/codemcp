@@ -10,7 +10,7 @@ import type { EvalCellResult, EvalDisplay, KernelHandle } from "../../src/worksp
 export const RUNNER = fileURLToPath(new URL("../../src/workspace/eval/python/runner.py", import.meta.url));
 
 export const hostEnv = (extra: Record<string, string> = {}): Record<string, string> => {
-  const keep = ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TMPDIR", "LANG"];
+  const keep = ["PATH", "Path", "SystemRoot", "SYSTEMROOT", "ComSpec", "COMSPEC", "TEMP", "TMP", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TMPDIR", "LANG"];
   const env: Record<string, string> = {};
   for (const k of keep) if (process.env[k] !== undefined) env[k] = process.env[k] as string;
   return { ...env, ...extra };

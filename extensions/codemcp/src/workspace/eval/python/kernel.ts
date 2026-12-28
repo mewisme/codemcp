@@ -131,6 +131,9 @@ export class PythonKernel implements KernelHandle {
   private resetCount = 0;
   private markerCheck: (() => void) | undefined;
 
+  /** The interpreter itself when `child` is only the launcher of a Windows virtual environment, which starts it as its child. */
+  private launched: Pick<TreeRoot, "pid" | "spawnedAt"> | undefined;
+
   private constructor(private readonly child: ChildProcess, private readonly root: TreeRoot | undefined, private readonly cfg: KernelConfig, readonly info: { python: string; features: Record<string, boolean> }, decoder: FrameDecoder, exited: PythonKernel["exited"]) {
     this.decoder = decoder;
     this.exited = exited;
@@ -205,6 +208,9 @@ export class PythonKernel implements KernelHandle {
     if (feats && typeof feats === "object") kernel.info.features = Object.fromEntries(Object.entries(feats as Record<string, unknown>).map(([k, v]) => [k, v === true]));
     const v = (readyFrame as Frame | undefined)?.["python"];
     if (typeof v === "string") kernel.info.python = v;
+    const pid = (readyFrame as Frame | undefined)?.["pid"];
+    // No cell has run yet: whatever a cell starts is younger than this moment.
+    if (process.platform === "win32" && typeof pid === "number" && Number.isSafeInteger(pid) && pid !== child.pid) kernel.launched = { pid, spawnedAt: Date.now() };
     return kernel;
   }
 
@@ -408,11 +414,8 @@ export class PythonKernel implements KernelHandle {
     if (a === undefined || a.escalating) return;
     a.escalating = true;
     const message = this.violation ?? `the Python kernel exited unexpectedly (${info.signal ? `signal ${info.signal}` : `exit code ${info.code ?? "unknown"}`}); its variables are lost`;
-    // On POSIX anything the kernel left in its process group is swept; on Windows the tree cannot be found once its root is gone.
-    const sweep = process.platform === "win32" ? Promise.resolve(undefined) : this.kill();
-    void sweep.then((termination) =>
-      a.finish({ state: "died", exitCode: info.code, stateLost: true, elapsedMs: 0, error: { name: this.violation ? "ProtocolViolation" : "KernelDied", message }, ...(termination ? { termination } : {}) }),
-    );
+    // What the kernel left running is stopped before its end is reported.
+    void this.kill().then((termination) => a.finish({ state: "died", exitCode: info.code, stateLost: true, elapsedMs: 0, error: { name: this.violation ? "ProtocolViolation" : "KernelDied", message }, termination }));
   }
 
   // ---- running cells ----------------------------------------------------------------------------------------------
@@ -495,13 +498,14 @@ export class PythonKernel implements KernelHandle {
   }
 
   private kill(): Promise<Termination> {
-    this.killing ??= this.root === undefined ? Promise.resolve({ outcome: "gone", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" } as Termination) : terminateTree(this.root);
+    // Once the launcher has ended, what the kernel left running is found by the interpreter's pid, not by the launcher's.
+    const root = this.launched !== undefined && this.root?.exitedAt !== undefined ? { ...this.launched, exitedAt: this.root.exitedAt } : this.root;
+    this.killing ??= root === undefined ? Promise.resolve({ outcome: "gone", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" } as Termination) : terminateTree(root);
     return this.killing;
   }
 
   dispose(): Promise<Termination | undefined> {
     this.disposing ??= (async () => {
-      if (this.exitInfo !== undefined && process.platform === "win32") return undefined;
       const t = await this.kill();
       // A tree kill that a loaded machine did not finish in time leaves the kernel running: its own process is ended directly.
       if (this.exitInfo === undefined) this.child.kill("SIGKILL");
