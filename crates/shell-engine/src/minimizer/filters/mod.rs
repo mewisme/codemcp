@@ -13,6 +13,8 @@ pub mod docker;
 
 pub mod dotnet;
 
+mod excerpt;
+
 pub mod generic;
 pub mod gh;
 pub mod glab;

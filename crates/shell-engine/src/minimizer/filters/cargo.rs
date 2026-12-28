@@ -1,10 +1,11 @@
 //! Cargo build/test output filters.
 
 use std::{
-	collections::BTreeMap,
+	collections::{BTreeMap, HashSet},
 	fmt::{NumBuffer, Write as _},
 };
 
+use super::excerpt;
 use crate::minimizer::{MinimizerCtx, MinimizerOutput, primitives};
 
 #[must_use]
@@ -38,10 +39,12 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerO
 	let lock_line = first_lock_wait_line(&cleaned).map(str::to_owned);
 	let mut text = match ctx.subcommand {
 		Some("metadata") => input.to_string(),
-		Some("test" | "bench") => failures_only(&cleaned, exit_code),
-		Some("nextest") => filter_nextest(&cleaned),
+		Some("test") => failures_only(&cleaned, exit_code),
+		Some("bench") => filter_bench(&cleaned, exit_code),
+		Some("nextest") => filter_nextest(&cleaned, exit_code),
 		Some("clippy") => filter_clippy(&cleaned, exit_code),
-		Some("build" | "check" | "doc" | "run") => condense_build(&cleaned),
+		Some("build" | "check" | "doc") => condense_build(&cleaned, exit_code),
+		Some("run") => filter_run(&cleaned, exit_code),
 		Some("fmt") => condense_fmt(&cleaned),
 		Some("install") => filter_install(&cleaned, exit_code),
 		Some("tree" | "update" | "publish") => compact_general(&cleaned),
@@ -72,11 +75,159 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerO
 	}
 }
 
-fn condense_build(input: &str) -> String {
+fn condense_build(input: &str, exit_code: i32) -> String {
 	let stripped = primitives::strip_lines(input, &[is_compiling_noise]);
+	if exit_code != 0 {
+		return keep_error_blocks(&stripped);
+	}
 	let grouped = primitives::group_by_file(&stripped, 20);
 	let deduped = primitives::dedup_consecutive_lines(&grouped);
 	primitives::head_tail_lines(&deduped, 120, 60)
+}
+
+/// Lines of a failed build shown before warnings are cut.
+const FAILED_BUILD_LINES: usize = 180;
+/// Warnings and other lines shown even when the errors fill the budget.
+const MIN_CONTEXT_LINES: usize = 40;
+/// Lines always kept from the end of a failed build.
+const FAILED_BUILD_TAIL: usize = 10;
+/// Errors beyond the whole-output budget that still show message and location.
+const MAX_ERROR_HEADLINES: usize = 200;
+
+/// Shorten the diagnostics of a failed build in their original order: the error
+/// blocks come first, and warnings only fill the lines left over.
+fn keep_error_blocks(input: &str) -> String {
+	let deduped = primitives::dedup_consecutive_lines(input);
+	let lines: Vec<&str> = deduped.lines().collect();
+	if lines.len() <= FAILED_BUILD_LINES {
+		return deduped;
+	}
+
+	let mut keep = vec![false; lines.len()];
+	let mut spent = 0usize;
+	let mut headlines = 0usize;
+	let mut at = 0usize;
+	while at < lines.len() {
+		if !is_diagnostic(lines[at], "error") {
+			at += 1;
+			continue;
+		}
+		// A block runs to the next diagnostic: a build script failure holds
+		// blank lines and the script's own output.
+		let end = (at + 1..lines.len())
+			.find(|&next| is_diagnostic(lines[next], "error") || is_diagnostic(lines[next], "warning"))
+			.unwrap_or(lines.len());
+		let bytes: usize = lines[at..end].iter().map(|line| line.len() + 1).sum();
+		if spent + bytes <= primitives::WHOLE_OUTPUT_BYTES {
+			keep[at..end].fill(true);
+			spent += bytes;
+		} else if spent == 0 {
+			let edge = MIN_CONTEXT_LINES.min(end - at);
+			keep[at..at + edge].fill(true);
+			keep[end - edge..end].fill(true);
+			spent = primitives::WHOLE_OUTPUT_BYTES;
+		} else if headlines < MAX_ERROR_HEADLINES {
+			headlines += 1;
+			keep[at] = true;
+			if let Some(location) =
+				(at + 1..end).find(|&line| lines[line].trim_start().starts_with("--> "))
+			{
+				keep[location] = true;
+			}
+		}
+		at = end;
+	}
+	if spent == 0 {
+		return primitives::head_tail_lines(&deduped, 120, 60);
+	}
+
+	let tail = lines.len() - FAILED_BUILD_TAIL;
+	keep[tail..].fill(true);
+	let kept = keep.iter().filter(|keep| **keep).count();
+	let mut room = FAILED_BUILD_LINES
+		.saturating_sub(kept)
+		.max(MIN_CONTEXT_LINES);
+	for keep in &mut keep {
+		if room == 0 {
+			break;
+		}
+		if !*keep {
+			*keep = true;
+			room -= 1;
+		}
+	}
+	excerpt::render_kept(&lines, &keep)
+}
+
+/// Whether `line` starts a rustc or cargo diagnostic of `level`: `error: …`,
+/// `error[E0308]: …`, or `src/a.rs:1:2: error…` of `--message-format short`.
+fn is_diagnostic(line: &str, level: &str) -> bool {
+	let opens = |text: &str| {
+		text
+			.strip_prefix(level)
+			.is_some_and(|rest| rest.starts_with(':') || rest.starts_with('['))
+	};
+	opens(line)
+		|| !line.starts_with(' ')
+			&& line.match_indices(": ").any(|(at, _)| {
+				line[..at].ends_with(|ch: char| ch.is_ascii_digit()) && opens(&line[at + 2..])
+			})
+}
+
+/// Condense what cargo printed before it started the program; the program's
+/// own output follows verbatim.
+fn filter_run(input: &str, exit_code: i32) -> String {
+	let mut start = 0usize;
+	for line in input.split_inclusive('\n') {
+		let end = start + line.len();
+		if line.starts_with(' ') && line.trim_start().starts_with("Running `") {
+			let mut out = primitives::strip_lines(&input[..start], &[is_cargo_status]);
+			out = primitives::head_tail_lines(&out, 120, 60);
+			out.push_str(&input[end..]);
+			return out;
+		}
+		start = end;
+	}
+	// Without that line (`--quiet`) only a failed compilation is known not to
+	// be the program's own output.
+	let compile_failed = exit_code != 0
+		&& input.lines().any(|line| {
+			line.starts_with("error: could not compile") || line.starts_with("   Compiling ")
+		});
+	if compile_failed {
+		condense_build(input, exit_code)
+	} else {
+		input.to_string()
+	}
+}
+
+/// A status line of cargo itself, told from a program's `Running …` by cargo's
+/// right alignment.
+fn is_cargo_status(line: &str) -> bool {
+	line.starts_with(' ') && (is_compiling_noise(line) || line.trim_start().starts_with("Doc-tests "))
+}
+
+/// Benchmark output is the result that was asked for: drop only build and
+/// sampling progress.
+fn filter_bench(input: &str, exit_code: i32) -> String {
+	if exit_code != 0
+		&& !input
+			.lines()
+			.any(|line| line.trim_start().starts_with("Running "))
+	{
+		return condense_build(input, exit_code);
+	}
+	primitives::strip_lines(input, &[is_general_cargo_noise, is_criterion_progress])
+}
+
+/// `Benchmarking fib 20: Warming up for 3.0000 s` and its later steps.
+fn is_criterion_progress(line: &str) -> bool {
+	line.starts_with("Benchmarking ")
+		&& !line.contains('\r')
+		&& (!line.contains(": ")
+			|| [": Warming up", ": Collecting ", ": Analyzing"]
+				.iter()
+				.any(|step| line.contains(step)))
 }
 
 fn is_compiling_noise(line: &str) -> bool {
@@ -148,7 +299,7 @@ fn failures_only(input: &str, exit_code: i32) -> String {
 		}
 	}
 	if out.is_empty() {
-		condense_build(input)
+		condense_build(input, exit_code)
 	} else {
 		out
 	}
@@ -182,19 +333,28 @@ impl Default for CargoTestTotals {
 	}
 }
 
-/// One-line summary of a passing `cargo test` run.
+/// One-line summary of a passing `cargo test` run, after whatever the tests
+/// printed themselves (`--nocapture`, `--show-output`, custom harnesses).
 ///
 /// Only top-level suites count: a test that runs `cargo test` itself (with
 /// `--nocapture`) prints a nested `running N tests` … `test result:` block
-/// inside its suite, which is tracked by nesting depth and skipped.
+/// inside its suite, which is tracked by nesting depth and left out of the
+/// totals.
 fn summarize_successful_test_run(input: &str) -> String {
 	let mut totals = CargoTestTotals::default();
 	let mut depth = 0usize;
+	let mut out = String::new();
+	// A blank line is kept only between two kept lines.
+	let mut blank = false;
+	let mut in_warning = false;
+	let mut running = false;
 
 	for line in input.lines() {
 		let trimmed = line.trim();
 		if is_running_tests_line(trimmed) {
 			depth += 1;
+			running = true;
+			in_warning = false;
 			continue;
 		}
 		if let Some(result) = trimmed.strip_prefix("test result: ") {
@@ -204,18 +364,49 @@ fn summarize_successful_test_run(input: &str) -> String {
 				totals.suites += 1;
 				collect_cargo_test_summary(summary, &mut totals);
 			}
+			if top_level || result.starts_with("ok.") {
+				continue;
+			}
+		}
+		if depth == 0 {
+			if let Some(warnings) = parse_generated_warning_count(trimmed) {
+				totals.warnings += warnings;
+				in_warning = false;
+				continue;
+			}
+			if is_cargo_status(line) || !running && is_compiling_noise(line) {
+				running |= trimmed.starts_with("Running ");
+				in_warning = false;
+				continue;
+			}
+			// Compiler warnings are counted, not shown; each ends at a blank line.
+			if line.starts_with("warning: ") || line.starts_with("warning[") {
+				in_warning = true;
+			}
+			if in_warning {
+				in_warning = !trimmed.is_empty();
+				continue;
+			}
+		}
+		if trimmed.is_empty() {
+			blank = !out.is_empty();
 			continue;
 		}
-		if let Some(warnings) = parse_generated_warning_count(trimmed) {
-			totals.warnings += warnings;
+		if is_finished_test_line(trimmed) {
+			continue;
 		}
+		if blank {
+			out.push('\n');
+			blank = false;
+		}
+		primitives::push_line(&mut out, line);
 	}
 
 	if totals.suites == 0 {
 		return strip_passing_tests(input);
 	}
 
-	let mut out = String::from("cargo test:");
+	out.push_str("cargo test:");
 	if totals.passed > 0 {
 		out.push(' ');
 		out.push_str(totals.passed.format_into(&mut NumBuffer::new()));
@@ -336,66 +527,76 @@ fn strip_passing_tests(input: &str) -> String {
 	out
 }
 
+/// A test line that says no more than the totals do: passed or ignored, and the
+/// bare `ok` that ends a line a test printed into.
+fn is_finished_test_line(trimmed: &str) -> bool {
+	trimmed == "ok"
+		|| is_passing_test_line(trimmed)
+		|| trimmed.starts_with("test ") && trimmed.contains(" ... ignored")
+		|| trimmed.starts_with("all doctests ran in ")
+}
+
 fn is_passing_test_line(trimmed: &str) -> bool {
 	trimmed.starts_with("test ") && (trimmed.ends_with(" ... ok") || trimmed.ends_with("... ok"))
 }
 
-fn filter_nextest(input: &str) -> String {
+/// Drop passed tests and build progress from a nextest run and keep everything
+/// else: a test can end in `FAIL`, `TIMEOUT`, `SIGSEGV`, `ABORT`, `LEAK` or
+/// `TRY 2 FAIL`, so only the known passing form is safe to leave out.
+fn filter_nextest(input: &str, exit_code: i32) -> String {
 	let mut out = String::new();
-	let mut in_failure = false;
-	let mut summary = None;
-	let mut canceled = false;
+	let mut started = false;
 	let mut past_summary = false;
+	let mut statuses = HashSet::new();
 
 	for line in input.lines() {
 		let trimmed = line.trim();
-		// Once the Summary line is seen, nextest re-lists the failing tests as a
-		// recap (duplicate `FAIL [...]` rows + trailing noise).  Drop everything
-		// after it; the captured Summary line is re-emitted verbatim at the end.
-		if past_summary {
-			continue;
+		let status = nextest_status(trimmed);
+		if !started {
+			started = status.is_some() || trimmed.starts_with("Starting ");
+			if status.is_none() {
+				continue;
+			}
 		}
-		if is_compiling_noise(trimmed)
-			|| trimmed.starts_with("PASS ")
+		if status.is_some_and(|status| status == "PASS" || status.ends_with(" PASS"))
 			|| trimmed.starts_with("────")
-			|| trimmed.starts_with("Starting ")
+			|| trimmed.starts_with("error: test run failed")
 		{
 			continue;
 		}
-		if trimmed.starts_with("Summary [") {
-			summary = Some(trimmed.to_string());
-			in_failure = false;
-			past_summary = true;
+		let summary = trimmed.starts_with("Summary [");
+		past_summary |= summary;
+		// The recap after the summary repeats the status lines above it.
+		if status.is_some() && !statuses.insert(trimmed) && past_summary {
 			continue;
 		}
-		if trimmed.starts_with("Cancelling") {
-			canceled = true;
-			continue;
-		}
-		if trimmed.starts_with("FAIL ") {
-			in_failure = true;
-			out.push_str(trimmed);
-			out.push('\n');
-			continue;
-		}
-		if in_failure && !trimmed.starts_with("error: test run failed") {
-			out.push_str(line);
-			out.push('\n');
-		}
+		let shown = if summary || status.is_some() { trimmed } else { line };
+		primitives::push_line(&mut out, shown);
 	}
 
-	if canceled {
-		out.push_str("Cancelling due to test failure\n");
-	}
-	if let Some(line) = summary {
-		out.push_str(&line);
-		out.push('\n');
-	}
-	if out.is_empty() {
-		compact_general(input)
-	} else {
+	if started && primitives::has_content(&out) {
 		out
+	} else if exit_code != 0 {
+		condense_build(input, exit_code)
+	} else {
+		compact_general(input)
 	}
+}
+
+/// The status word of a nextest line, `TIMEOUT` in
+/// `TIMEOUT [  60.002s] (3/9) crate test`; `None` for any other line.
+fn nextest_status(trimmed: &str) -> Option<&str> {
+	let (status, rest) = trimmed.split_once(" [")?;
+	let timed = rest
+		.trim_start_matches(['>', ' '])
+		.starts_with(|ch: char| ch.is_ascii_digit())
+		&& rest.contains("s]");
+	(timed
+		&& status.starts_with(|ch: char| ch.is_ascii_uppercase())
+		&& status
+			.bytes()
+			.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || b" -+/".contains(&byte)))
+	.then_some(status)
 }
 
 fn condense_fmt(input: &str) -> String {
@@ -424,7 +625,7 @@ fn filter_install(input: &str, exit_code: i32) -> String {
 	let stripped = primitives::strip_lines(input, &[is_compiling_noise]);
 
 	if exit_code != 0 {
-		return primitives::head_tail_lines(&stripped, 100, 40);
+		return keep_error_blocks(&stripped);
 	}
 
 	let mut summaries = String::new();
@@ -471,8 +672,7 @@ fn filter_clippy(input: &str, exit_code: i32) -> String {
 	});
 
 	if has_compile_error {
-		let grouped = primitives::group_by_file(&no_noise, 20);
-		return primitives::head_tail_lines(&grouped, 120, 60);
+		return keep_error_blocks(&no_noise);
 	}
 
 	let warnings = parse_clippy_warnings(&no_noise);

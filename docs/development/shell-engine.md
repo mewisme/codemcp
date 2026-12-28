@@ -46,6 +46,10 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
 - The body of `>(...)` is not an orphaned job. At the end of a script the shell waits up to 5 seconds for such bodies; in a
   one-shot run a body still running after that is ended without a message.
 - `$_` is set in bash mode. Programs started by the shell get their path in `_`; bundled utilities see their bare name.
+- Output filters (tests in `minimizer_filters.rs`): a failed Gradle, pytest, rspec, Cargo, nextest, Go or JavaScript test run
+  keeps the lines that name its cause, and falls back to its head and tail when a filter recognizes none. A shortened failure
+  marks every gap. What a program prints under `cargo run`, `cargo bench` or `cargo test -- --nocapture` is not condensed.
+  `cat` returns a file whole up to 16 KiB; a longer source file keeps its head and tail instead of an outline.
 
 ## Updating from upstream
 

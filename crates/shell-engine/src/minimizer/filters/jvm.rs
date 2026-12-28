@@ -217,9 +217,9 @@ fn is_gradle_family(program: &str) -> bool {
 }
 
 #[must_use]
-pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, _exit_code: i32) -> MinimizerOutput {
+pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerOutput {
 	if is_gradle_family(ctx.program) {
-		return filter_gradle(ctx, input);
+		return filter_gradle(ctx, input, exit_code);
 	}
 
 	// Maven family.
@@ -266,21 +266,29 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, _exit_code: i32) -> Minimizer
 /// (`--stacktrace`/`--info`/`--debug`/`--full-stacktrace`) bypass filtering —
 /// the user explicitly asked for full detail (adopts rtk's
 /// `gradlew_cmd.rs::run` user-asked-for-detail rule).
-fn filter_gradle(ctx: &MinimizerCtx<'_>, input: &str) -> MinimizerOutput {
+fn filter_gradle(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerOutput {
 	if has_gradle_verbose_flag(ctx.command) {
 		return MinimizerOutput::passthrough(input);
 	}
 
 	let stripped = primitives::strip_ansi(input);
-	let text = match detect_task(ctx.command) {
+	let task = detect_task(ctx.command);
+	let mut text = match task {
 		GradleTask::Build => filter_gradle_build(&stripped),
 		GradleTask::Test => filter_gradle_test(&stripped),
 		GradleTask::ConnectedTest => filter_gradle_connected(&stripped),
 		GradleTask::Lint => filter_gradle_lint(&stripped),
+		// A failed report is no tree to summarize.
+		GradleTask::Dependencies if exit_code != 0 => filter_gradle_other(&stripped),
 		GradleTask::Dependencies => filter_gradle_dependencies(&stripped),
 		GradleTask::SpringBootRun => filter_spring_boot(&stripped),
 		GradleTask::Other => filter_gradle_other(&stripped),
 	};
+	// The per-task filters keep known shapes only. When none of them held a
+	// cause, the format is unknown.
+	if exit_code != 0 && !shows_gradle_cause(&text) {
+		text = primitives::head_tail_lines(&stripped, 80, 80);
+	}
 
 	if text == input {
 		MinimizerOutput::passthrough(input)
@@ -1140,6 +1148,82 @@ fn is_gradle_actionable(line: &str) -> bool {
 	take_digits(line).is_some_and(|(_, rest)| rest.starts_with(" actionable task"))
 }
 
+/// Tracks the parts of a failed Gradle run that say why it failed, whatever the
+/// task: the report from `FAILURE:` or `* What went wrong:` up to `* Try:`, and
+/// each compiler error with its source excerpt.
+#[derive(Default)]
+struct GradleCause {
+	in_report:     bool,
+	in_diagnostic: bool,
+}
+
+impl GradleCause {
+	/// Whether `line` belongs to Gradle's report. Must see every line in order.
+	fn in_report(&mut self, line: &str) -> bool {
+		if is_gradle_report_heading(line) {
+			self.in_report = true;
+			return true;
+		}
+		if is_gradle_try_section(line)
+			|| line.starts_with("* Get more help")
+			|| is_gradle_build_status(line)
+		{
+			*self = Self::default();
+		}
+		self.in_report
+	}
+
+	/// Whether `line` belongs to the report or to a compiler error. Must see
+	/// every line in order.
+	fn keeps(&mut self, line: &str) -> bool {
+		if self.in_report(line) {
+			return true;
+		}
+		if is_gradle_compiler_error(line) {
+			self.in_diagnostic = true;
+			return true;
+		}
+		// Compiler output ends at a blank line, the next task or a warning.
+		self.in_diagnostic = self.in_diagnostic
+			&& !line.trim().is_empty()
+			&& !line.starts_with("> ")
+			&& !is_gradle_build_status(line)
+			&& !is_gradle_warning_line(line);
+		self.in_diagnostic
+	}
+}
+
+fn is_gradle_report_heading(line: &str) -> bool {
+	line.starts_with("FAILURE:")
+		|| line.starts_with("* What went wrong:")
+		|| line.starts_with("* Where:")
+}
+
+/// The first line of a compiler error: `A.java:3: error: …`, Kotlin's
+/// `e: file:///A.kt:3:5 …`, Groovy's `startup failed:` or `ERROR: …`.
+fn is_gradle_compiler_error(line: &str) -> bool {
+	line.starts_with("e: ")
+		|| line.starts_with("error:")
+		|| line.starts_with("ERROR:")
+		|| line.starts_with("startup failed:")
+		|| line.contains(": error:")
+		|| line.contains(": fatal error:")
+}
+
+/// Whether filtered output still names a cause and not only `BUILD FAILED`.
+fn shows_gradle_cause(text: &str) -> bool {
+	text.contains("No connected devices")
+		|| text.lines().any(|line| {
+			is_gradle_report_heading(line)
+				|| is_gradle_compiler_error(line)
+				|| is_gradle_test_summary(line)
+				|| is_gradle_failed_line(line) && !is_gradle_build_status(line)
+				|| is_gradle_android_lint_error(line)
+				|| is_gradle_ktlint_violation(line)
+				|| is_gradle_detekt_violation(line)
+		})
+}
+
 // ── Task detection ───────────────────────────────────────────────────────────
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -1376,8 +1460,9 @@ fn keep_gradle_build_line(line: &str) -> bool {
 
 fn filter_gradle_build(input: &str) -> String {
 	let mut out: Vec<&str> = Vec::new();
+	let mut cause = GradleCause::default();
 	for line in input.lines() {
-		if keep_gradle_build_line(line) {
+		if cause.keeps(line) || keep_gradle_build_line(line) {
 			out.push(line);
 		}
 	}
@@ -1435,8 +1520,13 @@ fn filter_gradle_test(input: &str) -> String {
 
 	let mut result_lines: Vec<&str> = Vec::new();
 	let mut in_failure_block = false;
+	let mut cause = GradleCause::default();
 
 	for line in input.lines() {
+		if cause.keeps(line) {
+			result_lines.push(line);
+			continue;
+		}
 		// Always-noise lines.
 		if is_gradle_task_line(line) || is_gradle_try_section(line) {
 			continue;
@@ -1533,7 +1623,12 @@ fn filter_gradle_connected(input: &str) -> String {
 	}
 
 	let mut result_lines: Vec<&str> = Vec::new();
+	let mut cause = GradleCause::default();
 	for line in input.lines() {
+		if cause.keeps(line) {
+			result_lines.push(line);
+			continue;
+		}
 		if is_gradle_instrumentation_status(line)
 			|| line.starts_with("INSTRUMENTATION_RESULT:")
 			|| line.starts_with("INSTRUMENTATION_CODE:")
@@ -1705,8 +1800,14 @@ fn filter_gradle_lint(input: &str) -> String {
 
 	let mut result_lines: Vec<&str> = Vec::new();
 	let mut context_remaining: usize = 0;
+	let mut cause = GradleCause::default();
 
 	for line in input.lines() {
+		if cause.keeps(line) {
+			result_lines.push(line);
+			context_remaining = 0;
+			continue;
+		}
 		if is_gradle_task_line(line) || is_gradle_try_section(line) || is_gradle_lint_report(line) {
 			context_remaining = 0;
 			continue;
@@ -1872,10 +1973,12 @@ fn filter_gradle_dependencies(input: &str) -> String {
 /// noise is dropped. Verbose flags already short-circuited to passthrough.
 fn filter_gradle_other(input: &str) -> String {
 	let mut out: Vec<&str> = Vec::new();
+	let mut cause = GradleCause::default();
 	for line in input.lines() {
-		if is_gradle_task_line(line)
-			|| GRADLE_DAEMON_PREFIXES.iter().any(|p| line.starts_with(p))
-			|| is_gradle_progress(line)
+		if !cause.keeps(line)
+			&& (is_gradle_task_line(line)
+				|| GRADLE_DAEMON_PREFIXES.iter().any(|p| line.starts_with(p))
+				|| is_gradle_progress(line))
 		{
 			continue;
 		}
@@ -1909,8 +2012,9 @@ fn filter_gradle_other(input: &str) -> String {
 /// expected ANSI-stripped by the caller.
 fn filter_spring_boot(input: &str) -> String {
 	let mut out: Vec<&str> = Vec::new();
+	let mut cause = GradleCause::default();
 	for line in input.lines() {
-		if spring_boot_keep(line) {
+		if cause.in_report(line) || spring_boot_keep(line) {
 			out.push(line);
 		}
 	}

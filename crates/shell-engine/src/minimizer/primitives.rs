@@ -200,10 +200,22 @@ fn split_file_line(line: &str) -> Option<(&str, &str)> {
 	if file.is_empty()
 		|| file.starts_with(' ')
 		|| !rest.chars().next().is_some_and(|c| c.is_ascii_digit())
+		|| is_clock_prefix(file)
 	{
 		return None;
 	}
 	Some((file, rest))
+}
+
+/// The text before the first colon of a line number or a timestamp
+/// (`12:00:03`, `2025-01-31T12:00:03Z`, `[2025-01-31 12:00:03]`), which
+/// is not a file name.
+fn is_clock_prefix(file: &str) -> bool {
+	file
+		.strip_prefix('[')
+		.unwrap_or(file)
+		.bytes()
+		.all(|byte| byte.is_ascii_digit() || matches!(byte, b'-' | b'/' | b'.' | b'T' | b' '))
 }
 
 #[must_use]

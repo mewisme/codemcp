@@ -1,5 +1,6 @@
 //! Jest, Vitest, and Playwright output filters.
 
+use super::excerpt;
 use crate::minimizer::{MinimizerCtx, MinimizerOutput, primitives};
 
 #[must_use]
@@ -52,10 +53,18 @@ fn failures_only(input: &str) -> String {
 	let mut out = String::new();
 	let mut keeping_block = false;
 	let mut kept_failure = false;
-	let mut trailing_context = 0usize;
+	let mut diff = DiffState::Outside;
 
 	for line in input.lines() {
 		let trimmed = line.trim_start();
+
+		// Rows of an assertion diff are the compared values: `Duration: 5` or
+		// `✓` in one is neither a summary nor a passed test.
+		diff = diff.next(trimmed);
+		if keeping_block && diff != DiffState::Outside {
+			primitives::push_line(&mut out, line);
+			continue;
+		}
 
 		// snip jest.yaml strips: drop console.log noise and the zero-information
 		// "Ran all test suites" line transparently, without breaking the kept
@@ -66,7 +75,6 @@ fn failures_only(input: &str) -> String {
 
 		if is_summary_line(trimmed) {
 			keeping_block = false;
-			trailing_context = 0;
 			primitives::push_line(&mut out, line);
 			continue;
 		}
@@ -74,7 +82,6 @@ fn failures_only(input: &str) -> String {
 		if starts_failure_block(trimmed) {
 			keeping_block = true;
 			kept_failure = true;
-			trailing_context = 10;
 			primitives::push_line(&mut out, line);
 			continue;
 		}
@@ -82,20 +89,11 @@ fn failures_only(input: &str) -> String {
 		if keeping_block {
 			if is_pass_noise(trimmed) {
 				keeping_block = false;
-				trailing_context = 0;
 				continue;
 			}
+			// A block has no known end but the next result, so it is never cut
+			// here; only the total length is bounded below.
 			primitives::push_line(&mut out, line);
-			if trimmed.is_empty() {
-				continue;
-			}
-			if is_error_context_line(trimmed) {
-				trailing_context = 10;
-			} else if trailing_context > 0 {
-				trailing_context -= 1;
-			} else {
-				keeping_block = false;
-			}
 		}
 	}
 
@@ -103,15 +101,47 @@ fn failures_only(input: &str) -> String {
 	// unknown; summary counts alone lose the actual error (issue: bun's non-TTY
 	// `(fail)` output). Fall back to head/tail rather than drop the failure.
 	if kept_failure && primitives::has_content(&out) {
-		out
+		excerpt::failure_excerpt(out, |line| {
+			let trimmed = line.trim_start();
+			starts_failure_block(trimmed) && !is_code_frame_line(trimmed)
+		})
 	} else {
 		primitives::head_tail_lines(input, 80, 80)
+	}
+}
+
+/// Position relative to the `- Expected` / `+ Received` diff of an assertion.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiffState {
+	Outside,
+	/// The legend was seen; blank lines may still precede the values.
+	Legend,
+	Values,
+}
+
+impl DiffState {
+	fn next(self, trimmed: &str) -> Self {
+		// jest and vitest print the first two, `node:assert` the third.
+		if trimmed.starts_with("- Expected")
+			|| trimmed.starts_with("+ Received")
+			|| trimmed.starts_with("+ actual - expected")
+		{
+			return Self::Legend;
+		}
+		match self {
+			Self::Outside => Self::Outside,
+			Self::Legend if trimmed.is_empty() || trimmed.starts_with("@@") => Self::Legend,
+			Self::Legend => Self::Values,
+			Self::Values if trimmed.is_empty() => Self::Outside,
+			Self::Values => Self::Values,
+		}
 	}
 }
 
 fn is_summary_line(trimmed: &str) -> bool {
 	trimmed.starts_with("Test Suites:")
 		|| trimmed.starts_with("Tests:")
+		|| trimmed.starts_with("Tests  ")
 		|| trimmed.starts_with("Snapshots:")
 		|| trimmed.starts_with("Time:")
 		|| trimmed.starts_with("Test Files")
@@ -122,6 +152,23 @@ fn is_summary_line(trimmed: &str) -> bool {
 		|| trimmed.starts_with("Playwright Test Report")
 		|| (trimmed.starts_with("Ran ") && trimmed.contains("tests across"))
 		|| starts_count_summary(trimmed)
+		|| is_node_test_summary(trimmed)
+}
+
+/// `node --test` totals: `ℹ pass 3` (spec reporter) or `# pass 3` (TAP).
+fn is_node_test_summary(trimmed: &str) -> bool {
+	let Some(rest) = trimmed
+		.strip_prefix("ℹ ")
+		.or_else(|| trimmed.strip_prefix("# "))
+	else {
+		return false;
+	};
+	rest.split_once(' ').is_some_and(|(name, count)| {
+		matches!(
+			name,
+			"tests" | "suites" | "pass" | "fail" | "cancelled" | "skipped" | "todo" | "duration_ms"
+		) && count.trim().parse::<f64>().is_ok()
+	})
 }
 
 fn starts_count_summary(trimmed: &str) -> bool {
@@ -158,6 +205,9 @@ fn is_pass_noise(trimmed: &str) -> bool {
 		|| trimmed.ends_with(".test.jsx:")
 		|| trimmed.ends_with(".spec.ts:")
 		|| trimmed.ends_with(".spec.js:")
+		|| trimmed
+			.strip_prefix("ok ")
+			.is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
 }
 
 fn starts_failure_block(trimmed: &str) -> bool {
@@ -169,6 +219,9 @@ fn starts_failure_block(trimmed: &str) -> bool {
 		|| trimmed.starts_with("✕")
 		|| trimmed.starts_with("×")
 		|| trimmed.starts_with("✗")
+		// `node --test`: U+2716 in the spec reporter, `not ok` in TAP.
+		|| trimmed.starts_with('✖')
+		|| trimmed.starts_with("not ok ")
 		|| trimmed.starts_with("❯")
 		|| trimmed.starts_with("Error:")
 		|| trimmed.starts_with("error:")
@@ -176,23 +229,6 @@ fn starts_failure_block(trimmed: &str) -> bool {
 		|| trimmed.starts_with("AssertionError")
 		|| trimmed.starts_with("TimeoutError")
 		|| is_playwright_numbered_failure(trimmed)
-}
-
-fn is_error_context_line(trimmed: &str) -> bool {
-	trimmed.is_empty()
-		|| trimmed.starts_with("at ")
-		|| trimmed.starts_with("→")
-		|| trimmed.starts_with('>')
-		|| trimmed.starts_with('|')
-		|| trimmed.starts_with("Expected")
-		|| trimmed.starts_with("Received")
-		|| trimmed.starts_with("Error:")
-		|| trimmed.starts_with("error:")
-		|| trimmed.starts_with("AssertionError")
-		|| trimmed.starts_with("TimeoutError")
-		|| trimmed.contains(" › ")
-		|| trimmed.contains(".spec.")
-		|| trimmed.contains(".test.")
 }
 
 /// Source excerpt rows in bun/jest failure output: `12 | expect(x).toBe(y)`

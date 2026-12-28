@@ -95,9 +95,16 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 	let mut failure_blocks = 0usize;
 	let mut error_blocks = 0usize;
 	let mut suppressing = false;
+	// Whether anything kept says why the run failed; the counts do not.
+	let mut has_cause = false;
 
 	for line in input.lines() {
 		let trimmed = line.trim();
+		if is_pytest_run_error(line) {
+			has_cause = true;
+			primitives::push_line(&mut out, line);
+			continue;
+		}
 		if is_pytest_summary_header(trimmed) {
 			in_failure = false;
 			suppressing = false;
@@ -128,6 +135,7 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 		let is_error_banner = is_pytest_error_banner(trimmed);
 		if is_error_banner || is_pytest_failure_header(trimmed) {
 			in_failure = true;
+			has_cause = true;
 			// The overflow count for each kind is rendered once after the loop.
 			if is_error_banner {
 				error_blocks += 1;
@@ -144,6 +152,7 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 
 		if starts_pytest_failure(trimmed) {
 			in_failure = true;
+			has_cause = true;
 			// While a capped traceback block is being suppressed, its `E   ` /
 			// `ERROR at ` continuation lines belong to that block and are
 			// dropped too. (`FAILED ` short-summary lines only appear after the
@@ -166,6 +175,7 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 		}
 
 		if trimmed.starts_with("FAILED ") || trimmed.starts_with("ERROR ") {
+			has_cause = true;
 			primitives::push_line(&mut out, line);
 		}
 	}
@@ -185,11 +195,22 @@ fn filter_pytest(input: &str, exit_code: i32) -> String {
 		out.push_str(" failures elided…]\n");
 	}
 
-	if primitives::has_content(&out) {
+	if has_cause {
 		out
 	} else {
 		primitives::head_tail_lines(input, 80, 80)
 	}
+}
+
+/// A failure of the run itself rather than of a test: a crashed plugin
+/// (`INTERNALERROR>`), a usage error (`ERROR: file or directory not found`), a
+/// missed coverage limit (`FAIL Required test coverage of 80% not reached`) or
+/// an interruption (`!!!! KeyboardInterrupt !!!!`).
+fn is_pytest_run_error(line: &str) -> bool {
+	line.starts_with("INTERNALERROR")
+		|| line.starts_with("FAIL ")
+		|| line.starts_with("ERROR: ")
+		|| line.starts_with("!!!")
 }
 
 fn pytest_success(input: &str) -> String {

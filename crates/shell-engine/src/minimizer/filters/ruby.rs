@@ -88,9 +88,39 @@ fn filter_rspec(input: &str, exit_code: i32) -> String {
 	let mut rendered_blocks = false;
 	let mut in_failure = false;
 	let mut in_failed_examples = false;
+	// Errors outside of examples: a spec file that failed to load, a broken
+	// suite hook. They come before `Failures:`, which may be missing.
+	let mut in_load_error = false;
+	let mut load_errors = 0usize;
 
 	for line in stripped.lines() {
 		let trimmed = line.trim();
+		if !in_failure && is_rspec_load_error(trimmed) {
+			in_load_error = true;
+			load_errors += 1;
+			if load_errors == MAX_RENDERED_FAILURES + 1 {
+				primitives::push_line(&mut out, "[…details of further errors elided…]");
+			}
+			primitives::push_line(&mut out, line);
+			continue;
+		}
+		if in_load_error {
+			if trimmed == "Failures:"
+				|| trimmed == "Failed examples:"
+				|| is_rspec_summary_line(trimmed)
+				|| trimmed.starts_with("No examples found")
+			{
+				in_load_error = false;
+			} else {
+				if load_errors <= MAX_RENDERED_FAILURES
+					&& !trimmed.is_empty()
+					&& !is_gem_backtrace(trimmed)
+				{
+					primitives::push_line(&mut out, line);
+				}
+				continue;
+			}
+		}
 		if trimmed == "Failures:" {
 			in_failure = true;
 			in_failed_examples = false;
@@ -133,11 +163,19 @@ fn filter_rspec(input: &str, exit_code: i32) -> String {
 	flush_rspec_block(&mut blocks, &mut current);
 	render_rspec_blocks(&mut out, &mut blocks, &mut rendered_blocks);
 
-	if primitives::has_content(&out) {
+	// The summary line alone says that the run failed, not why.
+	if rendered_blocks || load_errors > 0 {
 		out
 	} else {
 		primitives::head_tail_lines(input, 80, 80)
 	}
+}
+
+/// `An error occurred while loading ./spec/a_spec.rb.` or `An error occurred in
+/// a \`before(:suite)\` hook.`
+fn is_rspec_load_error(trimmed: &str) -> bool {
+	trimmed.starts_with("An error occurred while loading ")
+		|| trimmed.starts_with("An error occurred in a")
 }
 
 /// Render the buffered `Failures:` detail blocks into `out`, capped at
@@ -209,7 +247,7 @@ fn strip_rspec_noise(input: &str) -> String {
 		let trimmed = line.trim();
 		let lower = trimmed.to_ascii_lowercase();
 
-		if trimmed == "Failures:" {
+		if trimmed == "Failures:" || is_rspec_load_error(trimmed) {
 			in_failures = true;
 		} else if trimmed == "Failed examples:"
 			|| is_rspec_summary_line(trimmed)
@@ -639,7 +677,7 @@ fn starts_minitest_failure(trimmed: &str) -> bool {
 }
 
 fn is_rspec_summary_line(trimmed: &str) -> bool {
-	trimmed.contains(" examples, ") && (trimmed.contains(" failure") || trimmed.contains(" pending"))
+	(trimmed.contains(" examples, ") || trimmed.starts_with("1 example, ")) && (trimmed.contains(" failure") || trimmed.contains(" pending"))
 }
 
 fn is_minitest_summary_line(trimmed: &str) -> bool {

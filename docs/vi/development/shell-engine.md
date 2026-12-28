@@ -39,6 +39,7 @@ Hành vi đã sửa so với upstream (giữ lại khi cập nhật; test nằm 
 - `cat` từ chối input đồng thời là output của nó; `sed` đóng mọi loại khoảng dòng ở đúng dòng cuối.
 - Phần thân của `>(...)` không bị coi là job mồ côi. Khi script kết thúc, shell chờ các phần này tối đa 5 giây; ở chế độ chạy một lần, phần còn chạy sau đó bị dừng mà không có thông báo.
 - `$_` được đặt ở chế độ bash. Chương trình do shell chạy nhận đường dẫn của mình trong `_`; tiện ích tích hợp chỉ thấy tên.
+- Bộ lọc output (test trong `minimizer_filters.rs`): lần chạy Gradle, pytest, rspec, Cargo, nextest, Go hoặc test JavaScript thất bại giữ lại các dòng nêu nguyên nhân, và chuyển sang giữ phần đầu và phần cuối khi bộ lọc không nhận ra dòng nào. Output thất bại bị rút gọn có dấu ở mọi chỗ bị cắt. Những gì chương trình in ra khi chạy `cargo run`, `cargo bench` hoặc `cargo test -- --nocapture` không bị rút gọn. `cat` trả nguyên file tới 16 KiB; file mã nguồn dài hơn giữ phần đầu và phần cuối thay vì dàn ý.
 
 ## Cập nhật từ upstream
 

@@ -1,7 +1,11 @@
 //! Go toolchain output filters.
 
-use std::fmt::{NumBuffer, Write as _};
+use std::{
+	collections::BTreeMap,
+	fmt::{NumBuffer, Write as _},
+};
 
+use super::excerpt;
 use crate::minimizer::{MinimizerCtx, MinimizerOutput, primitives};
 
 #[must_use]
@@ -22,7 +26,7 @@ pub fn filter(ctx: &MinimizerCtx<'_>, input: &str, exit_code: i32) -> MinimizerO
 		match ctx.subcommand {
 			Some("test") => filter_go_test(&cleaned, exit_code),
 			Some("build") => filter_go_build(&cleaned, exit_code),
-			Some("vet") => filter_go_vet(&cleaned),
+			Some("vet") => filter_go_vet(&cleaned, exit_code),
 			Some("tool") => input.to_string(),
 			_ => compact_general(&cleaned),
 		}
@@ -60,43 +64,137 @@ fn filter_go_test(input: &str, exit_code: i32) -> String {
 	if exit_code == 0 {
 		return aggregate_go_test_success(input);
 	}
+	failed_go_test(input)
+}
 
+/// Drop passing tests and their logs from a failed `go test` run; everything
+/// else stays, since a diff, a table or a panic follows no fixed shape.
+///
+/// With `-v` a test logs before its result is known, so what a top-level test
+/// and its subtests print is held back until that test passes or fails.
+fn failed_go_test(input: &str) -> String {
 	let mut out = String::new();
-	let mut kept = 0usize;
-	let mut keep_next_after_location = false;
+	let mut held: BTreeMap<String, String> = BTreeMap::new();
+	let mut current: Option<String> = None;
+	// The `=== RUN Test/sub` line, shown only if that subtest prints something.
+	let mut subtest: Option<String> = None;
 
-	for line in input.lines() {
-		let trimmed = line.trim();
-		if trimmed.is_empty() {
+	for raw in input.lines() {
+		let rendered;
+		let mut package = String::new();
+		let line = if raw.trim_start().starts_with('{')
+			&& let Ok(event) = serde_json::from_str::<serde_json::Value>(raw)
+		{
+			let Some(text) = render_go_test_event(&event) else {
+				continue;
+			};
+			let field = |name: &str| event.get(name).and_then(|value| value.as_str());
+			package = field("Package").unwrap_or_default().to_string();
+			// `-json` reports each result as text and as an event.
+			if field("Output").is_none()
+				&& (out.contains(&format!("{text} (")) || out.contains(&format!("{text}\t")))
+			{
+				continue;
+			}
+			// Events of parallel packages interleave; each names its own test.
+			current = field("Test").map(|test| go_root_test(&package, test));
+			rendered = text;
+			rendered.as_str()
+		} else {
+			raw.trim_end()
+		};
+		if line.trim().is_empty() || is_go_noise(line) {
 			continue;
 		}
 
-		if let Some(rendered) = render_go_test_json_line(trimmed) {
-			let rendered_trimmed = rendered.trim();
-			let keep_line = keep_next_after_location || should_keep_go_test_line(&rendered, exit_code);
-			keep_next_after_location = is_go_location_line(rendered_trimmed);
-			if keep_line {
-				out.push_str(&rendered);
-				out.push('\n');
-				kept += 1;
+		if let Some((marker, test)) = go_test_marker(line) {
+			let is_root = !test.contains('/');
+			let root = go_root_test(&package, test);
+			subtest = None;
+			match marker {
+				"PASS" | "SKIP" => {
+					if is_root {
+						held.remove(&root);
+						current = None;
+					}
+				},
+				"FAIL" => {
+					if let Some(logs) = held.remove(&root) {
+						out.push_str(&logs);
+					}
+					if is_root {
+						current = None;
+					}
+					primitives::push_line(&mut out, line);
+				},
+				_ => {
+					current = Some(root);
+					if !is_root {
+						subtest = Some(line.to_string());
+					}
+				},
 			}
 			continue;
 		}
 
-		let keep_line = keep_next_after_location || should_keep_go_test_line(trimmed, exit_code);
-		keep_next_after_location = is_go_location_line(trimmed);
-		if keep_line {
-			out.push_str(line.trim_end());
-			out.push('\n');
-			kept += 1;
+		// A crash ends the run before the current tests report a result.
+		if line.starts_with("panic: ")
+			|| line.starts_with("fatal error: ")
+			|| line.starts_with("FAIL\t")
+		{
+			for logs in std::mem::take(&mut held).into_values() {
+				out.push_str(&logs);
+			}
+			current = None;
+			subtest = None;
 		}
+		if line == "PASS" {
+			continue;
+		}
+		let target = match &current {
+			Some(test) => held.entry(test.clone()).or_default(),
+			None => &mut out,
+		};
+		if let Some(heading) = subtest.take() {
+			primitives::push_line(target, &heading);
+		}
+		primitives::push_line(target, line);
+	}
+	for logs in held.into_values() {
+		out.push_str(&logs);
 	}
 
-	if kept == 0 {
+	if !primitives::has_content(&out) {
 		return compact_general(input);
 	}
+	excerpt::failure_excerpt(primitives::dedup_consecutive_lines(&out), is_go_failure_line)
+}
 
-	primitives::head_tail_lines(&primitives::dedup_consecutive_lines(&out), 140, 80)
+/// Key of the top-level test that `test` belongs to.
+fn go_root_test(package: &str, test: &str) -> String {
+	format!("{package} {}", test.split('/').next().unwrap_or(test))
+}
+
+/// The marker and test name of `=== RUN   TestX` or `--- FAIL: TestX (0.01s)`.
+fn go_test_marker(line: &str) -> Option<(&str, &str)> {
+	let (marker, rest) = if let Some(rest) = line.strip_prefix("=== ") {
+		rest.split_once(' ')?
+	} else {
+		line.trim_start().strip_prefix("--- ")?.split_once(':')?
+	};
+	matches!(marker, "RUN" | "PAUSE" | "CONT" | "NAME" | "PASS" | "FAIL" | "SKIP")
+		.then(|| Some((marker, rest.split_whitespace().next()?)))?
+}
+
+/// Lines that name a failure, kept from the middle of an output too long to
+/// show whole.
+fn is_go_failure_line(line: &str) -> bool {
+	line.starts_with("FAIL")
+		|| line.trim_start().starts_with("--- FAIL")
+		|| line.starts_with("panic:")
+		|| line.starts_with("fatal error:")
+		|| line.starts_with("# ")
+		|| is_go_location_line(line)
 }
 
 /// Success-path aggregation: count package and test markers (re-derived for
@@ -161,7 +259,10 @@ fn aggregate_go_test_success(input: &str) -> String {
 }
 
 fn render_go_test_json_line(line: &str) -> Option<String> {
-	let value: serde_json::Value = serde_json::from_str(line).ok()?;
+	render_go_test_event(&serde_json::from_str(line).ok()?)
+}
+
+fn render_go_test_event(value: &serde_json::Value) -> Option<String> {
 	let action = value
 		.get("Action")
 		.and_then(|v| v.as_str())
@@ -192,38 +293,28 @@ fn render_go_test_json_line(line: &str) -> Option<String> {
 	}
 }
 
-fn should_keep_go_test_line(line: &str, exit_code: i32) -> bool {
-	let trimmed = line.trim();
-	let lower = trimmed.to_ascii_lowercase();
-
-	if exit_code == 0 {
-		return trimmed.starts_with("--- PASS")
-			|| trimmed.starts_with("--- SKIP")
-			|| lower.starts_with("ok\t")
-			|| lower.starts_with("ok  ")
-			|| lower.starts_with("?\t");
+/// Everything a failed build printed but download progress. Linker errors,
+/// `have`/`want` lines and cgo compiler output follow no fixed shape, and
+/// each belongs to the `# package` line above it.
+fn failed_go_build(input: &str) -> String {
+	let mut out = String::new();
+	for line in input.lines() {
+		if !line.trim().is_empty() && !is_go_noise(line) {
+			primitives::push_line(&mut out, line.trim_end());
+		}
 	}
-
-	trimmed.starts_with("FAIL")
-		|| trimmed.starts_with("--- FAIL")
-		|| trimmed.starts_with("panic:")
-		|| trimmed.starts_with("# ")
-		|| is_go_location_line(trimmed)
-		|| lower.contains("error:")
-		|| lower.contains("fatal")
-		|| lower.contains("failed")
-		|| lower.contains("expected")
-		|| lower.contains("actual")
-		|| lower.contains("got") && lower.contains("want")
-		|| lower.contains("assert")
-		|| lower.contains("killed with quit")
-		|| lower.starts_with("ok\t")
-		|| lower.starts_with("ok  ")
-		|| lower.starts_with("?\t")
-		|| exit_code != 0 && (lower.contains("timeout") || lower.contains("signal"))
+	excerpt::failure_excerpt(primitives::dedup_consecutive_lines(&out), |line| {
+		line.starts_with("# ")
+			|| is_go_build_diagnostic(line)
+			|| looks_like_go_error(line)
+			|| line.contains("error:")
+	})
 }
 
 fn filter_go_build(input: &str, exit_code: i32) -> String {
+	if exit_code != 0 {
+		return failed_go_build(input);
+	}
 	let mut out = String::new();
 	let mut saw_diagnostic = false;
 
@@ -234,7 +325,6 @@ fn filter_go_build(input: &str, exit_code: i32) -> String {
 		}
 		if trimmed.starts_with("# ")
 			|| is_go_build_diagnostic(trimmed)
-			|| exit_code != 0 && looks_like_go_error(trimmed)
 		{
 			saw_diagnostic = true;
 			out.push_str(trimmed);
@@ -250,7 +340,10 @@ fn filter_go_build(input: &str, exit_code: i32) -> String {
 	primitives::head_tail_lines(&grouped, 120, 80)
 }
 
-fn filter_go_vet(input: &str) -> String {
+fn filter_go_vet(input: &str, exit_code: i32) -> String {
+	if exit_code != 0 {
+		return failed_go_build(input);
+	}
 	let mut out = String::new();
 	for line in input.lines() {
 		let trimmed = line.trim();
