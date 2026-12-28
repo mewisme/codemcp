@@ -338,6 +338,7 @@ pub(crate) fn outline_with(
     let symbols = nodes_of(
         &pos,
         outline::outline_of(parsed.grep(), source, lang),
+        limits.max_snippet_chars,
         &mut budget,
         &mut truncated,
     );
@@ -348,10 +349,11 @@ pub(crate) fn outline_with(
     })
 }
 
-/// Outline nodes of `items` and everything below them, as long as `budget` (nodes) lasts.
+/// Outline nodes of `items` and everything below them, as long as `budget` (nodes) lasts; texts are cut to `max_chars`.
 fn nodes_of(
     pos: &Positions<'_>,
     items: Vec<outline::Item>,
+    max_chars: usize,
     budget: &mut usize,
     truncated: &mut bool,
 ) -> Vec<OutlineNode> {
@@ -363,26 +365,31 @@ fn nodes_of(
         }
         *budget -= 1;
         *truncated |= item.items_cut;
-        let mut children = nodes_of(pos, item.items, budget, truncated);
+        let mut children = nodes_of(pos, item.items, max_chars, budget, truncated);
         for m in item.members {
             if *budget == 0 {
                 *truncated = true;
                 break;
             }
             *budget -= 1;
-            children.push(node_of(pos, m.entry, Vec::new()));
+            children.push(node_of(pos, m.entry, max_chars, Vec::new()));
         }
-        out.push(node_of(pos, item.entry, children));
+        out.push(node_of(pos, item.entry, max_chars, children));
     }
     out
 }
 
-fn node_of(pos: &Positions<'_>, e: outline::Entry, children: Vec<OutlineNode>) -> OutlineNode {
+fn node_of(
+    pos: &Positions<'_>,
+    e: outline::Entry,
+    max_chars: usize,
+    children: Vec<OutlineNode>,
+) -> OutlineNode {
     let span = pos.span(e.range.byte_offset.start, e.range.byte_offset.end);
     OutlineNode {
-        name: e.name,
+        name: clip(&e.name, max_chars),
         kind: e.symbol_type.name().to_owned(),
-        detail: e.signature,
+        detail: clip(&e.signature, max_chars),
         start_line: span.start_line,
         end_line: span.end_line,
         children,

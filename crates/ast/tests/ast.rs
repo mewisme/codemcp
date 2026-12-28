@@ -141,6 +141,16 @@ fn outlines_nest_methods_under_their_container_in_every_language() {
     );
     assert_eq!(o.symbols[0].children[0].name, "m");
 
+    // a generated one-line declaration does not fill the answer
+    let long = format!("export const data = \"{}\";\n", "x".repeat(100_000));
+    let o = outline(SupportLang::TypeScript, &long, &Limits::default()).unwrap();
+    assert_eq!(o.symbols[0].name, "data");
+    assert!(
+        o.symbols[0].detail.chars().count() <= Limits::default().max_snippet_chars + 1,
+        "{} characters",
+        o.symbols[0].detail.chars().count()
+    );
+
     let go = "package p\nfunc F() {}\ntype T struct{}\nfunc (t T) M() {}\n";
     let o = outline(SupportLang::Go, go, &Limits::default()).unwrap();
     assert_eq!(
