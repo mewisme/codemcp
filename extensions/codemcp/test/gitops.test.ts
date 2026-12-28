@@ -172,6 +172,8 @@ describe("planning", () => {
     expect(codes).toEqual(expect.arrayContaining(["unknown-hunk", "duplicate-hunk", "new-file-hunks"]));
     await expect(run("git_commit_plan", { groups: [] })).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(run("git_commit_plan", { groups: [{ message: "x", files: [{ path: "../x" }] }] })).rejects.toMatchObject({ code: "InvalidRequest" });
+    const args = { groups: [{ message: "feat(src): first", files: [{ path: "src/a.rs" }] }] };
+    await expect(CATALOG["git_commit_plan"]!.run(args, Object.assign(ctx(), { vcs: undefined }), { ...env("git_commit_plan"), args })).rejects.toMatchObject({ code: "UnsupportedCapability" });
   });
 
   it("refuses to plan during a merge and on a detached HEAD", async () => {

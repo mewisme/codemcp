@@ -37,9 +37,13 @@ describe("GatewayProcess (real Rust gateway)", () => {
     const g = new GatewayProcess(BIN, () => undefined, env);
     await g.start();
     const pid = (g.state as { pid: number }).pid;
-    const inflight = g.request("ping", {}, 3000);
+    // Held back from the child, so it is still unanswered when the child dies.
+    // The child process is private; only its stdin is touched.
+    const held = g as unknown as { child: { stdin: { cork(): void } } };
+    held.child.stdin.cork();
+    const inflight = expect(g.request("ping", {}, 3000)).rejects.toMatchObject({ code: "TransportUnavailable" });
     process.kill(pid);
-    await inflight.catch(() => undefined);
+    await inflight;
     await new Promise((r) => setTimeout(r, 200));
     expect(g.state.state).toBe("failed");
     await expect(g.request("ping")).rejects.toMatchObject({ code: "TransportUnavailable" });

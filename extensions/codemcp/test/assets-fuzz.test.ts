@@ -1,7 +1,7 @@
 // Property-style hostility for the two places an installer reads attacker-influenced data: the release metadata (and the cache
 // copy of it) and the names inside an archive. Oracles come from the contract: a resolved release only ever carries addresses
 // rebuilt from its own repository and tag; an extraction either refuses the archive or leaves files strictly under its destination.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -143,7 +143,7 @@ describe("fuzz: archive entry names", () => {
       if (existsSync(dest)) for (const p of walk(dest)) {
         const rel = relative(dest, p);
         expect(rel.startsWith("..") || resolve(p) === resolve(dest), p).toBe(false);
-        expect(statSync(p).isSymbolicLink?.() ?? false).toBe(false);
+        expect(lstatSync(p).isSymbolicLink(), p).toBe(false);
       }
     }
     expect(extracted).toBeGreaterThan(5);

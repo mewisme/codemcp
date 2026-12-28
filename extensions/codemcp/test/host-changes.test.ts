@@ -26,15 +26,17 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
+let trusted = true;
 const call = async (method: string, payload: Record<string, unknown>, windowInstanceId = "w") => parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`q${++seq}`, method, payload, { windowInstanceId, proof: PAIR })))).frame);
 const exec = (tool: string, caller: string, args: Record<string, unknown>, generation = 1, extra: Record<string, unknown> = {}) =>
   call("exec", { requestId: `r${++seq}`, operationId: `op-${seq}`, callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: tool === "edit_file" ? "write" : tool === "run_command" ? "execute" : "read", args, deadlineUnixMs: Date.now() + 60_000, ...extra });
 const sc = (r: Awaited<ReturnType<typeof exec>>): Record<string, unknown> => (r.payload as { structuredContent: Record<string, unknown> }).structuredContent;
 
 beforeEach(async () => {
+  trusted = true;
   open.clear();
   writeFileSync(join(work, "a.txt"), "one\ntwo\nthree\n");
-  host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, home: undefined, scratch: join(base, "scratch"), now: () => Date.now() });
+  host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => trusted, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, home: undefined, scratch: join(base, "scratch"), now: () => Date.now() });
   await call("hello", {});
   await call("lease.set", { generation: 1, workspaceIdentity: "ws" });
 });
@@ -83,6 +85,8 @@ describe("the user's views", () => {
     expect(text).toContain("a.txt");
     expect(text).not.toContain("SECRET-BODY");
     expect((r.payload as { trackedFiles: number }).trackedFiles).toBe(1);
+    trusted = false;
+    expect((await call("inspect.changes", {})).error).toMatchObject({ code: "UntrustedWorkspace" });
   });
 
   it("inspect.* needs the bound window", async () => {

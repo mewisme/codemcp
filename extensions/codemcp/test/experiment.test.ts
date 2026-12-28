@@ -49,8 +49,7 @@ const n = (fs.existsSync("n.txt") ? Number(fs.readFileSync("n.txt", "utf8")) : 0
 fs.writeFileSync("n.txt", String(n));
 const wobble = [0, 1, -1, 0, 1, -1, 0, 1, -1, 0, 1, -1][n - 1] || 0;
 const cost = Number(fs.readFileSync("cost.txt", "utf8")) + wobble * Number(fs.readFileSync("noise.txt", "utf8"));
-const seen = fs.existsSync("local-only.txt") ? "yes" : "no";
-console.log("local " + seen);
+if (!fs.existsSync("local-only.txt")) throw new Error("the copy lacks the uncommitted file");
 console.log("METRIC cost=" + cost);
 `;
 
