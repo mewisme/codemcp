@@ -36,7 +36,7 @@ use codemcp_shell_xfs::{
 use crate::bre;
 use crate::host::{AsyncUtility, Host, StdoutFile, StreamWriter, forward_slash_display, strip_errno};
 use crate::locale;
-use crate::longest::Longest;
+use crate::longest::{BacktrackingLongest, Longest};
 use crate::root_guard;
 use crate::stdio;
 
@@ -161,12 +161,13 @@ impl RecordFormat {
 /// With `longest`, each is the longest match at its position, as POSIX wants.
 pub(crate) fn for_each_nonempty_match<M: Matcher>(
 	matcher: &M,
-	longest: Option<&Longest>,
+	longest: Option<&LongestMatch>,
 	line: &[u8],
 	line_offset: u64,
 	mut visit: impl FnMut(grep_matcher::Match, u64) -> io::Result<()>,
 ) -> io::Result<()> {
 	let mut at = 0usize;
+	let text = longest.and_then(|longest| longest.text(line));
 	while at <= line.len() {
 		let Some(found) = matcher
 			.find_at(line, at)
@@ -175,7 +176,7 @@ pub(crate) fn for_each_nonempty_match<M: Matcher>(
 			break;
 		};
 		let found = longest
-			.map_or(found, |longest| found.with_end(longest.end(line, found.start(), found.end())));
+			.map_or(found, |longest| found.with_end(longest.end(line, text, found.start(), found.end())));
 		if found.is_empty() {
 			at = found.end() + 1;
 			continue;
@@ -496,7 +497,7 @@ struct Options {
 	only_matching:       bool,
 	/// Under `-o`, extends each match to the longest one at its position,
 	/// where the patterns can match more than the matcher finds.
-	longest:             Option<Arc<Longest>>,
+	longest:             Option<Arc<LongestMatch>>,
 	max_count:           Option<u64>,
 	before:              usize,
 	after:               usize,
@@ -838,6 +839,73 @@ fn rewrite_escapes(pattern: &str, replace: impl Fn(char) -> Option<Cow<'static, 
 	written
 }
 
+/// Extends a match that `-o` prints to the longest one at its position.
+pub(crate) enum LongestMatch {
+	Automaton(Longest),
+	/// For patterns that hold a back-reference, one entry for each pattern.
+	Backtracking {
+		patterns: Vec<BacktrackingLongest>,
+		/// Whether the locale's characters are those of UTF-8.
+		utf8:     bool,
+	},
+}
+
+impl LongestMatch {
+	/// `line` as [`Self::end`] wants it: read once for all its matches.
+	fn text<'l>(&self, line: &'l [u8]) -> Option<&'l str> {
+		match self {
+			Self::Backtracking { utf8: true, .. } => std::str::from_utf8(line).ok(),
+			_ => None,
+		}
+	}
+
+	/// The end of the longest match in `line` that starts where the match
+	/// `start..end` does.
+	fn end(&self, line: &[u8], text: Option<&str>, start: usize, end: usize) -> usize {
+		match self {
+			Self::Automaton(longest) => longest.end(line, start, end),
+			Self::Backtracking { patterns, .. } => patterns.iter().fold(end, |end, pattern| {
+				if end == line.len() {
+					return end;
+				}
+				let longer = match text {
+					Some(text) => pattern.longer_in_str(text, start, end),
+					None => pattern.longer_in_bytes(line, start, end),
+				};
+				longer.and_then(|region| region.pos(0)).map_or(end, |(_, end)| end)
+			}),
+		}
+	}
+}
+
+/// [`longest_match`] for `patterns` of which one holds a back-reference.
+fn longest_backreference_match<P: AsRef<str>>(
+	cli: &GrepArgs,
+	patterns: &[P],
+	ignore_case: bool,
+	utf8: bool,
+) -> Option<LongestMatch> {
+	if !cli.only_matching || cli.line_regexp {
+		return None;
+	}
+	let patterns = patterns
+		.iter()
+		.map(|pattern| {
+			let mut pattern = rewrite_escapes(pattern.as_ref(), |c| match c {
+				// Grouped, so that a digit after it is not read as part of it.
+				'1'..='9' => Some(format!(r"(?:\{c})").into()),
+				'v' => Some(r"\x0B".into()),
+				_ => None,
+			});
+			if cli.word {
+				pattern = format!(r"(?<!\w)(?:{pattern})(?!\w)");
+			}
+			BacktrackingLongest::new(&pattern, ignore_case)
+		})
+		.collect();
+	Some(LongestMatch::Backtracking { patterns, utf8 })
+}
+
 /// What extends the matches `-o` prints to the longest ones, for a matcher
 /// built from `patterns`: the engine takes the first alternative that
 /// matches, GNU grep the longest match. Under `-x` a match is the whole line.
@@ -846,7 +914,7 @@ fn longest_match<P: AsRef<str>>(
 	patterns: &[P],
 	ignore_case: bool,
 	utf8: bool,
-) -> Option<Longest> {
+) -> Option<LongestMatch> {
 	if !cli.only_matching || cli.line_regexp {
 		return None;
 	}
@@ -855,7 +923,7 @@ fn longest_match<P: AsRef<str>>(
 		any = format!(r"\b{{start-half}}(?:{any})\b{{end-half}}");
 	}
 	let syntax = syntax::Config::new().case_insensitive(ignore_case).unicode(utf8).utf8(false);
-	Longest::new(&any, syntax)
+	Longest::new(&any, syntax).map(LongestMatch::Automaton)
 }
 
 /// Whether a translated pattern holds a `\1`-`\9` back-reference.
@@ -957,7 +1025,7 @@ fn build_matcher(
 	cli: &GrepArgs,
 	mode: MatchMode,
 	ignore_case: bool,
-) -> Result<(Engine, Option<Longest>), String> {
+) -> Result<(Engine, Option<LongestMatch>), String> {
 	// In the C locale each byte is a character, as GNU grep reads it: `.` and
 	// a bracket expression match one byte, and the classes, word edges and
 	// case folding are ASCII. grep is in the C locale where any category the
@@ -1034,7 +1102,8 @@ fn build_matcher(
 			.map_err(|error: bre::BreError| error.gnu_message().to_owned())?;
 		if translated.iter().any(|pattern| has_backreference(pattern)) {
 			let pcre = pcre_builder(host, cli, ignore_case, utf8);
-			return build_backreference_matcher(&builder, &pcre, &translated).map(|matcher| (matcher, None));
+			return build_backreference_matcher(&builder, &pcre, &translated)
+				.map(|matcher| (matcher, longest_backreference_match(cli, &translated, ignore_case, utf8)));
 		}
 		if locale_utf8
 			&& let Some(letters) = utf8_letter_patterns(&translated, ignore_case)
@@ -1064,7 +1133,7 @@ fn build_matcher(
 		.collect::<Result<Vec<_>, _>>()?;
 	if patterns.iter().any(|pattern| has_backreference(pattern)) {
 		return build_backreference_matcher(&builder, &pcre_builder(host, cli, ignore_case, utf8), &patterns)
-			.map(|matcher| (matcher, None));
+			.map(|matcher| (matcher, longest_backreference_match(cli, &patterns, ignore_case, utf8)));
 	}
 	if locale_utf8
 		&& let Some(letters) = utf8_letter_patterns(&patterns, ignore_case)

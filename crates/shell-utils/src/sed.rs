@@ -6855,18 +6855,14 @@ use std::{
 	cell::OnceCell,
 	error::Error,
 	ops::{ControlFlow, Range},
-	sync::LazyLock,
 };
 
 use fancy_regex::{Captures as FancyCaptures, Regex as FancyRegex};
 use memchr::memmem;
-use onig::{
-	EncodedBytes, EncodedChars, MatchParam, RegexOptions, Region, SearchOptions, Syntax,
-	SyntaxOperator,
-};
+use onig::{EncodedBytes, MatchParam, RegexOptions, Region, SearchOptions};
 use regex::{Captures as UnicodeCaptures, Regex as RustRegex};
 use regex_automata::util::syntax;
-use crate::longest::Longest;
+use crate::longest::{BacktrackingLongest, Longest, ONIG_SYNTAX};
 use crate::sed::error_handling::{SedError, SedResult};
 
 use crate::sed::fast_io::IOChunk;
@@ -7044,31 +7040,17 @@ pub struct RawRegex {
 	/// Extends a match found in UTF-8; `None` where the first match is always
 	/// the longest.
 	longest: Option<Longest>,
-	/// Extend a match with back-references, and one in text that is not UTF-8.
-	longest_utf8: OnceCell<Option<onig::Regex>>,
-	longest_raw: OnceCell<Option<onig::Regex>>,
+	/// Extends a match with back-references, and one in text that is not UTF-8.
+	backtracking: BacktrackingLongest,
 }
-
-/// Perl's syntax with `\<` and `\>`, which match at the edges of a word.
-static RAW_SYNTAX: LazyLock<Syntax> = LazyLock::new(|| {
-	let mut syntax = *Syntax::perl();
-	syntax.enable_operators(SyntaxOperator::SYNTAX_OPERATOR_ESC_LTGT_WORD_BEGIN_END);
-	syntax
-});
-
-/// The backtracking steps a search for a longer match may take. It tries every
-/// way to match, which can grow exponentially with the text; past the limit
-/// the first match stands.
-const LONGEST_STEPS: u32 = 100_000;
 
 impl RawRegex {
 	fn new(pattern: String) -> Self {
 		Self {
 			longest: Longest::new(&pattern, syntax::Config::new()),
+			backtracking: BacktrackingLongest::new(&pattern, false),
 			pattern: pattern.into_boxed_str(),
 			compiled: OnceCell::new(),
-			longest_utf8: OnceCell::new(),
-			longest_raw: OnceCell::new(),
 		}
 	}
 
@@ -7079,7 +7061,7 @@ impl RawRegex {
 			onig::Regex::with_options_and_encoding(
 				EncodedBytes::ascii(self.pattern.as_bytes()),
 				RegexOptions::REGEX_OPTION_NONE,
-				&RAW_SYNTAX,
+				&ONIG_SYNTAX,
 			)
 		}).as_ref().map_err(|e| SedError::new(4, e))
 	}
@@ -7090,17 +7072,10 @@ impl RawRegex {
 			return Ok(false);
 		}
 		let (start, end) = region.pos(0).unwrap();
-		if self.can_extend(text, end) {
-			let longest = self.longest_raw.get_or_init(|| {
-				onig::Regex::with_options_and_encoding(
-					EncodedBytes::ascii(self.pattern.as_bytes()),
-					RegexOptions::REGEX_OPTION_FIND_LONGEST,
-					&RAW_SYNTAX,
-				).ok()
-			});
-			if let Some(longer) = longer_match(longest.as_ref(), EncodedBytes::ascii(text), start, end) {
-				*region = longer;
-			}
+		if self.can_extend(text, end)
+			&& let Some(longer) = self.backtracking.longer_in_bytes(text, start, end)
+		{
+			*region = longer;
 		}
 		Ok(true)
 	}
@@ -7111,10 +7086,7 @@ impl RawRegex {
 		if !self.can_extend(text.as_bytes(), end) {
 			return None;
 		}
-		let longest = self.longest_utf8.get_or_init(|| {
-			onig::Regex::with_options(&self.pattern, RegexOptions::REGEX_OPTION_FIND_LONGEST, &RAW_SYNTAX).ok()
-		});
-		longer_match(longest.as_ref(), text, start, end)
+		self.backtracking.longer_in_str(text, start, end)
 	}
 
 	/// The end of the longest match that starts where the match `start..end`
@@ -7128,26 +7100,6 @@ impl RawRegex {
 	fn can_extend(&self, text: &[u8], end: usize) -> bool {
 		self.longest.is_some() && end < text.len()
 	}
-}
-
-/// The longest match of `longest` at `start`, if it ends after `end`.
-fn longer_match(
-	longest: Option<&onig::Regex>,
-	text: impl EncodedChars,
-	start: usize,
-	end: usize,
-) -> Option<Region> {
-	let mut region = Region::new();
-	let mut limits = MatchParam::default();
-	limits.set_retry_limit_in_match(LONGEST_STEPS);
-	// `onig_match` returns the longest match only when its own options ask for
-	// it, whatever those of the pattern say. (`onig_search` would look at later
-	// positions too, and restricting it to one cuts the text there.)
-	let options = SearchOptions::from_bits_retain(RegexOptions::REGEX_OPTION_FIND_LONGEST.bits());
-	longest?
-		.match_with_param(text, start, options, Some(&mut region), limits)
-		.ok()??;
-	(region.pos(0)?.1 > end).then_some(region)
 }
 
 fn raw_search(

@@ -180,8 +180,8 @@ fn sed_range_starts_after_a_line_another_command_took() {
             ("-n -e 2d -e '2~3p'", "5 8"),
             ("-e 2d -e '2~3c X'", "1 3 4 X 6 7 X 9"),
             // `D` runs the script again on the line that was the whole range.
-            ("-n '2,+0{=;/x/!{s/^/x\nx/;D}}'", "2"),
-            ("-n '/2/,+0{=;/x/!{s/^/x\nx/;D}}'", "2 2"),
+            ("-n '2,+0{=;/x/!{s/^/x\\nx/;D}}'", "2"),
+            ("-n '/2/,+0{=;/x/!{s/^/x\\nx/;D}}'", "2 2"),
         ],
     );
     let files = ["1\n2\n3\n", "4\n5\n6\n"];

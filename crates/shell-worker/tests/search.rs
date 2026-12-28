@@ -325,7 +325,7 @@ fn find_measures_days_from_midnight_under_daystart() {
         let time = u64::try_from(midnight + seconds).unwrap();
         set_modified(&dir, name, UNIX_EPOCH + Duration::from_secs(time));
     }
-    // Every list is that of GNU find 4.10.
+    // Every list is that of GNU find 4.11.0.
     for (test, expected) in [
         ("-mtime 0", "evening morning"),
         ("-mtime 1", "midnight yesterday-early yesterday-late"),
@@ -359,7 +359,7 @@ fn find_counts_a_begun_minute_as_a_whole_one() {
         dir.write(name, "");
         set_modified(&dir, name, now - Duration::from_secs(seconds));
     }
-    // Every list is that of GNU find 4.10.
+    // Every list is that of GNU find 4.11.0.
     for (test, expected) in [
         ("-mmin 1", "s30"),
         ("-mmin 2", "s90"),

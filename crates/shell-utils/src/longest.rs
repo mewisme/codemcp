@@ -6,6 +6,8 @@
 //! and then extended by a search anchored there that considers every match,
 //! whose last one is the longest.
 
+#[cfg(any(feature = "util.grep", feature = "util.sed"))]
+use std::sync::LazyLock;
 #[cfg(feature = "util.sed")]
 use std::ops::Range;
 use std::{
@@ -22,6 +24,9 @@ use regex_automata::{
 	},
 	util::{pool::Pool, syntax},
 };
+
+#[cfg(any(feature = "util.grep", feature = "util.sed"))]
+use onig::{EncodedBytes, EncodedChars, MatchParam, RegexOptions, Region, SearchOptions, Syntax, SyntaxOperator};
 
 type CachePool<T> = Pool<T, Box<dyn Fn() -> T + Send + Sync + UnwindSafe + RefUnwindSafe>>;
 
@@ -123,4 +128,74 @@ impl Engine {
 		let caches = vm.clone();
 		Some(Self { dfa, vm: (vm, CachePool::new(Box::new(move || caches.create_cache()))) })
 	}
+}
+
+/// Perl's syntax with `\<` and `\>`, which match at the edges of a word.
+#[cfg(any(feature = "util.grep", feature = "util.sed"))]
+pub(crate) static ONIG_SYNTAX: LazyLock<Syntax> = LazyLock::new(|| {
+	let mut syntax = *Syntax::perl();
+	syntax.enable_operators(SyntaxOperator::SYNTAX_OPERATOR_ESC_LTGT_WORD_BEGIN_END);
+	syntax
+});
+
+/// The steps a [`BacktrackingLongest`] search may take. It tries every way to
+/// match, which can grow exponentially with the text; past the limit the first
+/// match stands.
+#[cfg(any(feature = "util.grep", feature = "util.sed"))]
+const BACKTRACKING_STEPS: u32 = 100_000;
+
+/// [`Longest`] for a pattern with back-references, and in text that is not
+/// UTF-8.
+#[cfg(any(feature = "util.grep", feature = "util.sed"))]
+#[derive(Debug)]
+pub(crate) struct BacktrackingLongest {
+	pattern:     Box<str>,
+	ignore_case: bool,
+	/// Compiled for the first match in text of each encoding.
+	utf8:        OnceLock<Option<onig::Regex>>,
+	bytes:       OnceLock<Option<onig::Regex>>,
+}
+
+#[cfg(any(feature = "util.grep", feature = "util.sed"))]
+impl BacktrackingLongest {
+	/// For `pattern`, in the syntax [`ONIG_SYNTAX`].
+	pub(crate) fn new(pattern: &str, ignore_case: bool) -> Self {
+		Self { pattern: pattern.into(), ignore_case, utf8: OnceLock::new(), bytes: OnceLock::new() }
+	}
+
+	/// The groups of the longest match in `text` that starts where the match
+	/// `start..end` does, if it is longer.
+	pub(crate) fn longer_in_str(&self, text: &str, start: usize, end: usize) -> Option<Region> {
+		let regex = self.utf8.get_or_init(|| {
+			onig::Regex::with_options(&self.pattern, self.options(), &ONIG_SYNTAX).ok()
+		});
+		longer_match(regex.as_ref()?, text, start, end)
+	}
+
+	/// [`Self::longer_in_str`] where each byte is a character.
+	pub(crate) fn longer_in_bytes(&self, text: &[u8], start: usize, end: usize) -> Option<Region> {
+		let regex = self.bytes.get_or_init(|| {
+			let pattern = EncodedBytes::ascii(self.pattern.as_bytes());
+			onig::Regex::with_options_and_encoding(pattern, self.options(), &ONIG_SYNTAX).ok()
+		});
+		longer_match(regex.as_ref()?, EncodedBytes::ascii(text), start, end)
+	}
+
+	fn options(&self) -> RegexOptions {
+		let case = if self.ignore_case { RegexOptions::REGEX_OPTION_IGNORECASE } else { RegexOptions::REGEX_OPTION_NONE };
+		RegexOptions::REGEX_OPTION_FIND_LONGEST | case
+	}
+}
+
+#[cfg(any(feature = "util.grep", feature = "util.sed"))]
+fn longer_match(regex: &onig::Regex, text: impl EncodedChars, start: usize, end: usize) -> Option<Region> {
+	let mut region = Region::new();
+	let mut limits = MatchParam::default();
+	limits.set_retry_limit_in_match(BACKTRACKING_STEPS);
+	// `onig_match` returns the longest match only when its own options ask for
+	// it, whatever those of the pattern say. (`onig_search` would look at later
+	// positions too, and restricting it to one cuts the text there.)
+	let options = SearchOptions::from_bits_retain(RegexOptions::REGEX_OPTION_FIND_LONGEST.bits());
+	regex.match_with_param(text, start, options, Some(&mut region), limits).ok()??;
+	(region.pos(0)?.1 > end).then_some(region)
 }

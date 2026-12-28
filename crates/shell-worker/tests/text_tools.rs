@@ -75,6 +75,14 @@ fn sed_and_grep_take_the_longest_match() {
         ("echo 'foobar foo.' | grep -owE 'fo|foob|foo'", "foo\n"),
         ("echo abcd. | grep -obE 'b|bc|abc' ", "0:abc\n"),
         (r"echo 'é foobar.' | grep -oE '\<(foo|foobar)\>'", "foobar\n"),
+        // With a back-reference.
+        (r"echo 'é xxfoobar!' | grep -oE '(x)\1(foo|foobar)'", "xxfoobar\n"),
+        (r"echo 'xxfoobar!' | grep -o '\(x\)\1\(foo\|foobar\)'", "xxfoobar\n"),
+        (r"echo 'xxfoobar aab abcd.' | grep -oE '(a)\1|ab|abcd'", "aa\nabcd\n"),
+        (r"echo 'xxfoobar abcd.' | grep -oE -e 'ab|abcd|(q)\1' -e '(x)\1f(o)\2(|bar)'", "xxfoobar\nabcd\n"),
+        (r"echo 'foo-bar foo.' | grep -owE '(o)\1|foo|foo-bar'", "foo-bar\nfoo\n"),
+        (r"echo 'XXFOObar!' | grep -oiE '(x)\1(foo|foobar)'", "XXFOObar\n"),
+        (r"printf '\377xxfoobar!\n' | grep -aoE '(x)\1(foo|foobar)'", "xxfoobar\n"),
     ]);
 }
 
@@ -284,6 +292,6 @@ fn jq_uses_the_time_zone_and_home_of_the_shell() {
         assert_eq!((out.stdout.trim_end(), out.stderr.as_str()), (expected, ""), "{script}");
     }
     let env = json!({ "USERPROFILE": home.to_str() });
-    let out = run(dir.path(), "jq -nr mine", env, 20_000);
+    let out = run(dir.path(), "unset HOME; jq -nr mine", env, 20_000);
     assert_eq!(out.stdout == "home\n", cfg!(windows), "{out:?}");
 }
