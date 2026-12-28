@@ -24,4 +24,17 @@ describe.skipIf(process.platform === "win32")("terminateTree on POSIX", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("counts a process that ended but that its parent never reaped as gone", async () => {
+    // The shell becomes a program that does not know about the child it inherited.
+    const child = spawn("sh", ["-c", "sleep 60 & echo $!; exec sleep 61"], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      const pid = Number(await new Promise<string>((r) => child.stdout.once("data", (b: Buffer) => r(b.toString()))));
+      const began = Date.now();
+      expect(await terminateTree(pid)).toMatchObject({ outcome: "gone" });
+      expect(Date.now() - began).toBeLessThan(5000);
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
 });

@@ -395,29 +395,35 @@ function listPosixStates(): Promise<Map<number, { pgid: number; zombie: boolean 
 
 type Probe = "alive" | "gone" | "unknown";
 
+const ZOMBIE_LOOK_MS = 250;
+
 /**
  * Whether the group `pid` (when `group`) or the process itself and the `known` descendants still run. `kill(…, 0)` answers
- * ESRCH for what is gone and success for what runs, but a zombie that nobody has reaped yet answers EPERM on macOS (and is
- * dead for every purpose here), as does a process of another user. EPERM is therefore resolved with `ps`: only zombies or
- * nothing → gone; a running member that we may not signal → unknown (it is not ours to kill); `ps` unavailable → unknown.
+ * ESRCH for what is gone and success for what runs, but a zombie that nobody has reaped yet (and is dead for every purpose
+ * here) answers success on Linux and EPERM on macOS, as does a process of another user. So `ps` decides: only zombies or
+ * nothing → gone; a running member that we may not signal → unknown (it is not ours to kill). Without `ps` a success means
+ * alive and EPERM unknown. With `quick` a success is alive at once, which spares a caller that asks again the `ps`.
  */
-async function probePosix(pid: number, group: boolean, known: readonly number[]): Promise<Probe> {
+async function probePosix(pid: number, group: boolean, known: readonly number[], quick = false): Promise<Probe> {
   let denied = false;
+  let answered = false;
   const targets = [...known, group ? -pid : pid];
   for (const t of targets) {
     try {
       process.kill(t, 0);
-      return "alive";
+      if (quick) return "alive";
+      answered = true;
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "EPERM") denied = true;
       else if (code !== "ESRCH") return "unknown";
     }
   }
-  if (!denied) return "gone";
+  if (!denied && !answered) return "gone";
+  const running = answered ? "alive" : "unknown";
   const states = await listPosixStates();
-  if (!states) return "unknown";
-  for (const [p, s] of states) if (!s.zombie && (p === pid || (group && s.pgid === pid) || known.includes(p))) return "unknown";
+  if (!states) return running;
+  for (const [p, s] of states) if (!s.zombie && (p === pid || (group && s.pgid === pid) || known.includes(p))) return running;
   return "gone";
 }
 
@@ -447,8 +453,12 @@ async function terminatePosix(pid: number, deadline: number, seen: readonly Tree
       /* already gone */
     }
   }
+  // What was killed is normally gone within a few probes. What still answers after that is looked at with `ps`, now and then.
+  let lookAt = Date.now() + ZOMBIE_LOOK_MS;
   for (;;) {
-    const s = await probePosix(pid, group, known);
+    const quick = Date.now() < Math.min(lookAt, deadline);
+    const s = await probePosix(pid, group, known, quick);
+    if (!quick) lookAt = Date.now() + ZOMBIE_LOOK_MS;
     const members = { members: known.map((p) => ({ pid: p })), group };
     if (s === "gone") return { outcome: "gone", survivors: 0, method: "process-group" };
     if (s === "unknown") return { outcome: "unknown", survivors: 0, method: "process-group", ...members };
