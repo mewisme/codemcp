@@ -620,7 +620,7 @@ export class EvalManager {
   private async start(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void): Promise<KernelHandle> {
     const status = await this.probe(k.runtime, call.signal);
     live();
-    if (status.state !== "ready") throw new ProtocolError("UnsupportedCapability", `the ${k.runtime} runtime is ${status.state}${status.reason ? `: ${status.reason}` : ""}${status.retryable ? " (try again later)" : ""}`);
+    if (status.state !== "ready" && status.installable !== true) throw new ProtocolError("UnsupportedCapability", `the ${k.runtime} runtime is ${status.state}${status.reason ? `: ${status.reason}` : ""}${status.retryable ? " (try again later)" : ""}`);
     k.dir = await this.makeDir();
     const nonce = hex(16);
     const signal = anySignal(k.life.signal, call.signal, AbortSignal.timeout(this.limits.startTimeoutMs));

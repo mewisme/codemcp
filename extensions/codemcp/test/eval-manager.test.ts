@@ -615,6 +615,12 @@ describe("activation, lease and disposal", () => {
     expect(JSON.stringify(status)).not.toContain("Users");
   });
 
+  it("a runtime that a kernel start installs is started instead of refused", async () => {
+    js.status = { runtime: "bun", state: "unavailable", reason: "not downloaded yet", retryable: true, installable: true };
+    expect((await js1(manager(), env(), { out: "x" })).state).toBe("completed");
+    expect(js.starts).toBe(1);
+  });
+
   it("a runtime without a backend is unavailable, not silently another one", async () => {
     const m = new EvalManager({ backends: { python: py }, storageDir: base });
     managers.push(m);

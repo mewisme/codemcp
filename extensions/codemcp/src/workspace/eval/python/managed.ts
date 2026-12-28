@@ -6,7 +6,7 @@ import type { Interpreter } from "./resolver.js";
 
 export type ManagedPython =
   | { ok: true; interpreter: Interpreter; /** Releases the lease that protects the install from cleanup. */ release?: () => Promise<void> }
-  | { ok: false; state: Exclude<BackendState, "ready">; reason: string; retryable: boolean };
+  | { ok: false; state: Exclude<BackendState, "ready">; reason: string; retryable: boolean; /** Starting a kernel downloads it. */ installable?: boolean };
 
 /** `download`: install it now when it is missing (a kernel is starting); otherwise only report what is already there. */
 export type ManagedPythonResolver = (signal: AbortSignal, download: boolean) => Promise<ManagedPython>;
@@ -20,8 +20,8 @@ export function pythonResolverFromAssets(assets: Pick<AssetManager, "ensure" | "
         const s = await assets.status("python");
         if (s.state === "unsupported") return { ok: false, state: "unsupported", reason: "CodeMCP has no Python build for this platform", retryable: false };
         if (!s.active) {
-          if (BUSY[s.state]) return { ok: false, state: "provisioning", reason: "CodeMCP is downloading its own Python", retryable: true };
-          return { ok: false, state: "unavailable", reason: s.error ? `CodeMCP could not install its own Python: ${s.error.message}` : "CodeMCP has not downloaded its own Python yet", retryable: true };
+          if (BUSY[s.state]) return { ok: false, state: "provisioning", reason: "CodeMCP is downloading its own Python", retryable: true, installable: true };
+          return { ok: false, state: "unavailable", reason: s.error ? `CodeMCP could not install its own Python: ${s.error.message}` : "CodeMCP has not downloaded its own Python yet", retryable: true, installable: true };
         }
       }
       const h = await assets.ensure("python", download ? { signal, lease: true } : { signal, channel: "installed" });

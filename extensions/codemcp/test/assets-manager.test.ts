@@ -6,6 +6,8 @@ import { BUN, createAssetManager, type AssetStatus } from "../src/workspace/asse
 import { readJson, writeJsonAtomic } from "../src/workspace/assets/store.js";
 import { variantsFor, type HostFacts } from "../src/workspace/assets/target.js";
 import type { AssetDefinition } from "../src/workspace/assets/types.js";
+import { bunResolverFromAssets, createBunBackend } from "../src/workspace/eval/bun/index.js";
+import type { KernelSpec } from "../src/workspace/eval/types.js";
 import { LINUX_GLIBC, setupEnv, type Env } from "./support/assets-env.js";
 import { GOOD_BINARY, bunArchive, makeRelease, sha256, type FixtureRelease } from "./support/assets-fixture.js";
 
@@ -648,6 +650,40 @@ describe("leases, cleanup, repair and storage", () => {
     const again = await env.mgr.ensure("bun");
     expect(statSync(again.path).mode & 0o022).toBe(0);
     expect(env.gh.count("/download/")).toBe(2);
+  });
+});
+
+describe("the Bun backend on the managed Bun", () => {
+  it("downloads for a kernel but never for a look, not even right after a cancelled install", async () => {
+    env.gh.add(rel("1.4.5", 1));
+    const backend = createBunBackend({ resolveBun: bunResolverFromAssets(env.mgr), workerPath: join(env.dir, "no-worker.js") });
+    const signal = new AbortController().signal;
+    expect(await backend.probe(signal)).toMatchObject({ state: "unavailable", installable: true, reason: expect.stringContaining("not been downloaded") });
+    expect(env.gh.hits).toEqual([]);
+
+    const g = gate();
+    let reached = false;
+    env.gh.behavior = { chunkSize: 64, beforeChunk: async (i) => { if (i === 1) { reached = true; await g.p; } } };
+    const installing = env.mgr.ensure("bun").catch((e: unknown) => e);
+    await untilTrue(() => reached);
+    expect(await backend.probe(signal)).toMatchObject({ state: "provisioning", installable: true });
+    env.mgr.cancel("bun");
+    g.open();
+    expect(await installing).toMatchObject({ code: "cancelled" });
+    env.gh.behavior = {};
+    const hits = env.gh.hits.length;
+    expect(await backend.probe(signal)).toMatchObject({ state: "unavailable", installable: true });
+    expect(env.gh.hits.length).toBe(hits);
+
+    // starting a kernel is what installs it (this one then fails for want of a worker script)
+    const spec: KernelSpec = { runtime: "bun", cwd: env.dir, dir: env.dir, env: {}, nonce: "n", maxFrameBytes: 1024 };
+    await expect(backend.start(spec, signal)).rejects.toMatchObject({ message: expect.stringContaining("worker is missing") });
+    expect((await env.mgr.status("bun")).active?.version).toBe("1.4.5");
+    // and with it installed a look past the check interval still asks nobody
+    env.clock.t += 5 * DAY;
+    const after = env.gh.hits.length;
+    await backend.probe(signal);
+    expect(env.gh.hits.length).toBe(after);
   });
 });
 

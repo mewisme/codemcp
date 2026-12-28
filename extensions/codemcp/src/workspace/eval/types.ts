@@ -122,6 +122,8 @@ export interface BackendStatus {
   venv?: boolean;
   /** Whether the manager should retry later (provisioning, offline) or the answer is final (unsupported). */
   retryable?: boolean;
+  /** Not ready, but starting a kernel installs the runtime (or waits for the running install), so a start is worth trying. */
+  installable?: boolean;
 }
 
 export interface KernelSpec {

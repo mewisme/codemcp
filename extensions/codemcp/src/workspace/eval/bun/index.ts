@@ -4,7 +4,8 @@ import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
 import { AssetError } from "../../assets/errors.js";
-import type { AssetHandle, EnsureOptions } from "../../assets/types.js";
+import type { AssetManager } from "../../assets/manager.js";
+import type { AssetState } from "../../assets/types.js";
 import type { BackendState, BackendStatus, EvalBackend, KernelHandle, KernelSpec } from "../types.js";
 import { BunKernel, type InstallPolicy } from "./kernel.js";
 
@@ -17,11 +18,14 @@ export const BUN_WORKER_RELATIVE_PATH = "dist/eval/bun-worker.js";
 /** The outcome of asking for the managed Bun. A non-ready answer is final for this call; the backend never falls back to another runtime. */
 export type BunResolution =
   | { ok: true; path: string; version: string; /** Releases the lease that protects the binary from cleanup; called when the kernel is gone. */ release?: () => Promise<void> }
-  | { ok: false; state: Exclude<BackendState, "ready">; reason: string; retryable: boolean };
+  | { ok: false; state: Exclude<BackendState, "ready">; reason: string; retryable: boolean; /** Starting a kernel downloads it. */ installable?: boolean };
 
 export interface BunBackendDeps {
-  /** Resolves the exact managed Bun binary (`AssetManager.ensure('bun')`, or a fixed path in tests). */
-  resolveBun(signal: AbortSignal): Promise<BunResolution>;
+  /**
+   * Resolves the exact managed Bun binary (the AssetManager's, or a fixed path in tests). `download`: install it now when it is
+   * missing (a kernel is starting); otherwise only report what is already there.
+   */
+  resolveBun(signal: AbortSignal, download: boolean): Promise<BunResolution>;
   /** Absolute path of the bundled worker script. */
   workerPath: string;
   /**
@@ -41,11 +45,21 @@ export interface BunBackendDeps {
 
 const defaultPolicy: InstallPolicy = (req) => Promise.resolve(req.scripts ? { allow: false, reason: "installing packages with lifecycle scripts needs explicit approval" } : { allow: true });
 
+const INSTALLING: Partial<Record<AssetState, true>> = { resolving: true, downloading: true, verifying: true, extracting: true, smokeTesting: true };
+
 /** Adapts the AssetManager to {@link BunBackendDeps.resolveBun}. The binary is leased while a kernel uses it. */
-export function bunResolverFromAssets(assets: { ensure(id: string, o?: EnsureOptions): Promise<AssetHandle> }, opts: { userInitiated?: boolean } = {}): BunBackendDeps["resolveBun"] {
-  return async (signal) => {
+export function bunResolverFromAssets(assets: Pick<AssetManager, "ensure" | "status">): BunBackendDeps["resolveBun"] {
+  return async (signal, download) => {
     try {
-      const h = await assets.ensure("bun", { signal, lease: true, ...(opts.userInitiated ? { userInitiated: true } : {}) });
+      if (!download) {
+        const s = await assets.status("bun");
+        if (s.state === "unsupported") return { ok: false, state: "unsupported", reason: "this platform has no Bun build", retryable: false };
+        if (!s.active) {
+          if (INSTALLING[s.state]) return { ok: false, state: "provisioning", reason: "the JavaScript runtime is being installed", retryable: true, installable: true };
+          return { ok: false, state: "unavailable", reason: s.error ? `the JavaScript runtime could not be installed: ${s.error.message}` : "the JavaScript runtime has not been downloaded yet", retryable: true, installable: true };
+        }
+      }
+      const h = await assets.ensure("bun", download ? { signal, lease: true } : { signal, channel: "installed" });
       return { ok: true, path: h.path, version: h.version, ...(h.lease ? { release: () => h.lease!.release() } : {}) };
     } catch (e) {
       if (!(e instanceof AssetError)) return { ok: false, state: "unavailable", reason: "the JavaScript runtime could not be prepared", retryable: true };
@@ -86,14 +100,14 @@ async function isFile(p: string): Promise<boolean> {
 
 export function createBunBackend(deps: BunBackendDeps): EvalBackend {
   const policy = deps.installPolicy ?? defaultPolicy;
-  const probeOnce = async (signal: AbortSignal): Promise<{ status: BackendStatus; resolution?: Extract<BunResolution, { ok: true }> }> => {
+  const probeOnce = async (signal: AbortSignal, download: boolean): Promise<{ status: BackendStatus; resolution?: Extract<BunResolution, { ok: true }> }> => {
     let r: BunResolution;
     try {
-      r = await deps.resolveBun(signal);
+      r = await deps.resolveBun(signal, download);
     } catch {
       return { status: { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime could not be resolved", retryable: true } };
     }
-    if (!r.ok) return { status: { runtime: "bun", state: r.state, reason: r.reason, retryable: r.retryable } };
+    if (!r.ok) return { status: { runtime: "bun", state: r.state, reason: r.reason, retryable: r.retryable, ...(r.installable === true ? { installable: true } : {}) } };
     if (!isAbsolute(r.path) || !(await isFile(r.path))) {
       await r.release?.();
       return { status: { runtime: "bun", state: "unavailable", reason: "the managed Bun runtime is missing or damaged", retryable: true } };
@@ -107,13 +121,13 @@ export function createBunBackend(deps: BunBackendDeps): EvalBackend {
   return {
     runtime: "bun",
     async probe(signal) {
-      const { status, resolution } = await probeOnce(signal);
+      const { status, resolution } = await probeOnce(signal, false);
       await resolution?.release?.();
       return status;
     },
     async start(spec: KernelSpec, signal: AbortSignal): Promise<KernelHandle> {
       if (spec.runtime !== "bun") throw new ProtocolError("InvalidRequest", "this backend runs Bun kernels only");
-      const { status, resolution } = await probeOnce(signal);
+      const { status, resolution } = await probeOnce(signal, true);
       if (!resolution) {
         throw new ProtocolError(status.state === "unsupported" ? "UnsupportedCapability" : "TransportUnavailable", `JavaScript runtime ${status.state}: ${status.reason ?? "not available"}`);
       }

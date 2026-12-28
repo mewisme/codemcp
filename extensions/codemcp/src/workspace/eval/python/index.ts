@@ -62,7 +62,7 @@ export function createPythonBackend(deps: PythonBackendDeps): PythonBackend {
       const r = await find(undefined, signal, false);
       if (signal.aborted) return { runtime: "python", state: "unavailable", reason: "the check was cancelled", retryable: true };
       if (r.ok) return { runtime: "python", state: "ready", version: r.interpreter.version, source: r.interpreter.source, venv: r.interpreter.venv };
-      return { runtime: "python", state: "state" in r ? r.state : "unavailable", reason: r.reason, retryable: r.retryable };
+      return { runtime: "python", state: "state" in r ? r.state : "unavailable", reason: r.reason, retryable: r.retryable, ...("installable" in r && r.installable === true ? { installable: true } : {}) };
     },
     async start(spec: KernelSpec, signal: AbortSignal): Promise<KernelHandle> {
       const r = await find(spec.cwd, signal, true);
