@@ -4260,6 +4260,7 @@ export interface Messages {
   "web.viewer.reason_gateway_gone": undefined;
   "web.viewer.reason_session_closed": undefined;
   "web.viewer.reason_stalled": undefined;
+  "web.viewer.reason_tab_closed": undefined;
   "web.viewer.reason_window_closed": undefined;
   "web.viewer.reason_workspace_changed": undefined;
   "web.viewer.release_control": undefined;

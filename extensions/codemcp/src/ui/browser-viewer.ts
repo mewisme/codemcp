@@ -3,20 +3,24 @@
 //   - a frame is forwarded to the page only if it belongs to THIS stream and is newer than the last one; it is never stored, logged
 //     or put in any state, and a page that was not told about a frame is never asked to acknowledge it;
 //   - the next frame is requested from the gateway only when the page confirmed the last one (backpressure end to end);
+//   - what the gateway says of a stream before its answer to the open names it (the first frame can be faster) is replayed then;
 //   - input reaches the gateway only while the person holds exclusive control, one request at a time, a burst of pointer moves
-//     collapsed to the newest, and never more than MAX_QUEUE events waiting (a pointer move makes room before a click or a key is refused);
+//     collapsed to the newest, and never more than MAX_QUEUE events waiting (a pointer move makes room before a click or a key is refused)
+//     plus as many releases, since a lost release would leave a key or a button held in the page;
 //   - the stream is closed (and with it the control) the moment the viewer is suspended, closed or the gateway goes away, and a
 //     gateway "ended" is shown with its reason, never hidden.
 import { ProtocolError } from "@codemcp/protocol";
 import { SESSION_ID, TAB_ID } from "./browser-hub.js";
 
 export const MAX_QUEUE = 32;
+/** Events of streams not known yet that are kept while an open is pending: more than the streams a window may have can send unconfirmed. */
+const MAX_EARLY = 16;
 /** What the person's window asks for; the gateway caps each again. */
 export const VIEW_REQUEST = { fps: 8, width: 960, height: 600, quality: 60 } as const;
 
 export type ViewerPhase = "starting" | "streaming" | "headed" | "ended" | "unavailable";
 export type ViewerMode = "headless" | "headed" | "unknown";
-export const END_REASONS = ["closed", "session_closed", "window_closed", "workspace_changed", "stalled", "gateway_gone", "failed"] as const;
+export const END_REASONS = ["closed", "session_closed", "tab_closed", "window_closed", "workspace_changed", "stalled", "gateway_gone", "failed"] as const;
 export type EndReason = (typeof END_REASONS)[number];
 const isEndReason = (v: unknown): v is EndReason => typeof v === "string" && (END_REASONS as readonly string[]).includes(v);
 /** What the person should be told about the last thing that did not work: fixed codes, never text from the page or the gateway. */
@@ -58,6 +62,7 @@ export interface ViewerDeps {
 const obj = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
 const str = (v: unknown, max: number): string | undefined => (typeof v === "string" && v.length <= max ? v : undefined);
 const int = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
+const isRelease = (ev: PageInput): boolean => ev.type === "up" || (ev.type === "key" && !ev.down);
 const reasonOf = (e: unknown): ViewerNotice => (e instanceof ProtocolError && e.code === "RateLimited" ? "agent_busy" : "control_failed");
 
 export class ViewerController {
@@ -65,6 +70,8 @@ export class ViewerController {
   private stream: string | undefined;
   private lastSeq = 0;
   private awaiting: number | undefined;
+  /** What arrived while an open is pending, the newest of each kind per stream; undefined when none is. Holds a picture only until the answer. */
+  private early: Map<string, { method: string; payload: Record<string, unknown> }> | undefined;
   private opening: Promise<void> | undefined;
   /** Bumped by every open and every stop: an answer that comes back after a newer decision is ignored. */
   private epoch = 0;
@@ -109,6 +116,7 @@ export class ViewerController {
     const mode: ViewerMode = info["mode"] === "headless" ? "headless" : info["mode"] === "headed" ? "headed" : "unknown";
     if (info["status"] === "closing") { this.set({ phase: "ended", mode, tabs, tab: wanted, reason: "session_closed" }); return; }
     if (mode !== "headless") { this.set({ phase: mode === "headed" ? "headed" : "unavailable", mode, tabs, tab: wanted }); return; }
+    const early = this.early = new Map<string, { method: string; payload: Record<string, unknown> }>();
     try {
       const out = await this.d.request("viewer.open", { sessionId: this.st.sessionId, ...(wanted !== "" ? { tabId: wanted } : {}), ...VIEW_REQUEST });
       const id = str(out["streamId"], 64);
@@ -117,16 +125,26 @@ export class ViewerController {
       this.stream = id;
       this.lastSeq = 0;
       this.awaiting = undefined;
+      this.early = undefined;
       this.set({ phase: "streaming", mode, tabs, tab: str(out["tabId"], 32) ?? wanted });
+      for (const e of early.values()) this.handleEvent(e.method, e.payload);
     } catch (e) {
       if (epoch === this.epoch) this.set({ phase: "unavailable", mode, tabs, tab: wanted, notice: "unavailable_here" });
       this.d.log(`viewer: the live view did not start: ${e instanceof Error ? e.message : "error"}`);
+    } finally {
+      if (this.early === early) this.early = undefined;
     }
   }
 
   /** A `viewer.*` event from the gateway; anything not for this stream is ignored. */
   handleEvent(method: string, payload: Record<string, unknown>): void {
-    if (this.disposed || this.stream === undefined || payload["streamId"] !== this.stream) return;
+    if (this.disposed) return;
+    if (this.early !== undefined) {
+      const key = `${method} ${str(payload["streamId"], 64) ?? ""}`;
+      if (this.early.has(key) || this.early.size < MAX_EARLY) this.early.set(key, { method, payload });
+      return;
+    }
+    if (this.stream === undefined || payload["streamId"] !== this.stream) return;
     switch (method) {
       case "viewer.frame": {
         const seq = int(payload["seq"]);
@@ -185,10 +203,10 @@ export class ViewerController {
     const last = this.queue[this.queue.length - 1];
     if (ev.type === "move" && last?.type === "move") this.queue[this.queue.length - 1] = ev;
     else if (this.queue.length >= MAX_QUEUE) {
-      // Full: the oldest pointer move or wheel step goes to make room; when only clicks, keys and texts are waiting, the new event is refused.
+      // Full: the oldest pointer move or wheel step goes to make room; when only clicks, keys and texts are waiting, the new event is refused unless it is a release.
       const i = this.queue.findIndex((q) => q.type === "move" || q.type === "wheel");
-      if (i < 0) return;
-      this.queue.splice(i, 1);
+      if (i >= 0) this.queue.splice(i, 1);
+      else if (!isRelease(ev) || this.queue.length >= 2 * MAX_QUEUE) return;
       this.queue.push(ev);
     } else this.queue.push(ev);
     void this.drain();
@@ -221,6 +239,7 @@ export class ViewerController {
   async stop(): Promise<void> {
     this.epoch++;
     const stream = this.stream;
+    this.early = undefined;
     this.stream = undefined;
     this.awaiting = undefined;
     this.queue = [];
@@ -240,6 +259,7 @@ export class ViewerController {
 
   private finish(reason: EndReason): void {
     this.epoch++;
+    this.early = undefined;
     this.stream = undefined;
     this.awaiting = undefined;
     this.queue = [];

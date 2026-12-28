@@ -1,13 +1,17 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
 import { cn } from "cn";
 import type { PageInput } from "@/ui/browser-viewer";
+import { HeldInput } from "./held-input";
 import { lastFrame, onFrame } from "./viewer-state";
 import { send } from "./viewer-bridge";
 
 /** Draws the frames of the stream and, while the person controls, carries their pointer and keyboard to the host in frame pixels. */
 export function FrameCanvas({ controlling }: { controlling: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [held] = useState(() => new HeldInput());
+
+  useEffect(() => { if (!controlling) held.clear(); }, [controlling, held]);
 
   useEffect(() => {
     const draw = (f: { seq: number; data: string }): void => {
@@ -38,7 +42,8 @@ export function FrameCanvas({ controlling }: { controlling: boolean }) {
     if (r.width === 0 || r.height === 0) return undefined;
     return { x: Math.round(((e.clientX - r.left) * c.width) / r.width), y: Math.round(((e.clientY - r.top) * c.height) / r.height) };
   };
-  const emit = (input: PageInput): void => { send({ type: "input", input }); };
+  const emit = (inputs: PageInput[]): void => { for (const input of inputs) send({ type: "input", input }); };
+  const keyOf = (e: { key: string; code: string; keyCode: number }) => ({ key: e.key.slice(0, 32), code: e.code.slice(0, 32), keyCode: e.keyCode });
 
   return (
     <canvas
@@ -47,10 +52,12 @@ export function FrameCanvas({ controlling }: { controlling: boolean }) {
       aria-label={t("web.viewer.live_picture_of_the_browser_page")}
       tabIndex={controlling ? 0 : -1}
       className={cn("block max-h-full max-w-full rounded-md border bg-muted object-contain", controlling ? "cursor-crosshair border-ring" : "cursor-default")}
-      onPointerMove={(e) => { if (!controlling) return; const p = point(e); if (p) emit({ type: "move", ...p }); }}
-      onPointerDown={(e) => { if (!controlling) return; const p = point(e); if (p) { e.currentTarget.focus(); emit({ type: "down", ...p, button: Math.min(2, e.button) }); } }}
-      onPointerUp={(e) => { if (!controlling) return; const p = point(e); if (p) emit({ type: "up", ...p, button: Math.min(2, e.button) }); }}
-      onWheel={(e) => { if (!controlling) return; const p = point(e); if (p) emit({ type: "wheel", ...p, dx: e.deltaX, dy: e.deltaY }); }}
+      onPointerMove={(e) => { if (!controlling) return; const p = point(e); if (p) emit(held.move(p, e.buttons)); }}
+      onPointerDown={(e) => { if (!controlling) return; const p = point(e); if (p) { e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId); emit(held.pointer(p, e.buttons)); } }}
+      onPointerUp={(e) => { if (!controlling) return; const p = point(e); if (p) emit(held.pointer(p, e.buttons)); }}
+      onPointerCancel={() => { if (controlling) emit(held.cancelPointer()); }}
+      onBlur={() => { if (controlling) emit(held.releaseKeys()); }}
+      onWheel={(e) => { if (!controlling) return; const p = point(e); if (p) emit([{ type: "wheel", ...p, dx: e.deltaX, dy: e.deltaY }]); }}
       onContextMenu={(e) => { if (controlling) e.preventDefault(); }}
       onKeyDown={(e) => {
         if (!controlling || e.nativeEvent.isComposing) return;
@@ -58,10 +65,10 @@ export function FrameCanvas({ controlling }: { controlling: boolean }) {
         if (e.key === "Escape" && e.shiftKey) { e.preventDefault(); send({ type: "control", on: false }); return; }
         // Shortcuts of the editor that are not meant for the page (Ctrl+W and the like) stay with the editor unless the page needs them as typing.
         e.preventDefault();
-        emit({ type: "key", down: true, key: e.key.slice(0, 32), code: e.code.slice(0, 32), keyCode: e.keyCode, ...(e.key.length === 1 && !e.ctrlKey && !e.metaKey ? { text: e.key } : {}) });
+        emit(held.keyDown(keyOf(e), e.key.length === 1 && !e.ctrlKey && !e.metaKey ? e.key : undefined));
       }}
-      onKeyUp={(e) => { if (!controlling || e.nativeEvent.isComposing || (e.key === "Escape" && e.shiftKey)) return; e.preventDefault(); emit({ type: "key", down: false, key: e.key.slice(0, 32), code: e.code.slice(0, 32), keyCode: e.keyCode }); }}
-      onPaste={(e) => { if (!controlling) return; e.preventDefault(); const text = e.clipboardData.getData("text").slice(0, 256); if (text !== "") emit({ type: "text", text }); }}
+      onKeyUp={(e) => { if (!controlling) return; e.preventDefault(); emit(held.keyUp(keyOf(e))); }}
+      onPaste={(e) => { if (!controlling) return; e.preventDefault(); const text = e.clipboardData.getData("text").slice(0, 256); if (text !== "") emit([{ type: "text", text }]); }}
     />
   );
 }

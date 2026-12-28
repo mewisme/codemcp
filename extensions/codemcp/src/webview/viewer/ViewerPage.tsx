@@ -13,6 +13,7 @@ const reasonText = (r: EndReason | undefined): string => {
   switch (r) {
     case "closed": return t("web.viewer.reason_closed");
     case "session_closed": return t("web.viewer.reason_session_closed");
+    case "tab_closed": return t("web.viewer.reason_tab_closed");
     case "window_closed": return t("web.viewer.reason_window_closed");
     case "workspace_changed": return t("web.viewer.reason_workspace_changed");
     case "stalled": return t("web.viewer.reason_stalled");

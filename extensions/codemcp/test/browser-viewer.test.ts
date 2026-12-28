@@ -10,13 +10,13 @@ function rig(over: { mode?: "headless" | "headed"; tabs?: string[]; failOpen?: b
   const calls: [string, Json][] = [];
   const states: ViewerState[] = [];
   const frames: { seq: number; width: number; height: number }[] = [];
-  const gate = { input: undefined as undefined | Promise<void> };
+  const gate = { input: undefined as undefined | Promise<void>, open: undefined as undefined | (() => void) };
   const logs: string[] = [];
   const gateway = async (m: string, p: Json): Promise<Json> => {
     calls.push([m, structuredClone(p)]);
     switch (m) {
       case "viewer.info": return { mode: over.mode ?? "headless", tabIds: over.tabs ?? ["t1", "t2"], activeTabId: "t1", status: "ready" };
-      case "viewer.open": if (over.failOpen) throw new Error("no"); return { streamId: `vw-${calls.filter((c) => c[0] === "viewer.open").length}`, tabId: (p["tabId"] as string | undefined) ?? "t1" };
+      case "viewer.open": gate.open?.(); if (over.failOpen) throw new Error("no"); return { streamId: `vw-${calls.filter((c) => c[0] === "viewer.open").length}`, tabId: (p["tabId"] as string | undefined) ?? "t1" };
       case "viewer.control": if (over.failControl !== undefined && p["on"] === true) throw over.failControl; return { controlling: p["on"] };
       case "viewer.input": await gate.input; return {};
       default: return {};
@@ -59,6 +59,28 @@ describe("starting", () => {
 });
 
 describe("frames and backpressure", () => {
+  it("shows a frame that arrives before the answer to the open, and confirms it", async () => {
+    const r = rig();
+    r.gate.open = () => { r.frame(1, "vw-other"); r.frame(1); };
+    await r.c.start();
+    expect(r.frames.map((f) => f.seq)).toEqual([1]);
+    expect(r.c.state().phase).toBe("streaming");
+    await r.c.ack(1);
+    expect(r.sent("viewer.ack")).toEqual([{ streamId: "vw-1", seq: 1 }]);
+  });
+  it("ends at once when the stream ended before the answer to the open", async () => {
+    const r = rig();
+    r.gate.open = () => { r.c.handleEvent("viewer.ended", { streamId: "vw-1", reason: "tab_closed" }); };
+    await r.c.start();
+    expect(r.c.state()).toMatchObject({ phase: "ended", reason: "tab_closed" });
+  });
+  it("forgets early frames when the viewer stops before the answer", async () => {
+    const r = rig();
+    r.gate.open = () => { r.frame(1); void r.c.stop(); };
+    await r.c.start();
+    expect(r.frames).toEqual([]);
+    expect(r.sent("viewer.close")).toEqual([{ streamId: "vw-1" }]);
+  });
   it("forwards a frame once, asks the page to confirm it, and takes the next only after the confirmation", async () => {
     const r = rig();
     await r.c.start();
@@ -138,6 +160,18 @@ describe("control and input", () => {
     // The keys replaced wheel steps one by one; once only keys wait, the rest are refused: the queue never passes its bound.
     expect(r.c.queued()).toBe(MAX_QUEUE);
     expect(r.sent("viewer.input")).toHaveLength(1);
+  });
+  it("still takes the release of a key and a button when the queue is full of presses", async () => {
+    const r = rig();
+    await r.c.start();
+    await r.c.control(true);
+    r.gate.input = new Promise<void>(() => undefined);
+    for (let i = 0; i < MAX_QUEUE + 5; i++) r.c.input({ type: "key", down: true, key: "a", code: "KeyA", keyCode: 65 });
+    r.c.input({ type: "key", down: false, key: "a", code: "KeyA", keyCode: 65 });
+    r.c.input({ type: "up", x: 1, y: 1, button: 0 });
+    expect(r.c.queued()).toBe(MAX_QUEUE + 2);
+    for (let i = 0; i < 100; i++) r.c.input({ type: "up", x: 1, y: 1, button: 0 });
+    expect(r.c.queued()).toBe(2 * MAX_QUEUE);
   });
   it("says the agent is busy when control is refused for that reason, and does not claim control", async () => {
     const r = rig({ failControl: new ProtocolError("RateLimited", "the agent is acting") });

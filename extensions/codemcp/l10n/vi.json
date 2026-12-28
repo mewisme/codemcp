@@ -4257,6 +4257,7 @@
   "web.viewer.reason_gateway_gone": "Gateway đã dừng.",
   "web.viewer.reason_session_closed": "Phiên trình duyệt đã kết thúc.",
   "web.viewer.reason_stalled": "Chế độ xem dừng vì không nhận được hình ảnh kịp thời.",
+  "web.viewer.reason_tab_closed": "Thẻ trình duyệt đã bị đóng hoặc ngừng hoạt động.",
   "web.viewer.reason_window_closed": "Cửa sổ này đã mất kết nối với gateway.",
   "web.viewer.reason_workspace_changed": "Workspace của cửa sổ này đã thay đổi.",
   "web.viewer.release_control": "Trả quyền điều khiển",

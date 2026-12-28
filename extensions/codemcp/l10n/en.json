@@ -4319,6 +4319,7 @@
   "web.viewer.reason_gateway_gone": "The gateway stopped.",
   "web.viewer.reason_session_closed": "The browser session ended.",
   "web.viewer.reason_stalled": "The view stopped because pictures were not received in time.",
+  "web.viewer.reason_tab_closed": "The browser tab was closed or stopped working.",
   "web.viewer.reason_window_closed": "This window lost its connection to the gateway.",
   "web.viewer.reason_workspace_changed": "The workspace of this window changed.",
   "web.viewer.release_control": "Release control",
