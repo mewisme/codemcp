@@ -43,6 +43,42 @@ fn replaces_a_range_inserts_and_deletes_in_one_pass() {
     assert_eq!(out, r.new_text);
 }
 
+/// The anchor a read gives for line `n` of `text`.
+fn read_anchor(text: &str, n: usize) -> String {
+    let view = anchored_view(text, n, n);
+    view.split('|').next().unwrap().to_owned()
+}
+
+#[test]
+fn an_anchor_tells_equal_lines_apart() {
+    let text = "a\n}\n}\n";
+    assert_eq!(read_anchor(text, 2), a(2, "}"));
+    let second = Edit::Replace {
+        start: read_anchor(text, 3),
+        end: None,
+        lines: vec!["Z".into()],
+    };
+    assert_eq!(
+        apply(text, std::slice::from_ref(&second)).unwrap().new_text,
+        "a\n}\nZ\n"
+    );
+    // A line inserted above moves the first copy to where the second one was.
+    let moved = "new\na\n}\n}\n";
+    match apply(moved, &[second]).unwrap_err() {
+        EditError::Mismatch {
+            mismatches,
+            context,
+        } => {
+            assert_eq!(mismatches[0].current, read_anchor(moved, 3));
+            assert!(
+                context.contains(&format!("{}|}}", read_anchor(moved, 4))),
+                "{context}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn a_stale_anchor_refuses_everything_and_returns_current_anchors() {
     let text = "alpha\nbeta\ngamma\n";

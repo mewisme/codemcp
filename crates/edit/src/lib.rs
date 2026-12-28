@@ -1,11 +1,12 @@
-//! Line-anchored edits. A read hands out anchors (`LINE#HASH`, the hash covering that line's text); an edit names the
-//! anchors it expects, and is refused as a whole when any line is no longer what the caller saw. Nothing is guessed:
+//! Line-anchored edits. A read hands out anchors (`LINE#HASH`, the hash covering that line's text and, for a
+//! text that stands on several lines, which of them it is); an edit names the anchors it expects, and is refused as a whole when any line is no longer what the caller saw. Nothing is guessed:
 //! a mismatch returns the current anchors around the offending lines so the caller can retry from fresh facts.
 //!
 //! All offsets handed back are UTF-16 code units into the original text, the unit the editor uses.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 /// Hex digits in a line hash.
@@ -119,10 +120,20 @@ pub struct Applied {
     pub lines_removed: usize,
 }
 
-/// Hash of one line's text (without its terminator).
+/// Hash of one line's text (without its terminator), as the anchor of the first line with that text carries it.
 pub fn line_hash(line: &str) -> String {
-    let digest = Sha256::digest(line.as_bytes());
-    digest
+    copy_hash(line, 1)
+}
+
+/// Hash of the `copy`-th line (from 1) with the text `line`.
+fn copy_hash(line: &str, copy: usize) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(line);
+    if copy > 1 {
+        hasher.update(format!("\0{copy}"));
+    }
+    hasher
+        .finalize()
         .iter()
         .take(HASH_LEN / 2)
         .fold(String::new(), |mut s, b| {
@@ -185,17 +196,31 @@ fn eol_of(text: &str) -> &'static str {
     if crlf > lf { "\r\n" } else { "\n" }
 }
 
-fn anchor_of(n: usize, text: &str) -> String {
-    format!("{n}#{}", line_hash(text))
+/// For every line, which of the lines with its text it is (from 1), counted from the top.
+fn copies(lines: &[Line<'_>]) -> Vec<usize> {
+    let mut seen: HashMap<&str, usize> = HashMap::with_capacity(lines.len());
+    lines
+        .iter()
+        .map(|l| {
+            let n = seen.entry(l.text).or_default();
+            *n += 1;
+            *n
+        })
+        .collect()
+}
+
+fn anchor_of(n: usize, text: &str, copy: usize) -> String {
+    format!("{n}#{}", copy_hash(text, copy))
 }
 
 /// Renders lines `first..=last` (1-based) as `LINE#HASH|text`, one per line, with the original terminators dropped.
 pub fn anchored_view(text: &str, first: usize, last: usize) -> String {
     let lines = split(text);
+    let copies = copies(&lines);
     let mut out = String::new();
     for n in first.max(1)..=last.min(lines.len()) {
         let l = &lines[n - 1];
-        let _ = writeln!(out, "{}|{}", anchor_of(n, l.text), l.text);
+        let _ = writeln!(out, "{}|{}", anchor_of(n, l.text, copies[n - 1]), l.text);
     }
     out
 }
@@ -241,6 +266,7 @@ pub fn apply(text: &str, edits: &[Edit]) -> Result<Applied, EditError> {
         )));
     }
     let lines = split(text);
+    let copies = copies(&lines);
     let mut mismatches = Vec::new();
     let mut stale_lines = Vec::new();
     let mut check = |anchor: &str| -> Result<usize, EditError> {
@@ -251,10 +277,10 @@ pub fn apply(text: &str, edits: &[Edit]) -> Result<Applied, EditError> {
                 lines: lines.len(),
             });
         };
-        if line_hash(l.text) != hash {
+        if copy_hash(l.text, copies[n - 1]) != hash {
             mismatches.push(Mismatch {
                 given: anchor.to_owned(),
-                current: anchor_of(n, l.text),
+                current: anchor_of(n, l.text, copies[n - 1]),
             });
             stale_lines.push(n);
         }
@@ -319,7 +345,7 @@ pub fn apply(text: &str, edits: &[Edit]) -> Result<Applied, EditError> {
             let _ = writeln!(
                 context,
                 "{}|{}",
-                anchor_of(n, lines[n - 1].text),
+                anchor_of(n, lines[n - 1].text, copies[n - 1]),
                 lines[n - 1].text
             );
         }
