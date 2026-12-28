@@ -97,7 +97,7 @@ activation or another root never sees, reaches or resets the kernel; a foreign s
   is told on its next cell); when every kernel is busy the call fails with `RateLimited`. A kernel idle for 30 minutes is
   stopped.
 - **Lifetime.** Every kernel and its process tree stop when the workspace activation ends (handoff, lease loss, deactivation,
-  window close or remote disconnect). A kernel never moves to another workspace, and a call whose activation changed while it
+  window close or remote disconnect); closing a window waits a few seconds for that. A kernel never moves to another workspace, and a call whose activation changed while it
   waited or ran gets `WorkspaceChanged` instead of a result.
 
 ## Background jobs

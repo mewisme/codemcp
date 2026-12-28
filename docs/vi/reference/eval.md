@@ -67,7 +67,7 @@ Kernel gắn với **workspace identity/activation, principal đã xác thực, 
 - **Kernel chết:** result `died`, `stateLost:true`, cell **không replay**, cell đang đợi cùng kernel fail `Conflict`. Cell tiếp theo tạo kernel mới và báo state cũ đã mất. Tương tự sau idle stop, LRU eviction, kill timeout hoặc kill ngoài.
 - **Interrupt/timeout:** yêu cầu cooperative stop, nếu backend không kết thúc trong khoảng **3 giây**, kill cả process tree; result phân biệt state vẫn còn hay mất và `termination.outcome=gone/survivors/unknown`. Không báo confirmed nếu không chứng minh được.
 - **Quota:** tối đa **8 kernel/caller**, **16/editor**. Khi full, LRU idle kernel bị stop; nếu tất cả busy thì `RateLimited`. Idle **30 phút** sẽ stop.
-- **Lifetime:** dừng toàn bộ kernel/process tree khi activation kết thúc (handoff, mất lease, deactivate, đóng window/remote disconnect). Không chuyển kernel sang workspace khác. Activation đổi khi cell đang đợi/chạy → `WorkspaceChanged`.
+- **Lifetime:** dừng toàn bộ kernel/process tree khi activation kết thúc (handoff, mất lease, deactivate, đóng window/remote disconnect); khi đóng window, CodeMCP đợi vài giây cho việc này. Không chuyển kernel sang workspace khác. Activation đổi khi cell đang đợi/chạy → `WorkspaceChanged`.
 
 ## Background jobs
 

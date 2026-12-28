@@ -42,6 +42,17 @@ export function vscodeFileAccess(): FileAccess {
   };
 }
 
+/** How long closing the window waits for what the workspace started to stop. VS Code ends the extension host about five seconds after asking. */
+const SHUTDOWN_MS = 4500;
+
+let shutdown: (() => Promise<void>) | undefined;
+
+/** Stops everything the workspace runtime started and closes its stores; resolves when that is done or its time is up. */
+export async function deactivateWorkspace(): Promise<void> {
+  await shutdown?.();
+  shutdown = undefined;
+}
+
 /** Workspace runtime. Runs in the host that owns the project (local, SSH, WSL or container). */
 export function createWorkspaceRuntime(context: vscode.ExtensionContext): WorkspaceHost {
   // Bundled as CommonJS, so `require` is available at runtime.
@@ -158,11 +169,28 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
         (vscode.workspace.workspaceFolders ?? []).map((f) => ({ name: f.name, uri: f.uri.toString(), scheme: f.uri.scheme, authority: f.uri.authority, index: f.index })),
     },
   });
+  let stopped: Promise<void> | undefined;
+  // VS Code disposes the subscriptions while `deactivate` may still be waiting, so both share one shutdown.
+  const stop = (): Promise<void> =>
+    (stopped ??= (async () => {
+      provisioning.abort();
+      assets.dispose();
+      setActiveAssetManager(undefined);
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([host.unbind(), new Promise<void>((r) => { timer = setTimeout(r, SHUTDOWN_MS); })]);
+      clearTimeout(timer);
+      host.dispose();
+      for (const h of memoryHandles.values()) h.close();
+      memoryHandles.clear();
+      for (const h of planHandles.values()) h.close();
+      planHandles.clear();
+    })());
+  shutdown = stop;
   context.subscriptions.push(
     settingsWatch,
     trustWatch,
     vscode.workspace.onDidChangeWorkspaceFolders(() => host.foldersChanged()),
-    { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); void host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of planHandles.values()) h.close(); planHandles.clear(); } },
+    { dispose: () => void stop() },
   );
   return host;
 }
