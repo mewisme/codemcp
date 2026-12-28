@@ -698,7 +698,6 @@ fn exec_runs_a_bundled_utility_and_ends_the_shell() {
         ),
         ("(exec env X=1 cat file)", "data\n"),
         ("(exec bash -c 'cat file'; echo no)", "data\n"),
-        ("(exec -a me sh -c 'echo $0')", "me\n"),
         (
             "export X=1; (exec -c sh -c 'echo ${X-none}'); (exec sh -c 'echo ${X-none}')",
             "none\n1\n",
@@ -713,6 +712,19 @@ fn exec_runs_a_bundled_utility_and_ends_the_shell() {
         let out = dir.sh(script);
         assert_eq!(out.stdout, text, "{script}: {out:?}");
     }
+}
+
+/// The shell's own `sh`: a `sh` found on `PATH` may be a launcher that drops the name, as
+/// Git for Windows' `bin/sh.exe` does.
+#[test]
+fn exec_a_names_the_shell_it_starts() {
+    let out = run(
+        Dir::new().path(),
+        "(exec -a me sh -c 'echo $0')",
+        json!({"PATH": "/nonexistent"}),
+        20_000,
+    );
+    assert_eq!(out.stdout, "me\n", "{out:?}");
 }
 
 #[cfg(windows)]

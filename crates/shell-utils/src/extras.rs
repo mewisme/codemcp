@@ -112,7 +112,8 @@ macro_rules! for_each_extra {
 			utility [feature = "util.tr"] "tr" tr::Tr;
 			utility [feature = "util.truncate"] "truncate" truncate::Truncate;
 			utility [feature = "util.ts"] "ts" ts::Ts;
-			utility [feature = "util.uname"] "uname" uname::Uname;
+			// Not on Windows: scripts tell Git's tools by the `MINGW*` answer of their `uname`.
+			utility [all(feature = "util.uname", not(windows))] "uname" uname::Uname;
 			utility [feature = "util.uniq"] "uniq" uniq::Uniq;
 			utility [feature = "util.uptime"] "uptime" uptime::Uptime;
 			utility [feature = "util.wc"] "wc" wc::Wc;

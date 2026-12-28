@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "3faa25b74edd0c43875bca22bc27114f2209a8109a1cf9f3cf3d4dba61185f43",
+  "digest": "12b697a0d6121e2af0a34283558db14f63ed4ecf65588e2f07407b2e57d09490",
   "tools": [
     {
       "name": "artifact_read",
@@ -1238,8 +1238,8 @@
         "operations/lifecycle"
       ],
       "template": false,
-      "revision": "886a91202b3195d3c0825292d8213e019a2b3572010b18f94fd3b2c36000c933",
-      "bytes": 10885
+      "revision": "ccc33d38796836f23f1c127c3a3d32726235eeb5b9ed8b67591f52661a633fd9",
+      "bytes": 10908
     },
     {
       "id": "processes/tests",

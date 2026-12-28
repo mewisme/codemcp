@@ -103,7 +103,7 @@ Unit test của upstream có dấu `#[cfg(any())]` không được build. Nhữn
 
 Protocol: host gửi frame đến stdin, đọc frame từ stdout của worker (`crates/shell-worker/src/frame.rs`, `extensions/codemcp/src/workspace/shell-worker.ts`). Frame có nonce ngẫu nhiên và sequence number. stdout/stderr của script là data frame nên script không thể giả lập control frame bằng cách in text tương tự. Byte không phải frame hợp lệ của phiên sẽ kết thúc phiên ở trạng thái unknown. Script đọc `/dev/stdin` có thể tiêu thụ cancel frame; host sẽ kill process tree sau grace period ngắn.
 
-**Utility tích hợp:** awk, basename, cat, chmod (chỉ Linux và macOS), cmp, comm, cp, cut, date, dirname, env, fd, find, fold, grep, head, jq, ln, ls, mkdir, mktemp, mv, nl, paste, readlink, realpath, rg, rm, rmdir, sed, seq, sleep, sort, stat, tac, tail, tee, touch, tr, uname, uniq, wc, which, xargs. Xem feature trong `crates/shell-engine/Cargo.toml`. Lệnh khác được tìm qua `PATH` như chương trình bình thường; `PATH` thông thường của Windows không có `chmod`, `ps` hay `diff`. Trên Windows, `uname` trả lời `Windows_NT`.
+**Utility tích hợp:** awk, basename, cat, chmod (chỉ Linux và macOS), cmp, comm, cp, cut, date, dirname, env, fd, find, fold, grep, head, jq, ln, ls, mkdir, mktemp, mv, nl, paste, readlink, realpath, rg, rm, rmdir, sed, seq, sleep, sort, stat, tac, tail, tee, touch, tr, uname (chỉ Linux và macOS), uniq, wc, which, xargs. Xem feature trong `crates/shell-engine/Cargo.toml`. Lệnh khác được tìm qua `PATH` như chương trình bình thường; `PATH` thông thường của Windows không có `chmod`, `ps` hay `diff`. Trên Windows, `uname` là chương trình có trên `PATH`: với bộ công cụ của Git nó trả lời `MINGW64_NT-…`, giá trị mà các script như `gradlew` kiểm tra.
 
 ## Những gì đã kiểm chứng
 

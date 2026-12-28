@@ -46,7 +46,7 @@ Other crates: `isolation` (git worktrees of experiments), `memory` (SQLite/FTS5)
 
 ## Key Directories
 - `crates/` — Rust workspace; packages are named `codemcp-*`. Code taken from elsewhere is rewritten in that namespace, never vendored.
-- `crates/shell-*` — embedded bash engine, the default of `run_command` (`shell` absent or `auto`). `shell-worker` is CodeMCP code; the rest is ported (MIT) with own lint tables and `[lib] test = false`. **Never reformat or lint-fix them**; read `docs/development/shell-engine.md` first. The platform shell runs only for `shell: "native"` or on a host without the worker; a run is never retried on the other engine.
+- `crates/shell-*` — embedded bash engine, the default of `run_command` (`shell` absent or `auto`). `shell-worker` is CodeMCP code; the rest is ported (MIT) with own lint tables; `jaq`, `grep-searcher`, `iso` and `xutf` have `[lib] test = false`. **Never reformat or lint-fix them**; read `docs/development/shell-engine.md` first. The platform shell runs only for `shell: "native"` or on a host without the worker; a run is never retried on the other engine.
 - `extensions/codemcp` — the extension: `src/{ui,workspace,webview,components,theme,lib}`, `l10n/`, `releases/`.
 - `packages/protocol` — TS twin of the protocol crate.
 - `integration-tests/` — vitest e2e, real VS Code/WSL/smoke runners, `visual/`; `dev-control/` is a dev-only helper extension, never packaged.
@@ -170,7 +170,7 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 
 ## Testing & QA
 - **Frameworks/layers:** `cargo test --workspace` · vitest (`packages/*/test`, `extensions/*/test`, `integration-tests/test`; no coverage config) · host suites (`integration-tests/host/suite-*.cjs`) · smoke and WSL runs.
-- `cargo test --workspace` skips the inline tests of `shell-*` and `native-workspace` (`test = false`).
+- `cargo test --workspace` skips the inline tests of `shell-{iso,xutf,grep-searcher,jaq-*}` (`test = false`); upstream tests behind `cfg(any())` in the other shell crates are not built.
 - **Narrow runs:** `pnpm exec vitest run extensions/codemcp/test/<file>.test.ts`, `cargo test -p codemcp-gateway --test <suite> <module>::` (suites are `crates/gateway/tests/<suite>/main.rs`).
 - **Prerequisites:** staged gateway + `.node` and `build:ts`, else "native module missing" / "missing build output". Leftover Remote-WSL gateways make `gateway.test.ts` fail with `busy`.
 - **Drift tests (change both sides):** `catalog`, `resources-parity`, `pathclass-parity`, `l10n`, `manifest`, `layout-contract`, `webview-css-contract` tests; `gateway/tests/fixtures/eval-args.json`; `prompts/tests/render-cases.json`; `gateway/tests/protocol/prompt_catalogue.rs`; `bridge-contract.test.ts`.

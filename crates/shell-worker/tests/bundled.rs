@@ -93,9 +93,14 @@ fn small_utilities_run_without_a_path() {
             "f\nx",
         ),
         ("r=$(readlink -f d/f) && cd \"${r%/*}\" && ls", "f\n"),
+        // Windows keeps the `uname` of the machine: Git's answers `MINGW*`, which scripts test for.
         (
-            "[ \"$(uname)\" ] && [ \"$(uname -m)\" ] && echo named",
-            "named\n",
+            if cfg!(windows) {
+                "uname >/dev/null 2>&1; echo $?"
+            } else {
+                "[ \"$(uname)\" ] && [ \"$(uname -m)\" ] && echo 127"
+            },
+            "127\n",
         ),
     ] {
         let out = sh(script);

@@ -266,7 +266,7 @@ mod tr;
 mod truncate;
 #[cfg(feature = "util.ts")]
 mod ts;
-#[cfg(feature = "util.uname")]
+#[cfg(all(feature = "util.uname", not(windows)))]
 mod uname;
 #[cfg(feature = "util.uniq")]
 mod uniq;

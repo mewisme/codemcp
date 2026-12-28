@@ -192,9 +192,10 @@ consume the cancel frame; the host then terminates the process tree after a shor
 
 Utilities compiled in (see the feature list in `crates/shell-engine/Cargo.toml`): awk, basename, cat,
 chmod (Linux and macOS only), cmp, comm, cp, cut, date, dirname, env, fd, find, fold, grep, head, jq, ln, ls, mkdir, mktemp,
-mv, nl, paste, readlink, realpath, rg, rm, rmdir, sed, seq, sleep, sort, stat, tac, tail, tee, touch, tr, uname, uniq, wc,
+mv, nl, paste, readlink, realpath, rg, rm, rmdir, sed, seq, sleep, sort, stat, tac, tail, tee, touch, tr, uname (Linux and macOS only), uniq, wc,
 which, xargs. Everything else is looked up on `PATH` as an ordinary program; a usual Windows `PATH` has no `chmod`, `ps` or
-`diff`. `uname` answers `Windows_NT` on Windows.
+`diff`. On Windows `uname` is
+the one on `PATH`: with Git's tools it answers `MINGW64_NT-…`, which scripts such as `gradlew` test for.
 
 ## Verified so far
 

@@ -54,7 +54,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - Each package now contains `THIRD_PARTY_LICENSES.txt`, with the licence text of every npm package and Rust crate built into it.
 - An invalid `codemcp.terminal` setting now shows a warning that names the setting, what it accepts and the value that is used instead.
 - **CodeMCP: Delete Local Data** deletes the call history, memory, settings, browser profiles, downloaded programs and saved keys of CodeMCP on this machine, after asking. Uninstalling the extension keeps them; the storage page says where they are.
-- The bundled shell has `rmdir`, `seq`, `realpath`, `readlink` and `uname` on every platform, so scripts that use them also run on a Windows machine without Git's Unix tools on `PATH`. The guide for the model lists every bundled command and says that `chmod` exists on Linux and macOS only.
+- The bundled shell has `rmdir`, `seq`, `realpath` and `readlink` on every platform, so scripts that use them also run on a Windows machine without Git's Unix tools on `PATH`. The guide for the model lists every bundled command and says that `chmod` and the bundled `uname` exist on Linux and macOS only.
 - The live view of a browser has a "Try again" button after it ended or could not start, and opening it again restarts it.
 - Manage Memory lists memories beyond the newest 100: "Show older memories" loads the next ones, also from the stores of the folders of a multi-root window.
 
@@ -154,7 +154,6 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - A subagent run started in another workspace is marked, and its idempotency key is refused there.
 - Before downloading Camoufox, Bun or Python, CodeMCP checks that the archive and the unpacked program fit on the disk.
 - Clean up, and the regular background cleanup, also delete versions and state files that an interrupted install left behind.
-- Browser tools: `browser_select` in a multiple select now adds the named option to the choice instead of replacing it.
 - Browser tools: a character key is refused while focus is in a frame of another site, where a password field cannot be ruled out.
 - Browser tools: `browser_evaluate` and `browser_init_script` refuse a script that starts with `mw:`; use `mainWorld`.
 - When a store that all clients share is full (drafts, commit plans, edit proposals, stored output, idle `execute` kernels), a client that adds more loses its own oldest entry first, not another client's. Refusals because of a shared limit say that it is shared.
