@@ -15,6 +15,9 @@ interface Core {
   takeResult(fs: unknown, dir: string, cmdId: string): { ok: boolean; detail: string } | undefined;
   createController(deps: Record<string, unknown>): { windowId: string; tick(): Promise<void>; dispose(): void };
   isId(s: unknown): boolean;
+  installedGateways(processes: { pid: number; command: string }[], extensionPath: string, platform: string): number[];
+  retainedKernels(fs: unknown, storageDir: string, isAlive: (pid: number) => boolean): number;
+  activeWork(d: { connect(): Promise<(tool: string) => Promise<{ value?: unknown; error?: string }>>; kernels(): number }): Promise<string[]>;
   COMMAND_TTL_MS: number;
   STALE_MS: number;
 }
@@ -124,6 +127,43 @@ describe("commands", () => {
     for (const bad of ["../x", "a/b", "a\\b", "short", "UPPERCASE-ID-123", ""]) expect(core.isId(bad), bad).toBe(false);
     expect(() => core.sendCommand(fs, dir, "../outside-the-dir", "status", clock)).toThrow();
     expect(() => core.takeResult(fs, dir, "..\\..\\x")).toThrow();
+  });
+});
+
+describe("running work", () => {
+  const answering = (r: { value?: unknown; error?: string }) => ({ connect: async () => async () => r, kernels: () => 0 });
+  const idle = { value: { running: 0, queued: 0 } };
+
+  it("counts the runs and kernels of every client", async () => {
+    const kernel = (host: string, name: string) => mkdirSync(join(dir, "scratch", "eval", host, name), { recursive: true });
+    expect(core.retainedKernels(fs, dir, () => true)).toBe(0); // nothing was ever run
+    kernel("host-11-aa", "k-1");
+    kernel("host-11-aa", "k-2");
+    kernel("host-22-bb", "k-3");
+    kernel("host-33-cc", "k-4"); // left behind by a host that crashed
+    kernel("host-a0754528bbb15df9", "k-5"); // of an earlier release, which does not say whose it is
+    const kernels = () => core.retainedKernels(fs, dir, (pid) => pid !== 33);
+    expect(await core.activeWork({ ...answering(idle), kernels })).toEqual(["4 execute session(s)"]);
+    expect(await core.activeWork(answering({ value: { running: 1, queued: 2 } }))).toEqual(["3 subagent run(s)"]);
+    expect(await core.activeWork(answering(idle))).toEqual([]);
+  });
+
+  it("fails when it cannot tell, and knows that nothing runs without an active workspace", async () => {
+    await expect(core.activeWork({ connect: async () => { throw new Error("the endpoint is off"); }, kernels: () => 0 })).rejects.toThrow("endpoint is off");
+    await expect(core.activeWork(answering({ error: "Internal: storage error" }))).rejects.toThrow("storage error");
+    await expect(core.activeWork(answering({ value: {} }))).rejects.toThrow();
+    expect(await core.activeWork(answering({ error: "NotActive: no workspace is active" }))).toEqual([]);
+  });
+
+  it("names only the gateways of the installed extension", () => {
+    const win = [
+      { pid: 1, command: "c:\\Users\\me\\.vscode\\extensions\\mewisme.codemcp-0.5.0\\bin\\codemcp-gateway.exe" },
+      { pid: 2, command: "I:\\repo\\target\\debug\\codemcp-gateway.exe" },
+      { pid: 3, command: "C:\\Users\\me\\.vscode\\extensions\\mewisme.codemcp-0.5.0-old\\bin\\codemcp-gateway.exe" },
+    ];
+    expect(core.installedGateways(win, "C:\\Users\\me\\.vscode\\extensions\\mewisme.codemcp-0.5.0", "win32")).toEqual([1]);
+    const posix = [{ pid: 4, command: "/h/.vscode/extensions/x/bin/codemcp-gateway --shell-worker" }, { pid: 5, command: "vim /h/.vscode/extensions/x/bin/codemcp-gateway" }];
+    expect(core.installedGateways(posix, "/h/.vscode/extensions/x", "linux")).toEqual([4]);
   });
 });
 

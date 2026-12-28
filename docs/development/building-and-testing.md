@@ -86,7 +86,7 @@ that is **never packaged** (`scripts/vsix-policy.mjs` fails `verify:vsix` on it)
 node scripts/dev-ctl.mjs install-helper      # once: packages + installs the helper, creates the `enabled` flag; reload the window once
 node scripts/dev-ctl.mjs windows             # live windows and their folders
 node scripts/dev-ctl.mjs activate --open     # activate the window of --folder (default: cwd); opens one when none has that folder
-node scripts/dev-ctl.mjs reload [--force]    # refused while eval sessions or subagents run, unless --force
+node scripts/dev-ctl.mjs reload [--force]    # refused while anybody's execute sessions or subagents run, unless --force
 node scripts/dev-ctl.mjs cycle [--skip-build] # build debug + package, stop the gateway, install the VSIX, reload, activate, verify
 node scripts/dev-ctl.mjs disable             # helper goes inert (removes the flag)
 ```
@@ -98,6 +98,10 @@ handoff (`codemcp.activateHere`): a blocked lease or a handoff that does not set
 pages are never answered. Verification goes through the gateway's loopback MCP endpoint, so the local HTTP endpoint must be on.
 `CODEMCP_DEV_CODE` points to the `code`/`code.cmd` of the editor to drive (default: the standard Stable location). Windows opened
 over Remote are not covered.
+
+`reload` and `cycle` look for work of every client, not only their own. They also refuse when they cannot find out: the local HTTP
+endpoint is off, the gateway answers with an error, or the helper in the window is older than the script (run `install-helper` again and
+reload the window). `cycle` stops only the gateway of the extension installed in that editor, never one of a test run.
 
 ## Development browser
 

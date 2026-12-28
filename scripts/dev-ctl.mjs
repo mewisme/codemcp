@@ -7,9 +7,11 @@
 //   enable | disable           create / remove the `enabled` flag
 //   windows                    live editor windows (id, folders, CodeMCP version)
 //   status                     the selected window's descriptor, as the window itself reports it
-//   reload [--force]           reload the window (refused while execute sessions or subagents run, unless --force)
+//   reload [--force]           reload the window (refused while anybody's execute sessions or subagents run, or when that
+//                              cannot be checked, unless --force)
 //   activate [--open]          make the window's workspace the active one; --open opens a window for the folder first
-//   cycle [--skip-build]       build, stop the gateway, install the VSIX, reload, activate, verify
+//   cycle [--skip-build] [--force]
+//                              build, stop the gateway of the installed extension, install the VSIX, reload, activate, verify
 //   (--folder defaults to the current directory)
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -131,15 +133,26 @@ async function verifyActive(target, ms) {
   fail(`the active workspace is not ${target} after ${ms / 1000}s (a handoff may still be waiting for the other window, or the lease is blocked: nothing was forced)`);
 }
 
-async function activeWork() {
-  const call = await loopback();
-  const found = [];
-  const ev = await call("execute_sessions");
-  if (ev.value?.count > 0) found.push(`${ev.value.count} execute session(s)`);
-  const sub = await call("subagent_list");
-  const running = (sub.value?.runs ?? []).filter((r) => r.state === "queued" || r.state === "running");
-  if (running.length > 0) found.push(`${running.length} subagent run(s)`);
-  return found;
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/** Refuses `what` while work of any client runs, and when that cannot be found out. */
+async function refuseWhileBusy(what, win) {
+  if (flag("--force")) return;
+  let work;
+  try {
+    if (typeof win.codemcpStorage !== "string") throw new Error("the helper in the window is too old: run install-helper and reload the window");
+    work = await core.activeWork({ connect: loopback, kernels: () => core.retainedKernels(fs, win.codemcpStorage, isAlive) });
+  } catch (e) {
+    fail(`refusing to ${what}: could not check what is running (${e instanceof Error ? e.message : String(e)}); use --force to do it anyway`);
+  }
+  if (work.length > 0) fail(`refusing to ${what}: ${work.join(", ")} running (use --force to interrupt)`);
 }
 
 // --- steps -------------------------------------------------------------------------------------------------------------
@@ -162,10 +175,6 @@ async function selectOrOpen(open) {
 }
 
 async function reload(win) {
-  if (!flag("--force")) {
-    const work = await activeWork().catch(() => []);
-    if (work.length > 0) fail(`refusing to reload: ${work.join(", ")} running (use --force to interrupt)`);
-  }
   const t0 = Date.now();
   await send(win, "reload");
   const back = await waitFor("the window to come back after the reload", () => {
@@ -186,9 +195,26 @@ async function activate(win) {
   log(`active: ${info.roots.map((r) => r.name).join(", ")} generation ${info.generation}`);
 }
 
-function stopGateway() {
-  if (process.platform === "win32") spawnSync("taskkill", ["/IM", "codemcp-gateway.exe", "/F"], { stdio: "ignore" });
-  else spawnSync("pkill", ["-x", "codemcp-gateway"], { stdio: "ignore" });
+function gatewayProcesses() {
+  const [cmd, args] = process.platform === "win32"
+    ? ["powershell", ["-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='codemcp-gateway.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.ExecutablePath)\" }"]]
+    : ["ps", ["-axww", "-o", "pid=,command="]];
+  const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  if (r.status !== 0) fail(`could not list the running gateways: ${(r.stderr || r.error?.message || "").trim()}`);
+  return [...r.stdout.matchAll(/^\s*(\d+) (.+?)\r?$/gm)].map(([, pid, line]) => ({ pid: Number(pid), command: line }));
+}
+
+/** Stops the gateway of the extension installed in the window's editor; those of test runs and other installations stay. */
+function stopGateway(win) {
+  if (win.codemcpPath === null) return; // CodeMCP is not installed yet
+  if (typeof win.codemcpPath !== "string") fail("the helper in the window is too old: run install-helper and reload the window");
+  for (const pid of core.installedGateways(gatewayProcesses(), win.codemcpPath)) {
+    try {
+      process.kill(pid);
+    } catch (e) {
+      if (e.code !== "ESRCH") throw e;
+    }
+  }
 }
 
 function run(cmd, args, cwd = root) {
@@ -196,13 +222,13 @@ function run(cmd, args, cwd = root) {
   execFileSync(cmd, args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
 }
 
-async function installVsix() {
+async function installVsix(win) {
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
   const vsix = join(root, "dist-vsix", `codemcp-${version}-${process.platform}-${process.arch}.vsix`);
   if (!existsSync(vsix)) fail(`no VSIX at ${vsix}`);
   // The old gateway keeps its files locked and the extension's supervisor respawns it, so stop it before each attempt.
   for (let attempt = 1; attempt <= 4; attempt++) {
-    stopGateway();
+    stopGateway(win);
     const r = runCode(["--install-extension", vsix, "--force"]);
     if (r.status === 0) return;
     log(`install attempt ${attempt} failed: ${(r.stderr || r.stdout || "").trim().split("\n").pop()}`);
@@ -217,11 +243,8 @@ async function cycle(win) {
     run("pnpm", ["run", "build:ts"]);
     run("node", ["scripts/package.mjs"]);
   }
-  if (!flag("--force")) {
-    const work = await activeWork().catch(() => []);
-    if (work.length > 0) fail(`refusing to cycle: ${work.join(", ")} running (use --force to interrupt)`);
-  }
-  await installVsix();
+  await refuseWhileBusy("cycle", win);
+  await installVsix(win);
   const back = await reload(win);
   await activate(back);
 }
@@ -265,7 +288,9 @@ async function main() {
     }
     case "reload": {
       requireEnabled();
-      return void (await reload(await selectOrOpen(false)));
+      const win = await selectOrOpen(false);
+      await refuseWhileBusy("reload", win);
+      return void (await reload(win));
     }
     case "activate": {
       requireEnabled();

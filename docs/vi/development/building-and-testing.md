@@ -76,7 +76,7 @@ là của bạn. Cần extension phụ `integration-tests/dev-control` (`codemcp
 node scripts/dev-ctl.mjs install-helper      # một lần: đóng gói + cài helper, tạo cờ `enabled`; reload cửa sổ một lần
 node scripts/dev-ctl.mjs windows             # các cửa sổ đang sống và thư mục của chúng
 node scripts/dev-ctl.mjs activate --open     # activate cửa sổ của --folder (mặc định: cwd); chưa có cửa sổ thì mở mới
-node scripts/dev-ctl.mjs reload [--force]    # từ chối khi còn eval session hoặc subagent đang chạy, trừ khi có --force
+node scripts/dev-ctl.mjs reload [--force]    # từ chối khi còn execute session hoặc subagent của bất kỳ ai đang chạy, trừ khi có --force
 node scripts/dev-ctl.mjs cycle [--skip-build] # build debug + package, dừng gateway, cài VSIX, reload, activate, kiểm chứng
 node scripts/dev-ctl.mjs disable             # helper trở lại trạng thái im lặng (xóa cờ)
 ```
@@ -87,6 +87,10 @@ Quy tắc: helper không làm gì nếu `<thư mục điều khiển>/enabled` k
 (`codemcp.activateHere`): lease bị chặn hoặc handoff không hoàn tất thì chỉ báo lỗi, không ép, và không bao giờ trả lời trang
 approval. Việc kiểm chứng đi qua loopback MCP của gateway nên endpoint HTTP cục bộ phải bật. `CODEMCP_DEV_CODE` trỏ tới
 `code`/`code.cmd` của editor cần điều khiển (mặc định: vị trí Stable chuẩn). Cửa sổ mở qua Remote chưa được hỗ trợ.
+
+`reload` và `cycle` tìm việc đang chạy của mọi client, không chỉ của chính nó. Chúng cũng từ chối khi không kiểm tra được: endpoint
+HTTP cục bộ đang tắt, gateway trả lỗi, hoặc helper trong cửa sổ cũ hơn script (chạy lại `install-helper` rồi reload cửa sổ). `cycle`
+chỉ dừng gateway của extension đã cài trong editor đó, không bao giờ dừng gateway của một lần chạy test.
 
 ## Browser dành cho phát triển
 

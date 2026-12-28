@@ -103,6 +103,54 @@ function selectWindow(descriptors, sel, now, platform = process.platform) {
   return { window: scored[0].d };
 }
 
+/** The gateway processes that run from the extension installed at `extensionPath`. `processes`: { pid, command }, command = the full path, with or without arguments. */
+function installedGateways(processes, extensionPath, platform = process.platform) {
+  const exe = `${normPath(extensionPath, platform)}/bin/codemcp-gateway${platform === "win32" ? ".exe" : ""}`;
+  return processes.filter(({ command }) => {
+    const c = normPath(command, platform);
+    return c === exe || c.startsWith(`${exe} `);
+  }).map((p) => p.pid);
+}
+
+/** Code kernels that live in any window of this installation: each one has a directory below its extension host's. */
+function retainedKernels(fs, storageDir, isAlive) {
+  const base = nodePath.join(storageDir, "scratch", "eval");
+  const directories = (dir) => {
+    try {
+      return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    } catch (e) {
+      if (e.code === "ENOENT") return [];
+      throw e;
+    }
+  };
+  let n = 0;
+  for (const host of directories(base)) {
+    const pid = /^host-(\d+)-/.exec(host)?.[1];
+    // Earlier releases do not name the process: whether it lives is unknown, so its kernels count.
+    if (pid === undefined || isAlive(Number(pid))) n += directories(nodePath.join(base, host)).length;
+  }
+  return n;
+}
+
+/**
+ * What a reload or a gateway restart would interrupt, whoever started it. Throws when that cannot be found out: no answer is not
+ * "nothing runs". `connect` resolves to a caller of gateway tools ({ value } or { error }), `kernels` counts the live kernels.
+ */
+async function activeWork({ connect, kernels }) {
+  const found = [];
+  const held = kernels();
+  if (held > 0) found.push(`${held} execute session(s)`);
+  const call = await connect();
+  const r = await call("subagent_capacity");
+  // Subagent runs end with the activation, so without an active workspace there are none.
+  if (r.error !== undefined && /^NotActive\b/.test(r.error)) return found;
+  if (r.error !== undefined) throw new Error(`the gateway did not say whether subagents run: ${r.error}`);
+  const { running, queued } = r.value ?? {};
+  if (!Number.isInteger(running) || !Number.isInteger(queued)) throw new Error("the gateway did not say whether subagents run");
+  if (running + queued > 0) found.push(`${running + queued} subagent run(s)`);
+  return found;
+}
+
 function readWindows(fs, dir) {
   const wdir = nodePath.join(dir, "windows");
   let names;
@@ -163,7 +211,7 @@ function sanitize(message) {
 }
 
 /**
- * The helper's behaviour. deps: { dir, fs?, now(), execute(command), folders(), codemcp() -> {version, active}, pid }.
+ * The helper's behaviour. deps: { dir, fs?, now(), execute(command), folders(), codemcp() -> {version, active, path?, storage?}, pid }.
  * `tick()` is called on a timer: it keeps the descriptor fresh and runs queued commands. Inert while `enabled` is missing.
  */
 function createController(deps) {
@@ -178,7 +226,7 @@ function createController(deps) {
   const enabled = () => fs.existsSync(nodePath.join(deps.dir, "enabled"));
   const descriptor = () => {
     const c = deps.codemcp();
-    return { windowId, pid: deps.pid, folders: deps.folders(), startedAt, heartbeatAt: deps.now(), codemcpVersion: c.version, codemcpActive: c.active };
+    return { windowId, pid: deps.pid, folders: deps.folders(), startedAt, heartbeatAt: deps.now(), codemcpVersion: c.version, codemcpActive: c.active, codemcpPath: c.path ?? null, codemcpStorage: c.storage ?? null };
   };
   const finish = (cmdId, ok, detail, raw = false) => {
     ensureDir(fs, nodePath.join(deps.dir, "outbox"));
@@ -253,4 +301,4 @@ function createController(deps) {
   return { windowId, tick, dispose: remove };
 }
 
-module.exports = { VERBS, EDITOR_COMMANDS, COMMAND_TTL_MS, HEARTBEAT_MS, STALE_MS, isId, newId, controlDir, ensureDir, parseCommand, isLive, coverage, selectWindow, readWindows, sendCommand, takeResult, sanitize, createController };
+module.exports = { VERBS, EDITOR_COMMANDS, COMMAND_TTL_MS, HEARTBEAT_MS, STALE_MS, isId, newId, controlDir, ensureDir, parseCommand, isLive, coverage, selectWindow, installedGateways, retainedKernels, activeWork, readWindows, sendCommand, takeResult, sanitize, createController };
