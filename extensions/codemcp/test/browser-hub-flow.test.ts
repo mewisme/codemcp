@@ -150,6 +150,21 @@ describe("modes", () => {
     expect(priv.calls).toEqual([]);
     expect(priv.said.join()).toContain("private session");
   });
+  it.each([
+    ["a private session, which does have a profile id", session({ profileId: "pt_0a1b", profileKind: "tool-private" }), "private session"],
+    ["a session on a profile the person did not make", session({ profileId: "pm_x", profileKind: "managed-agent" }), "no longer exists"],
+  ])("refuses to restart %s before it asks, and never offers it in the picker", async (_name, s, why) => {
+    const named = rig({ sessions: [s] }, { confirm: true });
+    await restartSession(named.d, "br-1");
+    expect(named.asked).toEqual([]);
+    expect(named.calls).toEqual([]);
+    expect(named.said.join()).toContain(why);
+    const picked = rig({ sessions: [s] }, { confirm: true });
+    await restartSession(picked.d, undefined);
+    expect(picked.asked).toEqual([]);
+    expect(picked.calls).toEqual([]);
+    expect(picked.said.join()).toContain("private session");
+  });
 });
 
 describe("sessions and tabs", () => {

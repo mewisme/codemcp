@@ -147,11 +147,16 @@ describe("Sessions offers the viewer, recovery and honest disabled reasons", () 
     expect(viewers.map((b) => [b.target, b.label, b.disabledReason !== undefined])).toEqual([["br-1", "Open the viewer", false], ["br-2", "Show the window", false]]);
   });
   it("restarts only a session that has a profile, naming the other mode; a private one cannot be restarted", () => {
-    const s = st(hub({ sessions: [session({ profileId: "pt_a", profileKind: "tool-persisted" }), session({ sessionId: "br-2" })] }));
+    const s = st(hub({ sessions: [
+      session({ profileId: "pt_a", profileKind: "tool-persisted" }),
+      session({ sessionId: "br-2", profileId: "pt_0a1b", profileKind: "tool-private" }),
+      session({ sessionId: "br-3", profileId: "pm_x", profileKind: "managed-agent" }),
+    ] }));
     const restarts = buttons(browserBlocks(s, "sessions")).filter((b) => b.action === "browser.session.restart");
     expect(restarts[0]).toMatchObject({ target: "br-1", label: "Restart with a window" });
     expect(restarts[0]?.disabledReason).toBeUndefined();
     expect(restarts[1]?.disabledReason).toContain("private session");
+    expect(restarts[2]?.disabledReason).toContain("no longer exists");
   });
   it("shows who controls a session and how many watch it, and closes only after the command asks", () => {
     const blocks = browserBlocks(st(hub({ sessions: [session({ controlled: true, viewers: 2 })] })), "sessions");

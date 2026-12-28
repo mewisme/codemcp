@@ -131,5 +131,8 @@ export function parseHub(profiles: unknown, sessions: unknown, status: BrowserSt
 /** The profiles the browser tools may use: tool profiles only. A profile an earlier version made for an agent (`managed-agent`) is never offered to a tool. */
 export const toolProfiles = (hub: BrowserHub): ProfileRow[] => hub.profiles.filter((p) => p.kind === "tool-persisted");
 
+/** Whether a session can start again in the other mode: only a tool profile keeps a mode. A private session's profile is thrown away with it. */
+export const canRestart = (s: SessionRow): s is SessionRow & { profileId: string; headless: boolean } => s.profileKind === "tool-persisted" && s.profileId !== null && s.headless !== null;
+
 /** The id a page button carries for a caller that has access to a profile: callers are free text, buttons carry only plain identifiers. */
 export const grantRef = (principal: string): string => createHash("sha256").update(principal).digest("hex").slice(0, 16);

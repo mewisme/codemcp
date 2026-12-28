@@ -4,7 +4,7 @@
 // first with a destructive button that says what is lost. A text that came from the gateway is neutralised before it is shown. A
 // profile an earlier version made for an agent can only be deleted: no browser tool can use it.
 import { t } from "../i18n.js";
-import { grantRef, PROFILE_ID, SESSION_ID, TAB_ID, toolProfiles, type BrowserHub, type ProfileRow, type SessionRow } from "./browser-hub.js";
+import { canRestart, grantRef, PROFILE_ID, SESSION_ID, TAB_ID, toolProfiles, type BrowserHub, type ProfileRow, type SessionRow } from "./browser-hub.js";
 import type { UiState } from "./models.js";
 import { shown } from "./oauth-consent.js";
 import type { Choice } from "./operations-flow.js";
@@ -88,7 +88,8 @@ async function profileOf(d: BrowserHubDeps, id: string | undefined, title: strin
   return d.ui.choose<ProfileRow>(title, t("ui.browser_hub_flow.choose_a_browser_profile"), list.map((p) => ({ label: labelOf(p), description: modeWord(p.headless), value: p })));
 }
 
-async function sessionOf(d: BrowserHubDeps, id: string | undefined, title: string, fits: (s: SessionRow) => boolean = () => true): Promise<SessionRow | undefined> {
+/** The session a command is about, like {@link profileOf}. `none` is said when sessions are open but the command `fits` none of them. */
+async function sessionOf(d: BrowserHubDeps, id: string | undefined, title: string, fits: (s: SessionRow) => boolean = () => true, none?: string): Promise<SessionRow | undefined> {
   await d.refresh().catch(() => undefined);
   const hub = d.state().browserHub;
   if (!hub) { d.ui.warn(t("ui.browser_hub_flow.the_browser_sessions_could_not_be_read")); return undefined; }
@@ -98,7 +99,7 @@ async function sessionOf(d: BrowserHubDeps, id: string | undefined, title: strin
     return known;
   }
   const list = hub.sessions.filter(fits);
-  if (list.length === 0) { d.ui.info(t("ui.browser_hub_flow.no_browser_session_is_open")); return undefined; }
+  if (list.length === 0) { d.ui.info(hub.sessions.length > 0 && none !== undefined ? none : t("ui.browser_hub_flow.no_browser_session_is_open")); return undefined; }
   return d.ui.choose<SessionRow>(title, t("ui.browser_hub_flow.choose_a_browser_session"), list.map((s) => ({ label: s.sessionId, ...(s.headless === null ? {} : { description: modeWord(s.headless) }), detail: shown(s.owner, 80), value: s })));
 }
 
@@ -223,12 +224,13 @@ export async function closeTab(d: BrowserHubDeps, target: string | undefined): P
 /**
  * Starts a session again in the other mode. A running browser cannot change its mode, so this ends the sessions on the profile and
  * sets the mode they start in next; the agent opens the browser again. It says so, and that open pages are lost, before it acts.
- * A private session has no profile to start again on: closing it is the only recovery.
+ * Only a profile the person made has such a mode. A private session has no profile to start again on: closing it is the only recovery.
  */
 export async function restartSession(d: BrowserHubDeps, id: string | undefined): Promise<void> {
-  const s = await sessionOf(d, id, t("ui.browser_hub_flow.restart_a_session_in_the_other_mode"), (x) => x.profileId !== null && x.headless !== null);
+  const isPrivate = t("ui.browser_hub_flow.a_private_session_has_no_profile_to_restart_on_close_it_and_open_another");
+  const s = await sessionOf(d, id, t("ui.browser_hub_flow.restart_a_session_in_the_other_mode"), canRestart, isPrivate);
   if (!s) return;
-  if (s.profileId === null || s.headless === null) { d.ui.warn(t("ui.browser_hub_flow.a_private_session_has_no_profile_to_restart_on_close_it_and_open_another")); return; }
+  if (!canRestart(s)) { d.ui.warn(s.profileKind === "managed-agent" ? t("presentation.browser_page.a_retired_feature_owns_this_profile") : isPrivate); return; }
   const target = !s.headless;
   const same = (d.state().browserHub?.sessions ?? []).filter((x) => x.profileId === s.profileId).length;
   if (!(await d.ui.confirm(t("ui.browser_hub_flow.restart_in_mode", { mode: modeWord(target) }), t("ui.browser_hub_flow.the_browser_is_closed_and_the_profile_starts_in_the_other_mode_from_now_on_pages_forms_and_unsaved_state_in_sessions_are_lost", { count: same }), t("ui.browser_hub_flow.close_and_restart")))) return;

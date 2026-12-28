@@ -4,7 +4,7 @@
 // and no path, cookie, page address or page content is ever in a block. A profile an agent of an
 // earlier version made is listed apart and can only be deleted. Every text that came from a caller or the gateway passes `plain`.
 import { t } from "../../i18n.js";
-import { toolProfiles, grantRef, type BrowserHub, type ProfileRow, type SessionRow } from "../browser-hub.js";
+import { canRestart, toolProfiles, grantRef, type BrowserHub, type ProfileRow, type SessionRow } from "../browser-hub.js";
 import type { UiState } from "../models.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, Forms, Item, PageHead, Row, Tone } from "./blocks.js";
@@ -201,7 +201,7 @@ function sessionItem(s: SessionRow, hub: BrowserHub, st: UiState): Item {
   const owner = plain(s.owner, 60);
   /** The mode a restart would start in: the other one. */
   const toHeadless = s.headless === null ? undefined : !s.headless;
-  const restartOff = s.profileId === null || s.headless === null ? t("presentation.browser_page.a_private_session_has_no_profile_to_restart_on") : s.profileKind === "managed-agent" ? t("presentation.browser_page.a_retired_feature_owns_this_profile") : undefined;
+  const restartOff = canRestart(s) ? undefined : s.profileKind === "managed-agent" ? t("presentation.browser_page.a_retired_feature_owns_this_profile") : t("presentation.browser_page.a_private_session_has_no_profile_to_restart_on");
   return {
     id: `session.${s.sessionId}`,
     title: s.sessionId,
