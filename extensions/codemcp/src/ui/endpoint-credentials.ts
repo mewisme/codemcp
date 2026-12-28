@@ -6,15 +6,20 @@
 //   - none is read into a page model, a setting, a log line or an error text; a failed push is reported (and remembered for the
 //     page), never silent. What the page may say is only "saved" (the editor holds it) and "sent" (the gateway reported it).
 import { t } from "../i18n.js";
-import { ACCOUNT_LABEL, ENDPOINT_ID, HEADER_NAME, parseEndpoints, validateSecret, type Endpoint } from "./model-api.js";
+import { ACCOUNT_LABEL, ENDPOINT_ID, FAMILIES, HEADER_NAME, parseEndpoints, validateSecret, type Endpoint } from "./model-api.js";
 
 export const keyOfAccount = (endpoint: string, account: string): string => `codemcp.endpoint.${endpoint}.account.${account}`;
 export const keyOfHeader = (endpoint: string, header: string): string => `codemcp.endpoint.${endpoint}.header.${header}`;
 /** Where a stored secret is bound to: a secret is only ever sent to the protocol and address it was typed for. */
 export const destinationOf = (e: Pick<Endpoint, "family" | "baseUrl">): string => `${e.family} ${e.baseUrl}`;
-const bindingKey = (key: string): string => `${key}.destination`;
+/** No account label or header name holds a `#`, so this is never the key of another secret. */
+const BINDING = "#destination";
+const bindingKey = (key: string): string => `${key}${BINDING}`;
+/** Where earlier versions kept the binding: also the key of the account whose label ends like this. */
+const OLD_BINDING = ".destination";
 /** Binding held while a secret moves to another destination; it matches none (a destination has a space). */
 const REBINDING = "rebinding";
+const isBinding = (value: string): boolean => value === REBINDING || FAMILIES.some((f) => value.startsWith(`${f} `));
 const wireDestination = (destination: string): { family: string; baseUrl: string } => {
   const at = destination.indexOf(" ");
   return { family: destination.slice(0, at), baseUrl: destination.slice(at + 1) };
@@ -113,10 +118,27 @@ export class EndpointCredentials {
     } catch (e) { throw this.fail(key, what, secret, e); }
   }
 
+  /** Where the secret under `key` is bound to. A binding an earlier version left is moved to its own key first. */
+  private async bindingOf(key: string): Promise<string | undefined> {
+    const bound = await this.d.secrets.get(bindingKey(key));
+    if (bound !== undefined) return bound;
+    const old = await this.d.secrets.get(key + OLD_BINDING);
+    if (old === undefined || !isBinding(old)) return undefined;
+    await this.d.secrets.store(bindingKey(key), old);
+    await this.d.secrets.delete(key + OLD_BINDING);
+    return old;
+  }
+
+  /** Makes `key` hold its own secret only: an earlier version may have left the binding of another one there. */
+  private async vacate(key: string): Promise<void> {
+    if (key.endsWith(OLD_BINDING)) await this.bindingOf(key.slice(0, -OLD_BINDING.length));
+  }
+
   /** Stores in an order that never leaves a secret bound to a destination it was not typed for, even when a write fails. */
   private async keep(key: string, secret: string, destination: string): Promise<void> {
+    await this.vacate(key);
     const binding = bindingKey(key);
-    const moved = (await this.d.secrets.get(binding)) !== destination;
+    const moved = (await this.bindingOf(key)) !== destination;
     if (moved) await this.d.secrets.store(binding, REBINDING);
     // Recorded before the value: another window reacting to the change must already see that it is new.
     await this.pending.change([key], []);
@@ -144,10 +166,11 @@ export class EndpointCredentials {
   deliverKey(endpoint: string, account: string): Promise<Delivery> {
     return this.serial(async () => {
       const key = keyOfAccount(endpoint, account);
+      await this.vacate(key);
       const secret = (await this.d.secrets.get(key)) ?? "";
       if (secret === "") throw new Error(t("ui.endpoint_credentials.no_key_is_stored_for_this_account"));
       const what = t("ui.endpoint_credentials.the_api_key_of_account_on_endpoint", { account, endpoint });
-      const bound = await this.d.secrets.get(bindingKey(key));
+      const bound = await this.bindingOf(key);
       if (bound === undefined || bound === REBINDING) throw new Error(t("common.failure_detail", { failure: what, detail: t("ui.endpoint_credentials.the_address_changed_enter_it_again") }));
       return this.push(key, what, "model.endpoint.setCredential", { endpoint, account }, "secret", secret, bound);
     });
@@ -166,6 +189,8 @@ export class EndpointCredentials {
   }
 
   private async erase(key: string): Promise<void> {
+    await this.vacate(key);
+    await this.bindingOf(key);
     await this.d.secrets.delete(key);
     await this.d.secrets.delete(bindingKey(key));
     await this.pending.change([], [key]);
@@ -212,10 +237,11 @@ export class EndpointCredentials {
 
   /** The stored value, when it may be sent to this destination. A secret stored before bindings existed is bound on first use. */
   private async sendable(key: string, what: string, destination: string): Promise<string> {
+    await this.vacate(key);
     const secret = this.leftover.has(key) ? "" : ((await this.d.secrets.get(key)) ?? "");
     if (secret === "") { this.held.delete(key); return ""; }
     this.held.add(key);
-    const bound = await this.d.secrets.get(bindingKey(key));
+    const bound = await this.bindingOf(key);
     if (bound === undefined) await this.d.secrets.store(bindingKey(key), destination);
     else if (bound !== destination) {
       this.problems.set(key, { what, why: t("ui.endpoint_credentials.the_address_changed_enter_it_again") });
@@ -231,7 +257,7 @@ export class EndpointCredentials {
    * window is sent). Resolves the number sent; a failure is remembered per secret and the others still go.
    */
   sync(force = false, changed?: string): Promise<number> {
-    const replaced = changed?.replace(/\.destination$/, "");
+    const replaced = changed?.endsWith(BINDING) ? changed.slice(0, -BINDING.length) : changed;
     return this.serial(async () => {
       if (!this.d.attached()) return 0;
       const list = parseEndpoints(await this.d.gateway("model.endpoint.list", {}));

@@ -100,7 +100,7 @@ function rig(over: { endpoints?: Json; attached?: boolean } = {}) {
   };
   const pick = (label: string) => (items: { label: string; value?: unknown }[]) => { const hit = items.find((i) => i.label.includes(label)); if (!hit) throw new Error(`no choice "${label}" in ${items.map((i) => i.label).join(", ")}`); return hit.value; };
   /** The API keys and header values stored, without the destination each is bound to. */
-  const secrets = () => [...stored.keys()].filter((k) => !k.endsWith(".destination"));
+  const secrets = () => [...stored.keys()].filter((k) => !k.endsWith("#destination"));
   /** A draft of the create form: it names the protocol and address the provider had when the form showed it. */
   const draft = (templateId: string, name: string, key: string): ProfileDraft => {
     const p = providersOf(parseEndpoints(gw.endpoints)!).find((x) => x.id === templateId)!;
@@ -545,7 +545,7 @@ describe("a secret only reaches the destination it was typed for", () => {
     r.gw.endpoints.endpoints = [unkeyed];
     await r.credentials.storeKey("openai", "main", "sk-old", `${unkeyed.family} ${unkeyed.baseUrl}`);
     r.gw.endpoints.endpoints = [elsewhere];
-    r.script.failStoreOf = (k) => !k.endsWith(".destination");
+    r.script.failStoreOf = (k) => !k.endsWith("#destination");
     r.script.inputs.push("sk-new");
     await setAccountKey(r.d, "openai:main");
     r.script.failStoreOf = undefined;
@@ -567,8 +567,49 @@ describe("a secret only reaches the destination it was typed for", () => {
     r.script.onInput = () => { r.gw.endpoints.endpoints = [elsewhere]; };
     r.script.inputs.push(SECRET);
     await setAccountKey(r.d, "openai:main");
-    expect(r.stored.get(`${key}.destination`)).toBe(`${unkeyed.family} ${unkeyed.baseUrl}`);
+    expect(r.stored.get(`${key}#destination`)).toBe(`${unkeyed.family} ${unkeyed.baseUrl}`);
     expect(r.calls.filter((c) => c[0] === "model.endpoint.setCredential").map((c) => c[1]["baseUrl"])).toEqual([unkeyed.baseUrl]);
+  });
+
+  const other = "main.destination";
+  const twins = { ...unkeyed, accounts: [{ ...HEALTHY, hasKey: false }, { ...HEALTHY, label: other, hasKey: false }] };
+  const to = `${unkeyed.family} ${unkeyed.baseUrl}`;
+  const sent = (r: ReturnType<typeof rig>) => r.calls.filter((c) => c[0] === "model.endpoint.setCredential").map((c) => [c[1]["account"], c[1]["secret"]]);
+
+  it("keeps the key of an account whose label ends like a stored address", async () => {
+    const r = rig();
+    r.gw.endpoints.endpoints = [structuredClone(twins)];
+    await r.credentials.storeKey("openai", other, "sk-other", to);
+    await r.credentials.storeKey("openai", "main", "sk-main", to);
+    expect(await r.credentials.sync()).toBe(2);
+    expect(sent(r)).toEqual([["main", "sk-main"], [other, "sk-other"]]);
+    await r.credentials.removeKey("openai", "main");
+    expect(r.stored.get(keyOfAccount("openai", other))).toBe("sk-other");
+  });
+  it.each([["first", twins.accounts], ["last", [...twins.accounts].reverse()]])("takes over the address an earlier version stored, with its account listed %s", async (_order, accounts) => {
+    const r = rig();
+    r.stored.set(key, "sk-main");
+    r.stored.set(`${key}.destination`, to);
+    r.gw.endpoints.endpoints = structuredClone([{ ...twins, accounts, baseUrl: elsewhere.baseUrl }]);
+    expect(await r.credentials.sync()).toBe(0);
+    expect(sent(r)).toEqual([]);
+    expect(r.credentials.issues()[0]!.why).toContain("address");
+    r.gw.endpoints.endpoints = structuredClone([{ ...twins, accounts }]);
+    expect(await r.credentials.sync()).toBe(1);
+    expect(sent(r)).toEqual([["main", "sk-main"]]);
+    expect([...r.stored]).toEqual([[key, "sk-main"], [`${key}#destination`, to]]);
+  });
+  it("keeps the address of one account when the key of the other is stored or removed before it was taken over", async () => {
+    for (const change of ["store", "remove"]) {
+      const r = rig();
+      r.stored.set(key, "sk-main");
+      r.stored.set(`${key}.destination`, to);
+      r.gw.endpoints.endpoints = structuredClone([{ ...twins, baseUrl: elsewhere.baseUrl }]);
+      if (change === "store") await r.credentials.storeKey("openai", other, "sk-other", `${unkeyed.family} ${elsewhere.baseUrl}`);
+      else await r.credentials.removeKey("openai", other);
+      await r.credentials.sync();
+      expect(sent(r).map((s) => s[0]), change).not.toContain("main");
+    }
   });
 });
 
@@ -589,8 +630,8 @@ describe("a replaced key reaches the gateway that holds the older one", () => {
     const r = rig();
     r.gw.endpoints.endpoints = [keyed];
     r.stored.set(keyOfAccount("openai", "main"), "sk-from-other-window");
-    r.stored.set(`${keyOfAccount("openai", "main")}.destination`, `${keyed.family} ${keyed.baseUrl}`);
-    expect(await r.credentials.sync(false, `${keyOfAccount("openai", "main")}.destination`)).toBe(1);
+    r.stored.set(`${keyOfAccount("openai", "main")}#destination`, `${keyed.family} ${keyed.baseUrl}`);
+    expect(await r.credentials.sync(false, `${keyOfAccount("openai", "main")}#destination`)).toBe(1);
     expect(r.calls.at(-1)![1]["secret"]).toBe("sk-from-other-window");
   });
 });
