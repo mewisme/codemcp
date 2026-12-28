@@ -1756,7 +1756,6 @@ async fn a_deleted_live_message_ends_the_live_view_and_is_not_sent_again() {
     let r = rig("tg-live-deleted").await;
     r.pair(111).await;
     let id = live_status(&r).await;
-    let sent = r.texts_to(111).await.len();
     r.fake.client().delete_message(111, id).await.unwrap();
     let before = edits_of(&r, id);
     // The refresh that finds the message gone: a loaded runner can take longer than any fixed delay to get to it.
@@ -1768,7 +1767,12 @@ async fn a_deleted_live_message_ends_the_live_view_and_is_not_sent_again() {
     let edits = edits_of(&r, id);
     // Several refreshes later there is still no other message, and nobody tries to edit the old one.
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    assert_eq!(r.texts_to(111).await.len(), sent - 1);
+    // Only status screens: a notice of the pairing may arrive at any point of the test.
+    let texts = r.texts_to(111).await;
+    assert!(
+        !texts.iter().any(|t| t.contains("CodeMCP status")),
+        "the status was sent again: {texts:?}"
+    );
     assert_eq!(edits_of(&r, id), edits);
     r.stop();
 }
