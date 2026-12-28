@@ -470,6 +470,27 @@ async fn shutdown_while_connecting_returns_promptly() {
 }
 
 #[tokio::test]
+async fn shutdown_during_edge_discovery_returns_promptly() {
+    let mut cfg = TunnelConfig::managed(token());
+    cfg.discovery_stalls = true;
+    let h = TunnelClient::connect(
+        cfg,
+        Arc::new(Echo {
+            seen: Arc::default(),
+            delay: Duration::ZERO,
+        }),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(h.status().state, TunnelState::Connecting);
+    tokio::time::timeout(Duration::from_secs(1), h.shutdown())
+        .await
+        .expect("shutdown must not wait for discovery");
+    assert_eq!(h.status().state, TunnelState::Stopped);
+}
+
+#[tokio::test]
 async fn unreachable_edge_never_claims_readiness() {
     let sock = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let edge = MockEdge::start(opts()).await;

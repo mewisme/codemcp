@@ -3,7 +3,7 @@
 //! It speaks the tunnel protocol as this crate understands it (QUIC with the `argotunnel` ALPN, a Cap'n Proto
 //! `RegistrationServer` on the first client stream, Edge-initiated data and RPC streams). Passing tests against it
 //! prove the connector is self-consistent; they are NOT evidence of compatibility with the real Cloudflare Edge,
-//! which needs a live run with an authorized test tunnel (see `docs/cloudflare.md`).
+//! which needs a live run with an authorized test tunnel (see `docs/connections/cloudflare.md`).
 
 use crate::client::EdgeOverride;
 use crate::quic_metadata_protocol_capnp::{ConnectionType, connect_request};

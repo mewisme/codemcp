@@ -4,7 +4,8 @@
 //! It never spawns a process and never listens on or dials a local origin: every HTTP request that the Edge routes
 //! to the tunnel is handed to an injected in-process [`TunnelHttpHandler`].
 //!
-//! The wire format follows the open-source `cloudflared` implementation (Apache-2.0, see `NOTICE-cloudflared.md`).
+//! The wire format follows the open-source `cloudflared` implementation (Apache-2.0, see the cloudflared section
+//! of `THIRD_PARTY_NOTICES.md`).
 //! Connector credentials authenticate this connector to the Edge; they never authenticate the callers whose
 //! requests arrive through it. That is the handler's job.
 //!

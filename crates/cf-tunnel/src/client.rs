@@ -48,6 +48,9 @@ pub struct TunnelConfig {
     pub quick_service: Option<String>,
     /// Edge override (tests and diagnostics only).
     pub edge: Option<EdgeOverride>,
+    /// Edge discovery never answers (tests only; an [`EdgeOverride`] skips discovery altogether).
+    #[cfg(any(test, feature = "mock-edge"))]
+    pub discovery_stalls: bool,
     /// Largest request body served.
     pub max_request_body: usize,
     /// Largest response body sent.
@@ -74,6 +77,8 @@ impl TunnelConfig {
             mode,
             quick_service: None,
             edge: None,
+            #[cfg(any(test, feature = "mock-edge"))]
+            discovery_stalls: false,
             max_request_body: 1 << 20,
             max_response_body: 16 << 20,
             request_timeout: Duration::from_secs(300),
@@ -518,13 +523,24 @@ async fn supervise_loop(
         }
         inner.set_state(TunnelState::Connecting);
         if addrs.is_empty() || (cfg.edge.is_none() && next_addr >= addrs.len()) {
-            addrs = match &http {
-                Some(h) if cfg.edge.is_none() => edge::discover(h).await,
-                _ => cfg
-                    .edge
-                    .as_ref()
-                    .map(|e| e.addrs.clone())
-                    .unwrap_or_default(),
+            let found = async {
+                #[cfg(any(test, feature = "mock-edge"))]
+                if cfg.discovery_stalls {
+                    std::future::pending::<()>().await;
+                }
+                match &http {
+                    Some(h) if cfg.edge.is_none() => edge::discover(h).await,
+                    _ => cfg
+                        .edge
+                        .as_ref()
+                        .map(|e| e.addrs.clone())
+                        .unwrap_or_default(),
+                }
+            };
+            // DNS lookups have no deadline of their own; a stop must not wait for them.
+            addrs = tokio::select! {
+                () = inner.cancel.cancelled() => break,
+                a = found => a,
             };
             next_addr = 0;
         }

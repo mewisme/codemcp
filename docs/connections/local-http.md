@@ -86,7 +86,8 @@ capability: a modern-era client that declares it gets a task handle from `subage
 
 ## Local listener security (when enabled)
 
-* Loopback only; `Host` and `Origin` must be loopback names on the listener port (DNS-rebinding defence, 403).
+* Loopback only; `Host` must be a loopback name on the listener port and `Origin`, when a client sends one, a loopback
+  name on any port (DNS-rebinding defence, 403).
 * `Authorization: Bearer <token>` is required unless **Require authentication** is off (401 with `WWW-Authenticate`): a [managed token](#bearer-tokens) you created, or the system token of this gateway run while you still accept it.
 * `Content-Type: application/json`, request bodies up to 1 MiB, `GET` answers 405.
 * A second, optional ingress serves the same dispatcher behind OAuth 2.1 on its own loopback origin (`docs/connections/oauth.md`): per-grant principals, category scopes, `401`/`403` challenges with `resource_metadata`, no CORS. It shares nothing with the local bearer token. The Cloudflare tunnels serve their routers in memory with their own authentication (`docs/connections/cloudflare.md`); they do not use this listener.

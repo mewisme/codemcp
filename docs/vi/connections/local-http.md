@@ -73,7 +73,7 @@ Version không hỗ trợ trả `-32022`, header/body lệch trả `-32020`. Res
 
 ## Bảo mật listener local
 
-- Chỉ bind loopback; `Host` và `Origin` phải là tên loopback khớp port, tránh DNS rebinding (`403`).
+- Chỉ bind loopback; `Host` phải là tên loopback khớp port của listener, còn `Origin` (nếu client gửi) phải là tên loopback với port bất kỳ, tránh DNS rebinding (`403`).
 - Bắt buộc `Authorization: Bearer <token>` trừ khi tắt **Require authentication** (`401` với `WWW-Authenticate`): [token được quản lý](#bearer-token) hoặc system token của lần chạy gateway này khi bạn còn chấp nhận nó.
 - `Content-Type: application/json`; request body tối đa **1 MiB**; HTTP `GET` trả `405`.
 - Có một ingress tùy chọn **riêng biệt** cho OAuth 2.1 trên loopback origin khác: principal theo grant, category scopes, `401`/`403` challenge kèm `resource_metadata`, không CORS. Nó **không dùng chung** token Local HTTP. Cloudflare tunnel xử lý request trực tiếp trong RAM và có cơ chế xác thực riêng ([Cloudflare](cloudflare.md), [OAuth](oauth.md)).
