@@ -19,6 +19,7 @@ import { CommitPlanStore } from "../src/workspace/gitops.js";
 import { ReviewStore } from "../src/workspace/review.js";
 import { ExperimentStore } from "../src/workspace/experiment.js";
 import { loadNative } from "../src/workspace/native.js";
+import { resourceHandlers } from "../src/workspace/resources.js";
 import { ProcessSupervisor } from "../src/workspace/processes.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
 
@@ -126,6 +127,9 @@ describe("resolution", () => {
     const saved = CATALOG["memory_save"]!.run({ text: "the staging db is on port 5433", kind: "fact", scope: "workspace" }, ctx(), env("memory_save"));
     const id = (await saved).structuredContent["id"] as string;
     expect(text(await read(`codemcp://memory/${id}`))).toContain("staging db is on port 5433");
+    // the store belongs to the workspace, whoever wrote the entry, and the list says so
+    expect(text(await read(`codemcp://memory/${id}`, {}, "mallory"))).toContain("staging db is on port 5433");
+    expect(resourceHandlers().find((r) => r.id === "memory.item")?.privacy).toBe("workspace");
     await expect(read("codemcp://memory/mem-nope")).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(read(`codemcp://memory/${id}/extra`)).rejects.toMatchObject({ code: "InvalidRequest" });
   });

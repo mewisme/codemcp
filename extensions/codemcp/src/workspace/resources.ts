@@ -309,9 +309,9 @@ const HANDLERS: ResourceHandler[] = [
     id: "memory.item",
     template: "codemcp://memory/{id}",
     name: "Memory",
-    description: "One memory of this caller.",
+    description: "One memory of this workspace.",
     mimeType: "application/json",
-    privacy: "principal",
+    privacy: "workspace",
     lifecycle: "revisioned",
     resolve: ({ id }, { c, env }) => {
       const h = c.memory(env.workspaceIdentity);
