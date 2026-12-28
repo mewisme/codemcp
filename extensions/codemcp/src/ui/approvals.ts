@@ -172,9 +172,9 @@ export class Approvals {
     for (const l of this.listeners) l();
   }
 
-  /** Denies every request still pending (queued or on screen), e.g. when the workspace host disconnects or the lease is lost. */
+  /** Takes down every request still pending (queued or on screen) when the workspace host disconnects or the lease is lost. Nobody decided them. */
   cancelAll(): void {
-    for (const c of this.live) c.abort();
+    for (const c of this.live) c.abort(new ProtocolError("ApprovalDenied", "the window lost its workspace host while the approval request was open"));
   }
 
   handle(payload: unknown): Promise<Record<string, unknown>> {
@@ -191,7 +191,7 @@ export class Approvals {
     return run
       .then(
         (r) => { this.record(req, r["decision"] as "allowOnce" | "allowSession" | "deny"); return r; },
-        (e: unknown) => { this.record(req, e instanceof Error && /expired/.test(e.message) ? "expired" : "refused"); throw e; },
+        (e: unknown) => { this.record(req, e instanceof ProtocolError && e.code === "DeadlineExceeded" ? "expired" : "refused"); throw e; },
       )
       .finally(() => { this.live.delete(ac); if (this.byId.get(req.approvalId) === ac) this.byId.delete(req.approvalId); this.waiting.delete(key); this.bump(-1); });
   }
@@ -203,31 +203,28 @@ export class Approvals {
   withdraw(approvalId: string): boolean {
     const ac = this.byId.get(approvalId);
     if (ac === undefined) return false;
-    ac.abort();
+    ac.abort(new ProtocolError("Cancelled", "the approval request was cancelled"));
     return true;
   }
 
-  private check(req: ApprovalRequest): void {
-    const denied = (m: string): ProtocolError => new ProtocolError("ApprovalDenied", m);
-    if (this.d.now() >= req.expiresAtUnixMs) throw denied("the approval request expired");
+  /** Throws why the request cannot be decided any more. Only a person's answer is a denial, so each reason has a code of its own. */
+  private check(req: ApprovalRequest, signal: AbortSignal): void {
     const l = this.d.lease();
-    if (!l || l.generation !== req.generation || l.workspaceIdentity !== req.workspaceIdentity) throw denied("the request belongs to a workspace that is no longer active in this window");
+    if (!l || l.generation !== req.generation || l.workspaceIdentity !== req.workspaceIdentity) throw new ProtocolError("WorkspaceChanged", "the request belongs to a workspace that is no longer active in this window");
+    if (this.d.now() >= req.expiresAtUnixMs) throw new ProtocolError("DeadlineExceeded", "the approval request expired");
+    signal.throwIfAborted();
   }
 
   private async ask(req: ApprovalRequest, signal: AbortSignal): Promise<Record<string, unknown>> {
-    const cancelled = (): ProtocolError => new ProtocolError("ApprovalDenied", "the approval request was cancelled");
-    if (signal.aborted) throw cancelled();
-    this.check(req);
+    this.check(req, signal);
     if (!(await this.d.trusted())) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted; commands and edits are disabled");
-    if (signal.aborted) throw cancelled();
-    this.check(req); // the queue may have made us wait
-    const decision = await this.d.prompt(req, signal);
-    if (signal.aborted) throw cancelled(); // the host disconnected or the lease was lost while the surface was open
+    this.check(req, signal); // the queue may have made us wait
+    let decision: Decision;
     try {
-      this.check(req); // expiry or a handoff while the dialog was open invalidates the answer
-    } catch (e) {
-      this.d.log(`approval ${req.approvalId.slice(0, 8)} answered too late`);
-      throw e;
+      decision = await this.d.prompt(req, signal);
+    } finally {
+      // The host disconnected, the lease was lost or time ran out while the surface was open: that, and not what came of the surface, is the answer.
+      this.check(req, signal);
     }
     return { approvalId: req.approvalId, fingerprint: req.fingerprint, decision };
   }

@@ -48,6 +48,8 @@ function fake(over: Partial<PromptDeps> = {}) {
   };
   return { st, previews, prompt: createApprovalPrompt(deps) };
 }
+/** What a request CodeMCP refuses by itself ends with: nothing that reads like a person's denial. */
+const REFUSED = { code: "ApprovalDenied", message: expect.stringContaining("refused this automatically, not the user") as string };
 const signal = (): AbortSignal => new AbortController().signal;
 const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const decide = (choice: string): unknown => ({ type: "decide", choice });
@@ -100,7 +102,7 @@ describe("every request opens the page directly", () => {
   it("a page that cannot be opened denies (never allows) and says so", async () => {
     const a = fake();
     a.st.failOpen = true;
-    expect(await a.prompt(CMD(), signal())).toBe("deny");
+    await expect(a.prompt(CMD(), signal())).rejects.toMatchObject(REFUSED);
     expect(a.st.notes).toHaveLength(1);
     expect(a.st.notes[0]).toContain("could not be opened");
     expect(a.previews.size).toBe(0);
@@ -118,7 +120,7 @@ describe("every request opens the page directly", () => {
 
 describe("fail closed when the subject cannot be shown completely", () => {
   const denied = async (a: ReturnType<typeof fake>, req = EDIT()): Promise<void> => {
-    expect(await a.prompt(req, signal())).toBe("deny");
+    await expect(a.prompt(req, signal())).rejects.toMatchObject(REFUSED);
     expect(a.st.panels).toHaveLength(0);
     expect(a.st.notes).toHaveLength(1);
     expect(a.st.notes[0]).toContain(req.tool);
@@ -217,7 +219,7 @@ describe("fail closed when the subject cannot be shown completely", () => {
     await flush();
     a.st.fetch = async () => ({ ...GOOD, text: GOOD.text + "\n+more" });
     a.st.panels[0]?.post(decide("allowOnce"));
-    expect(await p).toBe("deny");
+    await expect(p).rejects.toMatchObject(REFUSED);
     expect(a.st.notes[0]).toContain("changed");
   });
 
@@ -227,7 +229,7 @@ describe("fail closed when the subject cannot be shown completely", () => {
     await flush();
     a.st.fetch = async () => ({ ...GOOD, stale: true });
     a.st.panels[0]?.post(decide("allowOnce"));
-    expect(await p).toBe("deny");
+    await expect(p).rejects.toMatchObject(REFUSED);
   });
 });
 
@@ -527,11 +529,10 @@ describe("Approvals with the prompt", () => {
     expect(f.previews.size).toBe(0);
   });
 
-  it("a failed subject fetch answers Deny through the gateway answer, never an allow", async () => {
+  it("a failed subject fetch is a refusal with its reason, never an answer", async () => {
     const f = fake();
     f.st.fetch = async () => { throw new Error("boom"); };
-    const r = await stack(f).handle(wire(EDIT()));
-    expect(r["decision"]).toBe("deny");
+    await expect(stack(f).handle(wire(EDIT()))).rejects.toMatchObject(REFUSED);
   });
 
   it("parseRequest still carries the subject and session scope", () => {

@@ -8,7 +8,7 @@
 //     open a read-only preview (which decides nothing); a decision counts only when it comes from the page opened for THIS
 //     request, while the request is still pending, unexpired and still the window's;
 //   - dismissing, closing, Escape, expiry, a handoff and a host disconnect are all Deny.
-import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
 import type { ApprovalRequest, Decision } from "./approvals.js";
 import type { RunApprovalInfo } from "./subagent.js";
 import { t } from "../i18n.js";
@@ -291,12 +291,15 @@ export interface PromptDeps {
   log(line: string): void;
 }
 
-/** Builds the `prompt` the {@link Approvals} queue calls, one request at a time. */
+/**
+ * Builds the `prompt` the {@link Approvals} queue calls, one request at a time. It rejects when CodeMCP refuses a request nobody
+ * could decide: `deny` is a person's answer only (or a request that lapsed, which the queue tells apart itself).
+ */
 export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, signal: AbortSignal) => Promise<Decision> {
-  const refuse = (req: ApprovalRequest, reason: string): Decision => {
+  const refuse = (req: ApprovalRequest, reason: string): never => {
     d.log(`approval ${req.approvalId.slice(0, 8)} denied: ${sanitizeDiagnostic(reason)}`);
     d.ui.notify(t("ui.approval_detail.codemcp_denied", { tool: req.tool, detail: sanitizeDiagnostic(reason) }));
-    return "deny";
+    throw new ProtocolError("ApprovalDenied", `CodeMCP refused this automatically, not the user: ${sanitizeDiagnostic(reason)}`);
   };
   return async (req, signal) => {
     const test = d.testDecision();

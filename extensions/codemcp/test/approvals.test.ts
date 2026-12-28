@@ -67,7 +67,7 @@ describe("Approvals", () => {
   it("refuses expired requests without ever prompting", async () => {
     const { a, st } = harness();
     st.now = 10_000;
-    await expect(a.handle(REQ())).rejects.toMatchObject({ code: "ApprovalDenied", message: expect.stringContaining("expired") });
+    await expect(a.handle(REQ())).rejects.toMatchObject({ code: "DeadlineExceeded", message: expect.stringContaining("expired") });
     expect(st.shown).toHaveLength(0);
   });
 
@@ -75,7 +75,7 @@ describe("Approvals", () => {
     for (const lease of [{ generation: 5, workspaceIdentity: "ws1:a" }, { generation: 4, workspaceIdentity: "ws1:b" }, undefined]) {
       const { a, st } = harness();
       st.lease = lease;
-      await expect(a.handle(REQ())).rejects.toMatchObject({ code: "ApprovalDenied" });
+      await expect(a.handle(REQ())).rejects.toMatchObject({ code: "WorkspaceChanged" });
       expect(st.shown).toHaveLength(0);
     }
   });
@@ -90,10 +90,37 @@ describe("Approvals", () => {
   it("discards an answer given after expiry or after the handoff happened under the open dialog", async () => {
     const late = harness();
     late.st.decide = async () => { late.st.now = 20_000; return "allowOnce"; };
-    await expect(late.a.handle(REQ())).rejects.toMatchObject({ code: "ApprovalDenied", message: expect.stringContaining("expired") });
+    await expect(late.a.handle(REQ())).rejects.toMatchObject({ code: "DeadlineExceeded", message: expect.stringContaining("expired") });
     const moved = harness();
     moved.st.decide = async () => { moved.st.lease = { generation: 5, workspaceIdentity: "ws1:a" }; return "allowOnce"; };
-    await expect(moved.a.handle(REQ())).rejects.toMatchObject({ code: "ApprovalDenied" });
+    await expect(moved.a.handle(REQ())).rejects.toMatchObject({ code: "WorkspaceChanged" });
+  });
+
+  it("says why a prompt that was taken down was not decided, whatever came of its surface", async () => {
+    const cases = [
+      // What the editor does when another window is activated: the lease goes, then every prompt is taken down.
+      { lease: "gone", now: 1000, take: "all", error: { code: "WorkspaceChanged" }, result: "refused" },
+      { lease: "held", now: 10_000, take: "none", error: { code: "DeadlineExceeded" }, result: "expired" },
+      { lease: "held", now: 1000, take: "all", error: { code: "ApprovalDenied", message: expect.stringContaining("lost its workspace host") as string }, result: "refused" },
+      { lease: "held", now: 1000, take: "one", error: { code: "Cancelled" }, result: "refused" },
+    ];
+    for (const surface of ["closes", "fails"]) {
+      for (const c of cases) {
+        const { a, st } = harness({
+          prompt: async () => {
+            // The surface is open now.
+            if (c.lease === "gone") st.lease = undefined;
+            st.now = c.now;
+            if (c.take === "all") a.cancelAll();
+            if (c.take === "one") a.withdraw("apr-1");
+            if (surface === "fails") throw new Error("the details could not be read");
+            return "deny";
+          },
+        });
+        await expect(a.handle(REQ()), `${surface} ${c.result}`).rejects.toMatchObject(c.error);
+        expect(a.history[0]?.result).toBe(c.result);
+      }
+    }
   });
 
   it("queues prompts one at a time in arrival order and counts what is pending", async () => {
@@ -134,7 +161,7 @@ describe("Approvals", () => {
     st.now = 3000;
     release();
     await p1;
-    await expect(p2).rejects.toMatchObject({ code: "ApprovalDenied" });
+    await expect(p2).rejects.toMatchObject({ code: "DeadlineExceeded" });
     expect(st.shown.map((r) => r.approvalId)).toEqual(["apr-1"]);
   });
 
