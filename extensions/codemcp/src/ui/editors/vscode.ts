@@ -31,7 +31,7 @@ export function parseEditorUri(uri: { scheme: string; authority: string; path: s
 
 export function editorPageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang: string): string {
   const title = escapeHtml(t("editor.shell.untitled"));
-  const body = `<div id="app" aria-busy="true"><p>${escapeHtml(t("common.loading"))}</p></div>`;
+  const body = `<div id="app"><p>${escapeHtml(t("common.loading"))}</p></div>`;
   const dev = webviewDevOrigin();
   if (dev !== undefined) return devPageHtml({ origin: dev, nonce, lang, title: t("editor.shell.untitled"), entry: "/src/webview/form-editor.tsx", body });
   const css = webview.asWebviewUri(uri("dist", "app", "assets", "form-editor.css"));

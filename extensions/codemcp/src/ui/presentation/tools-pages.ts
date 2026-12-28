@@ -168,7 +168,7 @@ export function skills(st: UiState): Block[] {
     ...skillRow(s),
     status: { label: t("presentation.pages.loaded"), tone: "ok", icon: "pass" },
   })), empty: { title: t("presentation.pages.no_skills_found"), text: t("presentation.pages.codemcp_looks_in_github_skills_claude") } });
-  if (st.skills.problems.length > 0) blocks.push({ t: "disclosure", summary: t("presentation.pages.skills_with_problems", { count: st.skills.problems.length }), blocks: [{ t: "rows", label: t("presentation.pages.problem"), items: st.skills.problems.map((p, i): Row => ({
+  if (st.skills.problems.length > 0) blocks.push({ t: "disclosure", id: "skills.problems", summary: t("presentation.pages.skills_with_problems", { count: st.skills.problems.length }), blocks: [{ t: "rows", label: t("presentation.pages.problem"), items: st.skills.problems.map((p, i): Row => ({
     id: `skill.bad.${i}`,
     icon: "warning",
     title: plain(p.location.split(/[\\/]/).pop() ?? p.location, 80),

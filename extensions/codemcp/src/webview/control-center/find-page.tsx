@@ -1,11 +1,12 @@
 // "Find a page": every page and section of the Control Center, searchable. With nothing typed it lists the five groups (and
 // opens one); typing matches pages and sections directly. cmdk gives arrow keys and Enter; Escape closes (the caller returns
-// focus to the button that opened it).
+// focus to the button that opened it), choosing an entry moves it to the title of the chosen page.
 import * as React from "react";
 import type { FindEntry, NavGroup } from "@/ui/presentation/blocks";
 import { t } from "@/lib/i18n";
 import { send } from "@/lib/bridge";
 import { Icon } from "@/components/app/icon";
+import { requestTitleFocus } from "@/components/app/press";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 
 /** Matching ignores case and Vietnamese marks, so "quyen" finds "Quyền". */
@@ -18,6 +19,7 @@ export function searchPages(find: FindEntry[], query: string): FindEntry[] {
 }
 
 export function goTo(e: Pick<FindEntry, "route" | "action" | "target">): void {
+  requestTitleFocus();
   send({ type: "navigate", route: e.route });
   if (e.action !== undefined) send(e.target !== undefined ? { type: "action", action: e.action, target: e.target } : { type: "action", action: e.action });
 }
@@ -32,14 +34,14 @@ function Entry({ value, icon, title, text, onSelect }: { value: string; icon: st
   );
 }
 
-export function FindPage({ nav, find, onClose, compact }: { nav: NavGroup[]; find: FindEntry[]; onClose: () => void; compact: boolean }) {
+export function FindPage({ nav, find, onClose, onChoose, compact }: { nav: NavGroup[]; find: FindEntry[]; /** Left without choosing. */ onClose: () => void; /** An entry was chosen: its page is on its way. */ onChoose: () => void; compact: boolean }) {
   const [query, setQuery] = React.useState("");
   const [group, setGroup] = React.useState<NavGroup["id"]>();
   const groupLabel = (id: NavGroup["id"]): string => nav.find((g) => g.id === id)?.label ?? "";
   const icon = (e: FindEntry): string => nav.flatMap((g) => g.items).find((i) => i.route === e.route)?.icon ?? nav.find((g) => g.id === e.group)?.icon ?? "file";
   const q = fold(query.trim());
   const matches = searchPages(find, query);
-  const open = (e: FindEntry): void => { goTo(e); onClose(); };
+  const open = (e: FindEntry): void => { goTo(e); onChoose(); };
   const inGroup = group === undefined ? [] : find.filter((e) => e.group === group && e.action === undefined && !e.id.includes("#"));
 
   return (

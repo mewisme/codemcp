@@ -77,8 +77,14 @@ export function App() {
     setFinding(false);
     requestAnimationFrame(() => searchRef.current?.focus());
   }, []);
-  // A route change (from a menu, a deep link or the command palette) leaves the index.
-  React.useEffect(() => setFinding(false), [route]);
+  // An entry of the index was chosen: the focus goes to the title of its page, also when that page was already the one behind it.
+  const chosen = React.useRef(false);
+  const leaveFind = React.useCallback(() => {
+    chosen.current = true;
+    setFinding(false);
+  }, []);
+  // Asking for a page (from a menu, the activity panel, a deep link or the command palette) leaves the index, also for the page already shown.
+  React.useEffect(() => setFinding(false), [route, snap?.page.visit]);
 
   React.useEffect(() => {
     if (route === undefined) return;
@@ -92,7 +98,9 @@ export function App() {
     // (toggle, save, refresh, row button) that keeps the same page: the reader stays where they are.
     const changed = shownRoute.current !== route;
     if (snap) shownRoute.current = route;
-    if (req === undefined || (req === "title" && !changed)) return;
+    const picked = chosen.current;
+    if (req !== undefined) chosen.current = false;
+    if (req === undefined || (req === "title" && !changed && !picked)) return;
     const target = req === "detail"
       ? document.querySelector<HTMLElement>("[aria-label][data-detail] h3, [data-detail] h2, [data-detail] h3")
       : null;
@@ -125,7 +133,7 @@ export function App() {
           <main id="main" aria-labelledby="page-title" className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>
             <div className="cc-content-inner">
               <PageHeading title={page.title} head={page.head} titleRef={title} />
-              <Blocks blocks={page.blocks} />
+              <Blocks key={page.route} blocks={page.blocks} />
             </div>
           </main>
           <div role="status" aria-live="polite" className={cn("cc-toast", !notice && "sr-only", notice?.level === "error" && TONE_TEXT.error)}>
@@ -144,10 +152,10 @@ export function App() {
         <main id="main" aria-labelledby="page-title"
           className={cn("cc-content", `page-${page.route.replace(/\./g, "-")}`)}>
           <div className="cc-content-inner">
-            {finding ? <FindPage nav={shell.nav} find={shell.find} onClose={closeFind} compact={compact} /> : null}
+            {finding ? <FindPage nav={shell.nav} find={shell.find} onClose={closeFind} onChoose={leaveFind} compact={compact} /> : null}
             <div className="contents" hidden={finding}>
               <PageHeading title={page.title} head={page.head} titleRef={title} onSaveSlot={setSaveSlot} />
-              <SaveSlot.Provider value={saveSlot}><WantedRow.Provider value={page.focus}><Blocks blocks={page.blocks} /></WantedRow.Provider></SaveSlot.Provider>
+              <SaveSlot.Provider value={saveSlot}><WantedRow.Provider value={page.focus}><Blocks key={page.route} blocks={page.blocks} /></WantedRow.Provider></SaveSlot.Provider>
             </div>
           </div>
         </main>

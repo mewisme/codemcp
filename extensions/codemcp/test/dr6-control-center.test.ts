@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DialogHostMessage } from "../src/ui/dialog-types.js";
 import { PageDialogs, type DialogSurface } from "../src/ui/page-dialogs.js";
-import { ControlCenter } from "../src/ui/control-center.js";
+import { ControlCenter, pageHtml } from "../src/ui/control-center.js";
 import { draftBlocks, placeDrafts } from "../src/ui/editors/drafts-block.js";
 import type { DraftSummary } from "../src/ui/editors/service.js";
 import type { Block, Item } from "../src/ui/presentation/blocks.js";
@@ -235,5 +235,92 @@ describe("a route an earlier version stored", () => {
       await tick();
       expect(JSON.stringify(host.posted), route).toContain('"route":"overview","title"');
     }
+  });
+});
+
+describe("the tab a page is shown in", () => {
+  const nothing = { dispose() {} };
+  const rig = (trace: object = {}, kind?: "detail") => {
+    const center = new ControlCenter({
+      store: { watch: () => ({ set() {}, dispose() {} }), onDidChange: () => nothing, fetch: async () => undefined, state: () => state() },
+      extensionUri: {}, log: () => undefined, forms: { resolve: async () => undefined }, trace,
+      editors: { draftsFor: () => [], allDrafts: () => [] }, telegram: { pairing: () => undefined, watchPairing: () => nothing },
+    } as never, kind);
+    host.visible = true;
+    host.posted.length = 0;
+    return center;
+  };
+  const oldTab = () => {
+    let disposed = 0;
+    return {
+      gone: () => disposed,
+      panel: {
+        visible: true, title: "", reveal: () => undefined, dispose: () => { disposed++; }, onDidDispose: () => nothing, onDidChangeViewState: () => nothing,
+        webview: { cspSource: "x", html: "", asWebviewUri: (u: unknown) => u, postMessage: async (m: unknown) => { host.posted.push(m); return true; }, onDidReceiveMessage: () => nothing },
+      } as never,
+    };
+  };
+  const pages = (): { route: string; visit: number }[] => host.posted.flatMap((m) => ((m as { type: string }).type === "state" ? [(m as { page: { route: string; visit: number } }).page] : []));
+
+  it("keeps its section when an older tab is restored beside it, and closes the older one", async () => {
+    const center = rig();
+    center.open("authentication");
+    const old = oldTab();
+    await center.deserializeWebviewPanel(old.panel, { route: "diagnostics" });
+    host.posted.length = 0;
+    host.receive!({ type: "ready" });
+    await tick();
+    expect(old.gone()).toBe(1);
+    expect(pages().map((p) => p.route)).toEqual(["authentication"]);
+  });
+
+  it("restores the saved section when no tab is open", async () => {
+    const center = rig();
+    const old = oldTab();
+    await center.deserializeWebviewPanel(old.panel, { route: "diagnostics" });
+    center.open();
+    await tick();
+    expect(old.gone()).toBe(0);
+    expect(pages().at(-1)?.route).toBe("diagnostics");
+  });
+
+  it("counts each time a page is asked for, also the one already shown, and no redraw", async () => {
+    const center = rig();
+    center.open("overview");
+    await center.receive({ type: "ready" });
+    await tick();
+    const first = pages().at(-1)!.visit;
+    await center.receive({ type: "ready" });
+    await tick();
+    expect(pages().at(-1)!.visit).toBe(first);
+    await center.receive({ type: "navigate", route: "overview" });
+    await tick();
+    expect(pages().at(-1)).toMatchObject({ route: "overview", visit: first + 1 });
+  });
+
+  it("tells a known form that its save was refused, and nothing about an unknown one", async () => {
+    const center = rig();
+    center.open("settings");
+    host.posted.length = 0;
+    const save = { type: "form.submit", schemaVersion: 1, revision: "r", mode: "all", changes: { nope: { base: "0", value: 1e10 } } };
+    await center.receive({ ...save, formId: "settings.logs" });
+    await center.receive({ ...save, formId: "settings.unknown" });
+    const answers = host.posted.filter((m) => (m as { type: string }).type === "form.result");
+    expect(answers).toEqual([expect.objectContaining({ formId: "settings.logs", ok: false, applied: [], fieldErrors: {} })]);
+    expect(center.counters().ccDropped).toBe(2);
+  });
+
+  it("shows only a call on the details tab, and closing it stops following that call", () => {
+    const calls: unknown[] = [];
+    const detail = rig({ open: (id: string) => calls.push(["open", id]), select: (id: unknown) => calls.push(["select", id]), view: () => ({ rows: [] }) }, "detail");
+    detail.open("tools.call", "span1");
+    detail.open("overview", "x");
+    detail.dispose();
+    expect(calls).toEqual([["open", "span1"], ["select", undefined]]);
+  });
+
+  it("is not marked busy: what is drawn into it later, notices included, would be too", () => {
+    const uri = (...p: string[]) => p.join("/") as never;
+    expect(pageHtml({ cspSource: "x", asWebviewUri: (u: unknown) => u } as never, uri, "N")).not.toContain("aria-busy");
   });
 });

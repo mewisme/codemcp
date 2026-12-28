@@ -85,9 +85,10 @@ export interface TelegramPairingSource {
   watchPairing(): { dispose(): void };
 }
 
+/** The page marks its own loading view as busy; the shell must not, or everything drawn into it later would stay in a busy tree. */
 export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang = "en"): string {
   const dev = webviewDevOrigin();
-  if (dev !== undefined) return devPageHtml({ origin: dev, nonce, lang, title: t("ui.control_center.codemcp_control_center"), entry: "/src/webview/control-center.tsx", body: `<div id="app" aria-busy="true"><p>${escapeHtml(t("common.loading"))}</p></div>` });
+  if (dev !== undefined) return devPageHtml({ origin: dev, nonce, lang, title: t("ui.control_center.codemcp_control_center"), entry: "/src/webview/control-center.tsx", body: `<div id="app"><p>${escapeHtml(t("common.loading"))}</p></div>` });
   const css = webview.asWebviewUri(uri("dist", "app", "assets", "control-center.css"));
   const js = webview.asWebviewUri(uri("dist", "app", "control-center.js"));
   // Local assets only: the page needs no network, no eval and no inline script. Style nonce covers the few libraries that add a <style> element.
@@ -95,7 +96,7 @@ export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewU
   return `<!doctype html>
 <html lang="${escapeHtml(lang)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(t("ui.control_center.codemcp_control_center"))}</title><link rel="stylesheet" href="${css}"></head>
-<body><div id="app" aria-busy="true"><p>${escapeHtml(t("common.loading"))}</p></div>
+<body><div id="app"><p>${escapeHtml(t("common.loading"))}</p></div>
 <script nonce="${nonce}" type="module" src="${js}"></script></body></html>`;
 }
 
@@ -135,6 +136,9 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private saved: (SavedObject & { seq: number; row?: string; sent?: true }) | undefined;
   private savedSeq = 0;
 
+  /** Counts the times a page was asked for, also the one already shown: the page leaves "Find a page" for each. */
+  private visits = 0;
+
   /** Shows what an editor saved and moves focus to its row. The person's filters are left as they are. */
   reveal(route: Route, tab?: string, id?: string): void {
     if (id !== undefined && this.kind === "main") this.saved = { route, ...(tab !== undefined ? { tab } : {}), id, seq: ++this.savedSeq };
@@ -173,6 +177,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       if (isRoute(route) && !isDetailRoute(route)) {
         if (route !== this.route || (isAuthTab(target) && target !== this.view.authTab)) this.forgetSavedToken();
         this.route = route;
+        this.visits++;
       }
     }
     if (this.route === "connections" && isConnTab(target)) this.view = { ...this.view, connTab: target };
@@ -195,9 +200,10 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** Restores the tab after a window reload: only the section is remembered, nothing else is stored in the page. */
   deserializeWebviewPanel(panel: vscode.WebviewPanel, state: unknown): Thenable<void> {
+    // A tab opened since then stays as it is: the old one's section must not replace what it shows.
+    if (this.panel) { panel.dispose(); return Promise.resolve(); }
     const route: unknown = typeof state === "object" && state !== null ? Reflect.get(state, "route") : undefined;
     if (isRoute(route) && !isDetailRoute(route)) this.route = route;
-    if (this.panel) { panel.dispose(); return Promise.resolve(); }
     try {
       panel.webview.options = this.options();
       this.attach(panel);
@@ -328,6 +334,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const tab = route === "connections" ? view.connTab : route === "authentication" ? view.authTab : route === "subagent" ? view.subagentTab : route === "capabilities" ? view.capTab : undefined;
     if (this.kind === "main") placeDrafts(page.blocks, draftBlocks(this.d.editors.draftsFor(route, tab), this.d.editors.allDrafts(), Date.now(), view.draftsPage));
     if (focus) page.focus = focus;
+    page.visit = this.visits;
     const sig = JSON.stringify([shell, page]);
     if (!force && sig === this.lastSig) return;
     this.lastSig = sig;
@@ -351,6 +358,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (isDetailRoute(route)) return;
     if (this.kind === "detail") { this.d.openMain?.(route); return; }
     this.route = route;
+    this.visits++;
     this.forgetSavedToken();
     this.view = { ...this.view, draftsPage: undefined };
     this.show();

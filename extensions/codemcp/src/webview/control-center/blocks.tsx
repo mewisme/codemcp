@@ -236,16 +236,21 @@ function Countdown({ label, expiresAtMs }: { label: string; expiresAtMs: number 
 
 function SearchBox({ s }: { s: SearchField }) {
   const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // The message names no page: sent after leaving, it would filter the page opened next.
+  React.useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <Input type="search" data-key="search" autoComplete="off" spellCheck={false} defaultValue={s.value} aria-label={s.label} placeholder={s.placeholder ?? s.label}
       onChange={(e) => { const v = e.currentTarget.value; clearTimeout(timer.current); timer.current = setTimeout(() => send({ type: "filter", value: v.slice(0, 64) }), 250); }} />
   );
 }
 
+const foldId = (b: Extract<Block, { t: "disclosure" }>): string => b.id ?? b.summary;
+
 function Disclosure({ b }: { b: Extract<Block, { t: "disclosure" }> }) {
-  const [open, setOpen] = React.useState(() => (b.open === true && !folded.has(`closed:${b.summary}`)) || folded.has(`open:${b.summary}`));
+  const id = foldId(b);
+  const [open, setOpen] = React.useState(() => (b.open === true && !folded.has(`closed:${id}`)) || folded.has(`open:${id}`));
   return (
-    <Collapsible open={open} onOpenChange={(o) => { setOpen(o); folded.delete(`open:${b.summary}`); folded.delete(`closed:${b.summary}`); folded.add(`${o ? "open" : "closed"}:${b.summary}`); }} className="cc-disclosure">
+    <Collapsible open={open} onOpenChange={(o) => { setOpen(o); folded.delete(`open:${id}`); folded.delete(`closed:${id}`); folded.add(`${o ? "open" : "closed"}:${id}`); }} className="cc-disclosure">
       <div className="cc-disclosure-line">
         <CollapsibleTrigger className={cn("cc-disclosure-trigger", (b.icon !== undefined || b.text !== undefined || b.status !== undefined) && "cc-disclosure-row")} data-key={`disclosure:${b.summary}`}>
           {b.icon !== undefined || b.text !== undefined || b.status !== undefined ? (
@@ -409,8 +414,24 @@ const isRowList = (b: Block): boolean => b.t === "rows" || (b.t === "disclosure"
 /** What may sit between two such lists without ending the shared columns: each spans the whole width. */
 const RIDES: Partial<Record<Block["t"], true>> = { heading: true, text: true, card: true, banner: true, buttons: true };
 
+/**
+ * One key per block. A block that remembers something the reader opened is named by what it is, so a redraw that adds or removes
+ * a block before it cannot hand that state to another one; the rest are counted by kind (their labels may change while in use).
+ */
+function blockKeys(blocks: Block[]): string[] {
+  const seen = new Map<string, number>();
+  return blocks.map((b) => {
+    const name = b.t === "disclosure" ? `disclosure:${foldId(b)}` : b.t === "pre" || b.t === "source" ? `${b.t}:${b.label}` : b.t;
+    const n = seen.get(name) ?? 0;
+    seen.set(name, n + 1);
+    return `${name}:${n}`;
+  });
+}
+
 export function Blocks({ blocks }: { blocks: Block[] }) {
   const out: React.ReactNode[] = [];
+  const keys = blockKeys(blocks);
+  let wrappers = 0;
   for (let i = 0; i < blocks.length; ) {
     // Sibling sections of rows are wrapped together, from the first heading or list to the last list, so their columns line up.
     let end = i;
@@ -422,12 +443,12 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
       }
     }
     if (lists < 2) {
-      out.push(<BlockView key={i} b={blocks[i]!} />);
+      out.push(<BlockView key={keys[i]} b={blocks[i]!} />);
       i++;
       continue;
     }
     const start = i;
-    out.push(<div key={`g${start}`} className="cc-row-groups">{blocks.slice(start, end).map((b, k) => <BlockView key={start + k} b={b} />)}</div>);
+    out.push(<div key={`g${wrappers++}`} className="cc-row-groups">{blocks.slice(start, end).map((b, k) => <BlockView key={keys[start + k]} b={b} />)}</div>);
     i = end;
   }
   return <>{out}</>;

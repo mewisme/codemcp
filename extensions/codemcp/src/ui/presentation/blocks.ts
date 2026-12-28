@@ -113,7 +113,8 @@ export type Block =
   | { t: "settingsGroups"; query: string; /** The search box: drawn in the same card as the category list. */ head: Block[]; groups: { id: string; title: string; forms: ResolvedForm[]; /** Shown under the group's forms while it is the open category. */ blocks?: Block[] }[] }
   | { t: "facts"; items: { k: string; v: string }[] }
   | { t: "buttons"; label: string; items: Button[]; layout?: "equal" | "related" | "fluid"; /** Maintenance actions, folded at the end. */ menu?: Button[] }
-  | { t: "disclosure"; summary: string; blocks: Block[]; open?: boolean; /** An action on the same line as the summary. */ aside?: Button; /** With any of these the summary is drawn as a list row (tile, second line, state at the right). */ icon?: string; text?: string; status?: Badge }
+  /** `id` keeps the fold itself when its summary changes (a count in it). */
+  | { t: "disclosure"; id?: string; summary: string; blocks: Block[]; open?: boolean; /** An action on the same line as the summary. */ aside?: Button; /** With any of these the summary is drawn as a list row (tile, second line, state at the right). */ icon?: string; text?: string; status?: Badge }
   | { t: "filters"; label: string; /** Drawn as section tabs (a line under the active one) instead of filter chips: the choices are pages, not a filter. */ tabs?: true; items: { label: string; count?: number; action: ActionId; target: string; active: boolean }[]; /** Commands of the open tab, at the other end of the tab line. */ actions?: Button[]; /** Rarer commands of the open tab, folded under one button. */ menu?: Button[] }
   | { t: "steps"; label: string; items: string[]; bullets?: boolean }
   /** Preformatted plain text (a result, a reply): drawn as text, never as markup; the host has already neutralised control characters. */
@@ -175,8 +176,11 @@ export interface PageHead {
   status?: Badge;
   note?: string;
 }
-/** `focus` asks the page to move to one listed row (`data-id`); a new `seq` asks again. */
-export interface Page { route: Route; title: string; blocks: Block[]; head?: PageHead; focus?: { row: string; seq: number } }
+/**
+ * `focus` asks the page to move to one listed row (`data-id`); a new `seq` asks again. `visit` grows each time the page was asked
+ * for, also when it is the one already shown.
+ */
+export interface Page { route: Route; title: string; blocks: Block[]; head?: PageHead; focus?: { row: string; seq: number }; visit?: number }
 
 export interface Shell {
   headline: string;

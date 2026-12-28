@@ -6,6 +6,8 @@ import { send } from "@/lib/bridge";
 let lastClick = 0;
 type FocusRequest = "title" | "detail" | undefined;
 let focusRequest: FocusRequest;
+/** The next snapshot moves the focus to the page title, as for a pressed button that opens a page. */
+export const requestTitleFocus = (): void => { focusRequest = "title"; };
 export const takeFocusRequest = (): FocusRequest => { const r = focusRequest; focusRequest = undefined; return r; };
 
 export function press(b: Button): void {

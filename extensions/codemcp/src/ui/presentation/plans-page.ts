@@ -146,7 +146,7 @@ function commentBlocks(st: UiState, d: PlanDetail): Block[] {
     { t: "rows", label: t("presentation.plans_page.comments"), items: open.map(row), empty: { title: t("presentation.plans_page.no_comments"), text: t("presentation.plans_page.comments_are_read_by_the_agent_with_the_plan") } },
   ];
   const resolved = comments.filter((c) => c.resolved);
-  if (resolved.length > 0) blocks.push({ t: "disclosure", summary: `${t("presentation.plans_page.resolved")} · ${resolved.length}`, blocks: [{ t: "rows", label: t("presentation.plans_page.resolved"), items: resolved.map(row) }] });
+  if (resolved.length > 0) blocks.push({ t: "disclosure", id: "plan.resolved", summary: `${t("presentation.plans_page.resolved")} · ${resolved.length}`, blocks: [{ t: "rows", label: t("presentation.plans_page.resolved"), items: resolved.map(row) }] });
   return blocks;
 }
 
@@ -156,7 +156,7 @@ function ledgerTab(st: UiState, d: PlanDetail, actions: Block[]): Block[] {
   const blocks: Block[] = [];
   if (d.status.line !== "") blocks.push({ t: "text", text: plain(d.status.line, 300) });
   if (d.lint.errors.length > 0) blocks.push({ t: "banner", tone: "error", icon: "error", title: t("presentation.plans_page.the_plan_cannot_be_submitted_as_it_is"), text: t("presentation.plans_page.fix_these_first") }, { t: "steps", label: t("presentation.plans_page.errors"), bullets: true, items: d.lint.errors.map((f) => plain(`${f.code}: ${f.message}`, 300)) });
-  if (d.lint.warnings.length > 0) blocks.push({ t: "disclosure", summary: t("presentation.plans_page.warnings_value", { value: d.lint.warnings.length }), open: d.lint.errors.length === 0, blocks: [{ t: "steps", label: t("presentation.plans_page.warnings"), bullets: true, items: d.lint.warnings.map((f) => plain(`${f.code}: ${f.message}`, 300)) }] });
+  if (d.lint.warnings.length > 0) blocks.push({ t: "disclosure", id: "plan.warnings", summary: t("presentation.plans_page.warnings_value", { value: d.lint.warnings.length }), open: d.lint.errors.length === 0, blocks: [{ t: "steps", label: t("presentation.plans_page.warnings"), bullets: true, items: d.lint.warnings.map((f) => plain(`${f.code}: ${f.message}`, 300)) }] });
   blocks.push(...commentBlocks(st, d), ...actions);
   blocks.push({ t: "heading", text: t("presentation.plans_page.open_items"), level: 2 });
   blocks.push({ t: "rows", label: t("presentation.plans_page.open_items"), items: l.openItems.map((x): Row => ({
@@ -191,9 +191,9 @@ function ledgerTab(st: UiState, d: PlanDetail, actions: Block[]): Block[] {
       ...(status ? { status } : {}),
     };
   }), empty: { title: t("presentation.plans_page.no_steps_yet"), text: t("presentation.plans_page.the_steps_are_the_ledger_s_canonical_list_of_work") } });
-  if (l.risks.length > 0) blocks.push({ t: "disclosure", summary: `${t("presentation.plans_page.risks")} · ${l.risks.length}`, blocks: [{ t: "rows", label: t("presentation.plans_page.risks"), items: l.risks.map((k, i): Row => ({ id: `risk.${i}`, title: plain(k.risk, 300), text: `${t("presentation.plans_page.mitigation_or_rollback")}: ${plain(k.mitigation, 300)}` })) }] });
-  if (l.assumptions.length > 0) blocks.push({ t: "disclosure", summary: `${t("presentation.plans_page.assumptions")} · ${l.assumptions.length}`, blocks: [{ t: "rows", label: t("presentation.plans_page.assumptions"), items: l.assumptions.map((x, i): Row => ({ id: `assumption.${i}`, lead: plain(x.tag, 4), title: plain(x.text, 300) })) }] });
-  if (l.sources.length > 0) blocks.push({ t: "disclosure", summary: `${t("presentation.plans_page.sources")} · ${l.sources.length}`, blocks: [{ t: "rows", label: t("presentation.plans_page.sources"), items: l.sources.map((x, i): Row => ({ id: `source.${i}`, lead: plain(x.tag, 4), title: plain(x.url, 200), text: `${t("presentation.plans_page.read_on")} ${plain(x.readOn, 20)} · ${plain(x.supports, 200)}` })) }] });
+  if (l.risks.length > 0) blocks.push({ t: "disclosure", id: "plan.risks", summary: `${t("presentation.plans_page.risks")} · ${l.risks.length}`, blocks: [{ t: "rows", label: t("presentation.plans_page.risks"), items: l.risks.map((k, i): Row => ({ id: `risk.${i}`, title: plain(k.risk, 300), text: `${t("presentation.plans_page.mitigation_or_rollback")}: ${plain(k.mitigation, 300)}` })) }] });
+  if (l.assumptions.length > 0) blocks.push({ t: "disclosure", id: "plan.assumptions", summary: `${t("presentation.plans_page.assumptions")} · ${l.assumptions.length}`, blocks: [{ t: "rows", label: t("presentation.plans_page.assumptions"), items: l.assumptions.map((x, i): Row => ({ id: `assumption.${i}`, lead: plain(x.tag, 4), title: plain(x.text, 300) })) }] });
+  if (l.sources.length > 0) blocks.push({ t: "disclosure", id: "plan.sources", summary: `${t("presentation.plans_page.sources")} · ${l.sources.length}`, blocks: [{ t: "rows", label: t("presentation.plans_page.sources"), items: l.sources.map((x, i): Row => ({ id: `source.${i}`, lead: plain(x.tag, 4), title: plain(x.url, 200), text: `${t("presentation.plans_page.read_on")} ${plain(x.readOn, 20)} · ${plain(x.supports, 200)}` })) }] });
   blocks.push({ t: "disclosure", summary: t("presentation.plans_page.history"), blocks: [eventsBlock(st, d)] });
   return blocks;
 }
