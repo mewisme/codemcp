@@ -52,7 +52,9 @@ interface Destination { key: string; label: string; file: string; target: EditTa
 
 const KEYS = ["destination", "id", "transport", "url", "command", "args", "auth", "authName", "credentialRef"];
 const AUTHS: Record<McpTransport, readonly McpAuth[]> = { stdio: ["none", "env"], streamableHttp: ["none", "bearer", "header", "oauth"] };
-const AUTH_NAME = /^[A-Za-z_][A-Za-z0-9_-]{0,127}$/;
+/** The gateway's rules for these names (`capability-config` `env_name` and `header_name`). */
+const VARIABLE_NAME = /^[A-Za-z_()][A-Za-z0-9_()]{0,127}$/;
+const HEADER_NAME = /^(?!mcp-|(?:host|content-length|content-type|transfer-encoding|connection|accept|origin|cookie)$)[a-z0-9_-]{1,64}$/i;
 /** The gateway's limit (`capability-config` `MAX_ARGS`); a longer list may still be opened, to be shortened. */
 const MAX_ARGS = 64;
 const MAX_DRAFT_ARGS = 1024;
@@ -171,7 +173,8 @@ export function createMcpServerAdapter(d: McpServerDeps): EditorAdapter<McpServe
     else need("command", draft.command, true, "");
     if (draft.transport === "stdio" && draft.args.length > MAX_ARGS) errors["args"] = t("editor.mcp.too_many_args", { max: MAX_ARGS });
     if (mode === "create" && draft.auth !== "none") {
-      if (draft.auth === "header" || draft.auth === "env") need("authName", draft.authName, AUTH_NAME.test(draft.authName), t("capabilities.add.name_invalid"));
+      if (draft.auth === "header") need("authName", draft.authName, HEADER_NAME.test(draft.authName), t("editor.mcp.header_name_invalid"));
+      if (draft.auth === "env") need("authName", draft.authName, VARIABLE_NAME.test(draft.authName), t("editor.mcp.variable_name_invalid"));
       need("credentialRef", draft.credentialRef, CREDENTIAL_REF.test(draft.credentialRef), t("capabilities.add.name_invalid"));
     }
     return { errors, missing };

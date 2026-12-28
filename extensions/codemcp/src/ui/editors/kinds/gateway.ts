@@ -1,6 +1,6 @@
 // The custom gateway template editor: a name, a protocol and a base URL, saved without any key. No vscode import.
 import { t } from "../../../i18n.js";
-import { FAMILIES, FAMILY_LABEL, faultText, validateBaseUrl, type Family, type Template } from "../../model-api.js";
+import { FAMILIES, FAMILY_LABEL, faultText, validateBaseUrl, validateName, type Family, type Template } from "../../model-api.js";
 import type { ModelApiFlowDeps } from "../../model-api-flow.js";
 import { normalizedUrl, providersOf, saveTemplate } from "../../profile-flow.js";
 import { shown } from "../../oauth-consent.js";
@@ -19,9 +19,14 @@ export interface GatewayPageData {
   revision: string;
 }
 
+/** A key after its usual prefix. Words joined by dashes (`sk-telecom-gateway`) are a name: a key has digits or both letter cases. */
+const holdsKey = (v: string): boolean =>
+  [...v.matchAll(/\b(?:sk|key|ghp|gho|xox[abp])[-_]([\w-]{12,})/gi)].some(([, rest = ""]) => /\d/.test(rest) || (/[a-z]/.test(rest) && /[A-Z]/.test(rest)));
+
 /** Keys and passwords must never reach a draft: they are only typed into a masked dialog. */
 export const holdsSecret = (v: string): boolean =>
-  /\b(?:sk|key|ghp|gho|xox[abp])[-_][\w-]{12,}|\bAIza[\w-]{20,}|\bBearer\s+\S{8,}/i.test(v)
+  holdsKey(v)
+  || /\bAIza[\w-]{20,}|\bBearer\s+\S{8,}/i.test(v)
   || /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*@/i.test(v.trim())
   || /[?&#](?:api[-_]?key|key|token|secret|password|access[-_]?token)=/i.test(v);
 
@@ -95,11 +100,13 @@ export function createGatewayAdapter(d: ModelApiFlowDeps & Pick<EditorAdapter, "
       return { label: text.label, family: family as Family, baseUrl: text.baseUrl };
     },
     describe(draft) {
+      const name = validateName(draft.label);
       const bad = validateBaseUrl(draft.baseUrl);
       return {
         primary: t("editor.gateway.save"),
-        disabled: draft.label.trim() === "" || bad !== undefined,
-        ...(draft.baseUrl !== "" && bad !== undefined ? { errors: { baseUrl: bad } } : {}),
+        disabled: name !== undefined || bad !== undefined,
+        // A field still empty is not a mistake yet.
+        errors: { ...(draft.label.trim() !== "" && name !== undefined ? { label: name } : {}), ...(draft.baseUrl !== "" && bad !== undefined ? { baseUrl: bad } : {}) },
         footnote: t("editor.gateway.footnote"),
       };
     },

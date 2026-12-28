@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAFT_TTL_MS } from "../src/ui/editors/drafts.js";
 import { REVIEW_ARM_MS } from "../src/ui/editors/session.js";
+import { decodeEditorMessage, DRAFT_LIMIT } from "../src/ui/editors/protocol.js";
+import { t as say } from "../src/i18n.js";
 import { draftBlocks } from "../src/ui/editors/drafts-block.js";
 import { edit, FakeAdapter, gate, rig, tab } from "./support/editors.js";
 
@@ -31,6 +33,21 @@ describe("a form editor's draft", () => {
     expect(r.adapter.writes).toEqual([]);
     expect(t.last().primary.disabled).toBe(true);
     expect(JSON.stringify(t.states)).not.toContain("sk-secret");
+  });
+
+  it("says that a too large change is not kept, and writes nothing until a smaller one comes", async () => {
+    const r = rig();
+    const { session, tab: t } = await r.open();
+    await edit(session, 1, "kept");
+    const rev = session.state().rev;
+    await session.handle(decodeEditorMessage({ type: "editor.draft", seq: 2, rev, draft: { name: "x".repeat(DRAFT_LIMIT), note: "" } }) as never);
+    expect(t.last()).toMatchObject({ banner: { tone: "error", title: say("editor.shell.draft_too_large") }, primary: { disabled: true } });
+    await session.submit(false);
+    expect(r.adapter.writes).toEqual([]);
+    await edit(session, 3, "short");
+    expect(t.last().banner).toBeUndefined();
+    await session.submit(false);
+    expect(r.adapter.writes).toEqual([{ name: "short", note: "" }]);
   });
 
   it("is kept for half an hour after its tab closed, then dropped", async () => {
@@ -183,6 +200,26 @@ describe("review, conflict and submit", () => {
     await session.handle({ type: "editor.resolve", how: "rebase" });
     expect(t.last().status).toBe("conflict");
     r.clock.now += REVIEW_ARM_MS;
+    await session.handle({ type: "editor.resolve", how: "rebase" });
+    expect(t.last().status).toBe("editing");
+  });
+
+  it("takes no answer to a comparison that was replaced just before it", async () => {
+    const r = rig();
+    const { session, tab: t } = await r.open();
+    await edit(session, 1, "mine");
+    r.adapter.saved = { name: "theirs", note: "" };
+    r.adapter.revision++;
+    await session.submit(false);
+    r.clock.now += REVIEW_ARM_MS;
+    r.adapter.external({ name: "newer", note: "" });
+    await flush();
+    await session.handle({ type: "editor.resolve", how: "rebase" });
+    expect(t.last()).toMatchObject({ status: "conflict", conflict: { rows: [{ current: "newer" }] } });
+    r.clock.now += REVIEW_ARM_MS;
+    // Read again without a change: the same comparison stays answerable.
+    r.adapter.changed();
+    await flush();
     await session.handle({ type: "editor.resolve", how: "rebase" });
     expect(t.last().status).toBe("editing");
   });

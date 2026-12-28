@@ -7,7 +7,7 @@ import { askKey, createProfile, providersOf, removeProfile, removeTemplate, retr
 import { ProtocolError } from "@codemcp/protocol";
 import { endpointKey, withResource } from "../src/ui/resource-lock.js";
 import { parseEndpoints } from "../src/ui/model-api.js";
-import { createGatewayAdapter } from "../src/ui/editors/kinds/gateway.js";
+import { createGatewayAdapter, type GatewayDraft } from "../src/ui/editors/kinds/gateway.js";
 import { createProfileAdapter, type ProfileFormDraft } from "../src/ui/editors/kinds/profile.js";
 import type { EditorAdapter, Loaded, Outcome } from "../src/ui/editors/adapter.js";
 import type { EditorTarget } from "../src/ui/editors/protocol.js";
@@ -702,6 +702,24 @@ describe("the profile editor", () => {
     expect(adapter.decode(draft)).toEqual(draft);
     for (const bad of [{ ...draft, key: SECRET }, { ...draft, name: SECRET }, { ...draft, baseUrl: "https://me:pw@host.example/v1" }, { ...draft, baseUrl: "https://host.example/v1?api_key=abc" }]) expect(adapter.decode(bad)).toBeUndefined();
   });
+  it("takes a provider whose id or address only looks like the start of a key", () => {
+    const adapter = createProfileAdapter({ ...rig().d, openGateway: async () => undefined });
+    const draft = { templateId: "sk-telecom-gateway", name: "sk-telecom-gateway", baseUrl: "https://key-vault-gateway-prod.example.com", timeoutSeconds: "" };
+    expect(adapter.decode(draft)).toEqual(draft);
+    const letters = "abcdefghijklmnop";
+    for (const key of [`sk-proj-${letters}7`, `sk-${letters.toUpperCase()}${letters}`, `ghp_${letters}1234`, `xoxb-123456789012-${letters}`, `AIza${letters}${letters}`]) {
+      for (const field of ["name", "baseUrl"]) expect(adapter.decode({ ...draft, [field]: key }), `${field} ${key}`).toBeUndefined();
+    }
+    expect(adapter.decode({ ...draft, templateId: "not an id" })).toBeUndefined();
+  });
+  it("names a second profile of a provider with the longest name within the gateway's limit", async () => {
+    const label = "L".repeat(64);
+    const r = rig({ endpoints: { ...ENDPOINTS, endpoints: [{ ...ENDPOINT, id: "lab" }], templates: [{ ...LAB, label }] } });
+    r.script.choices.push(r.pick(t("editor.profile.create_without_key")));
+    await profileEditor(r, { scope: "lab" }).submit({});
+    const sent = r.calls.find((c) => c[0] === "model.endpoint.upsert")![1]["endpoint"] as Json;
+    expect(sent["label"]).toBe(`${"L".repeat(62)} 2`);
+  });
   it("reviews a move, then removes the keys and asks for them again instead of forwarding them", async () => {
     const r = rig();
     r.stored.set(keyOfAccount("openai", "main"), SECRET);
@@ -735,6 +753,21 @@ describe("the profile editor", () => {
 describe("the gateway editor", () => {
   const gateway = (r: ReturnType<typeof rig>, target: EditorTarget = {}) => editor(r, createGatewayAdapter(r.d), target);
 
+  it("marks a name or address the gateway would refuse, in the gateway and the profile form", async () => {
+    const url = (bytes: number): string => `https://a.example/${"p".repeat(bytes - 18)}`;
+    const own = createGatewayAdapter(rig().d);
+    const profile = createProfileAdapter({ ...rig().d, openGateway: async () => undefined });
+    const made = (await own.load({})) as Loaded<GatewayDraft>;
+    const edited = (await profile.load({ id: "openai" })) as Loaded<ProfileFormDraft>;
+    const fresh = (await profile.load({})) as Loaded<ProfileFormDraft>;
+    for (const [name, address, wrong] of [["n".repeat(64), url(512), false], ["\u{1F600}".repeat(64), url(20), false], ["n".repeat(65), url(513), true]] as const) {
+      const g = own.describe({ ...made.draft, label: name, baseUrl: address }, made);
+      const p = profile.describe({ ...edited.draft, name, baseUrl: address }, edited);
+      expect([g.disabled, Object.keys(g.errors ?? {})]).toEqual([wrong, wrong ? ["label", "baseUrl"] : []]);
+      expect([p.disabled, Object.keys(p.errors ?? {})]).toEqual([wrong, wrong ? ["name", "baseUrl"] : []]);
+      expect(profile.describe({ ...fresh.draft, name }, fresh).disabled).toBe(wrong);
+    }
+  });
   it("saves a normalized gateway once and hands its id back", async () => {
     const r = rig({ endpoints: empty });
     expect(await gateway(r).submit({ label: "Lab", baseUrl: "https://LAB.example/v1/" })).toMatchObject({ type: "done", created: "lab" });

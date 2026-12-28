@@ -543,6 +543,7 @@ export interface Messages {
   "editor.mcp.dirty": undefined;
   "editor.mcp.edit_title": { name: Arg };
   "editor.mcp.footnote": undefined;
+  "editor.mcp.header_name_invalid": undefined;
   "editor.mcp.locked": undefined;
   "editor.mcp.new_file": undefined;
   "editor.mcp.review": undefined;
@@ -554,6 +555,7 @@ export interface Messages {
   "editor.mcp.too_many_args": { max: Arg };
   "editor.mcp.unreadable": { file: Arg };
   "editor.mcp.unsupported": undefined;
+  "editor.mcp.variable_name_invalid": undefined;
   "editor.named.applied": { fields: Arg };
   "editor.named.confirm": undefined;
   "editor.named.crumb": undefined;
@@ -621,6 +623,7 @@ export interface Messages {
   "editor.shell.continue": undefined;
   "editor.shell.discard_note": undefined;
   "editor.shell.discard_title": { title: Arg };
+  "editor.shell.draft_too_large": undefined;
   "editor.shell.expired": undefined;
   "editor.shell.failed": undefined;
   "editor.shell.load_failed": undefined;
@@ -658,6 +661,7 @@ export interface Messages {
   "forms.host.saved_fields_changed_elsewhere_and_were": { left: Arg; saved: Arg };
   "forms.host.saved_of_changes_the_rest_were": { count: Arg; value: Arg };
   "forms.host.some_fields_changed_somewhere_else_since": undefined;
+  "forms.host.some_stored_entries_are_left_out": undefined;
   "forms.host.store_the_api_key_before_connecting": undefined;
   "forms.host.store_the_tunnel_token_before_turning": undefined;
   "forms.host.that_field_cannot_be_changed": undefined;
@@ -2864,8 +2868,10 @@ export interface Messages {
   "ui.model_api.reasoning": undefined;
   "ui.model_api.seconds_of_run_time": undefined;
   "ui.model_api.that_is_not_a_web_address": undefined;
+  "ui.model_api.the_address_is_longer_than_512_bytes": undefined;
   "ui.model_api.tokens": undefined;
   "ui.model_api.tool_calls": undefined;
+  "ui.model_api.use_a_name_of_1_to_64_characters": undefined;
   "ui.model_api.use_an_https_address_plain_http_is": undefined;
   "ui.model_api.use_letters_digits_dashes_and_underscores_only": undefined;
   "ui.model_api.use_letters_digits_dots_dashes_and_underscores_up_to_32": undefined;
@@ -3535,7 +3541,6 @@ export interface Messages {
   "ui.profile_flow.impact_route_next_first": { model: Arg; next: Arg; work: Arg };
   "ui.profile_flow.its_keys_are_removed_and_you_enter_them_again": { address: Arg };
   "ui.profile_flow.move_the_profile_to_a_new_address_question": undefined;
-  "ui.profile_flow.name_the_provider": undefined;
   "ui.profile_flow.no_profile_uses_it": undefined;
   "ui.profile_flow.profile_name": undefined;
   "ui.profile_flow.profile_saved": { profile: Arg };
@@ -3561,7 +3566,6 @@ export interface Messages {
   "ui.profile_flow.the_provider_was_not_removed": undefined;
   "ui.profile_flow.the_provider_was_not_saved": undefined;
   "ui.profile_flow.try_to_delete_them_again": undefined;
-  "ui.profile_flow.use_at_most_120_characters": undefined;
   "ui.profile_flow.what_removing_it_affects_changed": undefined;
   "ui.profile_flow.what_removing_the_profile_affects": undefined;
   "ui.routing.auto": undefined;

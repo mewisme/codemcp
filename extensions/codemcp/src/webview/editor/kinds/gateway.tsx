@@ -15,7 +15,8 @@ export function GatewayForm({ draft, data, errors, disabled, change }: EditorFor
         <div className="cm-editor-groups" data-columns="2">
           <div className="cm-editor-field">
             <Label htmlFor="gateway-name">{t("web.editor.gateway.name")}</Label>
-            <Input id="gateway-name" data-field="label" data-key="gateway:label" value={draft.label} maxLength={120} autoComplete="off" disabled={disabled} onChange={(e) => change({ label: e.target.value })} />
+            <Input id="gateway-name" data-field="label" data-key="gateway:label" value={draft.label} maxLength={64} autoComplete="off" disabled={disabled} aria-invalid={errors["label"] !== undefined} onChange={(e) => change({ label: e.target.value })} />
+            {errors["label"] === undefined ? null : <p className="cm-editor-error">{errors["label"]}</p>}
           </div>
           <div className="cm-editor-field">
             <Label htmlFor="gateway-family">{t("web.editor.gateway.protocol")}</Label>

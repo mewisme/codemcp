@@ -23,7 +23,8 @@ export interface NamedDraft {
 }
 
 export interface NamedView {
-  fields: Record<string, { label: string; help: string; placeholder?: string; options?: { value: string; label: string }[] }>;
+  /** `invalid`: what of the stored value is not used, and why. */
+  fields: Record<string, { label: string; help: string; placeholder?: string; invalid?: string; options?: { value: string; label: string }[] }>;
   hasToken: boolean;
   enabled: boolean;
   /** Why nothing can be changed (workspace trust is off). */
@@ -110,7 +111,7 @@ export function createNamedAdapter(d: NamedEditorDeps): EditorAdapter<NamedDraft
     const data: NamedView = {
       fields: Object.fromEntries(NAMED_FIELDS.map((id) => {
         const f = byId.get(id)!;
-        return [id, { label: f.label, help: f.help ?? "", ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}), ...(f.options ? { options: id === "cloudflare.named.scopes" ? f.options.map((o) => ({ ...o, label: scopeInfo(o.value).word })) : f.options } : {}) }];
+        return [id, { label: f.label, help: f.help ?? "", ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}), ...(f.invalid !== undefined ? { invalid: f.invalid } : {}), ...(f.options ? { options: id === "cloudflare.named.scopes" ? f.options.map((o) => ({ ...o, label: scopeInfo(o.value).word })) : f.options } : {}) }];
       })),
       hasToken: await d.forms.namedTokenStored(),
       enabled: byId.get(ENABLED)?.value === true,

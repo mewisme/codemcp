@@ -10,13 +10,18 @@ describe("the form editor's page messages", () => {
     ]) expect(decodeEditorMessage(m)).toEqual(m);
   });
 
-  it("refuses extra keys, wrong types, oversized drafts and unknown types", () => {
+  it("hands on that a draft was too large, without its text, and takes that mark from no page", () => {
+    const large = { type: "editor.draft", seq: 3, rev: 2, draft: { a: "x".repeat(DRAFT_LIMIT) } };
+    expect(decodeEditorMessage(large)).toEqual({ type: "editor.draft", seq: 3, rev: 2, draft: null, tooLarge: true });
+    expect(decodeEditorMessage({ ...large, draft: { a: "" }, tooLarge: true })).toBeUndefined();
+  });
+
+  it("refuses extra keys, wrong types and unknown types", () => {
     for (const m of [
       null, "editor.ready", {}, { type: 1 }, { type: "editor.save" },
       { type: "editor.ready", extra: 1 }, { type: "editor.submit", draft: {} },
       { type: "editor.draft", seq: -1, draft: {} }, { type: "editor.draft", seq: 1.5, draft: {} }, { type: "editor.draft", seq: "1", draft: {} },
       { type: "editor.draft", seq: 1, draft: null }, { type: "editor.draft", seq: 1, draft: "x" }, { type: "editor.draft", seq: 1, draft: {}, more: 1 },
-      { type: "editor.draft", seq: 1, draft: { a: "x".repeat(DRAFT_LIMIT) } },
       { type: "editor.confirm" }, { type: "editor.confirm", token: "1" }, { type: "editor.resolve", how: "merge" },
       { type: "editor.action", id: "Bad Id" }, { type: "editor.action", id: "a", arg: 1 }, { type: "editor.action", id: "a", arg: "x".repeat(2049) },
       { type: "dialog.confirm", id: "d1", accepted: "yes" },

@@ -69,7 +69,7 @@ export type EditorHostMessage = { type: "editor.state"; state: EditorState } | D
 export type EditorPageMessage =
   | { type: "editor.ready" }
   /** Every change, in order: the host keeps the latest one so a closed tab loses nothing it received. `rev` is the state it was typed into. */
-  | { type: "editor.draft"; seq: number; rev: number; draft: unknown }
+  | { type: "editor.draft"; seq: number; rev: number; draft: unknown; /** Set by the decoder only: the draft was over `DRAFT_LIMIT` and was left out. */ tooLarge?: true }
   | { type: "editor.submit" }
   | { type: "editor.confirm"; token: number }
   /** Leaves the review or comparison and goes back to the fields. */
@@ -109,7 +109,8 @@ export function decodeEditorMessage(raw: unknown): EditorPageMessage | undefined
       const rev: unknown = Reflect.get(raw, "rev");
       const draft: unknown = Reflect.get(raw, "draft");
       if (!only(raw, ["type", "seq", "rev", "draft"]) || !count(seq) || !count(rev) || typeof draft !== "object" || draft === null) return undefined;
-      return JSON.stringify(draft).length <= DRAFT_LIMIT ? { type, seq, rev, draft } : undefined;
+      // Not dropped: the page shows this change, so the person has to be told that it is not kept.
+      return JSON.stringify(draft).length <= DRAFT_LIMIT ? { type, seq, rev, draft } : { type, seq, rev, draft: null, tooLarge: true };
     }
     case "editor.confirm": {
       const token: unknown = Reflect.get(raw, "token");

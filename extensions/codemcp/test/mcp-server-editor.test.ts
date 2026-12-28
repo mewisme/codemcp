@@ -226,6 +226,17 @@ describe("mcp-server editor", () => {
     }
   });
 
+  it("refuses the header and variable names the gateway refuses", async () => {
+    const s = setup();
+    const { loaded } = await s.open({});
+    const refused = (transport: "stdio" | "streamableHttp", authName: string): boolean =>
+      "authName" in s.adapter.describe({ ...loaded.draft, id: "web", transport, auth: transport === "stdio" ? "env" : "header", authName, credentialRef: "web" }, loaded).errors!;
+    for (const name of ["Host", "content-type", "Mcp-Session-Id", "X Key", "x".repeat(65)]) expect(refused("streamableHttp", name), name).toBe(true);
+    for (const name of ["X-Api-Key", "1-Key", "Hostname"]) expect(refused("streamableHttp", name), name).toBe(false);
+    for (const name of ["MY-VAR", "1VAR"]) expect(refused("stdio", name), name).toBe(true);
+    for (const name of ["MY_VAR", "ProgramFiles(x86)"]) expect(refused("stdio", name), name).toBe(false);
+  });
+
   it("refuses more arguments than the gateway takes, but still opens a longer list to shorten it", async () => {
     const s = setup();
     const args = Array.from({ length: 200 }, (_, i) => `a${i}`);

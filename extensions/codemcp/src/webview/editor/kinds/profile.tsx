@@ -25,7 +25,7 @@ export function ProfileForm({ draft, data, errors, disabled, change, action }: P
   const name = (
     <div className="cm-editor-field">
       <Label htmlFor="profile-name">{t("web.editor.profile.name")}</Label>
-      <Input id="profile-name" data-field="name" data-key="profile:name" value={draft.name} maxLength={120} autoComplete="off" disabled={disabled}
+      <Input id="profile-name" data-field="name" data-key="profile:name" value={draft.name} maxLength={64} autoComplete="off" disabled={disabled}
         placeholder={data.mode === "create" ? data.providers.find((p) => p.id === draft.templateId)?.label ?? "" : ""} onChange={(e) => change({ name: e.target.value })} />
       {problem("name")}
     </div>

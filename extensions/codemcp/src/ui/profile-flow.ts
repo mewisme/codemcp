@@ -4,7 +4,7 @@
 // and Edit key. A key is bound to the address it was typed for (see endpoint-credentials.ts).
 import { t } from "../i18n.js";
 import {
-  MAX_ENDPOINTS, PROVIDER_PRESETS, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseRemovePreview, unreadable, validateBaseUrl, validateSecret,
+  MAX_ENDPOINTS, PROVIDER_PRESETS, WORKLOADS, WORKLOAD_LABEL, parseDiscovered, parseRemovePreview, unreadable, MAX_NAME, validateBaseUrl, validateName, validateSecret,
   type Endpoint, type EndpointsState, type Family, type RemovePreview, type Template, type Workload,
 } from "./model-api.js";
 import { call, endpointsOf, freshEndpoint, pickEndpoint, putEndpoint, reasonOf, refusedText, wireEndpoint, type ModelApiFlowDeps, type WriteOutcome } from "./model-api-flow.js";
@@ -119,7 +119,10 @@ export async function createProfile(d: ModelApiFlowDeps, draft: ProfileDraft): P
   if (key !== "") { const bad = validateSecret(key); if (bad !== undefined) { d.ui.warn(bad); return undefined; } }
   const taken = new Set(s.endpoints.map((e) => e.id));
   const { id, n } = freeId(template.id, taken);
-  const label = draft.name.trim().slice(0, 120) || (n === 1 ? template.label : `${template.label} ${n}`);
+  const name = draft.name.trim();
+  if (name !== "") { const bad = validateName(name); if (bad !== undefined) { d.ui.warn(bad); return undefined; } }
+  const suffix = n === 1 ? "" : ` ${n}`;
+  const label = name || [...template.label].slice(0, MAX_NAME - suffix.length).join("") + suffix;
   const endpoint = { id, label, family: template.family, baseUrl: template.baseUrl, timeoutMs: DEFAULT_TIMEOUT_MS, headers: [], accounts: [{ label: DEFAULT_ACCOUNT, maxConcurrent: DEFAULT_CONCURRENCY }], models: [] };
   const made = await withResource(endpointKey(id), async () => {
     let refused = false;
@@ -226,8 +229,7 @@ async function writeTemplate(d: ModelApiFlowDeps, draft: TemplateDraft, expected
   const s = await endpointsOf(d);
   if (!s) return undefined;
   const label = draft.label.trim();
-  if (label === "" || label.length > 120) { d.ui.warn(t("ui.profile_flow.name_the_provider")); return undefined; }
-  const bad = validateBaseUrl(draft.baseUrl);
+  const bad = validateName(label) ?? validateBaseUrl(draft.baseUrl);
   if (bad !== undefined) { d.ui.warn(bad); return undefined; }
   const providers = providersOf(s);
   const existing = draft.id === "" ? undefined : providers.find((p) => p.id === draft.id);

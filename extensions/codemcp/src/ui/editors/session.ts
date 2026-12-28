@@ -154,7 +154,11 @@ export class EditorSession<D = unknown> {
     if (this.status === "loading" || this.status === "failed") this.status = "editing";
     else if (this.status === "review" && (replaced || before !== result.revision)) { this.leaveReview(); this.banner = staleBanner(); }
     else if (this.status === "review" && this.consentChanged(result)) this.renewReview(result);
-    else if (this.status === "conflict") this.conflict = { current: result, rows: this.adapter.compare?.(result, this.record.draft as D) ?? [] };
+    else if (this.status === "conflict") {
+      // Another comparison than the one on screen: it has to be on screen for a moment before an answer counts.
+      if (this.conflict?.current.revision !== result.revision) this.askedAt = undefined;
+      this.conflict = { current: result, rows: this.adapter.compare?.(result, this.record.draft as D) ?? [] };
+    }
     this.publish();
   }
 
@@ -210,7 +214,7 @@ export class EditorSession<D = unknown> {
         this.record.seq = 0;
         if (this.refused) { this.refused = false; this.banner = undefined; }
         return this.start();
-      case "editor.draft": return this.take(message.seq, message.rev, message.draft);
+      case "editor.draft": return this.take(message.seq, message.rev, message.draft, message.tooLarge === true);
       case "editor.submit": return this.justLeft() ? undefined : this.submit(false);
       case "editor.confirm":
         if (this.status === "review" && this.review?.token === message.token && this.armed()) await this.submit(true);
@@ -239,16 +243,16 @@ export class EditorSession<D = unknown> {
     return this.leftAt !== undefined && (this.d.now ?? Date.now)() - this.leftAt < REVIEW_ARM_MS;
   }
 
-  private take(seq: number, base: number, raw: unknown): void {
+  private take(seq: number, base: number, raw: unknown, tooLarge: boolean): void {
     if (this.status === "loading" || this.status === "failed" || this.status === "gone") return;
     // A change that cannot be taken must not stay on screen: a new revision puts the host's draft back on the page.
     if (this.status === "busy" || base !== this.rev || seq <= this.record.seq) { this.rev++; this.publish(); return; }
     this.record.seq = seq;
-    const draft = this.adapter.decode(raw);
+    const draft = tooLarge ? undefined : this.adapter.decode(raw);
     if (draft === undefined) {
       this.refused = true;
       this.leaveReview();
-      this.banner = { tone: "error", title: t("editor.shell.value_refused") };
+      this.banner = { tone: "error", title: tooLarge ? t("editor.shell.draft_too_large") : t("editor.shell.value_refused") };
       this.publish();
       return;
     }

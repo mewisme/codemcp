@@ -1,7 +1,7 @@
 // The model profile editor. Create: pick a provider and a name, then the key is asked in a masked dialog as the last step.
 // Edit: the name, address and timeout of one profile; moving the address is reviewed and the keys are asked again. No vscode import.
 import { t } from "../../../i18n.js";
-import { FAMILY_LABEL, MAX_ENDPOINTS, faultText, validateBaseUrl, validateSecret, validateWholeNumber, type Endpoint, type Family } from "../../model-api.js";
+import { FAMILY_LABEL, MAX_ENDPOINTS, faultText, isEndpointId, validateBaseUrl, validateName, validateSecret, validateWholeNumber, type Endpoint, type Family } from "../../model-api.js";
 import type { ModelApiFlowDeps } from "../../model-api-flow.js";
 import { createProfile, keyedAccounts, keyedHeaders, normalizedUrl, providersOf, updateProfile } from "../../profile-flow.js";
 import { shown } from "../../oauth-consent.js";
@@ -132,15 +132,25 @@ export function createProfileAdapter(d: ProfileAdapterDeps): EditorAdapter<Profi
         crumb,
       };
     },
-    decode: (raw) => textFields(raw, { templateId: 64, name: 120, baseUrl: 2048, timeoutSeconds: 6 }),
+    decode(raw) {
+      if (typeof raw !== "object" || raw === null) return undefined;
+      const { templateId, ...rest } = raw as Record<string, unknown>;
+      const text = textFields(rest, { name: 120, baseUrl: 2048, timeoutSeconds: 6 });
+      // An id picked from the list, not typed text: whatever a saved provider is called, it holds no key.
+      if (!text || (templateId !== "" && !isEndpointId(templateId))) return undefined;
+      return { templateId, ...text };
+    },
     describe(draft, loaded) {
       const data = loaded.data as ProfilePageData;
       if (data.mode === "create") {
         const provider = data.providers.find((p) => p.id === draft.templateId);
-        return { primary: provider?.builtIn === false ? t("editor.profile.create") : t("editor.profile.enter_key_and_create"), disabled: !provider, footnote: t("editor.profile.nothing_created_yet") };
+        // Without a name the profile gets the one of its provider.
+        const name = draft.name.trim() === "" ? undefined : validateName(draft.name);
+        return { primary: provider?.builtIn === false ? t("editor.profile.create") : t("editor.profile.enter_key_and_create"), disabled: !provider || name !== undefined, footnote: t("editor.profile.nothing_created_yet"), ...(name !== undefined ? { errors: { name } } : {}) };
       }
       const errors: Record<string, string> = {};
-      if (draft.name.trim() === "") errors["name"] = t("ui.profile_flow.use_at_most_120_characters");
+      const name = validateName(draft.name);
+      if (name !== undefined) errors["name"] = name;
       const url = validateBaseUrl(draft.baseUrl);
       if (url !== undefined) errors["baseUrl"] = url;
       const timeout = validTimeout(draft.timeoutSeconds);

@@ -119,6 +119,19 @@ describe("the Cloudflare Named editor", () => {
     ]) expect(r.adapter.decode(bad)).toBeUndefined();
   });
 
+  it("stays editable when a stored list holds entries it cannot keep, and leaves that list as it is", async () => {
+    const callers = ["qa@example.com", "x".repeat(201)];
+    const r = rig({ ...configured, scopes: ["read", "bogus"], allowedCallers: callers });
+    const loaded = await r.load();
+    const draft = r.adapter.decode({ ...loaded.draft, [`${K}hostname`]: "new.example.com" });
+    expect(draft).toBeDefined();
+    const page = renderToStaticMarkup(React.createElement(NamedForm, { draft: loaded.draft, data: loaded.data as NamedView, errors: {}, disabled: false, change: () => undefined, action: () => undefined }));
+    expect(page).toContain(`id="${K}scopes-stored"`);
+    expect((await r.submit(loaded, draft!, true)).type).toBe("done");
+    expect(r.writes).toEqual([`${K}hostname`]);
+    expect(r.user.get(`${K}allowedCallers`)).toEqual(callers);
+  });
+
   it("turns the tunnel on only with its prerequisites stored, and leads to what is missing", async () => {
     const r = rig({ hostname: "mcp.example.com" });
     const went: string[] = [];

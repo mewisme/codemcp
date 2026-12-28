@@ -333,13 +333,24 @@ export function parseDiscovered(raw: unknown): EndpointModel[] | undefined {
 // ------------------------------------------------------------------------------------------------ checks of typed values
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** The gateway's limits for the name of a provider or profile (characters) and for an address (bytes). */
+export const MAX_NAME = 64;
+const MAX_ADDRESS_BYTES = 512;
+
+/** The name of a provider or profile. */
+export function validateName(input: string): string | undefined {
+  const v = input.trim();
+  return v === "" || [...v].length > MAX_NAME || /\p{Cc}/u.test(v) ? t("ui.model_api.use_a_name_of_1_to_64_characters") : undefined;
+}
 
 /** The base URL a key is sent to: HTTPS (plain HTTP only for this machine), no credentials, query or fragment in it. */
 export function validateBaseUrl(input: string): string | undefined {
   const v = input.trim();
-  if (v === "" || v.length > 2048 || hasControl(v)) return t("ui.model_api.enter_the_address_of_the_api_for");
+  if (v === "" || hasControl(v)) return t("ui.model_api.enter_the_address_of_the_api_for");
   let u: URL;
   try { u = new URL(v); } catch { return t("ui.model_api.that_is_not_a_web_address"); }
+  // As typed and as it is sent: writing out other scripts makes it longer.
+  if ([v, u.href].some((x) => new TextEncoder().encode(x).length > MAX_ADDRESS_BYTES)) return t("ui.model_api.the_address_is_longer_than_512_bytes");
   if (u.protocol !== "https:" && !(u.protocol === "http:" && LOOPBACK.has(u.hostname))) return t("ui.model_api.use_an_https_address_plain_http_is");
   if (u.username !== "" || u.password !== "") return t("ui.model_api.leave_the_user_name_and_password_out_of");
   if (u.search !== "" || u.hash !== "") return t("ui.model_api.leave_the_query_and_fragment_out_of_the");

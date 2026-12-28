@@ -116,6 +116,20 @@ describe("what a form shows", () => {
     expect(f.value).toBe(120);
     expect(f.invalid).toMatch(/not a number/);
   });
+  it("shows the usable entries of a stored list and says that others are left out", async () => {
+    const r = rig();
+    const K = "cloudflare.named.";
+    const long = "x".repeat(201);
+    r.user.set(`${K}scopes`, ["read", "bogus", "read", "write"]);
+    r.user.set(`${K}allowedCallers`, [long, ...Array.from({ length: 101 }, (_, i) => `c${i}`)]);
+    r.user.set(`${K}allowedOrigins`, ["https://a.example", "https://a.example"]);
+    const field = async (id: string) => (await r.host.resolve("connection.named"))!.fields.find((f) => f.id === K + id)!;
+    expect(await field("scopes")).toMatchObject({ value: ["read", "write"], invalid: expect.stringContaining("not shown") });
+    const callers = await field("allowedCallers");
+    expect(callers.invalid).toBeDefined();
+    expect(callers.value).toEqual(Array.from({ length: 100 }, (_, i) => `c${i}`));
+    expect((await field("allowedOrigins")).invalid).toBeUndefined();
+  });
   it("names the fields whose label, help or id has the words, and keeps the form whole", async () => {
     const r = rig();
     const whole = (await r.host.resolve("settings.camoufox"))!;

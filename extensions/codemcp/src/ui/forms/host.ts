@@ -47,7 +47,15 @@ function coerce(f: FieldDef, raw: unknown, def: FieldValue): { value: FieldValue
     case "boolean": return typeof raw === "boolean" ? { value: raw } : bad(t("forms.host.the_stored_value_is_not_true"));
     case "number": return typeof raw === "number" && Number.isFinite(raw) ? { value: raw } : bad(t("forms.host.the_stored_value_is_not_a_2"));
     case "select": return typeof raw === "string" && (f.options ?? []).some((o) => o.value === raw) ? { value: raw } : bad(t("forms.host.the_stored_value_is_not_one_label"));
-    case "multiselect": case "tags": return Array.isArray(raw) && raw.every((x) => typeof x === "string") ? { value: raw as string[] } : bad(t("forms.host.the_stored_value_is_not_a"));
+    case "multiselect": case "tags": {
+      if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string")) return bad(t("forms.host.the_stored_value_is_not_a"));
+      // Only what `shapedValue` takes back from the page: one entry it refuses would refuse every change of the form.
+      const stored = raw as string[];
+      const usable = f.kind === "multiselect"
+        ? [...new Set(stored)].filter((x) => (f.options ?? []).some((o) => o.value === x))
+        : stored.filter((x) => x.length <= (f.maxLength ?? 2000)).slice(0, f.maxItems ?? 100);
+      return usable.length === stored.length ? { value: stored } : { value: usable, invalid: t("forms.host.some_stored_entries_are_left_out") };
+    }
     default: return typeof raw === "string" ? { value: raw.slice(0, f.maxLength ?? 2000) } : bad(t("forms.host.the_stored_value_is_not_text"));
   }
 }

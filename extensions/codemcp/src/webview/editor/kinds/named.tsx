@@ -30,10 +30,11 @@ export function NamedForm({ draft, data, errors, disabled, change, action, focus
   const notes = (id: NamedField): React.ReactNode => (
     <>
       {data.fields[id]?.help ? <p id={`${id}-help`} className="cm-editor-hint">{data.fields[id].help}</p> : null}
+      {data.fields[id]?.invalid === undefined ? null : <p id={`${id}-stored`} className="cm-editor-error">{data.fields[id].invalid}</p>}
       {errors[id] === undefined ? null : <p id={`${id}-problem`} className="cm-editor-error">{errors[id]}</p>}
     </>
   );
-  const described = (id: NamedField): string => `${id}-help ${id}-problem`;
+  const described = (id: NamedField): string => `${id}-help ${id}-stored ${id}-problem`;
   const text = (id: TextField): React.ReactNode => (
     <div className="cm-editor-field">
       <Label htmlFor={id}>{data.fields[id]?.label}</Label>
