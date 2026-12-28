@@ -44,6 +44,11 @@ Hành vi đã sửa so với upstream (giữ lại khi cập nhật; test nằm 
 - Phần thân của `>(...)` không bị coi là job mồ côi. Khi script kết thúc, shell chờ các phần này tối đa 5 giây; ở chế độ chạy một lần, phần còn chạy sau đó bị dừng mà không có thông báo.
 - `$_` được đặt ở chế độ bash. Chương trình do shell chạy nhận đường dẫn của mình trong `_`; tiện ích tích hợp chỉ thấy tên.
 - Bộ lọc output (test trong `minimizer_filters.rs`): lần chạy Gradle, pytest, rspec, Cargo, nextest, Go hoặc test JavaScript thất bại giữ lại các dòng nêu nguyên nhân, và chuyển sang giữ phần đầu và phần cuối khi bộ lọc không nhận ra dòng nào. Output thất bại bị rút gọn có dấu ở mọi chỗ bị cắt. Những gì chương trình in ra khi chạy `cargo run`, `cargo bench` hoặc `cargo test -- --nocapture` không bị rút gọn. `cat` trả nguyên file tới 16 KiB; file mã nguồn dài hơn giữ phần đầu và phần cuối thay vì dàn ý.
+- `rg`, `fd`, `find` và `grep -r` đi vào cả mount mạng. Trên Windows, chỉ reparse point trỏ tới đường dẫn khác mới được coi là liên kết, nên tệp đồng bộ đám mây và tệp chống trùng lặp vẫn được tìm.
+- `rg` đọc các tệp ignore theo quy tắc của ripgrep (`RipgrepRules`, `Admit` trong `crates/shell-xfs`); `fd` giữ quy tắc của upstream, trong đó `.gitignore` có hiệu lực cả ngoài repository.
+- `grep` chuyển mẫu có tham chiếu ngược cho PCRE2 và in dấu `/` trong tên tệp trên Windows.
+- Các tiện ích tích hợp coi văn bản là UTF-8 khi `LC_ALL`, `LC_CTYPE` và `LANG` đều chưa được đặt (`shell-utils/src/locale.rs`).
+- `find` tính `-mtime`, `-mmin` và dạng đi kèm `-daystart` theo đúng các khoảng thời gian của GNU find.
 
 ## Cập nhật từ upstream
 
