@@ -94,6 +94,19 @@ describe("the Cloudflare Named editor", () => {
     expect((await r.load()).draft[`${K}hostname`]).toBe("new.example.com");
   });
 
+  it("resets an unusable stored value only on Apply, even when the default is what already runs", async () => {
+    const r = rig({ ...configured, allowedOrigins: "not-a-list" });
+    const loaded = await r.load();
+    const field = (loaded.data as NamedView).fields[`${K}allowedOrigins`]!;
+    expect(field.invalid).toBeDefined();
+    const draft = r.adapter.decode({ ...loaded.draft, [`${K}allowedOrigins`]: field.fallback, reset: [`${K}allowedOrigins`] })!;
+    expect(r.adapter.describe(draft, loaded).disabled).toBe(false);
+    expect(r.writes).toEqual([]);
+    expect((await r.submit(loaded, draft, true)).type).toBe("done");
+    expect(r.writes).toEqual([`${K}allowedOrigins`]);
+    expect((await r.load()).data).not.toHaveProperty(["fields", `${K}allowedOrigins`, "invalid"]);
+  });
+
   it("changes its revision when a value it would overwrite changes, and refuses a stale baseline", async () => {
     const r = rig(configured);
     const loaded = await r.load();

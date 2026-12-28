@@ -23,6 +23,10 @@ export interface Draft {
   formError: string | undefined;
   status: { ok: boolean; text: string } | undefined;
   pending: boolean;
+  /** The field whose stored value is being reset, while that one-field save is in flight. */
+  repairing?: string | undefined;
+  /** Counts the failed saves that left a marked field: the page moves to the first one each time it grows. */
+  jump: number;
 }
 
 export type SavedDrafts = Record<string, { values: Record<string, FieldValue>; base: Record<string, string> }>;
@@ -76,7 +80,7 @@ export class FormsStore {
 
   draftOf(formId: string): Draft {
     let d = this.drafts.get(formId);
-    if (!d) { d = { server: undefined, base: {}, values: {}, raw: {}, bad: new Set(), conflicts: new Set(), errors: {}, formError: undefined, status: undefined, pending: false }; this.drafts.set(formId, d); }
+    if (!d) { d = { server: undefined, base: {}, values: {}, raw: {}, bad: new Set(), conflicts: new Set(), errors: {}, formError: undefined, status: undefined, pending: false, jump: 0 }; this.drafts.set(formId, d); }
     return d;
   }
 
@@ -95,7 +99,7 @@ export class FormsStore {
       if (!this.dirtyField(form.formId, f)) { d.base[f.id] = f.rev; d.conflicts.delete(f.id); delete d.raw[f.id]; continue; }
       if (known === undefined) d.base[f.id] = f.rev;
       else if (known !== f.rev) {
-        if (sameValue(d.values[f.id], f.value)) { delete d.values[f.id]; delete d.raw[f.id]; d.bad.delete(f.id); d.base[f.id] = f.rev; d.conflicts.delete(f.id); }
+        if (sameValue(d.values[f.id], f.value)) { delete d.values[f.id]; delete d.raw[f.id]; delete d.errors[f.id]; d.bad.delete(f.id); d.base[f.id] = f.rev; d.conflicts.delete(f.id); }
         else d.conflicts.add(f.id);
       }
     }
@@ -144,6 +148,12 @@ export class FormsStore {
     return this.shown(form).filter((f) => f.kind !== "readonly" && f.readonlyReason === undefined && this.dirtyField(form.formId, f));
   }
 
+  /** Whether a save would be refused here: a half-typed value or a number out of range. */
+  blocked(form: ResolvedForm): boolean {
+    const d = this.drafts.get(form.formId);
+    return d !== undefined && this.savable(form).some((f) => d.bad.has(f.id) || numberProblem(f, d.values[f.id]) !== undefined);
+  }
+
   /** What the page keeps in its saved state: the edited values and the revisions they started from. */
   snapshot(): SavedDrafts {
     const out: SavedDrafts = {};
@@ -179,7 +189,8 @@ export class FormsStore {
     if (raw !== undefined) d.raw[f.id] = raw; else delete d.raw[f.id];
     if (sameValue(v, f.value)) delete d.values[f.id]; else d.values[f.id] = v;
     d.bad.delete(f.id);
-    delete d.errors[f.id];
+    const problem = f.id in d.values ? numberProblem(f, v) : undefined;
+    if (problem !== undefined) d.errors[f.id] = problem; else delete d.errors[f.id];
     d.status = undefined;
     this.emit();
   }
@@ -239,7 +250,7 @@ export class FormsStore {
     if (!d || !form || d.pending || !form.canSave) return { kind: "idle" };
     const edited = this.savable(form);
     for (const f of edited) { const problem = numberProblem(f, d.values[f.id]); if (problem !== undefined) { d.bad.add(f.id); d.errors[f.id] = problem; } }
-    if (edited.some((f) => d.bad.has(f.id))) { d.formError = t("web.legacy.forms.fix_the_marked_fields_first"); this.emit(false); return { kind: "blocked" }; }
+    if (edited.some((f) => d.bad.has(f.id))) { d.jump++; this.emit(false); return { kind: "blocked" }; }
     const changes: FormSubmit["changes"] = {};
     for (const f of edited) {
       const v = d.values[f.id];
@@ -251,12 +262,27 @@ export class FormsStore {
     return { kind: "submit", message: { type: "form.submit", formId, schemaVersion: form.schemaVersion, revision: form.revision, mode, changes } };
   }
 
+  /** The message that replaces a stored value the host marked unusable with the default: that field only. */
+  prepareRepair(formId: string, fieldId: string): SubmitOutcome {
+    const d = this.drafts.get(formId);
+    const form = d?.server;
+    const f = form?.fields.find((x) => x.id === fieldId);
+    if (!d || !form || d.pending || !form.canSave || f?.invalid === undefined || f.defaultValue === undefined) return { kind: "idle" };
+    // Only this field is sent, so the marks on the other unsaved fields stay.
+    d.pending = true; delete d.errors[f.id]; d.formError = undefined; d.status = undefined;
+    d.repairing = f.id;
+    this.emit(false);
+    return { kind: "submit", message: { type: "form.submit", formId, schemaVersion: form.schemaVersion, revision: form.revision, mode: "all", changes: { [f.id]: { base: f.rev, value: f.defaultValue } } } };
+  }
+
   /** The host's answer to a save. Returns the notice to announce. */
   applyResult(r: FormResult): { level: "info" | "error"; text: string } | undefined {
     const d = this.drafts.get(r.formId);
     if (!d) return undefined;
     d.pending = false;
-    d.errors = { ...r.fieldErrors, ...r.failed };
+    const kept = d.repairing === undefined ? {} : d.errors;
+    d.repairing = undefined;
+    d.errors = { ...kept, ...r.fieldErrors, ...r.failed };
     d.formError = d.errors["form"];
     delete d.errors["form"];
     for (const id of r.applied) {
@@ -265,6 +291,7 @@ export class FormsStore {
     for (const id of r.conflicts) d.conflicts.add(id);
     // A save that worked says nothing: the draft clears and the field shows the stored value. Only a failure is announced.
     d.status = r.ok ? undefined : { ok: false, text: r.message };
+    if (Object.keys(d.errors).length > 0) d.jump++;
     this.emit();
     return r.ok ? undefined : { level: "error", text: r.message };
   }

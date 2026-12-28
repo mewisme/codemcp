@@ -17,7 +17,7 @@ import { Progress } from "@/components/ui/progress";
 import { AuthPolicyBlock } from "@/webview/control-center/auth-policy-editor";
 import { PayloadBlock, SourceBlock } from "@/webview/control-center/payload-blocks";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SegmentedControl } from "@/components/app/segmented-control";
 import { ActionButton, ActionGroup } from "@/components/app/action-button";
 import { Icon } from "@/components/app/icon";
 import { keyOf, press } from "@/components/app/press";
@@ -339,6 +339,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
       if (b.items.length === 0 && b.empty) {
         return (
           <section className="cc-empty">
+            {b.empty.icon ? <span aria-hidden="true" className="cc-empty-icon"><Icon name={b.empty.icon} /></span> : null}
             <div className="cc-empty-title">{b.empty.title}</div>
             <p className="cc-empty-text">{b.empty.text}</p>
             {b.empty.actions?.length ? <ActionGroup items={b.empty.actions} className="mt-2 justify-center" /> : null}
@@ -365,14 +366,10 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
         return <TabBar label={b.label} actions={b.actions} menu={b.menu} tabs={b.items.map((f) => ({ value: `${f.action}:${f.target}`, key: `${f.action}:${f.target}`, label: f.label, ...(f.count !== undefined ? { count: f.count } : {}), active: f.active, select: () => press({ label: f.label, action: f.action, target: f.target }) }))} />;
       }
       return (
-        <ToggleGroup type="single" variant="outline" size="sm" spacing={1} aria-label={b.label} value={active === undefined ? "" : `${active.action}:${active.target}`}
-          onValueChange={(v) => { const f = b.items.find((x) => `${x.action}:${x.target}` === v); if (f !== undefined) press({ label: f.label, action: f.action, target: f.target }); }} className="cc-segments">
-          {b.items.map((f) => (
-            <ToggleGroupItem key={`${f.action}:${f.target}`} value={`${f.action}:${f.target}`} data-key={`${f.action}:${f.target}`} className="h-8 min-h-8 max-w-full px-2.5 py-1 text-left whitespace-nowrap">
-              {`${f.label}${f.count !== undefined ? ` (${f.count})` : ""}`}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        <SegmentedControl spacing={1} aria-label={b.label} value={active === undefined ? "" : `${active.action}:${active.target}`}
+          className="cc-segments" hostClassName="cc-segments-host" itemClassName="h-8 min-h-8 px-2.5 py-1 text-left whitespace-nowrap"
+          options={b.items.map((f) => ({ value: `${f.action}:${f.target}`, key: `${f.action}:${f.target}`, label: `${f.label}${f.count !== undefined ? ` (${f.count})` : ""}` }))}
+          onChange={(v) => { const f = b.items.find((x) => `${x.action}:${x.target}` === v); if (f !== undefined) press({ label: f.label, action: f.action, target: f.target }); }} />
       );
     }
     case "pre":

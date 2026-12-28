@@ -103,7 +103,7 @@ export type Block =
   /** `wide`: a long paragraph that still uses the whole content width. */
   | { t: "text"; text: string; tone?: Tone; small?: boolean; wide?: boolean }
   | { t: "banner"; tone: Tone; icon: string; title: string; text?: string; actions?: Button[] }
-  | { t: "list"; label: string; items: Item[]; layout?: "rows" | "tiles"; /** Full-width, responsive action buttons inside attention/workspace cards. */ actionLayout?: "card"; empty?: { title: string; text: string; actions?: Button[] } }
+  | { t: "list"; label: string; items: Item[]; layout?: "rows" | "tiles"; /** Full-width, responsive action buttons inside attention/workspace cards. */ actionLayout?: "card"; empty?: { icon?: string; title: string; text: string; actions?: Button[] } }
   /**
    * A list (`primary`, whose chosen row is `selected`) and that row's `detail`: side by side when the region is wide, else
    * expanded right under the row. `detailKey` is the explicit selection (absent: the narrow layout starts collapsed),

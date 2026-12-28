@@ -37,6 +37,12 @@ export function submitForm(formId: string, mode: "all" | "nonConflicting"): void
   if (out.kind === "submit") send(out.message);
 }
 
+/** Writes the default over a stored value the host could not use; the other edits of the form stay drafts. */
+export function repairField(formId: string, fieldId: string): void {
+  const out = formsStore.prepareRepair(formId, fieldId);
+  if (out.kind === "submit") send(out.message);
+}
+
 export function cancelForm(formId: string): void {
   if (formsStore.cancel(formId)) send({ type: "form.cancel", formId });
 }

@@ -26,7 +26,8 @@ export function settingsBlocks(query: string, forms: Forms, snapshot: Snapshot, 
   const groups: Group[] = [];
   for (const id of GROUPS) {
     const found = forms.get(id);
-    const form = found && (found.matches ?? found.fields).length > 0 ? found : undefined;
+    // Under a search every form goes to the page, matched or not: it may hold an unsaved edit the page must keep in sight.
+    const form = found && found.fields.length > 0 ? found : undefined;
     const extra: Block[] = id === "settings.mcp" ? mode : id === "settings.general" && form && query === "" ? related(permissionMode) : id === "settings.connections" ? connections(query, forms, snapshot) : [];
     if (!form && extra.length === 0) continue;
     const title = id === "settings.terminal" ? t("presentation.settings_page.execution") : id === "settings.mcp" ? t("presentation.mcp_mode.mcp_tool_mode")
@@ -34,7 +35,8 @@ export function settingsBlocks(query: string, forms: Forms, snapshot: Snapshot, 
     groups.push({ id, title, forms: form ? [form] : [], ...(extra.length > 0 ? { blocks: extra } : {}) });
   }
   const blocks: Block[] = [{ t: "settingsGroups", query, head, groups }];
-  if (groups.length === 0) blocks.push({ t: "banner", tone: "neutral", icon: "search", title: t("presentation.settings_page.no_setting_matches"), text: t("presentation.settings_page.try_fewer_or_different_words") });
+  const matched = groups.some((g) => g.blocks !== undefined || g.forms.some((f) => (f.matches ?? f.fields).length > 0));
+  if (!matched) blocks.push({ t: "banner", tone: "neutral", icon: "search", title: t("presentation.settings_page.no_setting_matches"), text: t("presentation.settings_page.try_fewer_or_different_words") });
   blocks.push({ t: "buttons", label: t("presentation.settings_page.more"), items: [{ label: t("presentation.settings_page.open_in_editor_settings"), icon: "gear", action: "settings.open", link: true }] });
   return blocks;
 }

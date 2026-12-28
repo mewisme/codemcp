@@ -244,6 +244,54 @@ describe("the overview", () => {
     expect(servers.head?.buttons?.map((b) => b.action)).toEqual(["capabilities.server.add", "capabilities.server.import"]);
   });
 
+  describe("with nothing configured", () => {
+    const nothing = (over: Partial<UiState> = {}, extra: Record<string, unknown> = {}): UiState => state({ capSnapshot: snapshot({ servers: [], definitions: [], diagnostics: [], ...extra }), capSecrets: { saved: [], issues: [], enabled: true }, ...over });
+    const offers = (s: UiState, capTab: ViewState["capTab"]): string[] | undefined => {
+      const list = page(s, { capTab }).blocks.find((b) => b.t === "list");
+      return list?.t === "list" && list.empty?.title === "Capabilities not configured" ? (list.empty.actions ?? []).map((b) => b.action ?? "") : undefined;
+    };
+    const titles = (s: UiState): string[] => flat(page(s, { capTab: "overview" }).blocks).flatMap((b) => (b.t === "rows" ? b.items.map((r) => r.title) : []));
+
+    it("is one actionable empty state on Overview and Servers, with no healthy claim and no second Add", () => {
+      for (const capTab of ["overview", "servers"] as const) {
+        const shown = page(nothing(), { capTab });
+        expect(shown.blocks.map((b) => b.t), capTab).toEqual(["filters", "list"]);
+        expect(offers(nothing(), capTab)).toEqual(["capabilities.server.import", "capabilities.server.add"]);
+        expect(shown.head?.buttons, capTab).toBeUndefined();
+      }
+    });
+
+    it("is not claimed while disabled, loading or failed", () => {
+      const off = nothing({ capSecrets: { saved: [], issues: [], enabled: false } });
+      const loading = state({});
+      const failed = state({ capSnapshotError: "gateway gone" });
+      const stale = nothing({ capSnapshotError: "gateway gone" });
+      for (const s of [off, loading, failed, stale]) for (const capTab of ["overview", "servers"] as const) {
+        expect(offers(s, capTab)).toBeUndefined();
+        expect(JSON.stringify(page(s, { capTab }).blocks)).not.toContain("Nothing needs attention");
+      }
+      for (const s of [failed, stale]) expect(page(s, { capTab: "overview" }).blocks.map((b) => b.t)).toEqual(["filters", "banner"]);
+    });
+
+    it("gives way to the warnings", () => {
+      const warned = nothing({}, { diagnostics: [{ severity: "warning", code: "shadowed", message: "m", path: ".agents/mcp.json" }] });
+      const issue = nothing({ capSecrets: { saved: [], issues: [{ alias: "docs", why: "locked" }], enabled: true } });
+      const dropped = nothing({}, { servers: [null] });
+      for (const s of [warned, issue, dropped]) {
+        expect(offers(s, "overview")).toBeUndefined();
+        expect(offers(s, "servers")).toBeUndefined();
+        expect(titles(s).length).toBeGreaterThan(0);
+      }
+    });
+
+    it("gives way to the overview once there is data", () => {
+      for (const s of [nothing({}, { servers: [rawServer()] }), nothing({}, { definitions: [rawDefinition()] })]) {
+        expect(offers(s, "overview")).toBeUndefined();
+        expect(page(s, { capTab: "overview" }).blocks.some((b) => b.t === "table")).toBe(true);
+      }
+    });
+  });
+
   it("reaches every item that needs attention past the first page", () => {
     const servers = Array.from({ length: 120 }, (_, i) => rawServer({ id: `s${i}`, alias: `s${i}`, trust: "changed" }));
     const s = st({ servers, definitions: [] });

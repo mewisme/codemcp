@@ -528,6 +528,8 @@ function attention(st: UiState, snapshot: CapSnapshot): Row[] {
   if (snapshot.dropped > 0) rows.push({ id: "attention.dropped", icon: "warning", title: t("common.diagnostics"), text: t("capabilities.diagnostics.dropped", { count: snapshot.dropped }), status: badge(t("capabilities.severity.warning"), "warn", "warning"), go: { label: review, action: "ui.capabilities.tab", target: "diagnostics" } });
   const errors = snapshot.diagnostics.filter((d) => d.severity === "error").length;
   if (errors > 0) rows.push({ id: "attention.diagnostics", icon: "error", title: t("common.diagnostics"), text: t("capabilities.overview.errors", { count: errors }), status: badge(t("capabilities.severity.error"), "error", "error"), go: { label: review, action: "ui.capabilities.tab", target: "diagnostics" } });
+  const warnings = snapshot.diagnostics.filter((d) => d.severity === "warning").length;
+  if (warnings > 0) rows.push({ id: "attention.warnings", icon: "warning", title: t("common.diagnostics"), text: t("capabilities.overview.warnings", { count: warnings }), status: badge(t("capabilities.severity.warning"), "warn", "warning"), go: { label: review, action: "ui.capabilities.tab", target: "diagnostics" } });
   return rows;
 }
 
@@ -587,7 +589,18 @@ function diagnosticsTab(st: UiState, snapshot: CapSnapshot): Block[] {
 
 const unavailable = (what: string, why: string | undefined): Block => ({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages.unavailable", { what }), text: why ? clean(why, 200) : t("presentation.pages.the_host_has_not_answered_yet") });
 
-export function capabilitiesHead(tab: CapTab): PageHead | undefined {
+/** Nothing is configured and nothing is wrong: the load succeeded, the switch is on, and there is no server, definition or issue. */
+const unconfigured = (st: UiState): boolean => {
+  const s = st.capSnapshot;
+  return s !== undefined && !st.capSnapshotError && st.capSecrets?.enabled !== false
+    && s.servers.length === 0 && s.definitions.length === 0 && s.diagnostics.length === 0 && s.dropped === 0 && (st.capSecrets?.issues.length ?? 0) === 0;
+};
+/** The tabs that are about servers and definitions as a whole; the others keep their own content and empty words. */
+const startsHere = (tab: CapTab): boolean => tab === "overview" || tab === "servers";
+
+export function capabilitiesHead(tab: CapTab, st: UiState): PageHead | undefined {
+  // The empty state carries the same two actions: once is enough.
+  if (startsHere(tab) && unconfigured(st)) return undefined;
   switch (tab) {
     case "overview": return undefined;
     case "servers": return { buttons: [button(t("capabilities.button.add"), "add", "capabilities.server.add", undefined, { primary: true }), button(t("capabilities.button.import"), "cloud-download", "capabilities.server.import")] };
@@ -620,6 +633,15 @@ export function capabilitiesBlocks(st: UiState, v: CapView): Block[] {
   if (!snapshot) return [tabs, ...off, ...(off.length > 0 && !st.capSnapshotError ? [] : [unavailable(t("presentation.pages.capabilities"), st.capSnapshotError)])];
   // While off nothing saved is listed: a tab with nothing to show is the one notice, not empty lists under it.
   if (off.length > 0 && !hasContent(st, snapshot, v.capTab)) return [tabs, ...off];
+  // A failed reload leaves the last snapshot: say so, and claim nothing from an empty one.
+  const failed = st.capSnapshotError ? [unavailable(t("presentation.pages.capabilities"), st.capSnapshotError)] : [];
+  if (failed.length > 0 && startsHere(v.capTab) && snapshot.servers.length + snapshot.definitions.length === 0) return [tabs, ...off, ...failed];
+  if (startsHere(v.capTab) && unconfigured(st)) return [tabs, { t: "list", label: t("presentation.pages.capabilities"), items: [], empty: {
+    icon: "extensions",
+    title: t("capabilities.unconfigured.title"),
+    text: t("capabilities.unconfigured.text"),
+    actions: [button(t("capabilities.button.import_config"), "cloud-download", "capabilities.server.import"), button(t("capabilities.button.add"), "add", "capabilities.server.add", undefined, { primary: true })],
+  } }];
   const body = ((): Block[] => {
     switch (v.capTab) {
       case "overview": return overviewTab(st, snapshot, v);
@@ -631,5 +653,5 @@ export function capabilitiesBlocks(st: UiState, v: CapView): Block[] {
       case "diagnostics": return diagnosticsTab(st, snapshot);
     }
   })();
-  return [tabs, ...off, ...body];
+  return [tabs, ...off, ...failed, ...body];
 }

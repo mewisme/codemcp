@@ -35,6 +35,9 @@ export class EditorSession<D = unknown> {
   private rev = 1;
   private banner: EditorBanner | undefined;
   private errors: Record<string, string> = {};
+  /** The banner that summed up the last refused save's field errors: it goes when the last of them is corrected. */
+  private summary: EditorBanner | undefined;
+  private jump = 0;
   private review: (ReviewModel & { token: number }) | undefined;
   private conflict: { current: Loaded<D>; rows: ReviewRow[] } | undefined;
   private tokens = 0;
@@ -257,9 +260,12 @@ export class EditorSession<D = unknown> {
       return;
     }
     this.refused = false;
+    const before = this.record.draft as Record<string, unknown>;
+    const next = draft as Record<string, unknown>;
     this.setDraft(draft);
-    this.errors = {};
-    this.banner = undefined;
+    // A host error stays with its field until that field changes; one that names no field of the draft goes with any change.
+    for (const key of Object.keys(this.errors)) if (!(key in next) || !same(before[key], next[key])) delete this.errors[key];
+    if (this.banner !== this.summary || (this.loaded && Object.keys({ ...this.adapter.describe(draft, this.loaded).errors, ...this.errors }).length === 0)) this.banner = undefined;
     this.leaveReview();
     this.publish();
   }
@@ -327,6 +333,7 @@ export class EditorSession<D = unknown> {
       case "errors":
         this.errors = outcome.errors ?? {};
         this.banner = outcome.banner;
+        if (Object.keys(this.errors).length > 0) { this.summary = outcome.banner; this.jump++; }
         return;
       case "continue": {
         if (outcome.target) { this.record.target = outcome.target; this.record.identity = `${this.record.kind}|${this.adapter.identity(outcome.target)}`; }
@@ -456,6 +463,7 @@ export class EditorSession<D = unknown> {
       primary: { label: description?.primary ?? t("editor.shell.save"), disabled: !description || description.disabled === true || this.refused || this.status !== "editing" },
       ...(description?.footnote !== undefined ? { footnote: description.footnote } : {}),
       ...(this.focus !== undefined ? { focus: this.focus, focusSeq: this.focusSeq } : {}),
+      ...(this.jump > 0 ? { jump: this.jump } : {}),
     };
   }
 

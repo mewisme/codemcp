@@ -100,7 +100,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
   })();
   const title = route === "tools.call" ? traceCallPage(st).title : titleOf(route);
   const accessHead = route === "permissions" ? permissionsHead(st) : route === "connections" ? connectionsHead() : undefined;
-  const workHead = route === "operations" ? operationsHead(st) : route === "subagent" ? subagentHead(st) : route === "runtimes" ? runtimesHead() : route === "tools.activity" ? activityHead() : route === "plans" ? plansHead(st, v) : route === "capabilities" ? capabilitiesHead(v.capTab) : undefined;
+  const workHead = route === "operations" ? operationsHead(st) : route === "subagent" ? subagentHead(st) : route === "runtimes" ? runtimesHead() : route === "tools.activity" ? activityHead() : route === "plans" ? plansHead(st, v) : route === "capabilities" ? capabilitiesHead(v.capTab, st) : undefined;
   const head = workHead ?? accessHead ?? (route === "browser" ? browserHead(st) : route === "telegram" ? telegramHead(st)
     : route === "overview" ? overviewHead(st) : route === "diagnostics" ? diagnosticsHead() : route === "about" ? aboutHead() : route === "whatsNew" ? whatsNewHead(st.snapshot) : undefined);
   return { route, title, blocks, ...(head ? { head } : {}) };

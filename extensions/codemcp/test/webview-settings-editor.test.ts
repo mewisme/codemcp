@@ -68,7 +68,6 @@ describe("grouped settings editor", () => {
     expect(block).toContain("editable && (dirty || d.pending)");
     expect(block).toContain("submitForm(form.formId, \"all\")");
 
-    expect(fields).toContain('<ToggleGroup type="single"');
     expect(fields).toContain('className="cc-form-segmented"');
     expect(fields).toContain('className={cn("cc-number-control", stepped && "cc-number-stepper")}');
     expect(fields).toContain("<Popover>");

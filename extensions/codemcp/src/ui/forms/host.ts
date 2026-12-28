@@ -42,23 +42,31 @@ function origin(f: FieldDef, r: ConfigReading, machine: boolean): string {
 
 /** The stored value coerced to what the field kind expects; `invalid` says why the stored value was not used. */
 function coerce(f: FieldDef, raw: unknown, def: FieldValue): { value: FieldValue; invalid?: string } {
-  const bad = (why: string): { value: FieldValue; invalid: string } => ({ value: def, invalid: why });
+  const using = (value: FieldValue): { value: FieldValue; invalid: string } => ({ value, invalid: inForce(f, value) });
   switch (f.kind) {
     // Every switch counts as off unless its value is exactly true, whatever its default is: the form shows what is in force.
-    case "boolean": return typeof raw === "boolean" ? { value: raw } : { value: false, invalid: t("forms.host.the_stored_value_is_not_true") };
-    case "number": return typeof raw === "number" && Number.isFinite(raw) ? { value: raw } : bad(t("forms.host.the_stored_value_is_not_a_2"));
-    case "select": return typeof raw === "string" && (f.options ?? []).some((o) => o.value === raw) ? { value: raw } : bad(t("forms.host.the_stored_value_is_not_one_label"));
+    case "boolean": return typeof raw === "boolean" ? { value: raw } : using(false);
+    case "number": return typeof raw === "number" && Number.isFinite(raw) ? { value: raw } : using(def);
+    case "select": return typeof raw === "string" && (f.options ?? []).some((o) => o.value === raw) ? { value: raw } : using(def);
     case "multiselect": case "tags": {
-      if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string")) return bad(t("forms.host.the_stored_value_is_not_a"));
+      if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string")) return using(def);
       // Only what `shapedValue` takes back from the page: one entry it refuses would refuse every change of the form.
       const stored = raw as string[];
       const usable = f.kind === "multiselect"
         ? [...new Set(stored)].filter((x) => (f.options ?? []).some((o) => o.value === x))
         : stored.filter((x) => x.length <= (f.maxLength ?? 2000)).slice(0, f.maxItems ?? 100);
-      return usable.length === stored.length ? { value: stored } : { value: usable, invalid: t("forms.host.some_stored_entries_are_left_out") };
+      return usable.length === stored.length ? { value: stored } : using(usable);
     }
-    default: return typeof raw === "string" ? { value: raw.slice(0, f.maxLength ?? 2000) } : bad(t("forms.host.the_stored_value_is_not_text"));
+    default: return typeof raw === "string" ? { value: raw.slice(0, f.maxLength ?? 2000) } : using(def);
   }
+}
+
+/** The fallback in force for a stored value that was not used, in the words the control shows. */
+function inForce(f: FieldDef, value: FieldValue): string {
+  if (typeof value === "boolean") return value ? t("forms.host.using_on") : t("forms.host.using_off");
+  const word = (v: string): string => f.options?.find((o) => o.value === v)?.label ?? v;
+  const shown = Array.isArray(value) ? value.map(word).join(", ") : word(String(value));
+  return shown === "" ? t("forms.host.using_nothing") : t("forms.host.using_value", { value: shown.slice(0, 200) });
 }
 
 /** Saved some fields, and `left` others changed elsewhere meanwhile and were left alone (four separate messages: the plural forms differ per language). */
@@ -166,7 +174,8 @@ export class FormHost {
     if (conflicts.length > 0 && s.mode === "all") {
       return this.refuse(form.id, t("forms.host.some_fields_changed_somewhere_else_since"), { conflicts });
     }
-    const changes = Object.entries(s.changes).filter(([id, c]) => !skip.has(id) && !same(current.get(id)?.value, c.value));
+    // Choosing the fallback itself still has to be written: it replaces the stored value that was not used.
+    const changes = Object.entries(s.changes).filter(([id, c]) => !skip.has(id) && (current.get(id)?.invalid !== undefined || !same(current.get(id)?.value, c.value)));
 
     // 2. Every value is checked before anything is written.
     const errors: Record<string, string> = {};
@@ -204,7 +213,10 @@ export class FormHost {
       plan.push({
         ids: [id],
         run: () => this.d.config.update(st.key, same(c.value, st.default) ? undefined : c.value),
-        verify: () => (same(this.read(f).value, c.value) ? undefined : t("forms.host.another_settings_level_overrides_this_value")),
+        verify: () => {
+          const now = this.read(f);
+          return now.invalid === undefined && same(now.value, c.value) ? undefined : t("forms.host.another_settings_level_overrides_this_value");
+        },
       });
     }
     for (const [i, step] of plan.entries()) {

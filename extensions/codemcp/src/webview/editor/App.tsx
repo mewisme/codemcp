@@ -33,6 +33,13 @@ function Comparison({ rows }: { rows: ReviewRow[] }) {
   );
 }
 
+/** Moves to the first field on screen that is marked invalid or that the host named; a hidden one is stood in for by `data-reveals`. */
+function focusInvalid(root: HTMLElement | null, errors: Record<string, string>): void {
+  for (const el of root?.querySelectorAll<HTMLElement>('[aria-invalid="true"], [data-field], [data-reveals]') ?? []) {
+    if (el.getAttribute("aria-invalid") === "true" || (el.dataset["field"] ?? "") in errors || el.dataset["reveals"]?.split(" ").some((k) => k in errors)) { el.focus(); return; }
+  }
+}
+
 /** The page's own copy of the draft: replaced only when the host replaced its (`rev`), so a redraw never undoes typing. */
 function useDraft(state: EditorState | undefined): [unknown, (patch: object) => void] {
   const [held, setHeld] = React.useState<{ rev: number; draft: unknown }>({ rev: -1, draft: null });
@@ -64,6 +71,8 @@ export function EditorApp({ state }: { state: EditorState | undefined }) {
     const name = CSS.escape(focus);
     body.current?.querySelector<HTMLElement>(`[data-field="${name}"], [data-reveals~="${name}"]`)?.focus();
   }, [ready, focus, focusSeq]);
+  const jump = state?.jump;
+  React.useEffect(() => { if (jump) focusInvalid(body.current, state.errors); }, [jump]);
   // A review or comparison replaces the fields: the reader starts at its heading, not on whatever button took the old one's place.
   const heading = React.useRef<HTMLHeadingElement>(null);
   const asked = state?.status === "review" || state?.status === "conflict" ? state.status : undefined;
@@ -99,7 +108,7 @@ export function EditorApp({ state }: { state: EditorState | undefined }) {
             <Comparison rows={state.conflict.rows} />
           </>
         ) : Form && ready && draft !== null ? (
-          <form noValidate onSubmit={(e) => { e.preventDefault(); if (!state.primary.disabled) send({ type: "editor.submit" }); }}>
+          <form noValidate onSubmit={(e) => { e.preventDefault(); if (state.primary.disabled) focusInvalid(body.current, state.errors); else send({ type: "editor.submit" }); }}>
             <Form draft={draft} data={state.data} errors={state.errors} focus={focus} disabled={busy} change={change} action={(id, arg) => send({ type: "editor.action", id, ...(arg === undefined ? {} : { arg }) })} />
           </form>
         ) : state.status === "failed" ? null : <p className="cm-editor-loading">{t("web.editor.loading")}</p>}

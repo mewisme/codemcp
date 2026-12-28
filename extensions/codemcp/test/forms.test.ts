@@ -65,7 +65,7 @@ it.each(["false", null, 1])("shows a switch stored as %j as off, which is what i
   for (const f of switches) r.user.set(f.storage.key, value);
   const fields = (await Promise.all(FORMS.map((f) => r.host.resolve(f.id)))).flatMap((f) => f!.fields).filter((f) => f.kind === "boolean");
   expect(fields.length).toBeGreaterThanOrEqual(switches.length);
-  for (const f of fields) expect(f, f.id).toMatchObject({ value: false, invalid: expect.stringContaining("not true or false") });
+  for (const f of fields) expect(f, f.id).toMatchObject({ value: false, invalid: expect.stringContaining("using Off") });
 });
 
 describe("form registry covers the manifest", () => {
@@ -123,7 +123,7 @@ describe("what a form shows", () => {
     r.user.set("timeouts.waitSeconds", "soon");
     const f = (await r.host.resolve("settings.general"))!.fields.find((x) => x.id === "timeouts.waitSeconds")!;
     expect(f.value).toBe(120);
-    expect(f.invalid).toMatch(/not a number/);
+    expect(f.invalid).toBe("CodeMCP is using “120” for now.");
   });
   it("shows the usable entries of a stored list and says that others are left out", async () => {
     const r = rig();
@@ -133,7 +133,7 @@ describe("what a form shows", () => {
     r.user.set(`${K}allowedCallers`, [long, ...Array.from({ length: 101 }, (_, i) => `c${i}`)]);
     r.user.set(`${K}allowedOrigins`, ["https://a.example", "https://a.example"]);
     const field = async (id: string) => (await r.host.resolve("connection.named"))!.fields.find((f) => f.id === K + id)!;
-    expect(await field("scopes")).toMatchObject({ value: ["read", "write"], invalid: expect.stringContaining("not shown") });
+    expect(await field("scopes")).toMatchObject({ value: ["read", "write"], invalid: expect.stringContaining("is using") });
     const callers = await field("allowedCallers");
     expect(callers.invalid).toBeDefined();
     expect(callers.value).toEqual(Array.from({ length: 100 }, (_, i) => `c${i}`));
@@ -157,6 +157,26 @@ describe("what a form shows", () => {
     const res = await submit(r, "settings.general", { "ast.downloadGrammars": false });
     expect(res.ok).toBe(false);
     expect(r.writes).toEqual([]);
+  });
+});
+
+describe("repairing a stored value of the wrong type", () => {
+  it("reads without writing, then writes the fallback itself once asked and drops the warning", async () => {
+    const r = rig();
+    r.user.set("timeouts.waitSeconds", "soon");
+    const read = async () => (await r.host.resolve("settings.general"))!.fields.find((x) => x.id === "timeouts.waitSeconds")!;
+    expect((await read()).invalid).toBeDefined();
+    expect(r.writes).toEqual([]);
+    const res = await submit(r, "settings.general", { "timeouts.waitSeconds": 120 });
+    expect(res).toMatchObject({ ok: true, applied: ["timeouts.waitSeconds"] });
+    expect(r.user.has("timeouts.waitSeconds")).toBe(false);
+    expect((await read()).invalid).toBeUndefined();
+  });
+  it("does not report success while another level still holds the unusable value", async () => {
+    const r = rig();
+    r.workspace.set("timeouts.waitSeconds", "soon");
+    const res = await submit(r, "settings.general", { "timeouts.waitSeconds": 120 });
+    expect(res).toMatchObject({ ok: false, applied: [] });
   });
 });
 

@@ -62,6 +62,8 @@ export interface EditorState {
   focus?: string;
   /** Counts the requests for `focus`, so asking for one field twice focuses it twice. */
   focusSeq?: number;
+  /** Counts the refused saves that marked a field: the page moves to the first one each time it grows. */
+  jump?: number;
 }
 
 export type EditorHostMessage = { type: "editor.state"; state: EditorState } | DialogHostMessage;

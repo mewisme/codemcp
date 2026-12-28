@@ -155,6 +155,8 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 - **OAuth consent** shows the comparison code once, marks which permissions the client asked for and which are additional, and keeps a summary of what will be granted next to Approve.
 - **Command and change approvals** show the exact command once with translated facts, keep the raw gateway lines under "Gateway details", and show diffs with old and new line numbers and the +/− sign apart from the code.
 - **Switching the workspace** from another window names both workspaces, lists what will be stopped and which calls are waited for, and the button says what it stops.
+- **Choices of two or three options** sit under the setting's description and become a dropdown when the labels do not fit. The Bun release channels are now "Latest", "Pin version" and "Installed only".
+- **Capabilities** with nothing configured shows one state with Import configuration and Add server.
 - **Browser live view** centres its ended and unavailable messages, offers to reconnect only to a tab that is still open, and offers Open Browser when no session is left.
 
 #### Documentation
@@ -746,7 +748,11 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `legacy` holds 
 
 - A Subagent setting changed in another window, or a run that started meanwhile, no longer lets an earlier choice overwrite the settings or raise the permission ceiling. Nothing is saved and CodeMCP asks again.
 - Turning Control off on the OAuth consent page restores your own selection instead of keeping the permissions it ticked.
+- Searching Settings no longer hides unsaved changes: they stay in an "Editing" group with their own Save and Cancel.
+- Error summaries in forms and form editors go away when the last field is corrected, and a refused save moves focus to the first invalid field.
+- A setting with an unusable stored value says so, shows what CodeMCP uses instead and offers Reset; nothing is written until you press it.
 - The sidebar keeps the workspace name and gives the reason when the gateway is unavailable. A database written by a newer CodeMCP stops the retries and asks you to update; the data is kept.
+- Capabilities shows definition warnings under "Needs attention" and a failed reload instead of older data alone.
 
 ## 0.5.0 - 2026-12-27
 

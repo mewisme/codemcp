@@ -11,7 +11,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SegmentedControl } from "@/components/app/segmented-control";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -20,7 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { fieldText, impactText, sameValue, shownValue, splitEntries, type Draft } from "@/webview/control-center/forms/logic";
 import { send } from "@/lib/bridge";
 import { onFormPicked } from "@/lib/host-state";
-import { formsStore, submitForm } from "@/webview/control-center/forms/session";
+import { formsStore, repairField, submitForm } from "@/webview/control-center/forms/session";
 
 interface ControlProps { form: ResolvedForm; d: Draft; f: ResolvedField; id: string; desc: string | undefined; disabled: boolean }
 
@@ -102,6 +102,9 @@ function PathControl({ form, d, f, id, desc, disabled }: ControlProps) {
   );
 }
 
+/** A choice of two or three is drawn as a segmented control, under its description. */
+const segmented = (f: ResolvedField): boolean => f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3;
+
 function Control(p: ControlProps) {
   const { form, d, f, id, desc, disabled } = p;
   const formId = form.formId;
@@ -114,16 +117,12 @@ function Control(p: ControlProps) {
     case "select": {
       const options = f.options ?? [];
       const value = typeof current === "string" ? current : "";
-      if (options.length >= 2 && options.length <= 3) {
+      if (segmented(f)) {
         return (
-          <ToggleGroup type="single" id={id} value={value} disabled={disabled} size="sm" spacing={0} variant="outline"
-            aria-labelledby={`${id}-label`} aria-describedby={desc} className="cc-form-segmented"
-            onValueChange={(v) => { if (v !== "" && v !== value) formsStore.setValue(formId, f, v); }}>
-            {options.map((o) => (
-              <ToggleGroupItem key={o.value} value={o.value} data-key={`${key}:${o.value}`}
-                aria-label={o.label} className="cc-form-segmented-option">{o.label}</ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          <SegmentedControl id={id} value={value} disabled={disabled} className="cc-form-segmented" selectKey={key}
+            options={options.map((o) => ({ value: o.value, label: o.label, key: `${key}:${o.value}` }))}
+            aria-labelledby={`${id}-label`} aria-describedby={desc} aria-invalid={invalid}
+            onChange={(v) => formsStore.setValue(formId, f, v)} />
         );
       }
       return (
@@ -218,7 +217,7 @@ function Conflict({ form, f }: { form: ResolvedForm; f: ResolvedField }) {
   );
 }
 
-export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d: Draft; f: ResolvedField; /** Help is written under the label. */ describe?: boolean; path?: string }) {
+export function FieldRow({ form, d, f, describe, path, note }: { form: ResolvedForm; d: Draft; f: ResolvedField; /** Help is written under the label. */ describe?: boolean; path?: string; /** A line under the label about why the field is listed. */ note?: string }) {
   const formId = form.formId;
   const id = safeId(`ff-${formId}-${f.id}`);
   const err = d.errors[f.id];
@@ -228,15 +227,31 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
   const disabled = f.readonlyReason !== undefined || d.pending;
   const dirty = formsStore.dirtyField(formId, f);
   const editedId = dirty ? `${id}-edited` : undefined;
-  const desc = [errId, helpId, editedId].filter(Boolean).join(" ");
+  const invalidId = f.invalid ? `${id}-invalid` : undefined;
+  const desc = [errId, invalidId, helpId, editedId].filter(Boolean).join(" ");
   const isSwitch = f.kind === "boolean";
-  const grouped = f.kind === "multiselect" || f.kind === "tags" || (f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3);
+  const grouped = f.kind === "multiselect" || f.kind === "tags" || segmented(f);
   const labelFor = f.kind === "readonly" || grouped ? undefined : id;
-  const canReset = f.kind !== "readonly" && f.readonlyReason === undefined &&
-    f.defaultValue !== undefined && !sameValue(formsStore.current(d, f), f.defaultValue) && !d.pending;
+  const writable = f.kind !== "readonly" && f.readonlyReason === undefined && f.defaultValue !== undefined;
+  // A stored value that was not used is repaired at once, on this click only; an edit of the field is saved as usual.
+  const canRepair = writable && f.invalid !== undefined && !dirty && form.canSave;
+  const canReset = !canRepair && writable && !sameValue(formsStore.current(d, f), f.defaultValue) && !d.pending;
+  // The repair button leaves with the warning: the field's control takes the focus it held.
+  const repairing = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!repairing.current || f.invalid !== undefined) return;
+    repairing.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) document.getElementById(id)?.focus({ preventScroll: true });
+  }, [f.invalid, id]);
   // The explanation lives in the info card beside the label (help, effect, default, source); nothing repeats it under the label.
   const metadata = f.defaultValue !== undefined || f.origin !== undefined || f.help !== undefined;
-  const reset = canReset ? (
+  const reset = canRepair ? (
+    <Button type="button" size="sm" variant="ghost" data-key={`reset:${formId}:${f.id}`} className="cc-field-repair"
+      aria-disabled={d.pending ? true : undefined} aria-describedby={invalidId}
+      onClick={() => { repairing.current = true; repairField(formId, f.id); }}>
+      <RotateCcw aria-hidden="true" />{t("web.forms.fields.reset")}
+    </Button>
+  ) : canReset ? (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button type="button" size="icon-sm" variant="ghost" data-key={`reset:${formId}:${f.id}`}
@@ -248,7 +263,7 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
   ) : null;
 
   return (
-    <div data-field={f.id} data-kind={f.kind} data-dirty={dirty ? "true" : undefined}
+    <div data-field={f.id} data-kind={f.kind} data-dirty={dirty ? "true" : undefined} data-segmented={segmented(f) || undefined}
       className={cn("cc-field-row", f.showWhen && "cc-field-conditional")}>
       <div className="cc-setting-copy">
         {path ? <span className="cc-setting-path">{path}</span> : null}
@@ -275,6 +290,7 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
           {dirty ? <span id={editedId} className="cc-setting-edited">{t("web.legacy.forms.edited")}</span> : null}
         </div>
         {help ? <p id={helpId} className="cc-setting-help">{help}</p> : null}
+        {note ? <p className="cc-setting-help">{note}</p> : null}
       </div>
 
       <div className={cn("cc-field-controls", isSwitch && "cc-field-controls-switch")}>
@@ -284,11 +300,19 @@ export function FieldRow({ form, d, f, describe, path }: { form: ResolvedForm; d
           <Control form={form} d={d} f={f} id={id} desc={desc} disabled={disabled} />
           {isSwitch ? null : reset}
         </div>
-        {f.invalid ? <p role="alert" className="cc-setting-validation text-destructive">{f.invalid}</p> : null}
         {f.readonlyReason ? <p className="cc-setting-validation text-muted-foreground">{f.readonlyReason}</p> : null}
         {err ? <p id={errId} role="alert" className="cc-setting-validation text-destructive"><CircleAlert aria-hidden="true" className="size-4 shrink-0" />{err}</p> : null}
         {d.conflicts.has(f.id) ? <Conflict form={form} f={f} /> : null}
       </div>
+      {f.invalid ? (
+        <div id={invalidId} role="status" className="cc-field-invalid">
+          <TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-warning" />
+          <p className="m-0 min-w-0">
+            <strong>{t("web.forms.fields.invalid_title")}</strong>
+            <span>{canRepair ? `${f.invalid} ${t("web.forms.fields.invalid_choose_reset")}` : f.invalid}</span>
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }

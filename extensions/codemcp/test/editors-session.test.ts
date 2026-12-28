@@ -344,6 +344,20 @@ describe("review, conflict and submit", () => {
     expect([r.adapter.writes.length, again.closed, r.service.drafts.list().length]).toEqual([1, 1, 0]);
   });
 
+  it("drops a refused field's error and the summary as that field is corrected, keeping the others", async () => {
+    const r = rig();
+    const { session, tab: t } = await r.open();
+    r.adapter.outcome = async () => ({ type: "errors", errors: { name: "taken", note: "too long" }, banner: { tone: "error", title: "Fix the fields" } });
+    await session.submit(false);
+    expect(t.last()).toMatchObject({ jump: 1, errors: { name: "taken", note: "too long" } });
+    await session.handle({ type: "editor.draft", seq: 1, rev: t.last().rev, draft: { name: "b", note: "" } });
+    expect(t.last()).toMatchObject({ banner: { title: "Fix the fields" } });
+    expect(t.last().errors).toEqual({ note: "too long" });
+    await session.handle({ type: "editor.draft", seq: 2, rev: t.last().rev, draft: { name: "b", note: "short" } });
+    expect(t.last().errors).toEqual({});
+    expect(t.last().banner).toBeUndefined();
+  });
+
   it("keeps the draft with its expiry when the tab closed during a write that failed", async () => {
     const r = rig();
     const { id, session, tab: t } = await r.open();

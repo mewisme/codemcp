@@ -48,7 +48,7 @@ describe("form submit message", () => {
     const { s, f } = setup([field("n", { kind: "number", value: 1 })]);
     s.setBad(f.formId, f.fields[0]!, "", "Enter a number.");
     expect(s.prepareSubmit(f.formId, "all")).toEqual({ kind: "blocked" });
-    expect(s.draftOf(f.formId).formError).toBeDefined();
+    expect(s.draftOf(f.formId).errors).toEqual({ n: "Enter a number." });
   });
 
   it("refuses a number the host would refuse, says which range it takes, and stays editable", () => {
@@ -212,5 +212,18 @@ describe("saved drafts", () => {
     const t = new FormsStore();
     t.restore(JSON.parse(JSON.stringify(s.snapshot())));
     expect(t.draftOf(f.formId).values).toEqual({ a: "y" });
+  });
+});
+
+describe("resetting an unusable stored value", () => {
+  it("keeps the marks of the other unsaved fields, before and after the answer", () => {
+    const { s, f } = setup([field("flag", { kind: "boolean", value: false, defaultValue: true, invalid: "Invalid." }), field("max", { kind: "number", value: 5 })]);
+    s.setBad(f.formId, f.fields[1]!, "", "Enter a number");
+    const marked = { ...s.draftOf(f.formId).errors };
+    expect(marked["max"]).toBeDefined();
+    expect(s.prepareRepair(f.formId, "flag").kind).toBe("submit");
+    expect(s.draftOf(f.formId).errors).toEqual(marked);
+    s.applyResult(result({ applied: ["flag"] }));
+    expect(s.draftOf(f.formId).errors).toEqual(marked);
   });
 });

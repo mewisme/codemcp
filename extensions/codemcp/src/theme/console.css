@@ -178,7 +178,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-card { border-co
 /* A toolbar with a search box (filter-bar.tsx): search first and growing; too narrow, it is moved last onto a full row. */
 .cc-filterbar { container-type: inline-size; width: 100%; min-width: 0; }
 .cc-filterbar-search { flex: 1 1 12rem; min-width: 0; }
-.cc-filterbar .cc-segments { margin: 0; }
+.cc-filterbar .cc-segments-host { margin: 0; }
 .cc-filterbar[data-narrow] .cc-filterbar-search { flex-basis: 100%; }
 .cc-action-line .cc-action-group, .cc-toolbar > .cc-action-group, .cc-toolbar-end .cc-action-group { container-type: normal; width: max-content; max-width: 100%; }
 .cc-shell .cc-picker { min-height: 30px; max-width: 100%; background: var(--ds-surface-1); border-color: var(--ds-line); font-size: var(--ds-text-s); }
@@ -227,6 +227,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-card { border-co
   }
 }
 .cc-empty { display: grid; justify-items: center; gap: 4px; margin: 12px 0; padding: 24px 16px; text-align: center; }
+.cc-empty-icon { display: flex; margin-bottom: 8px; color: var(--ds-accent-text); }
+.cc-empty-icon svg { width: 32px; height: 32px; }
 .cc-empty-title { font-weight: 600; }
 .cc-empty-text { max-width: var(--ds-reading-width); margin: 0; color: var(--ds-text-3); font-size: var(--ds-text-s); line-height: 1.55; overflow-wrap: anywhere; }
 
@@ -307,8 +309,15 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 .cc-disclosure-trigger { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 0; border: 0; background: transparent; color: var(--ds-text-2); text-align: start; }
 .cc-disclosure-trigger:hover { color: var(--ds-text); }
 .cc-disclosure-body { padding: 0 0 8px; }
-.cc-segments { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; width: fit-content; max-width: 100%; margin: 8px 0; padding: 2px; border-radius: var(--ds-radius-l); background: var(--ds-surface-2); }
-.cc-segments [data-slot="toggle-group-item"] { border-radius: var(--ds-radius-m); font-size: var(--ds-text-s); white-space: nowrap; }
+.cc-segments { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px; width: fit-content; max-width: 100%; padding: 2px; border-radius: var(--ds-radius-l); background: var(--ds-surface-2); }
+.cc-segments :is([data-slot="toggle-group-item"], [data-segmented-measure]) { border-radius: var(--ds-radius-m); font-size: var(--ds-text-s); white-space: nowrap; }
+.cc-segmented-host { position: relative; min-width: 0; max-width: 100%; justify-self: stretch; }
+.cc-segments-host { margin: 8px 0; }
+:is(.cc-field-control-line, .cc-toolbar) > .cc-segmented-host { flex: 0 1 var(--segments-need, auto); }
+.cc-segmented-host > [data-slot="select-trigger"] { width: 100%; min-width: 0; }
+.cc-segmented-probe { position: absolute; inset: 0 0 auto; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.cc-segmented-probe > .cc-segmented-ruler { display: flex; flex-wrap: nowrap; width: max-content; max-width: none; overflow: visible; margin: 0; }
+.cc-segmented-ruler > [data-segmented-measure] { flex: none; font-weight: 500; }
 .cc-segments [data-state="on"] { background: var(--ds-elevated); box-shadow: 0 1px 2px rgb(0 0 0 / 0.1); }
 .cc-tabbar-line { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; min-width: 0; margin: 0 0 14px; border-bottom: 1px solid var(--ds-line); }
 .cc-tabbar-line[data-mode="picker"] { flex-wrap: wrap; padding-bottom: 8px; }
@@ -444,8 +453,11 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 .cc-number-stepper:has(.cc-field-number:focus-visible) { outline: 2px solid var(--ds-focus); outline-offset: 1px; }
 .cc-number-stepper .cc-field-number:focus-visible { outline: none; }
 
-.cc-form-segmented { display: inline-flex; flex-wrap: nowrap; min-width: 0; max-width: 100%; overflow: auto hidden; padding: 2px; border-radius: var(--ds-radius-l); background: var(--ds-surface-2); scrollbar-width: thin; }
-.cc-form-segmented [data-slot="toggle-group-item"] { min-width: max-content; min-height: 24px; padding-inline: 10px; border: 0; border-radius: var(--ds-radius-m); color: var(--ds-text-2); font-size: var(--ds-text-s); white-space: nowrap; }
+.cc-form-segmented { display: inline-flex; flex-wrap: nowrap; min-width: 0; max-width: 100%; padding: 2px; border-radius: var(--ds-radius-l); background: var(--ds-surface-2); }
+.cc-form-segmented :is([data-slot="toggle-group-item"], [data-segmented-measure]) { min-width: max-content; min-height: 24px; padding-inline: 10px; border: 0; border-radius: var(--ds-radius-m); color: var(--ds-text-2); font-size: var(--ds-text-s); white-space: nowrap; }
+.cc-field-invalid { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ds-warning) 45%, transparent); border-inline-start: 3px solid var(--ds-warning); border-radius: var(--ds-radius-m); font-size: var(--ds-text-s); line-height: 1.5; overflow-wrap: anywhere; }
+.cc-field-invalid :is(strong, span) { display: block; }
+.cc-field-invalid span { color: var(--ds-text-3); }
 .cc-form-segmented [data-state="on"] { background: var(--ds-elevated); color: var(--ds-text); font-weight: 500; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
 
 .cc-setting-validation, .cc-settings-feedback { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: var(--ds-text-s); line-height: 1.5; overflow-wrap: anywhere; }
@@ -459,6 +471,11 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 .cc-form-actions-title { color: var(--ds-text-3); font-size: var(--ds-text-s); }
 .cc-settings-action-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .cc-settings-saved { margin: 8px 2px 0; }
+.cc-settings-editing, .cc-settings-results { min-width: 0; }
+.cc-settings-editing .cc-settings-editor { margin-block: 0 12px; }
+.cc-settings-editing .cc-form-actions { position: static; margin: 0; padding-block: 8px 0; border: 0; background: transparent; }
+.cc-settings-part-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-width: 0; }
+.cc-settings-outside { display: inline-flex; align-items: center; gap: 6px; color: var(--ds-warning); font-size: var(--ds-text-s); }
 
 @container form (min-width: 620px) {
   .cc-field-row { grid-template-columns: minmax(16rem, 1fr) minmax(0, 1fr); gap: 24px; }
@@ -469,6 +486,11 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
   .cc-field-row .cc-field-control-line { justify-content: flex-end; }
   .cc-field-row .cc-field-controls > :not(.cc-field-control-line) { text-align: end; }
   .cc-field-row[data-kind="boolean"] .cc-field-controls { justify-self: end; }
+  /* Choices sit under the description and get the whole row, so they are measured against it. */
+  .cc-field-row[data-segmented][data-kind] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .cc-field-row[data-segmented] .cc-field-controls { justify-items: start; }
+  .cc-field-row[data-segmented] .cc-field-control-line { justify-content: flex-start; }
+  .cc-field-row[data-segmented] .cc-field-controls > :not(.cc-field-control-line) { text-align: start; }
 }
 @container form (max-width: 440px) {
   .cc-settings-section-heading, .cc-settings-section-fields { padding-inline: 10px; }
@@ -493,7 +515,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cc-alert { border-c
 }
 
 /* ---------- Focus inside clipping boxes: the outline is drawn inward so it is never cut ---------- */
-.cc-shell :is(.cc-number-stepper [data-slot="button"], .cc-form-segmented [data-slot="toggle-group-item"], .cc-disclosure-row, .cc-tabs [data-slot="tabs-trigger"], .cm-code-body):focus-visible { outline-offset: -2px; }
+.cc-shell :is(.cc-number-stepper [data-slot="button"], .cc-form-segmented [data-slot="toggle-group-item"], .cc-disclosure-row, .cc-tabs [data-slot="tabs-trigger"], [data-slot="accordion-trigger"], .cm-code-body):focus-visible { outline-offset: -2px; }
 .cc-decision-content:focus-visible { outline-offset: -2px; }
 
 /* ---------- High contrast and forced colours: selection is an outline, never only a fill ---------- */

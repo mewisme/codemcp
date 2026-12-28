@@ -74,7 +74,7 @@ describe("every state the host can report", () => {
     const bs = page(facts({ assets: [asset({ can: { ...none, retry: "alreadyReady" }, lastCheckedAt: NOW - 60_000 })] }));
     expect(banners(bs)).toEqual([]);
     expect(facts_(bs)).toMatchObject({
-      Status: "Ready", Channel: "Latest release", "Installed version": "1.4.5 (release bun-v1.4.5)", Size: "99 MB",
+      Status: "Ready", Channel: "Latest", "Installed version": "1.4.5 (release bun-v1.4.5)", Size: "99 MB",
       "Publisher signature": expect.stringContaining("Not signed"),
       Source: "github.com/oven-sh/bun", "Release asset": "bun-windows-x64.zip in bun-v1.4.5", "SHA-256 of the archive": "ab".repeat(32),
       Verification: expect.stringContaining("github-digest"),
@@ -89,7 +89,7 @@ describe("every state the host can report", () => {
 
   it("a pinned channel shows the pinned tag; the stand-in earlier install is labelled when the network could not be used", () => {
     const bs = page(facts({ settings: { ...facts().settings, bun: { enabled: true, channel: "pinned", tag: "bun-v1.2.3" } }, assets: [asset({ channel: "pinned", offline: true, provenance: { ...PROVENANCE, stale: true } })] }));
-    expect(facts_(bs)["Channel"]).toBe("Pinned version: bun-v1.2.3");
+    expect(facts_(bs)["Channel"]).toBe("Pin version: bun-v1.2.3");
     expect(facts_(bs)["Standing in"]).toContain("network could not be used");
     expect(facts_(bs)["Status"]).toBe("Ready (offline)");
   });
@@ -394,7 +394,7 @@ describe("the Camoufox row", () => {
     const bs = withCam(cam());
     const headings = bs.flatMap((b) => (b.t === "heading" && b.level === 2 ? [b.text] : []));
     expect(headings.indexOf("JavaScript and TypeScript (Bun)")).toBeLessThan(headings.indexOf(CAM));
-    expect(facts_(bs, CAM)).toMatchObject({ Status: "Ready", Channel: "Pinned version: v152.0.4-beta.30", "Installed version": "152.0.4-beta.30 (release v152.0.4-beta.30)", Size: "936 MB", "Build for this machine": "win-x64" });
+    expect(facts_(bs, CAM)).toMatchObject({ Status: "Ready", Channel: "Pin version: v152.0.4-beta.30", "Installed version": "152.0.4-beta.30 (release v152.0.4-beta.30)", Size: "936 MB", "Build for this machine": "win-x64" });
     expect(text(bs)).toContain("github.com/mewisme/camoufox-mirror");
     expect(Object.keys(facts_(bs, CAM))).not.toContain("Reported by the runtime");
   });

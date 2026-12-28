@@ -20,11 +20,13 @@ export interface NamedDraft {
   "cloudflare.named.allowedCallers": string[];
   "cloudflare.named.scopes": string[];
   "cloudflare.named.allowedOrigins": string[];
+  /** Unusable stored values the person asked to replace with the default on Apply. */
+  reset?: NamedField[];
 }
 
 export interface NamedView {
-  /** `invalid`: what of the stored value is not used, and why. */
-  fields: Record<string, { label: string; help: string; placeholder?: string; invalid?: string; options?: { value: string; label: string }[] }>;
+  /** `invalid`: what of the stored value is not used, and why; `fallback`: the default a reset writes. */
+  fields: Record<string, { label: string; help: string; placeholder?: string; invalid?: string; fallback?: FieldValue; options?: { value: string; label: string }[] }>;
   hasToken: boolean;
   enabled: boolean;
   /** Why nothing can be changed (workspace trust is off). */
@@ -58,7 +60,9 @@ const visible = (id: NamedField, draft: NamedDraft): boolean => {
   return when === undefined || draft[when.field as NamedField] === when.equals;
 };
 
-const changedFields = (draft: NamedDraft, saved: NamedDraft): NamedField[] => NAMED_FIELDS.filter((id) => visible(id, draft) && !same(draft[id], saved[id]));
+/** A reset counts while the stored value is still unusable, even when the default equals the value in force: applying it replaces what is stored. */
+const changedFields = (draft: NamedDraft, loaded: Loaded<NamedDraft>): NamedField[] =>
+  NAMED_FIELDS.filter((id) => visible(id, draft) && (!same(draft[id], loaded.draft[id]) || (draft.reset?.includes(id) === true && (loaded.data as NamedView).fields[id]?.invalid !== undefined)));
 
 function invalid(draft: NamedDraft, ids: readonly NamedField[]): Record<string, string> {
   const out: Record<string, string> = {};
@@ -87,7 +91,7 @@ function risks(draft: NamedDraft, saved: NamedDraft, changed: readonly NamedFiel
 }
 
 const rows = (current: NamedDraft, mine: NamedDraft, ids: readonly NamedField[]): ReviewRow[] =>
-  ids.map((id) => ({ label: labelOf(id), current: show(id, current[id]), proposed: show(id, mine[id]), changed: !same(current[id], mine[id]) }));
+  ids.map((id) => ({ label: labelOf(id), current: show(id, current[id]), proposed: show(id, mine[id]), changed: !same(current[id], mine[id]) || mine.reset?.includes(id) === true }));
 
 /** Says what was written, what failed and what was never tried (FormHost stops at the first failure). */
 function partial(result: FormResult): string {
@@ -111,7 +115,7 @@ export function createNamedAdapter(d: NamedEditorDeps): EditorAdapter<NamedDraft
     const data: NamedView = {
       fields: Object.fromEntries(NAMED_FIELDS.map((id) => {
         const f = byId.get(id)!;
-        return [id, { label: f.label, help: f.help ?? "", ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}), ...(f.invalid !== undefined ? { invalid: f.invalid } : {}), ...(f.options ? { options: id === "cloudflare.named.scopes" ? f.options.map((o) => ({ ...o, label: scopeInfo(o.value).word })) : f.options } : {}) }];
+        return [id, { label: f.label, help: f.help ?? "", ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}), ...(f.invalid !== undefined ? { invalid: f.invalid, ...(f.defaultValue !== undefined ? { fallback: f.defaultValue } : {}) } : {}), ...(f.options ? { options: id === "cloudflare.named.scopes" ? f.options.map((o) => ({ ...o, label: scopeInfo(o.value).word })) : f.options } : {}) }];
       })),
       hasToken: await d.forms.namedTokenStored(),
       enabled: byId.get(ENABLED)?.value === true,
@@ -124,7 +128,7 @@ export function createNamedAdapter(d: NamedEditorDeps): EditorAdapter<NamedDraft
   const submit = async ({ draft, loaded, confirmed }: SubmitContext<NamedDraft>): Promise<Outcome<NamedDraft>> => {
     const data = view(loaded);
     if (data.blocked !== undefined) return { type: "errors", banner: { tone: "error", title: data.blocked } };
-    const changed = changedFields(draft, loaded.draft);
+    const changed = changedFields(draft, loaded);
     if (changed.length === 0) return { type: "errors" };
     const errors = invalid(draft, changed);
     if (Object.keys(errors).length > 0) return { type: "errors", errors };
@@ -146,7 +150,12 @@ export function createNamedAdapter(d: NamedEditorDeps): EditorAdapter<NamedDraft
     const changes: Record<string, FormChange> = Object.fromEntries(changed.map((id) => [id, { base: data.revs[id]!, value: draft[id] }]));
     const result = await d.forms.submit({ type: "form.submit", formId: FORM_ID, schemaVersion: FORM_SCHEMA_VERSION, revision: loaded.revision.slice(0, 64), mode: "all", changes });
     if (result.ok) return { type: "done", focus: { route: "connections", tab: "named" } };
-    if (Object.keys(result.failed).length > 0) return { type: "continue", draft, banner: { tone: "error", title: result.message, text: partial(result) } };
+    if (Object.keys(result.failed).length > 0) {
+      const reset = draft.reset?.filter((id) => !result.applied.includes(id));
+      const rest = { ...draft };
+      if (reset?.length) rest.reset = reset; else delete rest.reset;
+      return { type: "continue", draft: rest, banner: { tone: "error", title: result.message, text: partial(result) } };
+    }
     const elsewhere = Object.entries(result.fieldErrors).filter(([id]) => !changed.includes(id as NamedField)).map(([, why]) => why);
     return { type: "errors", errors: result.fieldErrors, banner: { tone: "error", title: result.message, ...(elsewhere.length > 0 ? { text: elsewhere.join("\n") } : {}) } };
   };
@@ -157,18 +166,21 @@ export function createNamedAdapter(d: NamedEditorDeps): EditorAdapter<NamedDraft
     identity: () => "named",
     load,
     decode(raw) {
-      if (typeof raw !== "object" || raw === null || Object.keys(raw).length !== NAMED_FIELDS.length) return undefined;
+      if (typeof raw !== "object" || raw === null) return undefined;
+      const reset: unknown = Reflect.get(raw, "reset");
+      if (reset !== undefined && !(Array.isArray(reset) && reset.every((id) => (NAMED_FIELDS as readonly unknown[]).includes(id)))) return undefined;
+      if (Object.keys(raw).length !== NAMED_FIELDS.length + (reset === undefined ? 0 : 1)) return undefined;
       const out: Record<string, FieldValue> = {};
       for (const id of NAMED_FIELDS) {
         const value = shapedValue(FIELD_BY_ID.get(id)!, Reflect.get(raw, id));
         if (value === undefined || [value].flat().some((x) => typeof x === "string" && SECRET_LIKE.test(x))) return undefined;
         out[id] = value;
       }
-      return out as unknown as NamedDraft;
+      return { ...out, ...(reset === undefined ? {} : { reset }) } as unknown as NamedDraft;
     },
     describe(draft, loaded) {
       const data = view(loaded);
-      const changed = changedFields(draft, loaded.draft);
+      const changed = changedFields(draft, loaded);
       const errors = invalid(draft, changed);
       return {
         primary: risks(draft, loaded.draft, changed).length > 0 ? t("editor.named.review") : t("editor.shell.save"),
@@ -177,7 +189,7 @@ export function createNamedAdapter(d: NamedEditorDeps): EditorAdapter<NamedDraft
         errors,
       };
     },
-    compare: (current, mine) => rows(current.draft, mine, NAMED_FIELDS.filter((id) => !same(current.draft[id], mine[id]))),
+    compare: (current, mine) => rows(current.draft, mine, changedFields(mine, current)),
     submit,
     async action(id) {
       if (id !== "token") return undefined;

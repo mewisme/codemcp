@@ -27,13 +27,20 @@ export function NamedForm({ draft, data, errors, disabled, change, action, focus
   // What is typed in a list box, kept while it still says the same as the draft (a new line must not vanish while typing).
   const [typed, setTyped] = React.useState<Partial<Record<ListField, string>>>({});
 
-  const notes = (id: NamedField): React.ReactNode => (
-    <>
-      {data.fields[id]?.help ? <p id={`${id}-help`} className="cm-editor-hint">{data.fields[id].help}</p> : null}
-      {data.fields[id]?.invalid === undefined ? null : <p id={`${id}-stored`} className="cm-editor-error">{data.fields[id].invalid}</p>}
-      {errors[id] === undefined ? null : <p id={`${id}-problem`} className="cm-editor-error">{errors[id]}</p>}
-    </>
-  );
+  const notes = (id: NamedField): React.ReactNode => {
+    const fallback = data.fields[id]?.fallback;
+    return (
+      <>
+        {data.fields[id]?.help ? <p id={`${id}-help`} className="cm-editor-hint">{data.fields[id].help}</p> : null}
+        {data.fields[id]?.invalid === undefined ? null : <p id={`${id}-stored`} className="cm-editor-error">{t("web.forms.fields.invalid_title")} {data.fields[id].invalid}</p>}
+        {fallback === undefined || draft.reset?.includes(id) ? null : (
+          <Button type="button" variant="outline" size="sm" className="justify-self-start" data-key={`editor:reset:${id}`} disabled={off} aria-describedby={`${id}-stored`}
+            onClick={() => change({ [id]: fallback, reset: [...(draft.reset ?? []), id] })}>{t("web.forms.fields.reset")}</Button>
+        )}
+        {errors[id] === undefined ? null : <p id={`${id}-problem`} className="cm-editor-error">{errors[id]}</p>}
+      </>
+    );
+  };
   const described = (id: NamedField): string => `${id}-help ${id}-stored ${id}-problem`;
   const text = (id: TextField): React.ReactNode => (
     <div className="cm-editor-field">
