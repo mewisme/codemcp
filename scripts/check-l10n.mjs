@@ -8,6 +8,7 @@
 //  4. package.nls.json has an entry for every %key% in package.json (and no unused one); every package.nls.<lang>.json has
 //     exactly the keys of package.nls.json and the same placeholders
 // usage: node scripts/check-l10n.mjs [--write]   (--write sorts the catalogs and regenerates src/i18n-messages.gen.ts)
+//        node scripts/check-l10n.mjs --catalogs <dir>   checks the catalogs of another directory and writes nothing (for tests)
 import { readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,8 @@ import ts from "typescript";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ext = join(root, "extensions", "codemcp");
-const write = process.argv.includes("--write");
+const other = process.argv.includes("--catalogs") ? process.argv[process.argv.indexOf("--catalogs") + 1] : undefined;
+const write = other === undefined && process.argv.includes("--write");
 const problems = [];
 
 const PLURAL = ["zero", "one", "two", "few", "many", "other"];
@@ -26,7 +28,7 @@ const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 
 // ---- 1. the catalogs
-const l10nDir = join(ext, "l10n");
+const l10nDir = other === undefined ? join(ext, "l10n") : resolve(other);
 const langs = readdirSync(l10nDir).filter((f) => /^[a-z]{2,3}\.json$/.test(f)).map((f) => f.slice(0, -5));
 if (!langs.includes("en")) problems.push("l10n/en.json is missing");
 const catalogs = {};
@@ -74,9 +76,10 @@ for (const [lang, msgs] of Object.entries(messages)) {
     if (source === undefined) { problems.push(`${lang}.json: unknown key "${key}"`); continue; }
     if (Boolean(source.forms) !== Boolean(entry.forms)) { problems.push(`${lang}.json: "${key}" is ${entry.forms ? "plural" : "plain"} here but not in en.json`); continue; }
     const want = holes(source);
-    const got = entry.forms ? holes(entry) : names(entry.text);
-    const bad = entry.forms ? got.filter((n) => !want.includes(n)) : (got.join(",") === want.join(",") ? [] : got);
-    if (bad.length > 0) problems.push(`${lang}.json: placeholders differ in "${key}" (en: ${want.join(",") || "none"}, ${lang}: ${got.join(",") || "none"})`);
+    const got = holes(entry);
+    // A plural form may leave the count out ("one row"), never another name.
+    const kept = texts(entry).every((s) => want.every((n) => names(s).includes(n) || (entry.forms && n === "count")));
+    if (!kept || got.some((n) => !want.includes(n))) problems.push(`${lang}.json: placeholders differ in "${key}" (en: ${want.join(",") || "none"}, ${lang}: ${got.join(",") || "none"})`);
   }
   if (lang !== "en") for (const key of en.keys()) if (!msgs.has(key)) problems.push(`${lang}.json: missing "${key}"`);
 }

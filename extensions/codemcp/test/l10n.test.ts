@@ -1,7 +1,8 @@
 // The translations are a contract: every key in every catalog, the same placeholders, plural forms of the language, and a `t()` that
 // resolves them the same way in the host and in the pages.
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -69,6 +70,29 @@ describe("translator core", () => {
 describe("catalogs", () => {
   it("keeps every key translated with the same placeholders and plural forms (scripts/check-l10n.mjs)", () => {
     expect(() => execFileSync(process.execPath, [join(repo, "scripts", "check-l10n.mjs")], { stdio: "pipe" })).not.toThrow();
+  });
+  it("reports a translation that loses a placeholder, also the only one and one of a plural message", () => {
+    const en = catalogOf("en");
+    const vi = catalogOf("vi");
+    const lone = Object.keys(en).find((k) => !/_(one|other)$/.test(k) && placeholders(en[k] as string).length === 1) as string;
+    const plural = Object.keys(vi).find((k) => k.endsWith("_other") && placeholders(vi[k] as string).some((n) => n !== "count")) as string;
+    const named = placeholders(vi[plural] as string).find((n) => n !== "count") as string;
+    const dir = mkdtempSync(join(tmpdir(), "codemcp-l10n-"));
+    const reported = (changed: Record<string, string>): string => {
+      writeFileSync(join(dir, "en.json"), JSON.stringify(en));
+      writeFileSync(join(dir, "vi.json"), JSON.stringify({ ...vi, ...changed }));
+      const r = spawnSync(process.execPath, [join(repo, "scripts", "check-l10n.mjs"), "--catalogs", dir], { encoding: "utf8" });
+      expect(r.error).toBeUndefined();
+      return r.stderr.split("\n").filter((l) => l.includes("placeholders differ")).join("\n");
+    };
+    try {
+      expect(reported({})).toBe("");
+      expect(reported({ [lone]: "không còn gì" })).toContain(`placeholders differ in "${lone}"`);
+      expect(reported({ [plural]: (vi[plural] as string).replaceAll(`{${named}}`, "") })).toContain(`placeholders differ in "${plural.slice(0, -"_other".length)}"`);
+      expect(reported({ [plural]: (vi[plural] as string).replaceAll("{count}", "một") })).toBe("");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("never uses Vietnamese UI literals in the English catalog", () => {
     const bad = Object.entries(catalogOf("en")).filter(([, v]) => /[À-ỹĐđĂăÂâÊêÔôƠơƯư]/u.test(v)).map(([k]) => k);
