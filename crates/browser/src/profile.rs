@@ -398,7 +398,7 @@ impl ProfileManager {
         })
     }
 
-    /// Sets the default mode and whether one session may override it.
+    /// Sets the default mode of a `tool-persisted` profile and whether one session may override it.
     pub fn set_mode(
         &self,
         id: &str,
@@ -410,6 +410,11 @@ impl ProfileManager {
                 .iter_mut()
                 .find(|p| p.id == id)
                 .ok_or(ProfileError::Unknown)?;
+            if rec.kind != ProfileKind::ToolPersisted {
+                return Err(ProfileError::Invalid(
+                    "only a tool-persisted profile has a mode to change".to_owned(),
+                ));
+            }
             if let Some(h) = headless {
                 rec.headless = h;
             }
@@ -674,6 +679,12 @@ mod tests {
             pm.grant(&managed.id, "client-a"),
             Err(ProfileError::Invalid(_))
         ));
+        // Nothing opens it, so it has no mode to change either.
+        assert!(matches!(
+            pm.set_mode(&managed.id, Some(false), Some(true)),
+            Err(ProfileError::Invalid(_))
+        ));
+        assert_eq!(pm.get(&managed.id).unwrap(), managed);
         assert!(
             pm.list_for_principal("client-a")
                 .unwrap()
