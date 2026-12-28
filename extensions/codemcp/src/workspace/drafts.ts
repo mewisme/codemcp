@@ -2,6 +2,7 @@ import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@code
 import type { ToolCtx } from "./catalog.js";
 import type { Owner } from "./changes.js";
 import { rootFsPath } from "./cwd.js";
+import { readDiff } from "./diff-lines.js";
 import type { ToolResult } from "./files.js";
 import { isSensitivePath, joinUri, reportedSegments, splitRelative } from "./fsguard.js";
 import { requireRootIndex, rootIndexOf } from "./roots.js";
@@ -116,26 +117,7 @@ export class GitDraftStore {
 
 /** New-file line numbers of the added lines of every hunk of every file of a unified diff, in order. */
 export function addedLinesByHunk(diff: string): Map<string, number[][]> {
-  const out = new Map<string, number[][]>();
-  for (const chunk of diff.split(/^diff --git /m).slice(1)) {
-    const header = /^a\/(.*?) b\/(.*)$/m.exec(chunk.split("\n", 1)[0] ?? "");
-    const hunks: number[][] = [];
-    let cur: number[] | undefined;
-    let n = 0;
-    for (const line of chunk.split("\n")) {
-      const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-      if (h) {
-        cur = [];
-        hunks.push(cur);
-        n = Number(h[1]);
-      } else if (cur) {
-        if (line.startsWith("+")) cur.push(n++);
-        else if (line.startsWith(" ")) n++;
-      }
-    }
-    if (header?.[2] !== undefined) out.set(header[2], hunks);
-  }
-  return out;
+  return new Map(readDiff(diff).map((f) => [f.path, f.hunks.map((h) => [...h.keys()])]));
 }
 
 /**

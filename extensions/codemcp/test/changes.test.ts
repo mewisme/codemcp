@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION, ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { CATALOG, type ToolCtx } from "../src/workspace/catalog.js";
 import { ChangeJournal, align, journalled } from "../src/workspace/changes.js";
@@ -127,6 +127,8 @@ describe("alignment and classification", () => {
   it("parses added line numbers per hunk from a unified diff", () => {
     const d = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n+b\n c\n d\n@@ -10,2 +11,2 @@\n-q\n+r\n s\n";
     expect(addedLinesByHunk(d).get("x")).toEqual([[2], [11]]);
+    const named = (n: string): string => `diff --git ${n}\n@@ -0,0 +1 @@\n+a\n`;
+    expect([...addedLinesByHunk(named("a/my file b/my file") + named('"a/\\303\\240\\"" "b/\\303\\240\\""')).keys()]).toEqual(["my file", 'à"']);
   });
 
   it("is own only when every line is this exact caller and attempt", () => {
@@ -229,7 +231,53 @@ describe("the journal", () => {
   });
 });
 
+describe("nested workspace folders", () => {
+  const nested = (): void => {
+    roots = [{ name: "r0", uri: uriOf(repo), scheme: "file", authority: "", index: 0 }, { name: "src", uri: `${uriOf(repo)}/src`, scheme: "file", authority: "", index: 1 }];
+  };
+  afterEach(() => { roots = roots.slice(0, 1); });
+
+  it("knows the author of a line in a draft of the outer folder, whichever folder the edit went through", async () => {
+    nested();
+    const via = (w: Who, root: number, path: string, oldText: string, newText: string) => run("edit_file", w, { root, path, edits: [{ oldText, newText }], save: true });
+    await via(alice, 1, "a.rs", "line 3\n", "THREE\n");
+    await via(alice, 0, "src/b.rs", "line 2\n", "TWO\n");
+    await via(bob, 1, "a.rs", "line 38\n", "THIRTY-EIGHT\n");
+    await run("write_file", alice, { root: 1, path: "new.rs", content: "new\n" });
+    const of = (d: DraftOut, p: string): string[] => { const f = d.files.find((x) => x.path === p)!; return f.hunks.length > 0 ? f.hunks.map((h) => h.attribution) : [f.attribution]; };
+    const d = await draft();
+    expect([of(d, "src/a.rs"), of(d, "src/b.rs"), of(d, "src/new.rs")]).toEqual([["own", "other"], ["own"], ["own"]]);
+    const taken = sc(await run("git_draft", alice, { action: "select", draftId: d.draftId, include: [{ path: "src/a.rs" }], acceptUnverified: true }));
+    expect(taken["refused"]).toMatchObject([{ path: "src/a.rs", code: "foreign" }]);
+  });
+
+  it("lists a change relative to the folder asked about and follows a file moved between the folders", async () => {
+    nested();
+    await run("edit_file", alice, { root: 1, path: "a.rs", edits: [{ oldText: "line 3\n", newText: "THREE\n" }], save: true });
+    const list = async (args: Record<string, unknown>) => (sc(await run("changes_list", alice, args))["changes"] as { files: unknown[] }[]).map((x) => x.files);
+    expect(await list({ root: 0, path: "src/a.rs" })).toMatchObject([[{ root: 0, path: "src/a.rs" }]]);
+    expect(await list({ root: 1, path: "a.rs" })).toMatchObject([[{ root: 1, path: "a.rs" }]]);
+    expect(await list({ path: "src/a.rs" })).toMatchObject([[{ root: 1, path: "a.rs" }]]);
+    expect(await list({ root: 0, path: "a.rs" })).toEqual([]);
+
+    const env = envFor("rename_path", alice, {});
+    const files = nodeFileAccess(open);
+    await journalled(ed, files, roots, journal, env, () => true).renamePath(`${uriOf(repo)}/src/a.rs`, `${uriOf(repo)}/moved.rs`);
+    expect(await list({ path: "moved.rs" })).toMatchObject([[{ root: 0, path: "moved.rs", kind: "rename", renamedFrom: "src/a.rs", tracked: true }]]);
+    const { owners } = journal.attribute(roots[0]!.uri, "moved.rs", lines(40).replace("line 3\n", "THREE\n"));
+    expect(owners.map((o) => journal.ownerAt(o)?.caller).filter(Boolean)).toEqual(["alice"]);
+  });
+});
+
 describe("agent-aware drafts", () => {
+  it("recognises the caller's lines in a file whose name git quotes", async () => {
+    write("src/tài-liệu.rs", lines(3));
+    g("add", ".");
+    g("commit", "-q", "-m", "docs: name");
+    await edit(alice, "src/tài-liệu.rs", "line 2\n", "TWO\n");
+    expect((await draft()).files).toMatchObject([{ path: "src/tài-liệu.rs", attribution: "own", selected: true }]);
+  });
+
   it("preselects only the caller's own hunk and keeps another caller's and the user's changes out", async () => {
     await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
     await edit(bob, "src/a.rs", "line 38\n", "THIRTY-EIGHT\n");
