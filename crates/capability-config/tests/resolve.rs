@@ -288,6 +288,22 @@ fn a_broken_or_invalid_override_never_revives_what_is_below() {
 }
 
 #[test]
+fn broken_settings_are_reported_past_the_diagnostics_that_are_kept() {
+    let fields: Vec<String> = (0..2000).map(|i| format!(r#""x{i}":1"#)).collect();
+    let noisy = mcp(&format!(
+        r#""a":{{"transport":"stdio","command":"x",{}}}"#,
+        fields.join(",")
+    ));
+    let settings = file(Scope::Global, None, "capabilities.json", "{");
+    let r = resolve(&[project(0, &noisy), settings], 1);
+    assert!(
+        r.diagnostics.len() < 2000 && r.diagnostics.iter().all(|d| d.path == ".agents/mcp.json")
+    );
+    assert!(r.settings_broken);
+    assert!(!resolve(&[project(0, &noisy)], 1).settings_broken);
+}
+
+#[test]
 fn case_variants_of_an_id_fail_closed() {
     let same = mcp(&format!("{},{}", stdio("abc", "x"), stdio("ABC", "y")));
     let r = resolve(&[global(&same)], 0);

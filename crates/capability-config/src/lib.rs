@@ -253,6 +253,8 @@ pub struct Resolution {
     pub plugins: Vec<Resolved<Plugin>>,
     /// Merged settings.
     pub settings: Settings,
-    /// Sorted by path, pointer and code.
+    /// Sorted by path, pointer and code. Only the first ones are kept when there are very many.
     pub diagnostics: Vec<Diagnostic>,
+    /// A `capabilities.json` was rejected, whether or not `diagnostics` still says so.
+    pub settings_broken: bool,
 }

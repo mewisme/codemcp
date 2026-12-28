@@ -200,6 +200,9 @@ pub fn resolve_in(files: &[SourceFile], unread: &[Unread], folders: &[String]) -
         (&a.path, &a.pointer, a.code, &a.message).cmp(&(&b.path, &b.pointer, b.code, &b.message))
     });
     diagnostics.dedup();
+    let settings_broken = diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error && d.path.ends_with("capabilities.json"));
     diagnostics.truncate(MAX_DIAGNOSTICS);
     Resolution {
         revision,
@@ -214,6 +217,7 @@ pub fn resolve_in(files: &[SourceFile], unread: &[Unread], folders: &[String]) -
         plugins: definitions.plugins,
         settings: definitions.settings,
         diagnostics,
+        settings_broken,
     }
 }
 
