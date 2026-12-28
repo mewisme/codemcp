@@ -6,6 +6,7 @@
  * run (filters are not stacked); anything it cannot classify with confidence is passed through unchanged.
  */
 
+import { charBoundary } from "@codemcp/protocol";
 import type { NativeApi } from "./native.js";
 
 export type OutputMode = "auto" | "raw" | "optimized";
@@ -222,8 +223,17 @@ function fitBudget(text: string, maxChars: number): string | undefined {
       out.push(l);
     } else gap++;
   });
+  if (![...keep].some((i) => (ls[i] as string).trim() !== "")) return headAndTail(text, maxChars);
   if (gap > 0) out.push(`[… ${gap} line(s) omitted …]`);
   return out.join("\n");
+}
+
+/** The first and last characters of a text whose lines are all too long to be kept whole, within `maxChars`. */
+function headAndTail(text: string, maxChars: number): string {
+  const half = Math.floor((maxChars - 50) / 2); // 50: room for the marker
+  const head = text.slice(0, charBoundary(text, half));
+  const tail = text.slice(charBoundary(text, text.length - half));
+  return `${head}\n[… ${text.length - head.length - tail.length} character(s) omitted …]\n${tail}`;
 }
 
 // ---- entry point ----------------------------------------------------------------------------------------------------

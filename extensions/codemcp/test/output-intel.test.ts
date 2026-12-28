@@ -120,6 +120,27 @@ describe("optimizeOutput guards", () => {
   });
 });
 
+describe("a token budget and lines too long for it", () => {
+  it.each([["", 1], ["\n", 1], ["\n", 3]])("keeps the first and the last characters (line end %j, %i lines)", (end, count) => {
+    const line = `start ${"x".repeat(20_000)} finish`;
+    const text = Array.from({ length: count }, () => line).join("\n") + end;
+    const r = optimizeOutput(base({ command: "some-unknown-tool", text, outputMode: "optimized", maxOutputTokens: 256 }));
+    expect(r.applied).toBe("optimized");
+    expect(r.text.startsWith("start xxx")).toBe(true);
+    expect(r.text.trimEnd().endsWith("xxx finish")).toBe(true);
+    expect(r.text).toMatch(/\[… \d+ character\(s\) omitted …\]/);
+    expect(r.text.length).toBeLessThanOrEqual(1024);
+  });
+
+  it("splits no character", () => {
+    for (const pad of ["", "a"]) {
+      const r = optimizeOutput(base({ command: "some-unknown-tool", text: pad + "\u{1f600}".repeat(5000), maxOutputTokens: 256 }));
+      expect(r.applied).toBe("optimized");
+      expect(r.text).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+    }
+  });
+});
+
 describe("optimizeOutput with the native minimizer", () => {
   it("is loaded from the staged native module", () => {
     expect(minimize).toBeTypeOf("function");
