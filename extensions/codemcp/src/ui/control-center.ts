@@ -61,6 +61,8 @@ export interface ControlCenterDeps {
   run(command: string, ...args: unknown[]): Thenable<unknown>;
   /** Opens the details tab for one item chosen in a table (only the Control Center itself uses this). */
   openDetail?(route: DetailRoute, target: string): void;
+  /** Opens a page in the Control Center itself (only the details tab uses this: it shows nothing but its item). */
+  openMain?(route: Route): void;
   /** Resolves forms and applies saves; the page never reaches settings or secrets any other way. */
   forms: FormHost;
   /** The live call history the Activity page shows; the page only asks it to select, filter, pause or page. */
@@ -346,7 +348,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private navigate(route: Route): void {
-    if (this.kind === "detail" || isDetailRoute(route)) return;
+    if (isDetailRoute(route)) return;
+    if (this.kind === "detail") { this.d.openMain?.(route); return; }
     this.route = route;
     this.forgetSavedToken();
     this.view = { ...this.view, draftsPage: undefined };
@@ -505,6 +508,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       const next = applyUi(spec.ui, target, st, this.view);
       if (next) {
         const leftAuthTab = next.authTab !== this.view.authTab;
+        const before = topicsFor(this.route, this.view);
         this.view = next;
         if (leftAuthTab) this.forgetSavedToken();
         // Choosing a tab from elsewhere (a diagnostics row, the activity panel) also opens its page.
@@ -514,6 +518,9 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         if (spec.ui === "select-plan") { this.d.store.setPlanSelected(next.selectedPlan); this.show(); return; }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
         if (spec.ui === "telegram-tab" || spec.ui === "subagent-tab" || spec.ui === "endpoints-nav" || spec.ui === "browser-tab" || spec.ui === "capabilities-tab") { this.show(); return; }
+        // Any other choice that needs other facts (a server or a definition opened from another section) loads and watches them.
+        const needed = topicsFor(this.route, next);
+        if (needed.length !== before.length || needed.some((item) => !before.includes(item))) { this.show(); return; }
         if (spec.ui === "telegram-activity-page") {
           const page = st.telegramActivity;
           this.d.store.setTelegramBefore(target === "older" ? page?.nextBefore : undefined);
@@ -545,4 +552,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.release();
     p?.dispose();
   }
+}
+
+/** The Control Center and the details tab, each able to open the other. */
+export function controlCenters(d: Omit<ControlCenterDeps, "openDetail" | "openMain">): { center: ControlCenter; detail: ControlCenter } {
+  const center: ControlCenter = new ControlCenter({ ...d, openDetail: (route, target) => { detail.open(route, target); } });
+  const detail: ControlCenter = new ControlCenter({ ...d, openMain: (route) => { center.open(route); } }, "detail");
+  return { center, detail };
 }

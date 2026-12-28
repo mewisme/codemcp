@@ -25,7 +25,7 @@ import { createGatewayAdapter } from "./editors/kinds/gateway.js";
 import { createProfileAdapter } from "./editors/kinds/profile.js";
 import { createRoutingAdapter } from "./editors/kinds/routing.js";
 import { createNamedAdapter, enableNamedTunnel } from "./editors/kinds/named.js";
-import { ControlCenter, CONTROL_CENTER_TYPE, type ControlCenterDeps } from "./control-center.js";
+import { controlCenters, CONTROL_CENTER_TYPE, type ControlCenterDeps } from "./control-center.js";
 import { TokensFlow } from "./tokens-flow.js";
 import { createBearerAdapter } from "./editors/kinds/bearer.js";
 import type { TraceFeed } from "./trace-feed.js";
@@ -138,8 +138,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const watchEndpoints = (listener: () => void): { dispose(): void } => store.onDidChange((changed) => { if (changed.has("endpoints")) listener(); });
   const tokens = new TokensFlow({ gateway: d.gateway, confirm: confirmPick, open: (id) => editors.service.open("bearer", id === undefined ? {} : { id }), list: () => store.state().tokens });
   const centerDeps: ControlCenterDeps = { editors: editors.service, store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, tokens, authPolicy: { gateway: d.gateway, confirm: confirmPick, refresh: () => store.fetch(["authPolicy", "info", "oauth", "oauthGrants", "tokens"]) }, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) };
-  const detail = new ControlCenter(centerDeps, "detail");
-  const center = new ControlCenter({ ...centerDeps, openDetail: (route, target) => detail.open(route, target) });
+  const { center, detail } = controlCenters(centerDeps);
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
     if (changed.has("snapshot") || sidebarTopics.some((item) => changed.has(item))) sidebar.refresh();
     if (changed.has("snapshot") || changed.has("policy") || changed.has("operations") || changed.has("approvals")) d.onFacts?.();
