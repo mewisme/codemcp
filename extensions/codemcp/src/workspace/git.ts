@@ -1,9 +1,10 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
 import { splitRelative } from "./fsguard.js";
+import { terminateTree, trackRoot } from "./proctree.js";
 import { safeEnv } from "./redact.js";
 
 /** Settings of every Git invocation: no pager, no file-monitor program, no remote helper program. A hook of a commit inherits them. */
@@ -163,6 +164,17 @@ async function assertNoFilterDrivers(git: string, cwd: string, signal: AbortSign
   if (!filterDriversAllowed(out)) throw new ProtocolError("InvalidRequest", FILTER_REFUSED);
 }
 
+function gitBinary(): string {
+  resolvedGit ??= resolveGit();
+  if (resolvedGit === undefined) throw new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host");
+  return resolvedGit;
+}
+
+/** The same refusal for a caller that lets other code run Git in `cwd`. */
+export async function refuseFilterDrivers(cwd: string, signal: AbortSignal): Promise<void> {
+  await assertNoFilterDrivers(gitBinary(), cwd, signal);
+}
+
 /** The output of a Git command was longer than the limit given for it and was cut; it is never reported as a success. */
 function outputTooLarge(max: number): ProtocolError {
   return new ProtocolError("PayloadTooLarge", `git wrote more than ${max} bytes; narrow the request`);
@@ -170,9 +182,7 @@ function outputTooLarge(max: number): ProtocolError {
 
 /** Git, its full argument vector and environment for a command in `cwd`, after the filter driver check. */
 async function prepare(args: string[], cwd: string, signal: AbortSignal, o: GitRunOptions): Promise<{ git: string; argv: string[]; env: NodeJS.ProcessEnv }> {
-  resolvedGit ??= resolveGit();
-  const git = resolvedGit;
-  if (git === undefined) throw new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host");
+  const git = gitBinary();
   await assertNoFilterDrivers(git, cwd, signal);
   const env = { ...safeEnv(process.env), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", ...(o.hooks === true ? {} : NO_FETCH), ...o.env };
   return { git, argv: [...(o.hooks === true ? HOOKED_BASE : BASE), ...args], env };
@@ -198,12 +208,21 @@ export const NOT_FETCHED = "this partial clone does not have the content yet, an
 /**
  * Runs git and returns its exit status instead of failing on a non-zero one, for callers that interpret it. The same
  * safeguards apply: absolute git, no filter drivers, fixed settings, sanitized environment, no prompts, no network.
+ * A commit (`hooks`) that is cancelled or out of time is killed with everything it started before this settles, so that
+ * the caller sees in the repository what it did, and nothing is committed afterwards.
  */
 export async function runGitRaw(args: string[], cwd: string, signal: AbortSignal, o: GitRunOptions = {}): Promise<GitRun> {
   const { git, argv, env } = await prepare(args, cwd, signal, o);
   const max = o.maxBytes ?? 4_194_304;
+  const timeout = o.timeoutMs ?? 60_000;
   return new Promise((resolve, reject) => {
-    const child = execFile(git, argv, { cwd, env, timeout: o.timeoutMs ?? 60_000, maxBuffer: max + 1, windowsHide: true, encoding: "buffer", signal }, (err, stdout, stderr) => {
+    if (signal.aborted) return reject(new ProtocolError("Cancelled", "git was cancelled"));
+    let stopping = false;
+    let settled = (): void => undefined;
+    const spawnedAt = Date.now();
+    const child = start((err, stdout, stderr) => {
+      settled();
+      if (stopping) return; // the end of the whole tree settles it
       const out = Buffer.from(stdout);
       const errText = Buffer.from(stderr).toString("utf8").slice(0, 600);
       if (signal.aborted) return reject(new ProtocolError("Cancelled", "git was cancelled"));
@@ -217,9 +236,35 @@ export async function runGitRaw(args: string[], cwd: string, signal: AbortSignal
       if (out.length > max && o.partial !== true) return reject(outputTooLarge(max));
       resolve({ code: 0, stdout: out.length > max ? out.subarray(0, max) : out, stderr: errText, truncated: out.length > max });
     });
+    child.stdin?.on("error", () => undefined); // git ended without reading all of it; its exit status says why
     if (o.stdin !== undefined) child.stdin?.end(o.stdin);
     else child.stdin?.end();
+    if (o.hooks !== true) return;
+    const root = trackRoot(child, spawnedAt);
+    const stop = (why: ProtocolError): void => {
+      if (stopping || root === undefined) return;
+      stopping = true;
+      settled();
+      void terminateTree(root).catch(() => undefined).then(() => reject(why));
+    };
+    const onAbort = (): void => stop(new ProtocolError("Cancelled", "git was cancelled"));
+    const timer = setTimeout(() => stop(new ProtocolError("DeadlineExceeded", "git took too long and was stopped")), timeout);
+    signal.addEventListener("abort", onAbort, { once: true });
+    settled = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    };
   });
+
+  function start(done: (err: ExecFileException | null, stdout: Buffer, stderr: Buffer) => void): ChildProcess {
+    try {
+      return execFile(git, argv, { cwd, env, maxBuffer: max + 1, windowsHide: true, encoding: "buffer", ...(o.hooks === true ? {} : { timeout, signal }) }, done);
+    } catch (e) {
+      // Windows refuses a command line over 32 767 characters before anything starts.
+      if (e instanceof Error && "code" in e && (e.code === "ENAMETOOLONG" || e.code === "E2BIG")) throw new ProtocolError("InvalidRequest", "the paths are too many or too long for one Git command; name fewer files, or their folder");
+      throw e;
+    }
+  }
 }
 
 /** SHA-256 of what a Git command prints, however long that is; nothing is held in memory. */

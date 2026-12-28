@@ -476,6 +476,18 @@ describe("agent-aware drafts", () => {
     await expect(run("git_commit_plan", alice, { draftId: d.draftId, message: "feat(notes): x" })).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
+  it("says how many changed files are not part of a draft", async () => {
+    write("src/b.rs", lines(8) + "x\n");
+    for (let i = 0; i < 302; i++) write(`many/${String(i).padStart(3, "0")}.rs`, "fn x() {}\n");
+    const r = await run("git_draft", alice, {});
+    expect((sc(r)["files"] as unknown[]).length).toBe(300);
+    expect(sc(r)["filesOmitted"]).toBe(3);
+    expect(JSON.stringify(r.content)).toContain("3 more changed file(s) are not part of this draft");
+    const narrow = await run("git_draft", alice, { paths: ["many/300.rs"] });
+    expect(sc(narrow)["filesOmitted"]).toBe(0);
+    expect(JSON.stringify(narrow.content)).not.toContain("not part of this draft");
+  });
+
   it("rejects draftId combined with groups and a discarded draft", async () => {
     await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
     const d = await draft();

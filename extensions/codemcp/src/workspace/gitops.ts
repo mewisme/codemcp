@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
@@ -118,6 +118,8 @@ interface Place {
   prefix: string;
   /** The way from the folder up to the top; empty at the top. */
   up: string;
+  /** The repository's object database. */
+  objects: string;
 }
 
 const places = new Map<string, Place>();
@@ -126,8 +128,8 @@ const places = new Map<string, Place>();
 async function placeOf(c: ToolCtx, cwd: string): Promise<Place> {
   let p = places.get(cwd);
   if (p === undefined) {
-    const [gitDir = "", prefix = "", up = ""] = text(await git(c, cwd, ["rev-parse", "--absolute-git-dir", "--show-prefix", "--show-cdup"])).split("\n");
-    p = { gitDir, prefix, up };
+    const [gitDir = "", prefix = "", up = "", objects = ""] = text(await git(c, cwd, ["rev-parse", "--absolute-git-dir", "--show-prefix", "--show-cdup", "--git-path", "objects"])).split("\n");
+    p = { gitDir, prefix, up, objects: resolve(cwd, objects) };
     places.set(cwd, p);
   }
   return p;
@@ -168,9 +170,15 @@ const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
 const DIFF = ["diff", ...DIFF_TEXT, "--no-renames"];
 export const MAX_DIFF = 2_000_000;
 
-/** The diff of the folder as Git printed it: its bytes are the change, so it is only decoded to be shown. */
-export async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | "staged", paths: string[]): Promise<Buffer> {
-  const base = against === "head" ? ["HEAD"] : against === "staged" ? ["--cached"] : [];
+/** The id of the tree without files, in the repository's hash. */
+const emptyTree = async (c: ToolCtx, cwd: string): Promise<string> => text(await git(c, cwd, ["hash-object", "-t", "tree", "--stdin"], { stdin: "" })).trim();
+
+/**
+ * The diff of the folder as Git printed it: its bytes are the change, so it is only decoded to be shown. `head` is the commit
+ * HEAD names; before the first commit everything Git tracks is new.
+ */
+export async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | "staged", paths: string[], head: string | null): Promise<Buffer> {
+  const base = against === "head" ? [head ?? (await emptyTree(c, cwd))] : against === "staged" ? ["--cached"] : [];
   const r = await git(c, cwd, [...DIFF, ...base, "--", ...paths], { maxBytes: MAX_DIFF, env: LITERAL, partial: true });
   if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB; name paths to narrow it");
   return r.stdout;
@@ -245,7 +253,7 @@ export type DiffSource = { kind: "worktree"; against: "head" | "index" | "staged
 /** The unified diff of a review source plus the repository snapshot it was taken from. */
 export async function diffOf(c: ToolCtx, cwd: string, s: DiffSource): Promise<{ text: string; head: string | null; description: string }> {
   const snap = await snapshot(c, cwd);
-  if (s.kind === "worktree") return { text: (await diffAgainst(c, cwd, s.against, s.paths)).toString("utf8"), head: snap.head, description: `working tree against ${s.against}` };
+  if (s.kind === "worktree") return { text: (await diffAgainst(c, cwd, s.against, s.paths, snap.head)).toString("utf8"), head: snap.head, description: `working tree against ${s.against}` };
   const rev = s.kind === "commit" ? s.rev : s.base;
   const commit = await commitOf(c, cwd, rev);
   const args = s.kind === "commit" ? [...SHOW, ...DIFF_TEXT, "--no-renames", "--patch", commit, "--"] : [...DIFF, `${commit}...HEAD`, "--"];
@@ -287,6 +295,8 @@ function relPaths(a: Args): string[] {
 
 // ---- read tools --------------------------------------------------------------------------------------------------
 
+const MAX_UNTRACKED = 500;
+
 /** `git_hunks`: changed files and their hunks with stable ids, plus what is untracked and what the user has staged. */
 export async function gitHunks(a: Args, c: ToolCtx): Promise<ToolResult> {
   const vcs = need(c);
@@ -294,12 +304,12 @@ export async function gitHunks(a: Args, c: ToolCtx): Promise<ToolResult> {
   const cwd = rootFsPath(c.roots, root);
   const paths = relPaths(a);
   const against = a["against"] === "index" || a["against"] === "staged" ? (a["against"] as "index" | "staged") : "head";
-  const files = changedFiles(vcs, await diffAgainst(c, cwd, against, paths));
   const snap = await snapshot(c, cwd);
+  const files = changedFiles(vcs, await diffAgainst(c, cwd, against, paths, snap.head));
   const out = files.map((f) => ({ path: f.path, oldPath: f.oldPath, status: f.status, binary: f.binary, modeChange: f.modeChange, hunks: f.hunks, sensitive: isSensitiveName(f.path) || vcs.forbiddenPath(f.path) !== null, selectable: reportedSegments(f.path) !== undefined }));
   const fresh = await untracked(c, cwd);
   const unsaved = unsavedPaths(c, root, [...out.map((f) => f.path), ...fresh], paths);
-  return result({ against, base: snap, files: out, untracked: fresh.slice(0, 500), userStaged: await userStaged(c, cwd), unsaved }, `${out.length} changed file(s), ${out.reduce((n, f) => n + f.hunks.length, 0)} hunk(s) against ${against}.${unsaved.length > 0 ? ` ${unsaved.length} file(s) have unsaved changes in the editor that are not included.` : ""}`);
+  return result({ against, base: snap, files: out, untracked: fresh.slice(0, MAX_UNTRACKED), untrackedTotal: fresh.length, userStaged: await userStaged(c, cwd), unsaved }, `${out.length} changed file(s), ${out.reduce((n, f) => n + f.hunks.length, 0)} hunk(s) against ${against}.${fresh.length > MAX_UNTRACKED ? ` Only the first ${MAX_UNTRACKED} of ${fresh.length} untracked files are listed.` : ""}${unsaved.length > 0 ? ` ${unsaved.length} file(s) have unsaved changes in the editor that are not included.` : ""}`);
 }
 
 
@@ -323,30 +333,38 @@ interface Region {
   theirs: string[];
 }
 
-/** Conflict regions of a file's text, with the marker lines' positions (1-based, inclusive). */
+/** Conflict regions of a file's text, with the marker lines' positions (1-based, inclusive). An opening marker that is not closed before the next one opens nothing. */
 export function conflictRegions(content: string): Region[] {
-  const lines = content.split("\n");
   const out: Region[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const open = /^<{7}(?: (.*))?$/.exec((lines[i] ?? "").replace(/\r$/, ""));
-    if (!open) continue;
-    let section: "ours" | "base" | "theirs" = "ours";
-    const r: Region = { startLine: i + 1, endLine: i + 1, oursLabel: open[1] ?? "", theirsLabel: "", ours: [], base: null, theirs: [] };
-    let j = i + 1;
-    for (; j < lines.length; j++) {
-      const l = (lines[j] ?? "").replace(/\r$/, "");
-      if (/^\|{7}(?: .*)?$/.test(l) && section === "ours") { section = "base"; r.base = []; continue; }
-      if (/^={7}$/.test(l) && section !== "theirs") { section = "theirs"; continue; }
-      const close = /^>{7}(?: (.*))?$/.exec(l);
-      if (close && section === "theirs") { r.theirsLabel = close[1] ?? ""; r.endLine = j + 1; break; }
-      (section === "ours" ? r.ours : section === "base" ? r.base! : r.theirs).push(l);
+  let r: Region | undefined;
+  let into: string[] = [];
+  for (const [i, raw] of content.split("\n").entries()) {
+    const l = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    const open = /^<{7}(?: (.*))?$/.exec(l);
+    if (open) {
+      r = { startLine: i + 1, endLine: i + 1, oursLabel: open[1] ?? "", theirsLabel: "", ours: [], base: null, theirs: [] };
+      into = r.ours;
+      continue;
     }
-    if (r.endLine > r.startLine) {
-      out.push(r);
-      i = j;
-    }
+    if (r === undefined) continue;
+    if (into === r.ours && /^\|{7}(?: .*)?$/.test(l)) { into = r.base = []; continue; }
+    if (into !== r.theirs && l === "=======") { into = r.theirs; continue; }
+    const close = into === r.theirs ? /^>{7}(?: (.*))?$/.exec(l) : null;
+    if (close === null) { into.push(l); continue; }
+    r.theirsLabel = close[1] ?? "";
+    r.endLine = i + 1;
+    out.push(r);
+    r = undefined;
   }
   return out;
+}
+
+/** What `git status` calls a conflict with these sides. Without a base, a side alone is a name only that side has (it renamed a file that the other side renamed too). */
+function conflictKind(s: { base: boolean; ours: boolean; theirs: boolean }): string {
+  if (s.ours && s.theirs) return s.base ? "both modified" : "both added";
+  if (s.ours) return s.base ? "deleted by them" : "added by us";
+  if (s.theirs) return s.base ? "deleted by us" : "added by them";
+  return "both deleted";
 }
 
 /** `git_conflicts`: files with unmerged entries, which sides exist and the conflict regions with all three texts. */
@@ -364,7 +382,7 @@ export async function gitConflicts(a: Args, c: ToolCtx): Promise<ToolResult> {
   const files: Record<string, unknown>[] = [];
   for (const [path, stages] of [...byPath].slice(0, 50)) {
     const sides = { base: stages.has(1), ours: stages.has(2), theirs: stages.has(3) };
-    const kind = sides.ours && sides.theirs ? (sides.base ? "both modified" : "both added") : sides.ours ? "deleted by them" : "deleted by us";
+    const kind = conflictKind(sides);
     let regions: Region[] = [];
     let note: string | undefined;
     if (isSensitiveName(path)) note = "credential file: contents are not shown";
@@ -428,6 +446,15 @@ export interface PlanGroup {
 /** Mode and blob id of a path as `git add` would stage it from the working tree; null when the path is absent. */
 export type Entry = { mode: string; oid: string } | null;
 
+/** A file of which a group commits some hunks only: `ids` of the diff `section`, applied to its content in the plan's base commit. */
+interface PartialFile {
+  group: number;
+  path: string;
+  section: Buffer;
+  isNew: boolean;
+  ids: string[];
+}
+
 interface CommitPlan {
   id: string;
   digest: string;
@@ -445,6 +472,8 @@ interface CommitPlan {
   contents: Record<string, Entry>;
   /** What each group commits, by group and path: the approved content, or HEAD's with the chosen hunks up to that group. */
   targets: Record<string, Entry>[];
+  /** How to make the content of the targets that are neither: only applying the plan writes them to the repository. */
+  parts: PartialFile[];
   /** Tree id of the whole working tree at plan time when test evidence is linked, else null. */
   sourceTree: string | null;
 }
@@ -567,7 +596,7 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   if (snap.head === null) problem(null, "no-head", "the repository has no commit yet");
 
   const { prefix } = await placeOf(c, cwd);
-  const diff = await diffAgainst(c, cwd, "head", []);
+  const diff = await diffAgainst(c, cwd, "head", [], snap.head);
   const files = vcs.parseDiff(diff);
   const byPath = new Map(files.map((f) => [f.path, f]));
   const fresh = new Set(await untracked(c, cwd));
@@ -636,7 +665,7 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   if (problems.length > 0 || !("order" in ordered) || snap.head === null) return invalid();
   const paths = [...new Set(groups.flatMap((g) => g.files.map((f) => f.path)))];
   const contents = Object.fromEntries(await worktreeEntries(c, cwd, paths, snap.head));
-  const targets = await groupTargets(c, vcs, cwd, snap.head, diff, byPath, groups, ordered.order, contents, problem);
+  const { targets, parts } = await groupTargets(c, vcs, cwd, snap.head, diff, byPath, groups, ordered.order, contents, problem);
   // A file the user staged and that is taken by hunks keeps its staged version. That is only harmless when that version is
   // the whole working file or what the plan commits: any other one would show up as a staged change that takes the commit back.
   const partial = [...new Set(groups.flatMap((g) => g.files.filter((f) => f.hunks && staged.has(f.path)).map((f) => f.path)))];
@@ -647,7 +676,7 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
     if (!same(mine, contents[p]) && (last === undefined || !same(mine, targets[last]![p]))) problem(null, "prestaged-differs", `the version of ${p} the user staged is neither the file as it is now nor what the plan commits, so it would undo part of the commit; take the whole file, or ask the user to unstage it`, p);
   }
   if (problems.length > 0) return invalid();
-  const plan = c.commitPlans.create(env, { rootUri, checkout, base: snap, groups, order: ordered.order, includeStaged, contents, targets, sourceTree });
+  const plan = c.commitPlans.create(env, { rootUri, checkout, base: snap, groups, order: ordered.order, includeStaged, contents, targets, parts, sourceTree });
   return result({ valid: true, planId: plan.id, planDigest: plan.digest, order: ordered.order.map((i) => i + 1), groups: groups.map((g, i) => ({ index: i + 1, message: g.message.split("\n")[0], files: g.files.length, dependsOn: g.dependsOn.map((x) => x + 1), evidence: g.evidence })), base: snap, expiresInMs: PLAN_TTL_MS, apply: "git_commit_apply" }, `Plan ${plan.id} (${groups.length} commit(s)) is valid. Nothing was staged or committed; apply it with git_commit_apply.`);
 }
 
@@ -657,15 +686,31 @@ const fail = (msg: string): ProtocolError => new ProtocolError("Conflict", msg);
 
 const named = (paths: string[]): string => `${paths.slice(0, 10).join(", ")}${paths.length > 10 ? ", …" : ""}`;
 
-/** Runs `f` with a throw-away index that starts at `head` (or empty): the user's index can never be part of it. */
-async function withAltIndex<T>(c: ToolCtx, cwd: string, head: string | null, f: (alt: string) => Promise<T>): Promise<T> {
+/** The environment of a Git command that works on a throw-away index. */
+interface AltIndex extends Record<string, string> {
+  GIT_INDEX_FILE: string;
+}
+
+/**
+ * Runs `f` with a throw-away index that starts at `head` (or empty): the user's index can never be part of it. What Git
+ * stores for it (whole files, as they are on disk) is thrown away too, unless `keep` says a commit is made from it.
+ */
+async function withAltIndex<T>(c: ToolCtx, cwd: string, head: string | null, keep: boolean, f: (env: AltIndex) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "codemcp-index-"));
-  const alt = join(dir, "index");
+  const env: AltIndex = { GIT_INDEX_FILE: join(dir, "index") };
   try {
-    await git(c, cwd, head === null ? ["read-tree", "--empty"] : ["read-tree", head], { env: { GIT_INDEX_FILE: alt } });
-    return await f(alt);
+    if (!keep) {
+      env["GIT_OBJECT_DIRECTORY"] = join(dir, "objects");
+      mkdirSync(env["GIT_OBJECT_DIRECTORY"]);
+      // quoted as Git reads it: a path may hold the character that separates the entries
+      env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = JSON.stringify((await placeOf(c, cwd)).objects);
+    }
+    await git(c, cwd, head === null ? ["read-tree", "--empty"] : ["read-tree", head], { env });
+    return await f(env);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch { /* a program a hook left running still uses it; what was done counts */ }
   }
 }
 
@@ -686,11 +731,30 @@ function parseEntries(out: Buffer): Map<string, Entry> {
   return m;
 }
 
-/** Runs `git ls-files -s` for exactly `paths`, in portions a command line can hold. */
+/** Characters of paths in one command line: Windows takes 32 767 in all. */
+const MAX_PATH_CHARS = 20_000;
+
+/** `paths` in portions a command line can hold. */
+function* portions(paths: string[]): Generator<string[]> {
+  let part: string[] = [];
+  let size = 0;
+  for (const p of paths) {
+    if (part.length > 0 && size + p.length > MAX_PATH_CHARS) {
+      yield part;
+      part = [];
+      size = 0;
+    }
+    part.push(p);
+    size += p.length + 3; // a space and quotes
+  }
+  if (part.length > 0) yield part;
+}
+
+/** Runs `git ls-files -s` for exactly `paths`. */
 async function indexEntries(c: ToolCtx, cwd: string, paths: string[], env: Record<string, string> = {}): Promise<Map<string, Entry>> {
   const found = new Map<string, Entry>();
-  for (let i = 0; i < paths.length; i += 100) {
-    for (const [p, e] of parseEntries((await git(c, cwd, ["ls-files", "-s", "-z", "--", ...paths.slice(i, i + 100)], { env: { ...env, ...LITERAL } })).stdout)) found.set(p, e);
+  for (const part of portions(paths)) {
+    for (const [p, e] of parseEntries((await git(c, cwd, ["ls-files", "-s", "-z", "--", ...part], { env: { ...env, ...LITERAL } })).stdout)) found.set(p, e);
   }
   return found;
 }
@@ -698,10 +762,13 @@ async function indexEntries(c: ToolCtx, cwd: string, paths: string[], env: Recor
 // `git add` looks inside submodules and so runs the filter programs they configure; `update-index` records their HEAD only.
 const UPDATE = ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"];
 
-/** The working-tree state of `paths` exactly as `git add` would stage it (filters, symlinks and modes included). */
-export async function worktreeEntries(c: ToolCtx, cwd: string, paths: string[], head: string | null): Promise<Map<string, Entry>> {
-  return withAltIndex(c, cwd, head, async (alt) => {
-    const env = { GIT_INDEX_FILE: alt };
+/**
+ * The working-tree state of `paths` exactly as `git add` would stage it (filters, symlinks and modes included). `keep` stores the
+ * contents in the repository, for a commit; otherwise it is not written to.
+ */
+export async function worktreeEntries(c: ToolCtx, cwd: string, paths: string[], head: string | null, keep = false): Promise<Map<string, Entry>> {
+  if (paths.length === 0) return new Map();
+  return withAltIndex(c, cwd, head, keep, async (env) => {
     // a file comes before the files of a folder that took its name, so it is gone when they are added
     const list = [...paths].sort().map((p) => `${p}\0`);
     if ((await runGitRaw(UPDATE, cwd, c.signal, { env, stdin: list.join("") })).code !== 0) {
@@ -716,8 +783,7 @@ export async function worktreeEntries(c: ToolCtx, cwd: string, paths: string[], 
 /** One tree id for the whole working tree (tracked and untracked, not ignored): the revision test runs are bound to. */
 export async function worktreeRevision(c: ToolCtx, cwd: string, head: string | null): Promise<string> {
   const top = resolve(cwd, (await placeOf(c, cwd)).up);
-  return withAltIndex(c, top, head, async (alt) => {
-    const env = { GIT_INDEX_FILE: alt };
+  return withAltIndex(c, top, head, false, async (env) => {
     const list = async (...which: string[]): Promise<string> => (await git(c, top, ["ls-files", "-z", ...which], { env, maxBytes: MAX_LISTING })).stdout.toString("latin1");
     // Names stay bytes (latin1 keeps each one). A repository inside this one is listed with a slash that update-index refuses.
     const changed = (await list("--modified", "--deleted")) + (await list("--others", "--exclude-standard")).replace(/\/\0/g, "\0");
@@ -733,11 +799,12 @@ const blobId = (content: Buffer, like: string): string => createHash(like.length
 /**
  * What every group commits for each of its files. Hunks are applied to HEAD's content at the line the diff names, together
  * with the hunks of the groups before, all of them taken from the one diff the plan was made from: later groups neither look
- * hunks up again nor search for their place. The contents are written as (unreferenced) objects, so applying the plan
- * stages entries and reads no file. A diff whose hunks together do not give the approved content is a `problem`.
+ * hunks up again nor search for their place. Nothing is written: `parts` says how applying the plan makes the contents that
+ * are not a whole file. A diff whose hunks together do not give the approved content is a `problem`.
  */
-async function groupTargets(c: ToolCtx, vcs: VcsApi, cwd: string, head: string, diff: Buffer, byPath: Map<string, DiffFile>, groups: PlanGroup[], order: number[], contents: Record<string, Entry>, problem: (group: number | null, code: string, message: string, path?: string) => void): Promise<Record<string, Entry>[]> {
+async function groupTargets(c: ToolCtx, vcs: VcsApi, cwd: string, head: string, diff: Buffer, byPath: Map<string, DiffFile>, groups: PlanGroup[], order: number[], contents: Record<string, Entry>, problem: (group: number | null, code: string, message: string, path?: string) => void): Promise<{ targets: Record<string, Entry>[]; parts: PartialFile[] }> {
   const targets = groups.map((): Record<string, Entry> => ({}));
+  const parts: PartialFile[] = [];
   const taken = new Map<string, { base: Buffer; ids: Set<string> }>();
   for (const gi of order) {
     const g = groups[gi]!;
@@ -750,24 +817,28 @@ async function groupTargets(c: ToolCtx, vcs: VcsApi, cwd: string, head: string, 
       try {
         let t = taken.get(f.path);
         if (t === undefined) {
-          t = { base: d.status === "added" ? Buffer.alloc(0) : (await git(c, cwd, ["cat-file", "blob", `${head}:./${f.path}`], { maxBytes: MAX_BASE })).stdout, ids: new Set() };
+          t = { base: await baseContent(c, cwd, head, f.path, d.status === "added"), ids: new Set() };
           const all = vcs.applyHunks(section, f.path, d.hunks.map((h) => h.id), t.base);
           if (approved === null ? all.length > 0 : blobId(all, head) !== approved.oid) throw new ProtocolError("InvalidRequest", "its hunks do not add up to the file");
           taken.set(f.path, t);
         }
         for (const h of f.hunks) t.ids.add(h);
         if (approved === null || t.ids.size === d.hunks.length) continue;
-        const oid = text(await git(c, cwd, ["hash-object", "-w", "--stdin"], { stdin: vcs.applyHunks(section, f.path, [...t.ids], t.base) })).trim();
-        targets[gi]![f.path] = { mode: approved.mode, oid };
+        const ids = [...t.ids];
+        targets[gi]![f.path] = { mode: approved.mode, oid: blobId(vcs.applyHunks(section, f.path, ids, t.base), head) };
+        parts.push({ group: gi, path: f.path, section, isNew: d.status === "added", ids });
       } catch (e) {
         if (!(e instanceof ProtocolError) || e.code === "Cancelled") throw e;
         problem(gi + 1, "hunks", `${f.path} cannot be committed by hunks (${e.message}); plan again, or take the whole file`, f.path);
       }
     }
   }
-  return targets;
+  return { targets, parts };
 }
 const MAX_BASE = 268_435_456;
+
+const baseContent = async (c: ToolCtx, cwd: string, head: string, path: string, isNew: boolean): Promise<Buffer> =>
+  isNew ? Buffer.alloc(0) : (await git(c, cwd, ["cat-file", "blob", `${head}:./${path}`], { maxBytes: MAX_BASE })).stdout;
 
 /** Sets exactly these entries in an index. */
 async function setEntries(c: ToolCtx, cwd: string, index: string, entries: Record<string, Entry>, head: string): Promise<void> {
@@ -875,6 +946,8 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
   const keptBefore = await indexEntries(c, cwd, [...kept]);
   const { prefix } = await placeOf(c, cwd);
   let indexNote: string | undefined;
+  // A commit that exists is always reported: what follows one also runs when the call was cancelled meanwhile.
+  const settling = (): ToolCtx => ({ ...c, signal: AbortSignal.timeout(60_000) });
   for (const gi of plan.order) {
     const g = plan.groups[gi]!;
     const step = `commit ${created.length + 1} of ${plan.order.length} (group ${gi + 1})`;
@@ -883,7 +956,7 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
       const done = created.map((x) => `${x.commit.slice(0, 10)} (group ${x.group})`).join(", ") || "none";
       if (e instanceof ProtocolError && created.length === 0) throw e;
       const why = e instanceof ProtocolError ? e.message : "an unexpected failure";
-      throw new ProtocolError("Conflict", `${step} failed: ${why}. Commits created before the failure: ${done}. Nothing was amended, reset or retried; inspect the repository.`);
+      throw new ProtocolError("Conflict", `${step} failed: ${why}. Commits created before the failure: ${done}.${indexNote === undefined ? "" : ` Your index was not refreshed (${indexNote}).`} Nothing was amended, reset or retried; inspect the repository.`);
     };
     try {
       const cur = await snapshot(c, cwd);
@@ -891,12 +964,17 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
       if (cur.indexDigest !== expectedDigest) throw fail("the index changed while the plan was being applied");
       const target = plan.targets[gi]!;
       const files = Object.keys(target);
-      const onDisk = await worktreeEntries(c, cwd, files, head);
+      const parts = plan.parts.filter((p) => p.group === gi);
+      const partial = new Set(parts.map((p) => p.path));
+      const onDisk = new Map([...(await worktreeEntries(c, cwd, files.filter((p) => !partial.has(p)), head, true)), ...(await worktreeEntries(c, cwd, [...partial], head))]);
       const off = files.filter((p) => !same(onDisk.get(p), plan.contents[p]));
       if (off.length > 0) throw fail(`${off.join(", ")} changed after the plan was approved`);
-      const staged = await withAltIndex(c, cwd, head, async (alt) => {
-        const aenv = { GIT_INDEX_FILE: alt };
-        await setEntries(c, cwd, alt, target, head!);
+      for (const p of parts) {
+        const content = vcs.applyHunks(p.section, p.path, p.ids, await baseContent(c, cwd, plan.base.head!, p.path, p.isNew));
+        if (text(await git(c, cwd, ["hash-object", "-w", "--stdin"], { stdin: content })).trim() !== target[p.path]?.oid) throw fail(`${p.path} could not be stored as it was approved`);
+      }
+      const staged = await withAltIndex(c, cwd, head, true, async (aenv) => {
+        await setEntries(c, cwd, aenv.GIT_INDEX_FILE, target, head!);
         // exactly the group's paths differ from HEAD in the alternate index, anywhere in the repository
         const diff = text(await git(c, cwd, ["diff", "--no-relative", "--cached", "--name-only", "-z", "--no-renames"], { env: aenv })).split("\0").filter(Boolean).sort();
         if (diff.length === 0) throw fail("the group stages no change (it may already be committed)");
@@ -904,34 +982,41 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
         const msg = vcs.validateMessage(g.message, diff);
         if (msg.length > 0) throw fail(`the message no longer fits the staged change: ${msg[0]!.message}`);
         const tree = text(await git(c, cwd, ["write-tree"], { env: aenv })).trim();
-        const commit = await runGitRaw(["commit", "-q", "-F", "-", "--allow-empty-message"], cwd, c.signal, { hooks: true, env: { GIT_INDEX_FILE: alt }, stdin: g.message + "\n", timeoutMs: 180_000 });
-        if (commit.code !== 0) throw fail(`git commit refused: ${(commit.stderr.split("\n").find((l) => l.trim() !== "") ?? "no reason given").trim()}`.slice(0, 300));
-        return { paths: diff.map((p) => p.slice(prefix.length)), tree };
+        // It can fail with the commit made: a post-commit hook was still running when the call was cancelled or ran out of time.
+        const failure = await runGitRaw(["commit", "-q", "-F", "-", "--allow-empty-message"], cwd, c.signal, { hooks: true, env: aenv, stdin: g.message + "\n", timeoutMs: 180_000 }).then(
+          (r) => (r.code === 0 ? undefined : fail(`git commit refused: ${(r.stderr.split("\n").find((l) => l.trim() !== "") ?? "no reason given").trim()}`.slice(0, 300))),
+          (e: unknown) => (e instanceof ProtocolError ? e : new ProtocolError("Internal", "git could not be run")),
+        );
+        return { paths: diff.map((p) => p.slice(prefix.length)), tree, failure };
       });
       // verify what was created: its parent, and that its tree is exactly the staged one (a hook cannot have changed it)
-      const ids = text(await git(c, cwd, ["rev-parse", "HEAD", "HEAD^{tree}", "HEAD^@"])).trim().split("\n");
+      const s = settling();
+      const ids = text(await git(s, cwd, ["rev-parse", "HEAD", "HEAD^{tree}", "HEAD^@"])).trim().split("\n");
       const newHead = ids[0] ?? "";
+      if (staged.failure !== undefined && newHead === head) throw staged.failure;
       const verified = ids[1] === staged.tree && ids.length === 3 && ids[2] === head;
       if (!verified) throw new ProtocolError("Conflict", `the commit ${newHead.slice(0, 10)} was created but does not match the approved plan (a hook may have changed it, or HEAD moved); inspect it`);
       // bring the user's index in line with the new HEAD (lock protocol): for the committed files the user had not staged,
       // and for those taken whole, whose staged version would otherwise be a staged change that takes the commit back
       for (const f of g.files) if (!f.hunks) kept.delete(f.path);
       const own = Object.fromEntries(Object.entries(target).filter(([p]) => !kept.has(p)));
-      const refreshed = await refreshUserIndex(c, cwd, own, newHead, expectedDigest);
-      if (refreshed.ok) expectedDigest = refreshed.digest;
-      else indexNote = refreshed.reason;
       created.push({ group: gi + 1, commit: newHead, tree: staged.tree, paths: staged.paths, verified });
       head = newHead;
+      const refreshed = await refreshUserIndex(s, cwd, own, newHead, expectedDigest);
+      if (refreshed.ok) expectedDigest = refreshed.digest;
+      else indexNote = refreshed.reason;
+      if (staged.failure !== undefined) throw new ProtocolError(staged.failure.code, `its commit was created, but then ${staged.failure.message}`);
     } catch (e) {
       stop(e);
     }
   }
-  const after = await snapshot(c, cwd);
+  const s = settling();
+  const after = await snapshot(s, cwd);
   // the user's own staged entries must be exactly what they were
-  const stagedAfter = await userStaged(c, cwd);
-  const keptAfter = await indexEntries(c, cwd, [...kept]);
+  const stagedAfter = await userStaged(s, cwd);
+  const keptAfter = await indexEntries(s, cwd, [...kept]);
   const preserved = [...kept].every((p) => same(keptAfter.get(p), keptBefore.get(p)));
-  const finalNow = await worktreeEntries(c, cwd, planned, after.head);
+  const finalNow = await worktreeEntries(s, cwd, planned, after.head);
   const sourceUnchanged = planned.every((p) => same(finalNow.get(p), plan.contents[p]) || created.some((x) => x.paths.includes(p)));
   c.commitPlans.discard(plan.id);
   return result(
@@ -944,7 +1029,7 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
       userIndexRefreshed: indexNote === undefined,
       ...(indexNote ? { userIndexNote: `The commits exist, but your index was not refreshed (${indexNote}); the committed paths may show as staged reversals until you run \`git status\` or reset them yourself.` } : {}),
       sourceUnchangedDuringApply: sourceUnchanged,
-      remainingUncommitted: (await untracked(c, cwd)).length + stagedAfter.length,
+      remainingUncommitted: (await untracked(s, cwd)).length + stagedAfter.length,
     },
     `Created ${created.length} commit(s) on ${String(after.branch)}: ${created.map((x) => x.commit.slice(0, 10)).join(", ")}. Nothing was pushed.${indexNote ? ` Your index was not refreshed: ${indexNote}.` : ""}`,
   );

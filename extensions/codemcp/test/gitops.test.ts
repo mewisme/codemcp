@@ -15,7 +15,7 @@ import { ContextCache } from "../src/workspace/context.js";
 import { DebugRegistry } from "../src/workspace/debug.js";
 import { ProposalStore, editOf } from "../src/workspace/edit.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
-import { CommitPlanStore, conflictRegions, planDetail, vcsOf } from "../src/workspace/gitops.js";
+import { CommitPlanStore, conflictRegions, planDetail, sourceRevisionOf, vcsOf } from "../src/workspace/gitops.js";
 import { ReviewStore } from "../src/workspace/review.js";
 import { ExperimentStore } from "../src/workspace/experiment.js";
 import { loadNative } from "../src/workspace/native.js";
@@ -103,6 +103,32 @@ describe("reading", () => {
     expect(r[0]).toMatchObject({ startLine: 2, endLine: 9, ours: ["ours1", "ours2"], base: ["base1"], theirs: ["theirs1"], oursLabel: "HEAD", theirsLabel: "feature" });
     expect(r[1]).toMatchObject({ base: null, ours: ["x"], theirs: ["y"] });
     expect(conflictRegions("<<<<<<< HEAD\nunterminated\n")).toEqual([]);
+    expect(conflictRegions("<<<<<<< a\nx\n=======\n<<<<<<< b\nours\n=======\ntheirs\n>>>>>>> c\n")).toMatchObject([{ startLine: 4, endLine: 8, oursLabel: "b", ours: ["ours"], theirs: ["theirs"] }]);
+  });
+
+  it("reads tens of thousands of opening markers in one pass", () => {
+    const started = Date.now();
+    expect(conflictRegions("<<<<<<< HEAD\n".repeat(50_000))).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("lists hunks and answers a plan before the first commit", async () => {
+    rmSync(join(repo, ".git"), { recursive: true });
+    g("init", "-q", "-b", "main", "--template=");
+    g("add", "src/a.rs");
+    const r = sc(await run("git_hunks", {}));
+    expect(r["files"]).toMatchObject([{ path: "src/a.rs", status: "added", hunks: [{ added: 30, removed: 0 }] }]);
+    expect(r["base"]).toMatchObject({ head: null, branch: "main" });
+    const p = sc(await run("git_commit_plan", { groups: [{ message: "feat(src): start", files: [{ path: "src/b.rs" }] }] }));
+    expect(p).toMatchObject({ valid: false, problems: [{ code: "no-head" }] });
+  });
+
+  it("says when it does not name every untracked file", async () => {
+    for (let i = 0; i < 501; i++) write(`many/${i}.txt`, "x\n");
+    const r = await run("git_hunks", {});
+    expect((sc(r)["untracked"] as string[]).length).toBe(500);
+    expect(sc(r)["untrackedTotal"]).toBe(501);
+    expect(JSON.stringify(r.content)).toContain("first 500 of 501 untracked files");
   });
 });
 
@@ -153,6 +179,27 @@ describe("planning", () => {
     g("checkout", "-q", "--detach");
     const r = sc(await run("git_commit_plan", { groups: [{ message: "feat(src): x", files: [{ path: "src/a.rs" }] }] }));
     expect((r["problems"] as { code: string }[]).map((p) => p.code)).toContain("detached-head");
+  });
+});
+
+describe("the repository's object database", () => {
+  it("gets nothing from drafts, plans and test runs, and what a commit needs from applying it", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n").replace("line 28\n", "TWENTY-EIGHT\n"));
+    write("fresh.txt", "new\n");
+    write(".env", "TOKEN=1\n");
+    const before = g("count-objects", "-v");
+    const c = ctx();
+    await CATALOG["git_draft"]!.run({}, c, env("git_draft"));
+    const at = await sourceRevisionOf(c, repo);
+    expect(at).toMatch(/^[0-9a-f]{40}$/);
+    const h = await hunksOf("src/a.rs");
+    const plan = sc(await run("git_commit_plan", { groups: [{ message: "feat(src): change line three", files: [{ path: "src/a.rs", hunks: [h[0]!.id] }] }, { message: "chore: add a file", files: [{ path: "fresh.txt" }] }] }));
+    expect(plan["valid"], JSON.stringify(plan)).toBe(true);
+    expect(g("count-objects", "-v")).toBe(before);
+    await run("git_commit_apply", { planId: plan["planId"] });
+    expect(g("show", "HEAD:src/a.rs")).toBe(lines(30).replace("line 3\n", "THREE\n"));
+    expect(g("show", "HEAD:fresh.txt")).toBe("new\n");
+    expect(g("fsck", "--full")).toBe("");
   });
 });
 
@@ -283,6 +330,36 @@ describe("applying", () => {
     expect(g("ls-files", "-s")).toBe(index);
     expect(existsSync(join(repo, ".git/index.lock"))).toBe(false);
   });
+
+  it("reports the commit that exists when the call is cancelled during a slow post-commit hook", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    const flag = join(base, "hook-started");
+    rmSync(flag, { force: true });
+    mkdirSync(join(repo, ".git/hooks"), { recursive: true });
+    writeFileSync(join(repo, ".git/hooks/post-commit"), `#!/bin/sh\necho x > '${flag.replace(/\\/g, "/")}'\nsleep 30\n`);
+    chmodSync(join(repo, ".git/hooks/post-commit"), 0o755);
+    const p = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }] }]);
+    const stop = new AbortController();
+    const started = Date.now();
+    const call = CATALOG["git_commit_apply"]!.run(p, { ...ctx(), signal: stop.signal }, env("git_commit_apply"));
+    const watch = setInterval(() => { if (existsSync(flag)) stop.abort(); }, 20);
+    const failed = await call.then(() => undefined, (e: Error) => e).finally(() => clearInterval(watch));
+    expect(Date.now() - started).toBeLessThan(25_000);
+    expect(failed).toMatchObject({ code: "Conflict" });
+    expect(failed!.message).toContain(g("rev-parse", "HEAD").slice(0, 10));
+    expect(failed!.message).toContain("its commit was created");
+    expect(g("log", "--format=%s").trim().split("\n")).toEqual(["feat(src): change line three", "chore: seed"]);
+    expect(g("status", "--porcelain")).toBe("");
+  });
+
+  it("plans and commits hundreds of files with long names", async () => {
+    g("config", "core.longpaths", "true");
+    const names = Array.from({ length: 600 }, (_, i) => `many/${"d".repeat(120)}/${"e".repeat(120)}/${"f".repeat(100)}${i}.rs`);
+    for (const n of names) write(n, "fn x() {}\n");
+    const p = await plan([0, 1, 2].map((k) => ({ message: `feat(many): add files of set ${"abc"[k]!}`, files: names.slice(k * 200, k * 200 + 200).map((path) => ({ path })) })));
+    expect(sc(await run("git_commit_apply", p))).toMatchObject({ applied: true, userIndexRefreshed: true });
+    expect(g("status", "--porcelain")).toBe("");
+  }, 180_000);
 
   it("lets a hook use git diff as the user would", async () => {
     write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
@@ -645,6 +722,16 @@ describe("conflict resolution", () => {
     expect(readFileSync(join(repo, "src/c.txt"), "utf8")).toBe("start\nfeature side\nend\n");
     await expect(run("git_resolve_preview", { path: "src/c.txt", region: 1, choice: "ours" })).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(run("git_resolve_preview", { path: "src/c.txt", region: 2, choice: "ours" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("names what each side did when both renamed the same file", async () => {
+    g("checkout", "-q", "-b", "feature");
+    g("mv", "src/a.rs", "src/theirs.rs"); g("commit", "-q", "-m", "refactor(src): rename one way");
+    g("checkout", "-q", "main");
+    g("mv", "src/a.rs", "src/ours.rs"); g("commit", "-q", "-m", "refactor(src): rename the other way");
+    try { g("merge", "feature"); } catch { /* the conflict is the point */ }
+    const files = sc(await run("git_conflicts", {}))["files"] as { path: string; kind: string }[];
+    expect(Object.fromEntries(files.map((f) => [f.path, f.kind]))).toEqual({ "src/a.rs": "both deleted", "src/ours.rs": "added by us", "src/theirs.rs": "added by them" });
   });
 
   it("keeps both sides on request, refuses base text that is not there and credential files, and blocks planning mid-merge", async () => {

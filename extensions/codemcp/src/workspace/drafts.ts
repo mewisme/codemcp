@@ -53,7 +53,9 @@ interface Draft {
   base: Snapshot;
   createdAt: number;
   files: DraftFile[];
-  /** Working-tree entries of the selected paths when the selection was last made. */
+  /** Changed files beyond `MAX_FILES`, which are not part of the draft. */
+  filesOmitted: number;
+  /** Working-tree entries, when the draft was made, of the files it can commit. */
   contents: Record<string, Entry>;
 }
 
@@ -170,9 +172,9 @@ function project(d: Draft, now: number, stale: string | undefined): ToolResult {
   const structured = {
     draftId: d.id, expiresInMs: Math.max(0, d.createdAt + TTL_MS - now), base: d.base, agent: d.agent, stale: stale !== undefined, ...(stale ? { staleReason: stale } : {}),
     summary: { files: files.length, selectedFiles: selected.length, own: count("own"), other: count("other"), review: count("review"), unattributed: count("unattributed") },
-    files, next: "git_commit_plan with draftId and a Conventional Commit message, then git_commit_apply (the user approves)",
+    filesOmitted: d.filesOmitted, files, next: "git_commit_plan with draftId and a Conventional Commit message, then git_commit_apply (the user approves)",
   };
-  const text = `Draft ${d.id}: ${selected.length} of ${files.length} changed file(s) selected (only changes CodeMCP verifiably made for this caller are preselected). Nothing was staged or committed.${stale ? ` STALE: ${stale}` : ""}`;
+  const text = `Draft ${d.id}: ${selected.length} of ${files.length} changed file(s) selected (only changes CodeMCP verifiably made for this caller are preselected). Nothing was staged or committed.${d.filesOmitted > 0 ? ` ${d.filesOmitted} more changed file(s) are not part of this draft (at most ${MAX_FILES} are); name paths to draft them.` : ""}${stale ? ` STALE: ${stale}` : ""}`;
   return { content: [{ type: "text", text }], structuredContent: structured };
 }
 
@@ -214,7 +216,7 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
   const filter = Array.isArray(a["paths"]) ? (a["paths"] as unknown[]).filter((x): x is string => typeof x === "string").map((p) => splitRelative(p).join("/")) : [];
   const base = await snapshot(c, cwd);
   if (base.inProgress) throw new ProtocolError("Conflict", `a ${base.inProgress} is in progress; finish or abort it first`);
-  const diff = await diffAgainst(c, cwd, "head", filter);
+  const diff = await diffAgainst(c, cwd, "head", filter, base.head);
   const parsed = changedFiles(vcs, diff);
   const added = addedLinesByHunk(diff.toString("utf8"));
   const staged = new Set(await userStaged(c, cwd));
@@ -270,14 +272,17 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
     const k = text === undefined ? { attribution: "unattributed" as Attribution, reason: "unreadable" } : lines.length === 0 ? { attribution: "unattributed" as Attribution, reason: "empty-file" } : classify(attr.owners, lines, who, me);
     files.push({ path: p, status: "untracked", whole: true, attribution: k.attribution, dirty, staged: false, blocked, reason: blocked ?? k.reason, hunks: [], selected: blocked === undefined && k.attribution === "own" });
   }
-  const draft = c.drafts.create(env, { rootUri, checkout, base, files, contents: {} });
+  const draft = c.drafts.create(env, { rootUri, checkout, base, files, filesOmitted: parsed.length + fresh.length - files.length, contents: {} });
   draft.contents = await baselineContents(c, draft);
   return project(draft, c.drafts.clock(), undefined);
 }
 
-/** The working-tree entry of every file of the draft as it was when the draft was made; the selection may change, this baseline never does. */
+/**
+ * The working-tree entry of every file the draft can commit as it was when the draft was made; the selection may change, this
+ * baseline never does. A blocked file (a credential, for example) is never read.
+ */
 async function baselineContents(c: ToolCtx, d: Draft): Promise<Record<string, Entry>> {
-  const paths = d.files.map((f) => f.path);
+  const paths = d.files.filter((f) => f.blocked === undefined).map((f) => f.path);
   if (paths.length === 0) return {};
   return Object.fromEntries(await worktreeEntries(c, rootFsPath(c.roots, requireRootIndex(c.roots, d.rootUri)), paths, d.base.head));
 }
