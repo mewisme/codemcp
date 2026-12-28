@@ -128,7 +128,7 @@ export class KernelRegistry {
 
   /**
    * Whether a new kernel of `owner` fits. Returns the idle kernel to stop first when a cap is reached (the owner's own least
-   * recently used one; for the global cap, the least recently used idle kernel of anybody), or throws when every kernel is busy.
+   * recently used one; for the global cap, another owner's only when this one has none idle), or throws when every kernel is busy.
    */
   room(owner: Owner): Kernel | undefined {
     const idle = (ks: Kernel[]): Kernel | undefined => ks.filter((k) => k.current === undefined && k.turn === undefined && k.queued === 0 && k.state !== "starting" && k.state !== "disposing").sort((a, b) => a.lastUsed - b.lastUsed)[0];
@@ -139,9 +139,9 @@ export class KernelRegistry {
       throw new ProtocolError("RateLimited", `at most ${this.caps.maxKernelsPerOwner} kernels per caller; every one of yours is busy (stop one with execute_reset or wait)`);
     }
     if (this.live() >= this.caps.maxKernelsTotal) {
-      const victim = idle(this.all());
+      const victim = idle(own) ?? idle(this.all());
       if (victim) return victim;
-      throw new ProtocolError("RateLimited", "the editor is running its limit of eval kernels and all are busy; try again shortly");
+      throw new ProtocolError("RateLimited", "the editor is running its limit of eval kernels, shared by all callers, and all are busy; try again shortly");
     }
     return undefined;
   }

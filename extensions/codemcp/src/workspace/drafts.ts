@@ -3,6 +3,7 @@ import type { ToolCtx } from "./catalog.js";
 import type { Owner } from "./changes.js";
 import { rootFsPath } from "./cwd.js";
 import { readDiff } from "./diff-lines.js";
+import { victimFor } from "./evict.js";
 import type { ToolResult } from "./files.js";
 import { isSensitivePath, joinUri, reportedSegments, splitRelative } from "./fsguard.js";
 import { requireRootIndex, rootIndexOf } from "./roots.js";
@@ -73,7 +74,10 @@ export class GitDraftStore {
 
   create(env: ExecutionEnvelope, d: Omit<Draft, "id" | "caller" | "agent" | "generation" | "createdAt">): Draft {
     this.prune();
-    while (this.items.size >= MAX_DRAFTS) this.items.delete(this.items.keys().next().value as string);
+    while (this.items.size >= MAX_DRAFTS) {
+      const victim = victimFor(this.items.values(), { caller: env.callerId, agentId: env.agentId }, (d) => ({ caller: d.caller, agentId: d.agent?.agentId }));
+      this.items.delete((victim as Draft).id);
+    }
     const draft: Draft = { ...d, id: `draft-${this.now().toString(36)}-${(++this.seq).toString(36)}`, caller: env.callerId, agent: env.agentId !== undefined ? { agentId: env.agentId, attempt: env.attemptGeneration ?? null } : null, generation: env.activationGeneration, createdAt: this.now() };
     this.items.set(draft.id, draft);
     return draft;

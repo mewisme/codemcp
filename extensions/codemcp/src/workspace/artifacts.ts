@@ -4,6 +4,7 @@ import { open, rm, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
+import { victimFor } from "./evict.js";
 import type { ToolResult } from "./files.js";
 
 /**
@@ -314,23 +315,24 @@ export class ArtifactStore {
       e.note = "artifact storage is not available";
     }
     this.entries.set(id, e);
-    // oldest completed artifacts make room for the count limit
+    // completed artifacts make room for the count limit
     while (this.entries.size > this.maxArtifacts) {
-      const victim = [...this.entries.values()].find((x) => x.complete || x.state === "failed");
-      if (!victim || victim === e) {
-        if (!victim) break;
-        this.remove(victim.id);
-        break;
-      }
+      const victim = this.victim(e) ?? (e.state === "failed" ? e : undefined);
+      if (!victim) break;
       this.remove(victim.id);
     }
     return e;
   }
 
+  /** The finished artifact that makes room for `e`: its owner's own oldest first, another caller's only when that one has none. */
+  private victim(e: Entry): Entry | undefined {
+    return victimFor([...this.entries.values()].filter((x) => x !== e && (x.complete || x.state === "failed")), e, (x) => x);
+  }
+
   /** Accounts for `n` more bytes of `e`; false when the total budget cannot be met even after dropping finished artifacts. */
   reserve(e: Entry, n: number): boolean {
     while (this.reserved + n > this.maxTotalBytes) {
-      const victim = [...this.entries.values()].find((x) => x !== e && (x.complete || x.state === "failed"));
+      const victim = this.victim(e);
       if (!victim) return false;
       this.remove(victim.id);
     }

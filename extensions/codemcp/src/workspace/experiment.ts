@@ -135,7 +135,7 @@ export class ExperimentStore {
 
   create(env: ExecutionEnvelope, e: Omit<Experiment, "caller" | "generation" | "labels" | "cancelRequested" | "preparing" | "createdAt">): Experiment {
     this.prune();
-    if (this.items.size >= MAX_EXPERIMENTS) throw new ProtocolError("RateLimited", `at most ${MAX_EXPERIMENTS} experiments exist at once; discard one with experiment_cancel (discard: true)`);
+    if (this.items.size >= MAX_EXPERIMENTS) throw new ProtocolError("RateLimited", `at most ${MAX_EXPERIMENTS} experiments exist at once, shared by all callers; discard one of yours with experiment_cancel (discard: true) or try again later`);
     const full: Experiment = { ...e, caller: env.callerId, generation: env.activationGeneration, labels: new Map(), cancelRequested: false, createdAt: this.now() };
     this.items.set(full.id, full);
     for (const old of this.stuck) void this.remove(old);

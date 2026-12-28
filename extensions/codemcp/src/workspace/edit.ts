@@ -2,6 +2,7 @@ import { ProtocolError, charBoundary, type ExecutionEnvelope } from "@codemcp/pr
 import { isMissingGrammar, missingGrammarError, type AstApi } from "./ast.js";
 import type { ToolCtx } from "./catalog.js";
 import type { DocOutcome, FileEdit } from "./editor-api.js";
+import { victimFor } from "./evict.js";
 import { editableText, isReadable, readBoundary, resolveTarget, revisionOf, type ToolResult } from "./files.js";
 import { containingRoots } from "./roots.js";
 import { PATH_DENIED } from "./pathpolicy.js";
@@ -142,7 +143,7 @@ export class ProposalStore {
 
   create(env: ExecutionEnvelope, kind: string, files: ProposalFile[], onApplied?: Proposal["onApplied"]): Proposal {
     this.prune();
-    while (this.items.size >= MAX_PROPOSALS) this.items.delete(this.items.keys().next().value as string);
+    while (this.items.size >= MAX_PROPOSALS) this.items.delete((victimFor(this.items.values(), { caller: env.callerId, agentId: env.agentId }, (p) => p) as Proposal).id);
     const id = `prop-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
     const p: Proposal = { id, caller: env.callerId, agentId: env.agentId, generation: env.activationGeneration, kind, createdAt: this.now(), files, onApplied };
     this.items.set(id, p);

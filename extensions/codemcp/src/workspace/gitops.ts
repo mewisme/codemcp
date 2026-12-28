@@ -6,6 +6,7 @@ import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import { rootFsPath } from "./cwd.js";
 import { proposalFromEdits } from "./edit.js";
+import { victimFor } from "./evict.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { DIFF_NAMES, DIFF_TEXT, digestGit, excluding, gitArgs, NOT_FETCHED, runGitRaw, type GitRun } from "./git.js";
 import { isSensitivePath, joinUri, reportedSegments, splitRelative } from "./fsguard.js";
@@ -526,7 +527,8 @@ export class CommitPlanStore {
 
   create(env: ExecutionEnvelope, plan: Omit<CommitPlan, "id" | "caller" | "generation" | "createdAt" | "digest">): CommitPlan {
     this.prune();
-    while (this.items.size >= MAX_PLANS) this.items.delete(this.items.keys().next().value as string);
+    // A plan does not say which subagent run made it, so all runs of one caller count as that caller.
+    while (this.items.size >= MAX_PLANS) this.items.delete((victimFor(this.items.values(), { caller: env.callerId, agentId: undefined }, (p) => ({ caller: p.caller, agentId: undefined })) as CommitPlan).id);
     const id = `plan-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
     const digest = createHash("sha256").update(JSON.stringify([plan.rootUri, plan.checkout, plan.base, plan.groups, plan.order, plan.contents, plan.targets, plan.sourceTree])).digest("hex").slice(0, 16);
     const full: CommitPlan = { ...plan, id, digest, caller: env.callerId, generation: env.activationGeneration, createdAt: this.now() };
