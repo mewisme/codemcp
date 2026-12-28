@@ -6,6 +6,7 @@ import { ProtocolError } from "@codemcp/protocol";
 import { AssetError } from "../../assets/errors.js";
 import type { AssetManager } from "../../assets/manager.js";
 import type { AssetState } from "../../assets/types.js";
+import { ensureUntil } from "../ensure.js";
 import type { BackendState, BackendStatus, EvalBackend, KernelHandle, KernelSpec } from "../types.js";
 import { BunKernel, type InstallPolicy } from "./kernel.js";
 
@@ -59,7 +60,8 @@ export function bunResolverFromAssets(assets: Pick<AssetManager, "ensure" | "sta
           return { ok: false, state: "unavailable", reason: s.error ? `the JavaScript runtime could not be installed: ${s.error.message}` : "the JavaScript runtime has not been downloaded yet", retryable: true, installable: true };
         }
       }
-      const h = await assets.ensure("bun", download ? { signal, lease: true } : { signal, channel: "installed" });
+      const h = download ? await ensureUntil(assets, "bun", { lease: true }, signal) : await assets.ensure("bun", { signal, channel: "installed" });
+      if (h === undefined) return { ok: false, state: "provisioning", reason: "the JavaScript runtime is still being installed; try again shortly", retryable: true, installable: true };
       return { ok: true, path: h.path, version: h.version, ...(h.lease ? { release: () => h.lease!.release() } : {}) };
     } catch (e) {
       if (!(e instanceof AssetError)) return { ok: false, state: "unavailable", reason: "the JavaScript runtime could not be prepared", retryable: true };

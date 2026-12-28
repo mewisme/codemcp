@@ -1,10 +1,11 @@
 // The Eval manager on a labelled backend double (test/support/eval-fake.ts): sessions, owners, queues, limits, stopping, lifecycle,
 // operations and output. The manager, registry, output pipeline and operations code are the real ones.
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ExecutionEnvelope } from "@codemcp/protocol";
+import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import { ArtifactStore } from "../src/workspace/artifacts.js";
 import type { BridgeCall, ToolBridge } from "../src/workspace/eval/bridge.js";
 import { EvalManager, type EvalCall, type EvalLimits, type EvalOutput } from "../src/workspace/eval/manager.js";
@@ -501,6 +502,72 @@ describe("timeout, interrupt and kill", () => {
     expect(py.kernels[0]!.executed.some((c) => c.includes("late"))).toBe(false);
   });
 
+  /** The code of the error a call ended in, or `ran`. */
+  const fate = (p: Promise<EvalOutput>): Promise<string> => p.then(() => "ran", (e: { code: string }) => e.code);
+  const executed = (): string[] => [...py.kernels, ...js.kernels].flatMap((k) => k.executed);
+
+  it("an interrupt while the kernel starts stops the first cell for good and leaves the kernel to the next one", async () => {
+    py.startDelayMs = 300;
+    const m = manager();
+    const e = env();
+    const first = fate(py1(m, e, { out: "never" }));
+    const second = py1(m, e, { out: "second" });
+    await until(() => py.starts === 1, "the start");
+    expect(await m.interrupt(e, sel("py"))).toEqual({ found: true, stopped: true, outcome: "ended" });
+    expect(await first).toBe("Cancelled");
+    expect((await second).stdout).toBe("second");
+    expect(py.starts).toBe(1);
+    expect(executed().join()).not.toContain("never");
+  });
+
+  it("an interrupt or a reset of a lone starting cell leaves no kernel behind", async () => {
+    py.startDelayMs = 10_000;
+    const m = manager();
+    const e = env();
+    for (const stop of [() => m.interrupt(e, sel("py")), () => m.reset(e, sel("py"))]) {
+      const starts = py.starts;
+      const p = fate(py1(m, e, { out: "never" }));
+      await until(() => py.starts === starts + 1, "the start");
+      const t0 = Date.now();
+      expect(await stop()).toMatchObject({ found: true, stopped: true, outcome: "ended" });
+      expect(await p).toBe("Cancelled");
+      expect(Date.now() - t0).toBeLessThan(3000);
+      expect(m.stats().kernels).toBe(0);
+    }
+    expect(executed()).toEqual([]);
+  });
+
+  it("a reset while the kernel starts drops every cell of the session", async () => {
+    py.startDelayMs = 200;
+    const m = manager();
+    const e = env();
+    const cells = [fate(py1(m, e, { out: "never1" })), fate(py1(m, e, { out: "never2" }))];
+    await until(() => py.starts === 1, "the start");
+    await m.reset(e, sel("py"));
+    expect(await Promise.all(cells)).toEqual(["Cancelled", "Cancelled"]);
+    expect((await py1(m, e, { out: "fresh" })).stdout).toBe("fresh");
+    expect(executed()).toEqual([cell({ out: "fresh" })]);
+  });
+
+  it("an interrupt or a reset reaches a cell that waits for a run slot, without waiting for the cells that hold them", async () => {
+    const m = manager({ maxConcurrentRuns: 1 });
+    const e = env();
+    const busyOwner = env({ callerId: "bob" });
+    await py1(m, e, { set: ["x", 1] });
+    const holder = js1(m, busyOwner, { hang: true });
+    await busy(m);
+    for (const stop of [() => m.interrupt(e, sel("py")), () => m.reset(e, sel("py"))]) {
+      const p = fate(py1(m, e, { out: "never" }));
+      await until(() => m.counts().waitingForSlot === 1, "the cell to wait for a slot");
+      expect(await stop()).toMatchObject({ found: true, stopped: true, outcome: "ended" });
+      expect(await p).toBe("Cancelled");
+    }
+    await m.interrupt(busyOwner, sel("js"));
+    await holder;
+    expect((await py1(m, e, { get: "x" })).stdout).toBe("x=null\n");
+    expect(executed().join()).not.toContain("never");
+  });
+
   it("killing the kernel ends its whole process tree, checked against the operating system", async () => {
     py.stubborn = true;
     let tree: { pid: number; grandchild: number } | undefined;
@@ -603,15 +670,48 @@ describe("activation, lease and disposal", () => {
     expect((await py1(m, env(), { out: "x" })).state).toBe("completed");
   });
 
+  it("never removes the directory of a host that still runs, however old it is, and removes those of dead ones", async () => {
+    clock = Date.now();
+    const m1 = manager();
+    await py1(m1, env(), { out: "x" });
+    const mine = dirname(py.kernels[0]!.spec.dir);
+    const root = dirname(mine);
+    const dead = [join(root, `host-${spawnSync(process.execPath, ["-e", "0"]).pid}-00`), join(root, "host-0123456789abcdef")];
+    for (const d of dead) mkdirSync(d);
+    const old = new Date(clock - 3 * 24 * 60 * 60_000);
+    for (const d of [mine, ...dead]) utimesSync(d, old, old);
+    await py1(manager(), env(), { out: "x" });
+    expect(dead.map((d) => existsSync(d))).toEqual([false, false]);
+    expect(existsSync(py.kernels[0]!.spec.dir)).toBe(true);
+  });
+
+  it("starts kernels again after its private directory was removed from outside", async () => {
+    const m = manager();
+    await py1(m, env(), { out: "x" });
+    rmSync(dirname(py.kernels[0]!.spec.dir), { recursive: true });
+    expect((await py1(m, env({ callerId: "bob" }), { out: "again" })).stdout).toBe("again");
+    expect(existsSync(py.kernels[1]!.spec.dir)).toBe(true);
+  });
+
+  it("leaves a runtime that is still being prepared to its backend and passes the reason on without paths", async () => {
+    js.status = { runtime: "bun", state: "provisioning", reason: "installing", retryable: true, installable: true };
+    js.failStart = new ProtocolError("TransportUnavailable", "JavaScript runtime provisioning: being installed at C:\\Users\\me\\bun.exe; try again shortly");
+    const m = manager();
+    const err = await js1(m, env(), { out: "x" }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "UnsupportedCapability", message: "JavaScript runtime provisioning: being installed at <path> try again shortly" });
+    js.failStart = undefined;
+    expect((await js1(m, env(), { out: "x" })).state).toBe("completed");
+  });
+
   it("a runtime that is not ready is refused with its reason and without starting anything", async () => {
-    js.status = { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed at C:\\Users\\me\\bun.exe", retryable: true };
+    js.status = { runtime: "bun", state: "unavailable", reason: "the download at C:\\Users\\me\\bun.exe could not be verified", retryable: false };
     const m = manager();
     const err = await js1(m, env(), { out: "x" }).catch((e: unknown) => e as Error & { code: string });
     expect(err).toMatchObject({ code: "UnsupportedCapability" });
-    expect((err as Error).message).toMatch(/provisioning: the JavaScript runtime is being installed at <path> \(try again later\)/);
+    expect((err as Error).message).toMatch(/unavailable: the download at <path> could not be verified/);
     expect(js.starts).toBe(0);
     const status = await m.runtimes(new AbortController().signal);
-    expect(status.find((s) => s.runtime === "bun")).toMatchObject({ state: "provisioning", retryable: true });
+    expect(status.find((s) => s.runtime === "bun")).toMatchObject({ state: "unavailable", retryable: false });
     expect(JSON.stringify(status)).not.toContain("Users");
   });
 

@@ -1,6 +1,7 @@
 // The CPython CodeMCP downloads for a machine that has no usable one of its own (the `python` asset). It is only ever a
 // fallback: the configured, active-environment, project and system interpreters are looked for first, by `resolver.ts`.
 import { isAssetError, type AssetManager } from "../../assets/index.js";
+import { ensureUntil } from "../ensure.js";
 import type { BackendState } from "../types.js";
 import type { Interpreter } from "./resolver.js";
 
@@ -24,7 +25,8 @@ export function pythonResolverFromAssets(assets: Pick<AssetManager, "ensure" | "
           return { ok: false, state: "unavailable", reason: s.error ? `CodeMCP could not install its own Python: ${s.error.message}` : "CodeMCP has not downloaded its own Python yet", retryable: true, installable: true };
         }
       }
-      const h = await assets.ensure("python", download ? { signal, lease: true } : { signal, channel: "installed" });
+      const h = download ? await ensureUntil(assets, "python", { lease: true }, signal) : await assets.ensure("python", { signal, channel: "installed" });
+      if (h === undefined) return { ok: false, state: "provisioning", reason: "CodeMCP is still downloading its own Python; try again shortly", retryable: true, installable: true };
       return { ok: true, interpreter: { executable: h.path, version: h.version, source: "managed", venv: false }, ...(h.lease ? { release: () => h.lease!.release() } : {}) };
     } catch (e) {
       if (!isAssetError(e)) return { ok: false, state: "unavailable", reason: "CodeMCP's own Python could not be prepared", retryable: true };

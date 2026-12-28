@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ArtifactInfo, ArtifactStore } from "../artifacts.js";
+import { defaultLockDeps } from "../assets/lock.js";
 import { NO_LOG, type ExecLogStore } from "../exec-log.js";
 import type { HostResource } from "../operations.js";
 import { retryTermination, type Termination } from "../proctree.js";
@@ -15,7 +16,7 @@ import { writeLogInput } from "../runner.js";
 import { kernelEnv } from "./env.js";
 import type { CellBridge, ToolBridge } from "./bridge.js";
 import { LIMITS, OutputCollector, type Chunk, type OutDisplay } from "./output.js";
-import { KernelRegistry, RunSlots, type ActiveCell, type Kernel } from "./registry.js";
+import { KernelRegistry, RunSlots, type ActiveCell, type Kernel, type Turn } from "./registry.js";
 import { Tombstones, ownerKey, ownerOf, sessionKey, type EvalArgs, type BoundSelector, type Owner, type SessionRef } from "./sessions.js";
 import { runtimeOf, type BackendStatus, type CellState, type EvalBackend, type EvalCellResult, type EvalRuntime, type KernelEvents, type KernelHandle } from "./types.js";
 
@@ -97,8 +98,8 @@ export interface EvalOutput {
   artifactId?: string;
   artifact?: ArtifactInfo;
   warnings: string[];
-  /** `phase(...)` and `log(...)` messages of the cell, in order (bounded). */
-  notes?: { op: "phase" | "log"; message: string }[];
+  /** `phase(...)` and `log(...)` messages of the cell and what its package installs said, in order (bounded). */
+  notes?: { op: "phase" | "log" | "install"; message: string }[];
   termination?: { outcome: Termination["outcome"]; survivors: number };
   /** Set when the cell continues in the background: read it with `execute_status {jobId}`, stop it with `execute_interrupt {jobId}`. */
   jobId?: string;
@@ -177,6 +178,8 @@ const e2err = (e: unknown): { code: string; message: string } => (e instanceof P
 const THROWAWAY = "throwaway";
 const TIMEOUT_SLACK_MS = 300;
 const MAX_NOTES = 100;
+/** The last lines of package installs that are kept: how they ended is what matters. */
+const MAX_INSTALL_NOTES = 30;
 const MAX_NOTE_CHARS = 500;
 const hex = (n: number): string => randomBytes(n).toString("hex");
 const noop = (): void => undefined;
@@ -194,9 +197,20 @@ function anySignal(...signals: AbortSignal[]): AbortSignal {
   return ac.signal;
 }
 
+const STOPPED = Symbol("stopped");
+/** `p`, or `STOPPED` as soon as the signal aborts; `p` itself goes on. */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T | typeof STOPPED> {
+  if (signal.aborted) return Promise.resolve(STOPPED);
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => resolve(STOPPED);
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 /** Text from a backend that may carry a path: kept short and without absolute locations. */
-export function scrubReason(text: string): string {
-  return text.replace(/[A-Za-z]:[\\/][^\s"'`)\]]*/g, "<path>").replace(/(^|[\s"'(=])\/(?:[\w.@~+-]+\/)+[\w.@~+-]*/g, "$1<path>").replace(/\\\\[^\s"']+/g, "<path>").slice(0, 240);
+export function scrubReason(text: string, max = 240): string {
+  return text.replace(/[A-Za-z]:[\\/][^\s"'`)\]]*/g, "<path>").replace(/(^|[\s"'(=])\/(?:[\w.@~+-]+\/)+[\w.@~+-]*/g, "$1<path>").replace(/\\\\[^\s"']+/g, "<path>").slice(0, max);
 }
 
 const termView = (t: Termination | undefined): { outcome: Termination["outcome"]; survivors: number } | undefined => (t ? { outcome: t.outcome, survivors: t.survivors } : undefined);
@@ -406,6 +420,7 @@ export class EvalManager {
         handle: undefined,
         starting: undefined,
         current: undefined,
+        turn: undefined,
         queued: 0,
         tail: Promise.resolve(),
         epoch: 0,
@@ -429,29 +444,43 @@ export class EvalManager {
 
   private async turn(k: Kernel, backend: EvalBackend, call: EvalCall, epoch: number, live: () => void, job: Job | undefined): Promise<EvalOutput> {
     k.queued--;
-    if (call.signal.aborted) throw new ProtocolError("Cancelled", "the call was cancelled before its cell started");
-    if (k.epoch !== epoch) throw new ProtocolError("Cancelled", "the session was reset before this cell started");
-    live();
-    if (k.state === "dead" || k.state === "disposing") throw new ProtocolError("Conflict", "the kernel of this session ended during an earlier cell and its state is lost; run the cell again to start a fresh kernel");
-    const release = await this.slots.acquire(call.signal);
-    try {
+    const abort = new AbortController();
+    let settle: () => void = noop;
+    const turn: Turn = { abort, stopped: false, settled: new Promise<void>((r) => (settle = r)) };
+    /** Refuses a cell that must not run any more. Asked again after every wait before the cell starts. */
+    const check = (): void => {
+      if (call.signal.aborted) throw new ProtocolError("Cancelled", "the call was cancelled before its cell started");
+      if (k.epoch !== epoch) throw new ProtocolError("Cancelled", "the session was reset before this cell started");
       live();
-      return await this.execute(k, backend, call, live, job);
+      if (turn.stopped) throw new ProtocolError("Cancelled", "the cell was interrupted before it started; it did not run");
+      if (k.state !== "dead" && k.state !== "disposing") return;
+      if (k.turn === turn) throw new ProtocolError("Cancelled", "the kernel was stopped before this cell started");
+      throw new ProtocolError("Conflict", "the kernel of this session ended during an earlier cell and its state is lost; run the cell again to start a fresh kernel");
+    };
+    try {
+      check();
+      k.turn = turn;
+      const stop = anySignal(call.signal, abort.signal);
+      const release = await this.slots.acquire(stop).catch((e: unknown) => {
+        check();
+        throw e;
+      });
+      try {
+        check();
+        return await this.execute(k, backend, call, { stop, check }, live, job);
+      } finally {
+        release();
+      }
     } finally {
-      release();
+      if (k.turn === turn) k.turn = undefined;
+      settle();
     }
   }
 
-  private async execute(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void, job: Job | undefined): Promise<EvalOutput> {
+  private async execute(k: Kernel, backend: EvalBackend, call: EvalCall, wait: { stop: AbortSignal; check: () => void }, live: () => void, job: Job | undefined): Promise<EvalOutput> {
     const { env, args } = call;
-    const handle = await this.ensureStarted(k, backend, call, live);
-    live();
-    let warned: string | undefined;
-    const earlier = this.lost.get(k.id);
-    if (earlier !== undefined) {
-      warned = `the earlier kernel of this session ended (${earlier}); this cell ran in a new kernel, so earlier globals are gone`;
-      this.lost.set(k.id, undefined);
-    }
+    const handle = await this.ensureStarted(k, backend, wait, live);
+    wait.check();
     if (args.reset && k.cells > 0) {
       try {
         await handle.reset();
@@ -460,6 +489,13 @@ export class EvalManager {
         await this.disposeKernel(k, false, "failed");
         throw new ProtocolError("Internal", "the kernel could not be reset and was stopped; run the cell again to start a new one");
       }
+      wait.check();
+    }
+    let warned: string | undefined;
+    const earlier = this.lost.get(k.id);
+    if (earlier !== undefined) {
+      warned = `the earlier kernel of this session ended (${earlier}); this cell ran in a new kernel, so earlier globals are gone`;
+      this.lost.set(k.id, undefined);
     }
     const cellId = `evc-${hex(8)}`;
     const abort = new AbortController();
@@ -475,6 +511,7 @@ export class EvalManager {
     writeLogInput(log, args.code, secrets);
     const collector = new OutputCollector(secrets, spill, call.artifacts ? () => call.artifacts!.writer(env, "eval-image", 0) : undefined, log);
     const notes: NonNullable<EvalOutput["notes"]> = [];
+    let installNotes = 0;
     const isLive = (): boolean => {
       try {
         live();
@@ -494,11 +531,18 @@ export class EvalManager {
       status: (s) => {
         // A kernel that dropped output beyond its own per-cell limit says so; the result must not look complete.
         if (s.op === "output_truncated" || s.op === "output-truncated" || s.op === "output-dropped") collector.warn(maskSecrets(s.message ?? "the kernel dropped output beyond its limit", secrets).slice(0, MAX_NOTE_CHARS));
-        if ((s.op === "phase" || s.op === "log") && notes.length < MAX_NOTES) notes.push({ op: s.op, message: maskSecrets(s.message ?? "", secrets).slice(0, MAX_NOTE_CHARS) });
+        const op = s.op === "pip" ? "install" : s.op;
+        if (op !== "phase" && op !== "log" && op !== "install") return;
+        if (op === "install") {
+          if (installNotes < MAX_INSTALL_NOTES) installNotes++;
+          else notes.splice(notes.findIndex((n) => n.op === "install"), 1);
+        } else if (notes.length - installNotes >= MAX_NOTES) return;
+        notes.push({ op, message: maskSecrets(s.message ?? "", secrets).slice(0, MAX_NOTE_CHARS) });
       },
       ...bridge,
     };
     k.current = cell;
+    k.turn = undefined;
     if (job) job.cell = cell;
     k.state = "running";
     k.cells++;
@@ -605,32 +649,52 @@ export class EvalManager {
     };
   }
 
-  private async ensureStarted(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void): Promise<KernelHandle> {
+  /** The session's started kernel. A cell that is stopped meanwhile leaves the start to the cells behind it, or ends it when there are none. */
+  private async ensureStarted(k: Kernel, backend: EvalBackend, wait: { stop: AbortSignal; check: () => void }, live: () => void): Promise<KernelHandle> {
     if (k.handle) return k.handle;
-    k.starting ??= this.start(k, backend, call, live);
+    if (!k.starting) {
+      const starting = (k.starting = this.start(k, backend, live));
+      starting.catch(() => {
+        if (k.starting === starting) k.starting = undefined;
+        // No cell waits for it (the one that did was stopped): nothing is left behind.
+        if (k.turn === undefined && k.queued === 0) void this.disposeKernel(k, false);
+      });
+    }
+    let handle: KernelHandle | typeof STOPPED;
     try {
-      return await k.starting;
+      handle = await untilAborted(k.starting, wait.stop);
     } catch (e) {
-      k.starting = undefined;
       await this.disposeKernel(k, false);
       throw e instanceof ProtocolError ? e : new ProtocolError("Internal", "the kernel could not be started");
     }
+    if (handle !== STOPPED) return handle;
+    if (k.queued === 0) await this.disposeKernel(k, false);
+    wait.check();
+    throw new ProtocolError("Cancelled", "the cell was stopped before it started");
   }
 
-  private async start(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void): Promise<KernelHandle> {
-    const status = await this.probe(k.runtime, call.signal);
+  private async start(k: Kernel, backend: EvalBackend, live: () => void): Promise<KernelHandle> {
+    const status = await this.probe(k.runtime, k.life.signal);
     live();
     if (status.state !== "ready" && status.installable !== true) throw new ProtocolError("UnsupportedCapability", `the ${k.runtime} runtime is ${status.state}${status.reason ? `: ${status.reason}` : ""}${status.retryable ? " (try again later)" : ""}`);
     k.dir = await this.makeDir();
     const nonce = hex(16);
-    const signal = anySignal(k.life.signal, call.signal, AbortSignal.timeout(this.limits.startTimeoutMs));
-    const handle = await backend.start({ runtime: k.runtime, cwd: k.cwd, dir: k.dir, env: kernelEnv(this.baseEnv), nonce, maxFrameBytes: this.limits.maxFrameBytes, ...(this.bridge ? { bridge: { ...this.bridge.limits, agentDepth: k.owner.agentId === undefined ? 0 : 1 } } : {}) }, signal);
+    const signal = anySignal(k.life.signal, AbortSignal.timeout(this.limits.startTimeoutMs));
+    const handle = await backend.start({ runtime: k.runtime, cwd: k.cwd, dir: k.dir, env: kernelEnv(this.baseEnv), nonce, maxFrameBytes: this.limits.maxFrameBytes, ...(this.bridge ? { bridge: { ...this.bridge.limits, agentDepth: k.owner.agentId === undefined ? 0 : 1 } } : {}) }, signal).catch((e: unknown) => {
+      if (!(e instanceof ProtocolError)) throw e;
+      throw new ProtocolError(status.state !== "ready" && e.code !== "Cancelled" ? "UnsupportedCapability" : e.code, scrubReason(e.message, 600));
+    });
+    if (status.state !== "ready") this.probes.delete(k.runtime);
     if (k.state === "disposing" || this.disposed) {
       await handle.dispose().catch(noop);
       throw new ProtocolError("Cancelled", "the kernel was stopped while it started");
     }
     k.handle = handle;
     k.starting = undefined;
+    if (k.state === "starting") {
+      k.state = "ready";
+      k.lastUsed = this.now();
+    }
     void handle.exited.then(() => {
       // A kernel that exits while idle is gone for good; the next cell says so and starts a new one.
       if (k.handle === handle && k.current === undefined && k.state !== "disposing" && k.state !== "dead") void this.disposeKernel(k, k.persistent ? "its kernel process ended while idle" : false);
@@ -638,14 +702,14 @@ export class EvalManager {
     return handle;
   }
 
-  private async baseDirectory(): Promise<string> {
+  private baseDirectory(): Promise<string> {
     this.baseDir ??= (async () => {
       const root = this.deps.storageDir === undefined ? await mkdtemp(join(tmpdir(), "codemcp-eval-")) : join(this.deps.storageDir, "eval");
       if (this.deps.storageDir !== undefined) {
         await mkdir(root, { recursive: true, mode: 0o700 });
         await sweepOld(root, this.now());
       }
-      const mine = join(root, `host-${hex(8)}`);
+      const mine = join(root, `host-${process.pid}-${hex(8)}`);
       await mkdir(mine, { recursive: true, mode: 0o700 });
       return mine;
     })();
@@ -653,9 +717,17 @@ export class EvalManager {
   }
 
   private async makeDir(): Promise<string> {
-    const dir = join(await this.baseDirectory(), `k-${hex(8)}`);
-    await mkdir(dir, { mode: 0o700 });
-    return dir;
+    for (let again = false; ; again = true) {
+      const base = this.baseDirectory();
+      const dir = join(await base, `k-${hex(8)}`);
+      try {
+        await mkdir(dir, { mode: 0o700 });
+        return dir;
+      } catch (e) {
+        if (again || (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+        if (this.baseDir === base) this.baseDir = undefined; // somebody removed the private directory: a new one takes its place
+      }
+    }
   }
 
   // ---- stopping ---------------------------------------------------------------------------------------------------------
@@ -684,7 +756,14 @@ export class EvalManager {
   /** Stops a kernel's running cell on behalf of its owner. */
   private async stopOutcome(k: Kernel, reason: NonNullable<ActiveCell["stopReason"]>): Promise<StopOutcome> {
     const cell = k.current;
-    if (!cell) return { stopped: false, outcome: "ended" };
+    if (!cell) {
+      const turn = k.turn;
+      if (!turn) return { stopped: false, outcome: "ended" };
+      turn.stopped = true;
+      turn.abort.abort();
+      const over = await Promise.race([turn.settled.then(() => true), delay(this.limits.graceMs + 20_000).then(() => false)]);
+      return { stopped: true, outcome: over ? "ended" : "unknown" };
+    }
     await Promise.race([this.stopCell(k, cell, reason), delay(this.limits.graceMs + 20_000)]);
     const t = cell.termination;
     if (!t) return { stopped: true, outcome: k.current === cell || cell.killed ? "unknown" : "ended" };
@@ -701,6 +780,7 @@ export class EvalManager {
     const p = (async (): Promise<Termination | undefined> => {
       k.state = "disposing";
       k.life.abort();
+      k.turn?.abort.abort();
       // The session's next cell is told why, even when it arrives while the process is still being stopped.
       if (tombstone !== false && !this.disposed) this.tombstones.set(k.key, tombstone);
       if (k.current) {
@@ -737,7 +817,7 @@ export class EvalManager {
 
   private async sweepIdle(): Promise<void> {
     const cutoff = this.now() - this.limits.idleMs;
-    for (const k of this.registry.all()) if (k.state === "ready" && k.current === undefined && k.queued === 0 && k.lastUsed <= cutoff) await this.disposeKernel(k, k.persistent ? "it was stopped after being idle" : false);
+    for (const k of this.registry.all()) if (k.state === "ready" && k.current === undefined && k.turn === undefined && k.queued === 0 && k.lastUsed <= cutoff) await this.disposeKernel(k, k.persistent ? "it was stopped after being idle" : false);
   }
 
   /** Runs the idle check now (also on a timer). */
@@ -1025,11 +1105,14 @@ export class EvalManager {
   }
 }
 
-/** Leftovers of hosts that crashed (older than a day) are removed; a live window keeps its own fresh directory. */
+/** Leftovers of hosts that crashed (older than a day) are removed; the directory of a host that still runs is kept however old it is. */
 async function sweepOld(root: string, now: number): Promise<void> {
+  const { isAlive } = defaultLockDeps();
   try {
     for (const name of await readdir(root)) {
       if (!name.startsWith("host-")) continue;
+      const owner = /^host-(\d+)-/.exec(name)?.[1];
+      if (owner !== undefined && isAlive(Number(owner))) continue;
       const p = join(root, name);
       if (now - (await stat(p)).mtimeMs > 24 * 60 * 60_000) await rm(p, { recursive: true, force: true });
     }

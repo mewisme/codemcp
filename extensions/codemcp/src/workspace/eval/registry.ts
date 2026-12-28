@@ -31,6 +31,16 @@ export interface ActiveCell {
   escalating: boolean;
 }
 
+/** The cell whose turn has come but that does not run yet: every run slot is taken, or its kernel is still starting. */
+export interface Turn {
+  /** Ends the waiting. */
+  abort: AbortController;
+  /** Its owner asked it to stop: the cell must never run. */
+  stopped: boolean;
+  /** Resolves when the turn is over. */
+  settled: Promise<void>;
+}
+
 export interface Kernel {
   /** Opaque name shown to callers and operations; never an authority. */
   id: string;
@@ -44,6 +54,8 @@ export interface Kernel {
   starting: Promise<KernelHandle> | undefined;
   /** The cell the kernel is running, if any. */
   current: ActiveCell | undefined;
+  /** The cell that is about to run; undefined once it is {@link current}. */
+  turn: Turn | undefined;
   /** Cells waiting for their turn (not counting the running one). */
   queued: number;
   /** Tail of the FIFO turn chain. */
@@ -119,7 +131,7 @@ export class KernelRegistry {
    * recently used one; for the global cap, the least recently used idle kernel of anybody), or throws when every kernel is busy.
    */
   room(owner: Owner): Kernel | undefined {
-    const idle = (ks: Kernel[]): Kernel | undefined => ks.filter((k) => k.current === undefined && k.queued === 0 && k.state !== "starting" && k.state !== "disposing").sort((a, b) => a.lastUsed - b.lastUsed)[0];
+    const idle = (ks: Kernel[]): Kernel | undefined => ks.filter((k) => k.current === undefined && k.turn === undefined && k.queued === 0 && k.state !== "starting" && k.state !== "disposing").sort((a, b) => a.lastUsed - b.lastUsed)[0];
     const own = this.listOwned(owner).filter((k) => k.state !== "disposing");
     if (own.length >= this.caps.maxKernelsPerOwner) {
       const victim = idle(own);
