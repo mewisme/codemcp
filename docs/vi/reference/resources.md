@@ -30,7 +30,7 @@ CodeMCP công bố dữ liệu read-only bằng URI `codemcp://`. URI chỉ là 
 | `codemcp://artifacts/<id>` | Output command dài của caller | `text/plain` |
 | `codemcp://help/<id>` | Help guide embed ([Prompts](prompts.md)) | `text/markdown` |
 
-Agent/process/plan/draft/change/artifact ID thuộc **caller tạo ra**. ID của caller khác, ID không tồn tại và ID hết hạn bị từ chối giống nhau; không lộ qua list/completion.
+Process/plan/draft/change/artifact ID thuộc **caller tạo ra**. ID của caller khác, ID không tồn tại và ID hết hạn bị từ chối giống nhau; không lộ qua list/completion.
 
 ## Ngữ pháp URI
 
