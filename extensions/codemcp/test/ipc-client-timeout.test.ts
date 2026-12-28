@@ -1,9 +1,10 @@
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_FRAME_BYTES, encodeEnvelope, makeRequest, okResponse, parseEnvelope, type Envelope } from "@codemcp/protocol";
 import { IpcClient } from "../src/ui/ipc-client.js";
+import { deactivateFlow, type FlowDeps } from "../src/ui/operations-flow.js";
 
 describe("the time a request gets", () => {
   it("outlasts what its handler in the gateway waits for; the others keep the short one", async () => {
@@ -68,6 +69,37 @@ describe("an answer too large for a frame", () => {
     expect(await answer).toMatchObject({ correlationId: "g9", error: { code: "PayloadTooLarge" } });
     client.close();
     peer?.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+});
+
+describe("deactivating while the owners take their time to stop", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("reports the workspace as deactivated when the gateway answers after more than ten seconds", async () => {
+    const name = `codemcp-ipc-${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const endpoint = process.platform === "win32" ? name : path.join(os.tmpdir(), `${name}.sock`);
+    let answer: (() => void) | undefined;
+    const server = net.createServer((s) => {
+      s.setEncoding("utf8");
+      s.on("data", (chunk: string) => {
+        const req = parseEnvelope(chunk.trimEnd());
+        const reply = (): void => void s.write(`${encodeEnvelope(okResponse(req, "r", {}))}\n`);
+        if (req.method === "auth") reply();
+        else answer = reply;
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(process.platform === "win32" ? `\\\\.\\pipe\\${endpoint}` : endpoint, resolve));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client } = await IpcClient.connect({ endpoint, token: "t" } as Parameters<typeof IpcClient.connect>[0], { componentVersion: "1", protocolVersion: 1 }, "w", "Code");
+    const d = { refresh: async () => undefined, ui: { info: () => undefined } } as unknown as FlowDeps;
+    const outcome = deactivateFlow(d, { deactivate: () => client.request("coordinator.deactivate", { stopEligible: true }), reconcile: async () => ({}), view: () => ({ state: "active" }) });
+    outcome.catch(() => undefined);
+    while (answer === undefined) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(41_000);
+    answer();
+    expect(await outcome).toBe("deactivated");
+    client.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 });

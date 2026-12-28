@@ -218,6 +218,7 @@ pub(crate) fn short_workspace(id: &str) -> String {
 }
 
 /// Everything the views need about the lease at the moment they are built.
+#[derive(Clone)]
 struct Scope {
     generation: i64,
     /// New work is admitted, so the workspace host can be asked.
@@ -879,20 +880,23 @@ impl Hub {
 
     async fn stop_eligible_in(self: &Arc<Self>, s: &Scope) -> Result<Value, ProtocolError> {
         let (blockers, _) = self.blocker_views(s).await?;
-        let mut results = Vec::new();
+        // All at once: one owner that is slow to end must not hold up the others, nor add its time to theirs.
+        let mut stops = tokio::task::JoinSet::new();
         for v in blockers
-            .iter()
+            .into_iter()
             .filter(|v| v["cancellable"] == true || v["terminable"] == true)
         {
-            let id = v["id"].clone();
-            match self.stop_one(s, v).await {
-                Ok(r) => results
-                    .push(json!({"id": id, "state": r["state"], "confirmed": r["confirmed"]})),
-                Err(e) => results.push(
-                    json!({"id": id, "state": v["state"], "confirmed": false, "error": e.message}),
-                ),
-            }
+            let (hub, s) = (Arc::clone(self), s.clone());
+            stops.spawn(async move {
+                match hub.stop_one(&s, &v).await {
+                    Ok(r) => json!({"id": v["id"], "state": r["state"], "confirmed": r["confirmed"]}),
+                    Err(e) => {
+                        json!({"id": v["id"], "state": v["state"], "confirmed": false, "error": e.message})
+                    }
+                }
+            });
         }
+        let results = stops.join_all().await;
         let deadline = Instant::now() + CONFIRM_WAIT;
         let remaining = loop {
             let (left, _) = self.blocker_views(s).await?;

@@ -6,7 +6,7 @@
 
 use crate::common::*;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,6 +20,9 @@ struct Host {
     snapshot_fails: AtomicBool,
     /// How long `operations_stop` takes to answer.
     stop_delay_ms: Mutex<u64>,
+    /// `operations_stop` calls that run right now, and the most there were at once.
+    stopping: AtomicUsize,
+    stopping_most: AtomicUsize,
     stops: Mutex<Vec<Value>>,
     cancels: Mutex<Vec<Value>>,
 }
@@ -45,7 +48,11 @@ fn responder(h: Arc<Host>) -> Responder {
                     "structuredContent": {"resources": h.resources.lock().unwrap().clone()}
                 }))),
                 "operations_stop" => {
-                    std::thread::sleep(Duration::from_millis(*h.stop_delay_ms.lock().unwrap()));
+                    let delay = Duration::from_millis(*h.stop_delay_ms.lock().unwrap());
+                    h.stopping_most
+                        .fetch_max(h.stopping.fetch_add(1, SeqCst) + 1, SeqCst);
+                    std::thread::sleep(delay);
+                    h.stopping.fetch_sub(1, SeqCst);
                     let id = e.payload["args"]["id"].as_str().unwrap_or("").to_owned();
                     h.stops.lock().unwrap().push(e.payload["args"].clone());
                     if e.payload["args"]["acknowledged"] == true {
