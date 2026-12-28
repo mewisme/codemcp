@@ -216,6 +216,28 @@ fn answered(mut blocks: Vec<ContentBlock>) -> Vec<ContentBlock> {
     blocks
 }
 
+/// The transcript as `to` may read it. Items a provider made for its own replay (encrypted
+/// reasoning, item ids) mean nothing to another account, which may refuse the request for them.
+/// `origins` says which route produced the assistant message at an index; messages of an earlier run
+/// have none and stay as they are.
+fn readable_by(
+    messages: &[Message],
+    origins: &[(usize, RouteLabel)],
+    to: &RouteLabel,
+) -> Vec<Message> {
+    let mut out = messages.to_vec();
+    for (at, _) in origins.iter().filter(|(_, from)| !from.same_account(to)) {
+        let content = &mut out[*at].content;
+        content.retain(|b| !matches!(b, ContentBlock::Opaque { .. }));
+        for b in content {
+            if let ContentBlock::ToolUse { item_id, .. } = b {
+                *item_id = None;
+            }
+        }
+    }
+    out
+}
+
 /// The rate limit that ends a run, with the time until an account can be tried again. The pool
 /// cools an account for an hour at most; what the provider asked for beyond that is said as it was.
 fn limited(mut e: ApiError, wait: Duration) -> ApiError {
@@ -327,6 +349,7 @@ impl AgentLoop {
         // The last answer was cut off at the output limit.
         let mut cut_off = false;
         let mut last_label: Option<RouteLabel> = None;
+        let mut origins = Vec::new();
         let limits = Limits {
             budget: &input.budget,
             started,
@@ -348,6 +371,7 @@ impl AgentLoop {
                     input,
                     &specs,
                     messages,
+                    &origins,
                     sink,
                     &limits,
                     acc,
@@ -408,6 +432,7 @@ impl AgentLoop {
                 turn.blocks
             };
             if !blocks.is_empty() {
+                origins.extend(last_label.clone().map(|from| (messages.len(), from)));
                 messages.push(Message::assistant(blocks));
             }
             if calls.is_empty() && cut_off {
@@ -457,6 +482,7 @@ impl AgentLoop {
         input: &RunInput,
         specs: &[ToolSpec],
         messages: &mut [Message],
+        origins: &[(usize, RouteLabel)],
         sink: &dyn RunSink,
         limits: &Limits<'_>,
         acc: &mut Counters,
@@ -497,7 +523,7 @@ impl AgentLoop {
             let req = Request {
                 model: route.label.model.clone(),
                 system: Some(input.instructions.clone()),
-                messages: messages.to_vec(),
+                messages: readable_by(messages, origins, &route.label),
                 tools: specs.to_vec(),
                 max_output_tokens: Some(output_cap),
                 effort: input.effort.clone().or_else(|| route.label.effort.clone()),

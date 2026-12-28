@@ -116,8 +116,9 @@ struct Account {
     label: String,
     client: Arc<dyn ModelClient>,
     max: usize,
+    /// Shared with the pool that replaces this one.
     sem: Arc<Semaphore>,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 impl Account {
@@ -154,20 +155,50 @@ pub struct KeyPool {
 impl KeyPool {
     /// Build a pool; account order is the tie-break order.
     pub fn new(accounts: Vec<AccountSpec>, cfg: PoolConfig, clock: Arc<dyn Clock>) -> Self {
+        Self::build(accounts, cfg, clock, |_| None)
+    }
+
+    /// Build a pool that takes the place of `self`. The accounts whose label `same` accepts are
+    /// still the ones the provider knows: they keep their health and, with an unchanged limit, the
+    /// requests in flight. Leases of the old pool count for both.
+    pub fn replaced_by(&self, accounts: Vec<AccountSpec>, same: impl Fn(&str) -> bool) -> Self {
+        let old = &self.inner;
+        Self::build(accounts, old.cfg, old.clock.clone(), |label| {
+            old.accounts
+                .iter()
+                .find(|a| a.label == label && same(label))
+        })
+    }
+
+    fn build<'a>(
+        accounts: Vec<AccountSpec>,
+        cfg: PoolConfig,
+        clock: Arc<dyn Clock>,
+        before: impl Fn(&str) -> Option<&'a Account>,
+    ) -> Self {
         let accounts = accounts
             .into_iter()
             .map(|a| {
                 let max = a.max_concurrent.max(1);
+                let old = before(&a.label);
                 Account {
+                    max,
+                    sem: match old {
+                        Some(o) if o.max == max => o.sem.clone(),
+                        _ => Arc::new(Semaphore::new(max)),
+                    },
+                    state: old.map_or_else(
+                        || {
+                            Arc::new(Mutex::new(State {
+                                health: Health::Healthy,
+                                consecutive_rate_limits: 0,
+                                cause: None,
+                            }))
+                        },
+                        |o| o.state.clone(),
+                    ),
                     label: a.label,
                     client: a.client,
-                    max,
-                    sem: Arc::new(Semaphore::new(max)),
-                    state: Mutex::new(State {
-                        health: Health::Healthy,
-                        consecutive_rate_limits: 0,
-                        cause: None,
-                    }),
                 }
             })
             .collect();

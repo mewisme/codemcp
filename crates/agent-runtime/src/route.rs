@@ -21,6 +21,12 @@ pub struct RouteLabel {
     pub effort: Option<String>,
 }
 
+impl RouteLabel {
+    pub(crate) fn same_account(&self, other: &Self) -> bool {
+        self.endpoint == other.endpoint && self.account == other.account
+    }
+}
+
 /// One usable target for model requests.
 pub struct Route {
     /// Label reported through [`crate::RunSink::routed`].
@@ -37,9 +43,7 @@ pub struct Route {
 
 impl Route {
     pub(crate) fn same_target(&self, other: &RouteLabel) -> bool {
-        self.label.endpoint == other.endpoint
-            && self.label.account == other.account
-            && self.label.model == other.model
+        self.label.same_account(other) && self.label.model == other.model
     }
 }
 

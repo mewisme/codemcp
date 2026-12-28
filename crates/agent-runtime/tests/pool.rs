@@ -154,6 +154,36 @@ async fn auth_failure_disables_until_reset() {
 }
 
 #[tokio::test]
+async fn a_replacing_pool_keeps_the_health_and_requests_of_the_accounts_that_stay() {
+    let clock = Arc::new(ManualClock::new());
+    let old = pool(2, 1, clock.clone());
+    old.acquire().await.unwrap().failure(&rl(Some(300)));
+    let held = old.acquire().await.unwrap();
+    assert_eq!(held.label(), "acc1");
+    let specs = |limits: [usize; 2]| {
+        limits
+            .iter()
+            .enumerate()
+            .map(|(i, max)| AccountSpec::new(format!("acc{i}"), ScriptedClient::new(vec![]), *max))
+            .collect::<Vec<_>>()
+    };
+    let same = old.replaced_by(specs([1, 1]), |_| true);
+    assert_eq!(same.statuses(), old.statuses());
+    assert_eq!(same.statuses()[1].in_flight, 1);
+    // A request that began in the old pool reports to the new one too.
+    held.failure(&api_err(ErrorClass::Auth));
+    assert!(matches!(same.statuses()[1].health, Health::Disabled(_)));
+    assert_eq!(same.statuses()[1].in_flight, 0);
+
+    let one = same.replaced_by(specs([1, 1]), |label| label == "acc0");
+    assert!(matches!(one.statuses()[0].health, Health::Cooling { .. }));
+    assert_eq!(one.statuses()[1].health, Health::Healthy);
+    // Another limit gives new places; the provider still limits the account.
+    let wider = same.replaced_by(specs([5, 1]), |_| true);
+    assert!(matches!(wider.statuses()[0].health, Health::Cooling { .. }));
+}
+
+#[tokio::test]
 async fn empty_pool_has_no_accounts() {
     let p = pool(0, 1, Arc::new(ManualClock::new()));
     assert_eq!(p.acquire().await.err(), Some(PoolError::NoAccounts));

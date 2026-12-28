@@ -583,6 +583,8 @@ impl ChatDecoder {
             }
         };
         let acc = &mut self.tools[at];
+        // Some servers send the id and the whole name again with every piece of the arguments.
+        let repeated = !id.is_empty() && acc.id == id && acc.name == name;
         if !id.is_empty() {
             acc.id = id.to_owned();
         }
@@ -591,7 +593,9 @@ impl ChatDecoder {
         {
             acc.extra = Some(x.clone());
         }
-        acc.name.push_str(name);
+        if !repeated {
+            acc.name.push_str(name);
+        }
         if !acc.started && !acc.name.is_empty() {
             if acc.id.is_empty() {
                 acc.id = format!("call_{}", acc.index);

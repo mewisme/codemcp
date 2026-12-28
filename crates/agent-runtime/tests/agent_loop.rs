@@ -582,6 +582,87 @@ impl RouteSource for TwoRoutes {
     }
 }
 
+/// Every request goes to the next account of the list.
+struct Turns {
+    accounts: Vec<(&'static str, Arc<ScriptedClient>)>,
+    served: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl RouteSource for Turns {
+    async fn first(&self) -> Result<Route, NoRoute> {
+        let (account, client) = &self.accounts[self.served.fetch_add(1, Ordering::SeqCst)];
+        let mut label = label("ep");
+        label.account = (*account).into();
+        Ok(Route {
+            label,
+            client: client.clone(),
+            context_window: None,
+            max_output: None,
+            lease: None,
+        })
+    }
+    async fn next(&self, _f: &codemcp_llm_api::ApiError) -> Result<Route, NoRoute> {
+        self.first().await
+    }
+}
+
+#[tokio::test]
+async fn what_only_the_account_that_made_it_can_read_is_not_sent_to_another() {
+    let opaque = ContentBlock::Opaque {
+        family: "openai-responses".into(),
+        json: json!({"type":"reasoning","id":"rs_1","encrypted_content":"x"}),
+    };
+    let call = ContentBlock::ToolUse {
+        id: "1".into(),
+        name: "read".into(),
+        input: p("a"),
+        item_id: Some("fc_1".into()),
+    };
+    let first = Script::Events(vec![
+        StreamEvent::BlockDone {
+            index: 0,
+            block: opaque.clone(),
+        },
+        StreamEvent::BlockDone {
+            index: 1,
+            block: call.clone(),
+        },
+        StreamEvent::Done {
+            stop_reason: StopReason::ToolUse,
+        },
+    ]);
+    let a = ScriptedClient::new(vec![first, calls(&[("3", "complete", p("x"))])]);
+    let b = ScriptedClient::new(vec![calls(&[("2", "read", p("b"))])]);
+    let src = Arc::new(Turns {
+        accounts: vec![("a", a.clone()), ("b", b.clone()), ("a", a.clone())],
+        served: Default::default(),
+    });
+    let out = lp()
+        .run(
+            input(src),
+            &complete_port(),
+            &RecSink::default(),
+            &CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(out.stop, Stop::Completed);
+    let sent = b.request(0).messages;
+    assert_eq!(
+        sent[1].content,
+        [ContentBlock::ToolUse {
+            id: "1".into(),
+            name: "read".into(),
+            input: p("a"),
+            item_id: None,
+        }]
+    );
+    assert_eq!(tool_result_ids(&sent[2]), ["1"]);
+    // The account that made them gets them back, and the transcript keeps them.
+    assert_eq!(a.request(1).messages[1].content, [opaque, call]);
+    assert_eq!(out.messages[1], a.request(1).messages[1]);
+}
+
 #[tokio::test]
 async fn retryable_error_moves_to_the_next_route_and_reports_it() {
     let a = ScriptedClient::new(vec![Script::Fail(api_err(ErrorClass::Overloaded))]);

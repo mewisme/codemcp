@@ -186,6 +186,32 @@ async fn chat_parallel_tool_calls_and_tool_message_shape() {
 }
 
 #[tokio::test]
+async fn chat_id_and_name_repeated_in_every_chunk_are_one_call_with_that_name() {
+    let server = Server::start(vec![Reply::sse(&sse_data(&[
+        r#"{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}"#,
+        r#"{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"get_weather","arguments":"{\"location\":"}}]},"finish_reason":null}]}"#,
+        r#"{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"get_weather","arguments":"\"Paris\"}"}}]},"finish_reason":null}]}"#,
+        r#"{"id":"c","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+        "[DONE]",
+    ]))])
+    .await;
+    let client = OpenAiChat::new(cfg(&server)).unwrap();
+    let done = client
+        .complete(&req(), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        done.message.content,
+        vec![ContentBlock::ToolUse {
+            id: "call_a".into(),
+            name: "get_weather".into(),
+            input: json!({"location":"Paris"}),
+            item_id: None
+        }]
+    );
+}
+
+#[tokio::test]
 async fn chat_invalid_arguments_and_missing_ids() {
     let stream = sse_data(&[
         r#"{"id":"c","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"get_time","arguments":"{\"tz\":"}}]},"finish_reason":null}]}"#,
