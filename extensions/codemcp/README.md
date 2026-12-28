@@ -74,7 +74,8 @@ the native ones in either mode.
   breakpoints and evaluate expressions, all through the public Debug API.
 - **Execute:** persistent Python and Bun (JS/TS) kernels. Code in a cell can call other CodeMCP tools through a bridge, and each
   nested call needs its own approval.
-- **Embedded shell:** optional bash engine for the same behaviour on every platform; native shell stays the default.
+- **Embedded shell:** commands run on a bundled bash engine by default, so they behave the same on every platform. The platform shell
+  is used when a call asks for it, or on a host without the engine.
 
 ## Browser, subagents, memory and skills
 

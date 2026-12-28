@@ -56,4 +56,4 @@ Bảng kiểm tra ở `crates/gateway/src/resources.rs` (hàm `need` và `FAMILI
 
 ## Không hỗ trợ
 
-Không có resource `codemcp://` cho bảng command embedded shell, downloaded runtime asset, operations, settings hoặc external providers — sử dụng tools của chúng. Git resource của multi-root workspace dùng root đầu tiên; root khác dùng `git_*` tool có argument `root`.
+Không có resource `codemcp://` cho bảng command embedded shell, downloaded runtime asset, operations, settings hoặc external providers — sử dụng tools của chúng. Với multi-root workspace, `codemcp://git/diff`, `/status` và `/commits/<sha>` đọc root đầu tiên; root khác dùng `codemcp://git/roots/<rootId>/...` hoặc tool `git_*` có tham số `root`.

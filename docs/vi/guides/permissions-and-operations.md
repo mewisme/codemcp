@@ -106,7 +106,7 @@ Client MCP tự bỏ một lời gọi sau một thời gian, thường nhanh h�
 2. Client gọi `wait` với `action: "approval"` (ở [code mode](../reference/mcp-modes.md) thì qua `execute`) cho đến khi bạn quyết định. Khi bạn cho phép, gateway chạy lời gọi đúng một lần và client lấy kết quả.
 3. Client gọi lại lời gọi cũ thì nhận đúng ticket đó: một prompt, một lần chạy. Client mất kết nối không làm prompt biến mất; client hủy request thì có, kéo theo mọi prompt của code mà request đó đang chạy. Khi workspace đổi hoặc kết nối bị thu hồi, ticket kết thúc và không có gì chạy.
 
-Ticket thuộc về client đã gọi; mỗi client có tối đa 8 ticket đang mở, lời gọi thêm sẽ chờ trong request. Ticket chỉ nằm trong bộ nhớ: gateway khởi động lại thì id không còn được nhận ra và client được nhắc kiểm tra kết quả trước. Client chưa lấy danh sách tool hiện tại không biết `wait`, nên lời gọi của nó chờ trong request theo thời gian đặt ở `codemcp.timeouts.waitSeconds`: hãy làm mới danh sách tool. Lời gọi do code trong `execute` thực hiện không sống lâu hơn cell, nên prompt đóng theo `timeoutMs` của cell.
+Ticket thuộc về client đã gọi; mỗi client có tối đa 8 ticket đang mở, lời gọi thêm sẽ chờ trong request. Ticket chỉ nằm trong bộ nhớ: gateway khởi động lại thì id không còn được nhận ra và client được nhắc kiểm tra kết quả trước. Client chưa lấy danh sách tool hiện tại không biết `wait`, nên lời gọi của nó chờ trong request theo thời gian đặt ở `codemcp.timeouts.waitSeconds`: hãy làm mới danh sách tool. Lời gọi do code trong `execute` thực hiện không sống lâu hơn cell, nên prompt đóng theo `timeoutMs` của cell. Lệnh gọi do [subagent](subagent.md) thực hiện cũng không có ticket: nó chờ ngay trong lượt chạy và bị từ chối nếu không ai trả lời trong thời gian `codemcp.timeouts.waitSeconds` (mặc định 2 phút). Lượt chạy tiếp tục mà không có lệnh gọi đó.
 
 **Chuyển kết nối.** Kết nối OAuth thuộc workspace đã được duyệt. Khi client gọi tool sau khi bạn kích hoạt workspace khác, lời gọi bị từ chối và bạn được hỏi, trong VS Code và trên Telegram, kết nối có được chuyển theo không. Client chờ bằng `wait`; lời gọi bị từ chối không bao giờ được chạy hộ, vì đường dẫn của nó thuộc workspace cũ.
 
@@ -137,13 +137,13 @@ Input mà command/process/test/eval cell nhận (command, cell source, stdin) v�
 
 Log chỉ chứa text đã mask secrets (kể cả secret băng qua nhiều chunk), độc lập terminal. **Đóng terminal không xóa log; xóa log không dừng run hay đóng terminal.**
 
-### Mở và xem log
+**Mở và xem log**
 
 - Các row process/test/command/eval trong Operations có **Open log** bên cạnh **Open terminal**; Logs section liệt kê log mới theo loại, state, result, dung lượng và tuổi.
 - **CodeMCP: Open Execution Log** mở Quick Pick. File log mở **read-only** trong editor group bên cạnh, không giành focus. Đọc trang tối đa **256 KiB** nên log 8 MiB vẫn mở nhanh. Khi run còn chạy, document refresh khoảng mỗi giây, chỉ lấy phần mới và khi text thay đổi. Khi run kết thúc hoặc tab ẩn/đóng thì dừng, giải phóng text.
 - **Clear logs of this workspace** / **Clear logs of all workspaces** xóa bản sao ngay, báo số lượng. Lệnh Command Palette có hai biến thể và **CodeMCP: Clear Execution Logs…** để chọn. Log workspace khác có nhãn **Another workspace** nhưng không lộ identity. Không hỏi confirm vì chỉ xóa bản sao; log của run đang chạy sẽ bắt đầu lại trống, run vẫn tiếp tục; tab log mở hiện note thay vì stale text.
 
-### Retention và giới hạn
+**Retention và giới hạn**
 
 - `codemcp.logs.retentionHours` mặc định **24 giờ**, chọn 1–168; auto cleanup mỗi phút sau khi run kết thúc. `codemcp.logs.autoCleanup` mặc định bật; tắt giữ log đến khi clear hoặc quota count/size dọn bớt.
 - **Không tự xóa log đang chạy**. Mỗi log tối đa **8 MiB**, output đang chờ disk giới hạn **4 MiB/log**, một dòng lưu tối đa **64 KiB**; phần cắt luôn được đánh dấu. Tổng dung lượng có giới hạn.
@@ -158,11 +158,11 @@ Log chỉ chứa text đã mask secrets (kể cả secret băng qua nhiều chun
 
 | Khu vực | File |
 | --- | --- |
-| Journal | `crates/coordinator/src/store.rs` (schema 2, ingress/timing/summary/stop/list/get/retention) |
+| Journal | `crates/coordinator/src/store.rs` (ingress/timing/summary/stop/list/get/retention) |
 | Registry/Stop/Deactivate | `crates/gateway/src/operations.rs`, `hub.rs` |
 | Modes | `crates/gateway/src/policy.rs`, `backend.rs`, `governance.rs` |
 | Workspace host | `extensions/codemcp/src/workspace/{operations,processes,debug,host}.ts` |
-| Approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode,approval-preview,approval-preview-vscode}.ts` |
+| Approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode,approval-preview,approval-preview-vscode}.ts`, `src/webview/approval-detail.tsx` |
 | Control Center | `extensions/codemcp/src/ui/presentation/*`, `control-center.ts`, `panels.ts` |
 | Execution logs | `extensions/codemcp/src/workspace/exec-log.ts`, `src/ui/log-viewer.ts`, `src/ui/logs.ts`, `src/ui/presentation/logs-blocks.ts` |
 

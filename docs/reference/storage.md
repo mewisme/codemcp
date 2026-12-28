@@ -43,8 +43,8 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 - A memory database that is damaged is reported as an error and left untouched, so you decide what to do with the file (this
   case is not covered by a test). Backward compatibility within a schema version is kept; there is no automatic rollback of a migrated database, so
   back the file up before downgrading the extension.
-- Extension components refuse to talk across versions or protocol revisions (a clear "incompatible" state in the UI and
-  Diagnostics), and the gateway refuses clients of another version.
+- Extension components refuse to talk across versions or protocol revisions (the UI and Diagnostics show the
+  connection as failed and say why), and the gateway refuses clients of another version.
 
 ### Model endpoints of earlier releases
 

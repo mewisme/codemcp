@@ -32,7 +32,7 @@ host fences again and aborts running work on a lease change. A stale request fai
 
 | Concern | What holds | Where it is enforced / tested |
 | --- | --- | --- |
-| A mode widening authority | A mode only chooses ask, auto or deny after sign-in, scopes, Workspace Trust, ownership, validation, review and rate limits. Full Control never widens a limited tunnel or key, never skips the per-call review, never un-protects credential files and is audited (`approval: auto`, the mode, no arguments) | `crates/gateway/src/policy.rs`, `tests/governance.rs` (every mode against every category, review under Full Control, audit) |
+| A mode widening authority | A mode only chooses ask, auto or deny after sign-in, scopes, Workspace Trust, ownership, validation, review and rate limits. Full Control never widens a limited tunnel or key, never skips the per-call review, never un-protects credential files and is audited (`approval: auto`, the mode, no arguments) | `crates/gateway/src/policy.rs`, `crates/gateway/tests/policy/governance.rs` (every mode against every category, review under Full Control, audit) |
 | Inferred or stale permission | Default Ask for Approval; the mode is stored per workspace, never derived from grants; changing it is saved first (private temporary file, flushed, renamed; a failed save changes nothing) and then publishes the mode and ends session grants in one step, and a "for this session" answer to a prompt opened before the change records no grant; an open prompt is neither approved nor kept alive against a mode that now refuses | `governance.rs` tests (mode change, restart, race) |
 | Stopping someone else's work | Stopping runs from the holder's window over the local IPC channel; a remote MCP client cannot do it; debug sessions the user started are never stopped; other activations' ids look unknown | `tests/runtime/operations.rs`, `extensions/codemcp/test/operations.test.ts` |
 | False success | Requested is not confirmed; an unknown outcome stays blocking until the person acknowledges a reconcile; stopping others never clears it | `tests/runtime/operations.rs`, coordinator journal tests |
@@ -74,9 +74,9 @@ proved; a connection that cannot be named cannot enter plan mode (no principal-w
 | Concern | What holds | Where it is enforced / tested |
 | --- | --- | --- |
 | Browser control channel | Camoufox is driven over an automation pipe the gateway owns: there is no debugging port, public or loopback, for another program to connect to | `crates/camoufox`; `crates/browser/tests/camoufox_session.rs` |
-| Session hijacking | A session belongs to the principal and workspace generation that opened it; another principal gets "no such session"; every effect re-checks the generation (a handoff stops the very next effect) and closing a session cancels operations waiting on it | `real_browser.rs` (handoff, close-cancels-queued), `browser_http.rs` |
-| Malicious page | Snapshots and screenshots are marked untrusted; every action that changes state follows the permission mode (the default mode asks); allowed origins stop navigation and redirects at the origin; password fields are never typed into or read | `real_browser.rs` (origins by address and by redirect, passwords) |
-| Credentials and profiles | No cookie, storage or token is read, logged, returned to MCP clients or copied between profiles; CodeMCP signs in to no website, and no tool can open the signed-in profile that an earlier release may have left on disk ([storage](../reference/storage.md#signed-in-browser-profile-of-earlier-releases)) | `real_browser.rs` (profile persists, exclusive, not shared) |
+| Session hijacking | A session belongs to the principal and workspace generation that opened it; another principal gets "no such session"; every effect re-checks the generation (a handoff stops the very next effect) and closing a session cancels operations waiting on it | `crates/gateway/tests/browsing/browser_http.rs` (handoff, new activation), `crates/browser/tests/camoufox_tools.rs` (cancellation) |
+| Malicious page | Snapshots and screenshots are marked untrusted; every action that changes state follows the permission mode (the default mode asks); password fields are never typed into or read | `crates/gateway/tests/browsing/browser_camoufox.rs` (untrusted marking, approval, password guard), `crates/gateway/tests/browsing/browser_security.rs` |
+| Credentials and profiles | No cookie, storage or token is read, logged, returned to MCP clients or copied between profiles; CodeMCP signs in to no website, and no tool can open the signed-in profile that an earlier release may have left on disk ([storage](../reference/storage.md#signed-in-browser-profile-of-earlier-releases)) | `crates/browser/tests/camoufox_profiles.rs` (private profiles vanish, a saved one has one owner, the leftover profile is out of reach) |
 | Destinations (SEC-01) | The browser never reaches private, loopback, link-local, metadata or internal destinations unless the owner turns `allowPrivateNetwork` on; names are resolved and judged by the gateway and, on Camoufox, connections go through a filtering proxy that connects to the address it judged (redirects, sub-resources, pop-ups and rebinding included) | `crates/browser/tests/camoufox_net_policy.rs`, `crates/browser/src/proxy.rs`, `crates/gateway/tests/browsing/browser_security.rs` |
 | Privileged browser tools and the trace (SEC-02, SEC-03) | Evaluate, init scripts, cookie and storage import or export, uploads, HAR export and emulation never offer a session grant, so a [permission mode](../guides/permissions-and-operations.md#permission-modes) that asks for them asks on every call. The mode decides whether it asks at all: scripts and cookie or storage transfers are `execute` and run **without a prompt** in Auto Execute, Trusted Workspace and Full Control; HAR export (`write`) in Trusted Workspace and Full Control; uploads (`network`) and emulation (`control`) in Full Control only; Read Only refuses them all. An approval is bound to its call; no browser tool argument or result (page text, typed text, cookies, tokens) is stored in the trace; typing and key presses into password fields are refused | `crates/gateway/tests/policy/governance.rs` (`privileged_browser_tools_ask_only_in_the_modes_that_ask_and_then_every_time`), `crates/gateway/tests/browsing/browser_security.rs` |
 | Private and loopback destinations | The browser reaches the network through a filtering proxy of the gateway: private, loopback and link-local destinations are refused unless the owner turns `codemcp.browser.allowPrivateNetwork` on | `crates/browser/src/proxy.rs`; `crates/browser/tests/camoufox_net_policy.rs` |
@@ -107,10 +107,18 @@ pipeline as a call from an MCP client.
 
 ## Control Center forms
 
-The Control Center page is an untrusted renderer. Besides the allowlisted `ready`, `navigate`, `action` and `filter` messages it can send
-`form.submit` and `form.cancel`. Both are decoded field by field in `extensions/codemcp/src/ui/forms/decode.ts`: the form id must be in the registry, every
-field id must belong to that form, values must have the declared kind and bounds, objects must be plain, and anything else drops the whole message
-(counted, never answered). The page cannot name a setting key, a secret key, a command, a gateway method, a path or a URL: the registry
+The Control Center page is an untrusted renderer. `decodeWebviewMessage` in `extensions/codemcp/src/ui/presentation/protocol.ts`
+accepts only the messages below; objects must be plain, and anything else drops the whole message (counted, never answered).
+
+- `ready`, `navigate`, `action`, `filter`: decoded there, against the lists of known pages and actions.
+- `form.submit`, `form.cancel`, `form.pick` (the button of a form that opens a file dialog): `decodeFormSubmit`, `decodeFormCancel` and
+  `decodeFormPick` in `extensions/codemcp/src/ui/forms/decode.ts`. The form id must be in the registry, every field id must belong to that
+  form, and values must have the declared kind and bounds.
+- `auth.save` (the authentication switches of the Sign-in tab, with the revision they were loaded with): `decodeAuthSave` in
+  `extensions/codemcp/src/ui/auth-policy-messages.ts`.
+- `dialog.confirm`, `dialog.input`, `dialog.fields`, `dialog.edit`, `dialog.pick`, `dialog.copy` (the answer to a question the host asked on
+  the page, by dialog id): `decodeDialogAnswer` in `extensions/codemcp/src/ui/dialog-types.ts`.
+ The page cannot name a setting key, a secret key, a command, a gateway method, a path or a URL: the registry
 (`src/ui/forms/registry.ts`) maps field ids to a user-level setting or a secret, and `FormHost` is the only code that writes them.
 
 | Threat | Control |
@@ -160,13 +168,13 @@ The gateway keeps a private, durable record of every tool call (input before any
 | Attack | Defence | Evidence | Status |
 | --- | --- | --- | --- |
 | Access JWT bypass (alg confusion, `none`, wrong audience/issuer, expiry, unknown key id) | RS256 pinned, `kid` required, `exp`/`iss`/`aud` required, fail-closed key cache, JWKS only from `*.cloudflareaccess.com` over HTTPS, mandatory caller allow-list, Host and Origin checks | `crates/cloudflare/tests/access.rs`, `crates/gateway/tests/ingress/cloudflare.rs`; independent code audit | holds |
-| Reaching the tunnel origin from the local machine | There is no origin: tunnel requests are served in memory from the Edge connection, no TCP/Unix listener exists for the tunnel (source scan test, process socket test) | `crates/cf-tunnel/tests/mock_edge.rs`, `crates/gateway/tests/{cloudflare,process}.rs` | holds |
-| Connector token used as caller identity | The token only registers the connector with Cloudflare; every route authenticates callers itself (Access / OAuth / Quick bearer), selected by a host-keyed table, never by request content; no fallback between schemes | `crates/gateway/tests/{cloudflare,oauth_tunnel}.rs` | holds |
+| Reaching the tunnel origin from the local machine | There is no origin: tunnel requests are served in memory from the Edge connection, no TCP/Unix listener exists for the tunnel (source scan test, process socket test) | `crates/cf-tunnel/tests/mock_edge.rs`, `crates/gateway/tests/ingress/cloudflare.rs`, `crates/gateway/tests/runtime/process.rs` | holds |
+| Connector token used as caller identity | The token only registers the connector with Cloudflare; every route authenticates callers itself (Access / OAuth / Quick bearer), selected by a host-keyed table, never by request content; no fallback between schemes | `crates/gateway/tests/ingress/{cloudflare,oauth_tunnel}.rs` | holds |
 | Malicious Dashboard configuration (TCP/SSH/RDP/Unix/private routes, loops, huge or stale rules, path confusion) | Non-HTTP services reject the whole configuration atomically (last good stays), 503 before the first valid one, bounded size and rule count, stale versions ignored, services never dialled, encoded dot segments refused, WebSocket and raw TCP refused | `crates/cf-tunnel/src/{ingress,stream}.rs` tests, `tests/mock_edge.rs` | holds (mock Edge) |
 | Local MCP endpoint left reachable | Off by default; enable binds loopback with a fresh bearer; disable deletes the descriptor, closes the port, refuses requests on lingering connections and revokes sessions; re-enable rotates the token | `crates/gateway/tests/runtime/local_http.rs` | holds |
 | Spoofed IPC peer | Windows pipe DACL for the user's SID, Unix `0600` socket in a `0700` directory with a peer UID check, token on the first frame (constant-time), envelopes bound to the authenticated window id, a connected window id cannot be taken over | `crates/gateway/tests/runtime/ipc.rs` | holds; same-user caveat below |
 | Forged editor commands | `_codemcp.*` test hooks exist only when the extension is not in Production mode; there are no bridge commands (the UI and the workspace runtime are one extension) and the in-process envelope still carries a pairing proof | `extensions/codemcp/test/host.test.ts`; the host suite asserts that no `codemcp.ws.*` command exists in VS Code 1.93 and stable | fixed (audit F1, and the command surface was removed) |
-| Stale generation / handoff races | Fencing at admission, dispatch, UI and host; unknown fate of a dispatched write blocks the lease instead of re-running it | `crates/gateway/tests/{ipc,governance,detach}.rs`, randomized race suites (112 and 96 rounds) | holds |
+| Stale generation / handoff races | Fencing at admission, dispatch, UI and host; unknown fate of a dispatched write blocks the lease instead of re-running it | `crates/gateway/tests/runtime/{ipc,detach}.rs`, `crates/gateway/tests/policy/governance.rs`, `integration-tests/test/coordination-e2e.test.ts` (randomized activation races) | holds |
 | Path traversal, URI schemes | Lexical rules (no `..`, schemes, backslashes, control characters, reserved names, nested percent-encoding) plus canonical `realpath` containment. The credential-file rule is applied to the requested name and to the canonical target, so an in-root link to `.env` or into `.ssh` is refused like the file itself; read, search, structural search, outlines, hover/code actions, edits and instruction files share `readBoundary`/`resolveTarget` in `workspace/files.ts` | `extensions/codemcp/test/{catalog,files}.test.ts` | holds; check-then-use race on symlinks is documented in code |
 | Symlink race | Canonical containment (OS `realpath`, so links, junctions and 8.3 short names resolve) before use; the editor APIs read by URI, so a link swapped in between check and use is not eliminated | `files.ts` comment | residual (low) |
 | Exfiltration from shell | Allow-listed environment, output masking, head/tail bounds, approval of the exact command; the user must be able to read the whole command (calls that cannot be shown completely are refused) | `crates/gateway/tests/policy/governance.rs` | mitigated, **not a sandbox** |
@@ -223,9 +231,11 @@ risk register are in [Capability infrastructure](../development/capability-infra
 
 ## Dependencies and supply chain
 
-- `cargo deny check` (advisories, licences, bans, sources) passes with one documented exception: RUSTSEC-2023-0071 (`rsa`
+- `cargo deny check` (advisories, licences, bans, sources) passes with two documented exceptions (`deny.toml`). RUSTSEC-2023-0071 (`rsa`
   0.9, Marvin timing side channel) is a **dev-dependency** used to generate throw-away keys in tests; the shipped verifier uses
-  patched `rsa` 0.10 through `jsonwebtoken` and only verifies public-key signatures.
+  patched `rsa` 0.10 through `jsonwebtoken` and only verifies public-key signatures. RUSTSEC-2026-0543 says that `chrono` is
+  unmaintained and names no vulnerability; it is **shipped**: the bundled shell utilities (`date`, `ls`, `stat`) format times with
+  it, inside the isolated shell worker.
 - `pnpm audit --prod` reports nothing. `pnpm audit` reports two moderate `minimatch` advisories inside `@vscode/vsce`
   (packaging tool, not shipped).
 - The Webview pages bundle third-party npm packages (React, Radix UI, Recharts and others); the extension host script and the Bun

@@ -107,7 +107,7 @@ Mọi cuộc gọi đều đi qua gateway để kiểm tra rate limit, ràng bu�
 
 - Lượt chạy subagent nằm trong bộ nhớ: gateway khởi động lại thì quên chúng cùng kết quả ([Subagent](guides/subagent.md)).
 - Gateway và workspace active có phạm vi **mỗi host**: cửa sổ local và cửa sổ WSL có thể thuộc hai host khác nhau.
-- Các gói VSIX chưa được ký mã. macOS, ARM64, Remote - SSH và Dev Container chưa được kiểm chứng đầy đủ trong môi trường thực.
+- Các gói VSIX chưa được ký mã. macOS (Apple Silicon) chỉ được kiểm thử trên runner CI; Remote - SSH và Dev Container chưa được kiểm thử.
 - OpenAI Tunnel đã được kiểm thử với control-plane giả lập; Named Tunnel với Cloudflare Edge giả lập ([khả năng tương thích](development/compatibility.md)).
 
 ## Đóng góp, bảo mật và giấy phép

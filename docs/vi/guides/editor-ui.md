@@ -189,4 +189,4 @@ Sidebar và các trang dùng chung bộ màu CodeMCP (light/dark; high contrast 
 
 ## Command Palette
 
-Toàn bộ command liệt kê trong [Configuration reference](../reference/configuration.md).
+Các lệnh chính được liệt kê trong [tham khảo cấu hình](../reference/configuration.md#lệnh). Danh sách đầy đủ nằm trong Command Palette khi gõ `CodeMCP:`.

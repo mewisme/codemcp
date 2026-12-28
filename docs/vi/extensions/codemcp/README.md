@@ -68,7 +68,7 @@ Hoạt động với **Microsoft Visual Studio Code** (từ 1.82, Stable/Insider
 - **Tests:** `test_discover` tìm entry point npm/cargo/go/pytest; `test_run` đọc JUnit/TAP và chỉ công nhận report tạo trong lần chạy hiện tại.
 - **Debugging:** launch từ `launch.json`, adopt session user mở, step/inspect stack/scope/variable, breakpoint và evaluate qua public Debug API.
 - **Eval:** Python và Bun (JS/TS) kernel giữ trạng thái, cell gọi CodeMCP tool qua bridge và mỗi nested call vẫn cần approval.
-- **Embedded shell:** Bash-compatible engine nhúng tùy chọn, nhất quán nhiều platform; native shell vẫn mặc định.
+- **Embedded shell:** mặc định, lệnh chạy bằng bash engine tích hợp nên hoạt động giống nhau trên mọi nền tảng. Shell của nền tảng chỉ được dùng khi lệnh gọi yêu cầu, hoặc trên host không có engine này.
 
 ## Trình duyệt, subagent, memory và skills
 

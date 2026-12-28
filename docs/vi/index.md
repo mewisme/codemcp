@@ -26,7 +26,7 @@
 | Tài liệu | Nội dung |
 | --- | --- |
 | [Editor UI](guides/editor-ui.md) | Sidebar, Control Center, biểu mẫu và thanh trạng thái |
-| [Năng lực](guides/capabilities.md) | Máy chủ MCP upstream, tin cậy, thông tin xác thực, và các định nghĩa bằng tệp |
+| [Capabilities](guides/capabilities.md) | Server MCP upstream, tin cậy, thông tin xác thực, và các định nghĩa bằng tệp |
 | [Quyền và thao tác](guides/permissions-and-operations.md) | Năm permission mode, approval, dừng tác vụ |
 | [Runtimes & Assets](guides/runtimes-and-assets.md) | Tải Bun, Python, kernel và quản lý runtime |
 | [Trình duyệt](guides/browser.md) | Trình duyệt Camoufox, profile, viewer trực tiếp |
@@ -58,6 +58,7 @@
 | --- | --- |
 | [Kiến trúc](concepts/architecture.md) | Thành phần, luồng xử lý, giao thức và quyết định thiết kế |
 | [Điều phối](concepts/coordination.md) | Một workspace active, lease, chuyển giao, phục hồi |
+| [Multi-root workspace](concepts/multi-root.md) | Root id, chọn thư mục, đổi thư mục, đường dẫn và project store theo từng thư mục |
 | [Bảo mật](concepts/security.md) | Threat model, trust boundary và rủi ro còn lại |
 
 ## Tham khảo
@@ -70,6 +71,7 @@
 | [Resources](reference/resources.md) | Tài nguyên chỉ đọc với URI `codemcp://` |
 | [Prompts và Help](reference/prompts.md) | MCP workflow prompts và help guides |
 | [Execute](reference/eval.md) | Kernel Python/JS/TS, quyền, trạng thái và output |
+| [File định nghĩa capability](reference/capability-config.md) | `mcp.json`, file tin cậy và lockfile, định dạng rule, prompt, agent, công cụ tùy chỉnh, workflow, profile và bundle |
 | [Python Eval](reference/eval-python.md) | Chi tiết môi trường Python |
 | [Bun Eval](reference/eval-bun.md) | Chi tiết môi trường JavaScript/TypeScript |
 | [Storage](reference/storage.md) | Dữ liệu, nâng cấp, sao lưu và khôi phục |
@@ -84,6 +86,7 @@
 | [Viết prompt](development/prompts.md) | Tool descriptions, guides và workflow prompts |
 | [Native UX](development/native-ux.md) | Thông báo, webview, Quick Pick và Input Box |
 | [Embedded Shell](development/shell-engine.md) | Bash engine nhúng, compatibility và output filters |
+| [Hạ tầng capability](development/capability-infrastructure.md) | Server MCP upstream và file định nghĩa: quyết định, phần chưa hỗ trợ, quay lại, rủi ro |
 | [Nguồn upstream](development/upstream-sources.md) | Thành phần bên thứ ba và giấy phép |
 
 Giấy phép và thông báo: [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md). Lịch sử phát hành: [CHANGELOG.md](../../CHANGELOG.md).

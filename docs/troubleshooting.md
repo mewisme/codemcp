@@ -18,7 +18,7 @@
 | Memory or structural search is unavailable | The native module did not load on that host. File, search, edit, Git and command tools keep working. See Diagnostics in the Control Center |
 | A subagent does not start | Subagents are off by default and need a model endpoint with a key. The Subagent page says what is missing ([Subagent](guides/subagent.md#when-subagents-are-not-available)) |
 | A subagent run or its result is gone | Runs are kept in memory and are forgotten when the gateway restarts |
-| Version mismatch (`incompatible`) | The extension, gateway and native module must match exactly in version and protocol; reinstall one consistent package ([releasing](development/releasing.md#version-and-tag-policy)) |
+| The gateway connection failed and another version of CodeMCP is running, or the native module reports a build mismatch | The extension, gateway and native module must match exactly in version and protocol. Reload or close the windows that still run the other version; if it stays, reinstall one consistent package ([releasing](development/releasing.md#version-and-tag-policy)) |
 | Tests fail with "unknown method" or "native module missing" | The staged gateway or native module is stale. After a Rust change run `node scripts/build-native.mjs --debug`; after a TypeScript change run `pnpm build:ts` ([building and testing](development/building-and-testing.md)) |
 | `cargo build` fails with "failed to spawn `cmake`" | CMake is not on `PATH`; the WebAssembly grammars in `crates/ast` build the wasmtime C API with it |
 

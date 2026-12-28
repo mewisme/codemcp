@@ -27,7 +27,7 @@ flowchart LR
 
 | Nguy cơ | Cơ chế bảo vệ | Kiểm thử |
 | --- | --- | --- |
-| Nâng quyền bằng mode | Mode chỉ chọn ask/auto/deny **sau** authentication/scopes/Trust/owner/validate/review/rate limit. Full Control không mở rộng scope tunnel/key, không bỏ review, credential-file protection hoặc audit | `crates/gateway/src/policy.rs`, `tests/governance.rs` |
+| Nâng quyền bằng mode | Mode chỉ chọn ask/auto/deny **sau** authentication/scopes/Trust/owner/validate/review/rate limit. Full Control không mở rộng scope tunnel/key, không bỏ review, credential-file protection hoặc audit | `crates/gateway/src/policy.rs`, `crates/gateway/tests/policy/governance.rs` |
 | Quyền stale/suy diễn | Mặc định Ask for Approval, lưu theo workspace, không suy ra từ grant. Đổi mode được ghi atomically trước rồi kết thúc session grants; prompt cũ không tự được duyệt và mode mới deny vẫn thắng | `governance.rs` race/restart tests |
 | Stop công việc người khác | Chỉ holder window qua IPC local; remote client không có quyền dừng; debug session của user không bị dừng; ID activation khác như unknown | `tests/runtime/operations.rs`, `operations.test.ts` |
 | Báo stop thành công giả | Requested chưa phải confirmed, outcome unknown vẫn block đến khi user reconcile | Operations/coordinator journal tests |
@@ -60,9 +60,9 @@ Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: ch�
 | Nguy cơ | Bảo vệ | Bằng chứng |
 | --- | --- | --- |
 | Kênh điều khiển browser | Camoufox được điều khiển qua automation pipe do gateway sở hữu: không có cổng debug (public hay loopback) để chương trình khác kết nối | `crates/camoufox`, `crates/browser/tests/camoufox_session.rs` |
-| Hijack session | Session gắn principal và workspace generation; caller khác thấy missing; handoff fence mọi effect mới, close session cancel queued operation | `real_browser.rs`, `browser_http.rs` |
-| Web page độc hại | Snapshot/screenshot untrusted; action làm thay đổi trạng thái tuân theo permission mode (mode mặc định sẽ hỏi), allowed origin chặn redirect, không type/read password field | `real_browser.rs` |
-| Cookie/credential/profile | Không đọc/log/trả cookie/storage/token hoặc copy giữa profile; CodeMCP không đăng nhập trang web nào, và không tool nào mở được profile đã đăng nhập mà bản trước có thể để lại trên đĩa ([lưu trữ](../reference/storage.md#profile-trình-duyệt-đã-đăng-nhập-của-các-bản-trước)) | `real_browser.rs` |
+| Hijack session | Session gắn principal và workspace generation; caller khác thấy missing; handoff fence mọi effect mới, close session cancel queued operation | `crates/gateway/tests/browsing/browser_http.rs`, `crates/browser/tests/camoufox_tools.rs` |
+| Web page độc hại | Snapshot/screenshot untrusted; action làm thay đổi trạng thái tuân theo permission mode (mode mặc định sẽ hỏi), không type/read password field | `crates/gateway/tests/browsing/browser_camoufox.rs`, `crates/gateway/tests/browsing/browser_security.rs` |
+| Cookie/credential/profile | Không đọc/log/trả cookie/storage/token hoặc copy giữa profile; CodeMCP không đăng nhập trang web nào, và không tool nào mở được profile đã đăng nhập mà bản trước có thể để lại trên đĩa ([lưu trữ](../reference/storage.md#profile-trình-duyệt-đã-đăng-nhập-của-các-bản-trước)) | `crates/browser/tests/camoufox_profiles.rs` |
 | Đích đến (SEC-01) | Browser không bao giờ tới địa chỉ private, loopback, link-local, metadata hay nội bộ trừ khi owner bật `allowPrivateNetwork`; gateway resolve và kiểm tên, và với Camoufox mọi kết nối đi qua proxy lọc chỉ kết nối tới địa chỉ đã kiểm (gồm redirect, sub-resource, pop-up, rebinding) | `crates/browser/tests/camoufox_net_policy.rs`, `crates/browser/src/proxy.rs`, `crates/gateway/tests/browsing/browser_security.rs` |
 | Tool browser đặc quyền và trace (SEC-02, SEC-03) | Evaluate, init script, import/export cookie và storage, upload, export HAR và emulate không bao giờ có session grant, nên [permission mode](../guides/permissions-and-operations.md#các-permission-mode) nào hỏi thì hỏi ở mỗi lời gọi. Mode quyết định có hỏi hay không: script và việc chuyển cookie/storage thuộc `execute`, **chạy không hỏi** ở Auto Execute, Trusted Workspace và Full Control; export HAR (`write`) chạy không hỏi ở Trusted Workspace và Full Control; upload (`network`) và emulate (`control`) chỉ ở Full Control; Read Only từ chối tất cả. Approval gắn với đúng lời gọi; không tham số hay kết quả browser nào (text trang, text đã gõ, cookie, token) được lưu trong trace; gõ và nhấn phím vào ô password bị từ chối | `crates/gateway/tests/policy/governance.rs` (`privileged_browser_tools_ask_only_in_the_modes_that_ask_and_then_every_time`), `crates/gateway/tests/browsing/browser_security.rs` |
 | Đích private/loopback | Browser ra mạng qua proxy lọc của gateway: đích private, loopback, link-local bị từ chối trừ khi owner bật `codemcp.browser.allowPrivateNetwork` | `crates/browser/src/proxy.rs`, `crates/browser/tests/camoufox_net_policy.rs` |
@@ -91,7 +91,14 @@ Plan mode (`plan_mode_enter`) giới hạn đúng một session MCP chính: ch�
 
 ## Form trong Control Center
 
-Control Center webview là **renderer untrusted**. Ngoài message allow-list `ready`/`navigate`/`action`/`filter`, nó chỉ được gửi `form.submit`/`form.cancel`. `extensions/codemcp/src/ui/forms/decode.ts` kiểm tra theo từng field: form ID phải đăng ký, field thuộc form, type/bounds đúng, plain object; sai bất kỳ phần nào → bỏ **toàn message**, ghi count. Webview không được tự đặt setting key, secret key, command, gateway method, path hoặc URL. `registry.ts` map field ID đến đích hợp lệ; chỉ `FormHost` thực hiện write.
+Control Center webview là **renderer untrusted**. `decodeWebviewMessage` trong `extensions/codemcp/src/ui/presentation/protocol.ts` chỉ nhận các message dưới đây; object phải là plain object, sai bất kỳ phần nào → bỏ **toàn message**, ghi count và không trả lời.
+
+- `ready`, `navigate`, `action`, `filter`: giải mã ngay tại đó, đối chiếu với danh sách trang và hành động đã biết.
+- `form.submit`, `form.cancel`, `form.pick` (nút trong form dùng để mở hộp thoại chọn tệp): `decodeFormSubmit`, `decodeFormCancel` và `decodeFormPick` trong `extensions/codemcp/src/ui/forms/decode.ts`. Form ID phải đăng ký, field phải thuộc form đó, giá trị đúng kiểu và giới hạn.
+- `auth.save` (các công tắc xác thực ở tab Sign-in, kèm revision lúc tải): `decodeAuthSave` trong `extensions/codemcp/src/ui/auth-policy-messages.ts`.
+- `dialog.confirm`, `dialog.input`, `dialog.fields`, `dialog.edit`, `dialog.pick`, `dialog.copy` (câu trả lời cho câu hỏi mà host đặt trên trang, theo dialog ID): `decodeDialogAnswer` trong `extensions/codemcp/src/ui/dialog-types.ts`.
+
+Webview không được tự đặt setting key, secret key, command, gateway method, path hoặc URL. `registry.ts` map field ID đến đích hợp lệ; chỉ `FormHost` thực hiện write.
 
 | Threat | Kiểm soát |
 | --- | --- |
@@ -187,7 +194,7 @@ bảng rủi ro nằm ở [Hạ tầng capability](../development/capability-inf
 
 ## Dependencies và chuỗi cung ứng
 
-- `cargo deny check` pass với một ngoại lệ **dev-dependency** RUSTSEC-2023-0071 (`rsa` 0.9, Marvin timing side-channel) dùng tạo key tạm cho tests; verifier shipping dùng patched `rsa` 0.10 qua `jsonwebtoken` và chỉ verify public signature.
+- `cargo deny check` pass với hai ngoại lệ được ghi trong `deny.toml`. RUSTSEC-2023-0071 (`rsa` 0.9, Marvin timing side-channel) là **dev-dependency** dùng tạo key tạm cho tests; verifier shipping dùng patched `rsa` 0.10 qua `jsonwebtoken` và chỉ verify public signature. RUSTSEC-2026-0543 báo `chrono` không còn được bảo trì và không nêu lỗ hổng nào; crate này **có trong bản phát hành**: các tiện ích shell tích hợp (`date`, `ls`, `stat`) dùng nó để định dạng thời gian, bên trong shell worker tách biệt.
 - `pnpm audit --prod` sạch; `pnpm audit` báo hai advisory mức moderate của `minimatch` trong `@vscode/vsce` (tool packaging, không ship).
 - Các trang Webview bundle package npm bên thứ ba (React, Radix UI, Recharts và các package khác); script của extension host và Bun eval worker không bundle package nào. SBOM `dist-vsix/SBOM.cdx.json` liệt kê mọi package npm mà bundler đã đọc và mọi Rust crate trong binary được ship, kèm version và giấy phép. Nội dung giấy phép nằm trong `THIRD_PARTY_LICENSES.txt` bên trong VSIX.
 - CodeMCP tải ba chương trình, chỉ trên host chạy chúng và không bao giờ nằm trong VSIX: Bun (`oven-sh/bun`), trình duyệt Camoufox (`mewisme/camoucat-mirror`) và, trên máy không có Python dùng được, Python (`astral-sh/python-build-standalone`). Mỗi archive được so với SHA-256 do GitHub công bố ([chi tiết](#eval-và-runtime-tải-về)). `codemcp.assets.autoDownload` tắt việc tự tải.
@@ -203,7 +210,7 @@ OpenAI key trong SecretStorage và HTTP auth header khi cần; Cloudflare connec
 - Chỉ nhận tin nhắn thường hoặc nhấn nút từ người thật trong chat riêng của họ. Cập nhật từ group, supergroup, channel, business, inline, tin đã sửa, tin chuyển tiếp, bot gửi và sender-chat bị bỏ trước khi phân tích và không bao giờ được trả lời.
 - Ghép đôi dùng một mã bearer (128 bit, năm phút, một lần). Mã hợp lệ chỉ tạo yêu cầu pending; Approve cục bộ trong cửa sổ VS Code đã xác thực, với token một lần gắn với yêu cầu và cửa sổ đó, tạo tài khoản và dùng hết mã trong một giao dịch SQLite. Deny chỉ áp dụng cho mã và người dùng đó. Telegram không cho biết thiết bị, IP hay hệ điều hành; không hiển thị hay suy đoán.
 - Token bot chỉ nằm trong SecretStorage và bộ nhớ gateway. Quản trị `telegram.*` chỉ truy cập được từ cửa sổ đã xác thực; không phải tool, resource hay prompt và eval bridge không gọi được.
-- Lệnh chỉ đọc metadata (không tham số, đường dẫn, log, nội dung tệp hay chủ đề phê duyệt). Năng lực có tác động mặc định tắt, bị giới hạn theo vai trò, kiểm tra lại lúc thực thi và không bao giờ chạy `host.exec` trực tiếp. Telegram không thể đổi bất kỳ cài đặt nào.
+- Lệnh chỉ đọc metadata (không tham số, đường dẫn hay nội dung tệp). Hai capability tùy chọn chỉ dành cho owner gửi nhiều hơn: *Quyết định phê duyệt* gửi đúng yêu cầu đang chờ phê duyệt, và *Lịch sử lệnh gọi* gửi dữ liệu lệnh gọi đã ghi, được che khi ghi. Capability có tác động mặc định tắt, bị giới hạn theo vai trò, kiểm tra lại lúc thực thi và không bao giờ chạy `host.exec` trực tiếp. Chỉ có thể cho phép từ Telegram khi yêu cầu được hiển thị đầy đủ; nếu không thì ở đó chỉ có thể từ chối. Quyết định này chính là câu trả lời mà cửa sổ editor sẽ gửi, nên việc kiểm tra lại permission mode, session grant và audit không đổi. Telegram không thể đổi bất kỳ cài đặt nào hay permission mode.
 - Chat bot không mã hóa đầu cuối: Telegram là đích bên ngoài. Xem [Telegram](../integrations/telegram.md).
 
 ## Thu hồi quyền và xóa

@@ -46,7 +46,7 @@ Other crates: `isolation` (git worktrees of experiments), `memory` (SQLite/FTS5)
 
 ## Key Directories
 - `crates/` — Rust workspace; packages are named `codemcp-*`. Code taken from elsewhere is rewritten in that namespace, never vendored.
-- `crates/shell-*` — embedded bash engine for `shell: "embedded"`. `shell-worker` is CodeMCP code; the rest is ported (MIT) with own lint tables and `[lib] test = false`. **Never reformat or lint-fix them**; read `docs/development/shell-engine.md` first. `native` stays the default; a run is never retried on the other engine.
+- `crates/shell-*` — embedded bash engine, the default of `run_command` (`shell` absent or `auto`). `shell-worker` is CodeMCP code; the rest is ported (MIT) with own lint tables and `[lib] test = false`. **Never reformat or lint-fix them**; read `docs/development/shell-engine.md` first. The platform shell runs only for `shell: "native"` or on a host without the worker; a run is never retried on the other engine.
 - `extensions/codemcp` — the extension: `src/{ui,workspace,webview,components,theme,lib}`, `l10n/`, `releases/`.
 - `packages/protocol` — TS twin of the protocol crate.
 - `integration-tests/` — vitest e2e, real VS Code/WSL/smoke runners, `visual/`; `dev-control/` is a dev-only helper extension, never packaged.
@@ -173,7 +173,7 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 - `cargo test --workspace` skips the inline tests of `shell-*` and `native-workspace` (`test = false`).
 - **Narrow runs:** `pnpm exec vitest run extensions/codemcp/test/<file>.test.ts`, `cargo test -p codemcp-gateway --test <suite> <module>::` (suites are `crates/gateway/tests/<suite>/main.rs`).
 - **Prerequisites:** staged gateway + `.node` and `build:ts`, else "native module missing" / "missing build output". Leftover Remote-WSL gateways make `gateway.test.ts` fail with `busy`.
-- **Drift tests (change both sides):** `catalog`, `resources-parity`, `pathclass-parity`, `l10n`, `manifest`, `layout-contract`, `webview-css-contract` tests; `gateway/tests/fixtures/eval-args.json`; `prompts/tests/render-cases.json`; `gateway/tests/prompt_catalogue.rs`; `bridge-contract.test.ts`.
+- **Drift tests (change both sides):** `catalog`, `resources-parity`, `pathclass-parity`, `l10n`, `manifest`, `layout-contract`, `webview-css-contract` tests; `gateway/tests/fixtures/eval-args.json`; `prompts/tests/render-cases.json`; `gateway/tests/protocol/prompt_catalogue.rs`; `bridge-contract.test.ts`.
 - `exclusions.test.ts` bans, among others: spawning codex/claude, naming other editors, direct model API calls from the extension, proposed/private VS Code APIs, browser-runtime downloads, a second extension.
 - **Test env:** always isolate with `CODEMCP_STATE_DIR`; `CODEMCP_LOCAL_HTTP=1` (endpoint is off by default; in-process tests set `Config::local_http_enabled`); shorten `CODEMCP_TRANSFER_DEADLINE_MS`/`CODEMCP_HOLDER_GRACE_MS` (~800); `CODEMCP_OPENAI_BASE_URL`, `CODEMCP_TELEGRAM_BASE_URL`, `CODEMCP_PROMPTS_ROOT`. Lock env mutation when spawning fakes.
 - **Opt-in / skipped (check output; a silent pass is not green):** `CODEMCP_LIVE_QUICK_TUNNEL=1`, `CODEMCP_NET_TESTS=1` (grammars, live assets), `CODEMCP_BENCH=1`, `CODEMCP_CAMOUFOX_EXE` (browser cases), `CODEMCP_TEST_BUN` or Bun on PATH, `CODEMCP_REQUIRE_RUNTIMES=1`. Symlink/file-mode tests skip on Windows.

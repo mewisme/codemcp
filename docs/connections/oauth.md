@@ -43,7 +43,8 @@ and none of those credentials is accepted on it (nor is an OAuth token accepted 
 ## Scopes
 
 The scopes are the tool categories `read`, `write`, `execute`, `network`, `control`. You choose which ones may be offered
-(default: `read` only); the prompt lets you grant fewer than requested. A token only lists and calls tools of its categories;
+(default: `read` only); the prompt lets you grant fewer than requested. **`control` includes all the others**: ticking Control on the
+approval page grants every permission you offer, also ones the client did not ask for. A token only lists and calls tools of its categories;
 a call outside them gets `403 insufficient_scope` before it reaches the workspace. Scopes never widen the permission mode:
 Workspace Trust, the permission mode, review and approval prompts and the audit trail apply to every call exactly as for the
 local endpoint, and a connection's principal (`oauth:<id>`) is distinct per grant.
@@ -146,7 +147,7 @@ by Cloudflare or not connected yet, OAuth waits for it (`named_unavailable`) and
 hostname, OAuth waits for you (`address_changed`). **Use another address…** on the page moves OAuth after you confirm that
 every client must connect again.
 
-When a Named Tunnel in OAuth mode is available, **Authentication → Configuration** (or *CodeMCP: Switch OAuth Address (Named / Quick
+When a Named Tunnel in OAuth mode is available, **Authentication → Connection settings** (or *CodeMCP: Switch OAuth Address (Named / Quick
 Tunnel)…*) shows **Switch to the Quick Tunnel** / **Switch to the Named Tunnel**. It asks first, because the public address changes
 and every authorized client must connect again. The choice is kept (`ingress`: `auto`, `named` or `quick` in `oauth.configure`;
 `oauth.status` reports `ingress`, `prefer` and `available`); switching to the Named Tunnel stops the Quick Tunnel.
@@ -198,7 +199,7 @@ separate tool. The steps:
 5. **Approve once in VS Code.** The window that holds the active workspace opens a page at once (there is no notification to
    click first) titled *"<client> wants to connect to this workspace"*, with who the client says it is and how that was checked
    (*Verified document at <host>*, *Unverified (dynamic registration)* or *Known client*), the redirect address and host, the
-   permissions asked for with a checkbox each (**Control** starts unchecked; **Execute** and **Control** are high risk), the
+   permissions asked for with a checkbox each (**Control** starts unchecked and grants everything offered; **Execute** and **Control** are high risk), the
    workspace and a countdown. **Deny** is the default; closing the page, Escape, expiry, a changed workspace and a page that cannot
    open deny. Several clients at once are answered one page at a time; if you moved away from the page, run *CodeMCP: Review
    Pending OAuth Connection…* to bring it back.

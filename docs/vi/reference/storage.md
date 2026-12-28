@@ -38,7 +38,7 @@ CodeMCP **không ghi trạng thái riêng của nó vào repository**. Mọi sta
 - DB thuộc workspace identity khác sẽ bị từ chối.
 - Coordinator DB hỏng được cách ly thành `coordinator.db.corrupt-*` và tạo lại; generation mới cao hơn generation từng dùng để stale call không thể trúng lease mới.
 - Memory DB hỏng sẽ báo lỗi và giữ nguyên để người dùng tự quyết định (trường hợp này chưa có test). Schema trong một version tương thích ngược; không tự rollback migration, nên backup DB trước khi downgrade.
-- Các component khác version/protocol **không kết nối với nhau**; UI và Diagnostics hiện `incompatible`.
+- Các component khác version/protocol **không kết nối với nhau**; UI và Diagnostics báo kết nối thất bại và nêu lý do.
 
 ### Model endpoint của các bản trước
 

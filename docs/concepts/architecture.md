@@ -68,7 +68,7 @@ One JSON envelope (`v`, `kind`, `id`, `windowInstanceId?`, `correlationId?`, `de
 parsing), ids `[A-Za-z0-9._:-]{1,128}`, methods up to 64 characters, unknown fields and `__proto__`/`constructor`/`prototype`
 keys rejected. Errors use one taxonomy (`NotActive`, `WorkspaceChanged`, `UntrustedWorkspace`, `ApprovalDenied`, `Cancelled`,
 `DeadlineExceeded`, `RemoteDisconnected`, `UnsupportedCapability`, `TransportUnavailable`, `ProtocolMismatch`,
-`PayloadTooLarge`, `InvalidRequest`, `UnknownMethod`, `Internal`). The Rust crate (`crates/protocol`), the TypeScript package
+`PayloadTooLarge`, `InvalidRequest`, `UnknownMethod`, `Conflict`, `RateLimited`, `Internal`). The Rust crate (`crates/protocol`), the TypeScript package
 (`packages/protocol`) and the native module are all tested against `packages/protocol/fixtures/*.json`.
 
 Toward MCP clients the gateway is a dual-era server: the modern `2026-07-28` revision (stateless, `server/discover`) and legacy
@@ -80,9 +80,14 @@ revisions `2024-11-05` to `2025-11-25` with principal-bound sessions, plus the T
 - `hello` binds the workspace host to the caller's window id (latest hello wins; the previous id is fenced).
 - Every reply carries the callee's activation nonce; the UI rejects replies from a different instance.
 - Requests carry absolute deadlines; the host refuses expired ones before executing.
-- The gateway, the extension and the native module must match exactly in version and protocol version, or the UI reports `incompatible`.
-- The native module loads from a content-addressed copy after its SHA-256 record is checked; any failure degrades to "native
-  module unavailable" with a sanitized reason (no absolute paths) and never crashes the extension host.
+- The gateway, the extension and the native module must match exactly in version and protocol version. A window that finds a
+  gateway of another version shows the connection as failed, says that another version is running and keeps looking until that
+  gateway is gone; a native module of another version is not loaded and is reported as unavailable.
+- The native module loads from a content-addressed copy after its SHA-256 record is checked; a failure to load degrades to "native
+  module unavailable" with a sanitized reason (no absolute paths) and does not stop the extension host.
+- The native module runs inside the extension host, and release builds abort on a Rust panic (`panic = "abort"`). An error it
+  returns is an ordinary tool error; a panic in it would end the whole extension host: VS Code restarts the host, every extension of the window
+  restarts with it, and work that was running is lost. No input that causes one is known.
 
 The UI side and the workspace side are one extension, so no command exists that another extension could call or impersonate.
 The gateway runs where the extension runs: windows on one host share it, and windows on different hosts (local and WSL, two SSH
@@ -96,8 +101,10 @@ owns a state directory through an OS file lock.
 
 ## Design decisions
 
-- **One gateway per host, not a daemon.** Tunnels, authentication and the MCP listener run once per machine, in a process owned
-  by the extension host, isolated from it so an extension-host crash does not take tunnels down and an orphan cannot remain.
+- **One gateway per host, not a daemon.** Tunnels, authentication and the MCP listener run once per machine, in a process of their
+  own that belongs to the extension host that started it. A crash of the gateway does not harm the extension host. The reverse does
+  not hold: when that extension host ends or crashes, the gateway and its tunnels end with it, so no orphan remains, and another
+  open window starts a new gateway ([coordination](coordination.md#recovery)).
 - **One extension.** VS Code runs an extension id in exactly one host per window, so a single extension with
   `extensionKind ["workspace","ui"]` runs where the workspace lives. This removes any command bridge between extensions.
 - **Policy in one place.** Authorization, approvals and permission modes exist only in Rust. TypeScript is a thin adapter over
@@ -108,8 +115,8 @@ owns a state directory through an OS file lock.
   immediate transactions with a monotonic generation. Ordering never uses wall-clock time, and an unknown outcome blocks the
   workspace until a person reconciles it.
 - **Own MCP dispatcher.** `crates/mcp` is a small dual-era dispatcher behind a `Backend` trait so that every request carries its
-  own principal and transport and each call is bound to the lease at admission. `rmcp` and the official TypeScript SDK are used
-  only as independent clients in tests.
+  own principal and transport and each call is bound to the lease at admission. The server side does not use `rmcp`: that crate is the
+  client for upstream MCP servers (`crates/upstream`) and, like the official TypeScript SDK, an independent client in tests.
 - **Managed processes for commands.** `run_command` spawns the command itself and mirrors its output into a `Pseudoterminal`
   instead of driving the user's shell, because shell integration cannot report exit codes reliably and `sendText` gives no
   completion signal. The result is a true exit status, bounded masked output, an allow-listed environment and a verified tree

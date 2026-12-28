@@ -101,14 +101,19 @@ global của bạn bằng cách định nghĩa lại profile. Tên không có pr
 - Tệp định nghĩa có tồn tại nhưng không được đọc (liên kết trỏ ra ngoài thư mục, không phải UTF-8, quá
   lớn, hoặc vượt giới hạn được gửi) cũng thay thế các định nghĩa cùng tên bên dưới. Khi một thư mục
   định nghĩa không được đọc trọn vẹn, mọi định nghĩa bên dưới mà nó có thể ghi đè đều không hợp lệ.
-- Với nhiều thư mục gốc workspace, định nghĩa dự án thuộc về thư mục gốc của nó. Cùng một id ở chỗ
-  thứ hai được hiển thị là `<id>-r<chỉ số gốc>`. Máy chủ global bị một thư mục gốc tắt thì tắt cho
+- Với nhiều thư mục gốc workspace, định nghĩa dự án thuộc về thư mục gốc của nó. Khi một id
+  được định nghĩa ở nhiều nơi, mỗi mục của dự án được hiển thị là `<id>-r<thẻ>`, còn mục global giữ nguyên id. Thẻ là sáu chữ
+  số hex tính từ đường dẫn của thư mục, nên không đổi khi sắp xếp lại các thư mục. Id dài được rút ngắn để cả tên vừa trong 32
+  ký tự. Hãy sao chép tên từ trang Capabilities khi viết bộ chọn của profile. Máy chủ global bị một thư mục gốc tắt thì tắt cho
   cả cửa sổ.
 
 ## Tên công cụ
 
 Công cụ upstream được hiển thị là `mcp__<server>_<tool>`, tối đa 64 ký tự trong `[A-Za-z0-9_-]`.
 Khi tên phải đổi, rút ngắn hoặc bị trùng, nó kết thúc bằng sáu chữ số hex của hàm băm tên gốc.
+
+Công cụ tùy chỉnh và workflow được hiển thị là `custom__<tên>` và `workflow__<tên>`. Khi nhiều nơi định nghĩa cùng một tên,
+mỗi định nghĩa của dự án có thêm `-r<thẻ>`.
 
 ## `capabilities.lock.json`
 
@@ -219,7 +224,7 @@ chính xác) không tồn tại thì việc khởi động lượt chạy bị t
 ```json
 { "schemaVersion": 1, "description": "Search the docs",
   "inputSchema": { "type": "object", "properties": { "q": { "type": "string" } } },
-  "tool": "grep", "arguments": { "pattern": { "$arg": "q" }, "path": "docs" } }
+  "tool": "search_text", "arguments": { "query": { "$arg": "q" }, "glob": "docs/**" } }
 ```
 
 Công cụ tùy chỉnh chỉ gọi một công cụ native hoặc upstream đã có, theo quyền của chính công cụ đó.
@@ -232,8 +237,8 @@ chính nó.
 { "schemaVersion": 1, "description": "Find a symbol and read the first match",
   "inputSchema": { "type": "object", "properties": { "q": { "type": "string" } } },
   "steps": [
-    { "id": "find", "tool": "grep", "arguments": { "pattern": { "$arg": "q" } } },
-    { "id": "open", "tool": "read", "dependsOn": ["find"],
+    { "id": "find", "tool": "search_text", "arguments": { "query": { "$arg": "q" } } },
+    { "id": "open", "tool": "read_file", "dependsOn": ["find"],
       "arguments": { "path": { "$step": "find", "pointer": "/matches/0/path" } } }
   ] }
 ```
@@ -248,7 +253,7 @@ step của workflow không được gọi `subagent_*` hay `execute`.
 
 <!-- example: profile -->
 ```json
-{ "schemaVersion": 1, "description": "Read only", "include": ["read", "mcp__gh_*"],
+{ "schemaVersion": 1, "description": "Read only", "include": ["read_file", "search_text", "mcp__gh_*"],
   "exclude": ["mcp__gh_delete*"], "skills": [], "rules": ["style"] }
 ```
 

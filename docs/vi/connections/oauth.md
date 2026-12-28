@@ -23,7 +23,7 @@ CodeMCP có thể công khai MCP endpoint qua **OAuth 2.1** để ChatGPT, Claud
 
 ## Scopes
 
-Các nhóm tool có thể cấp là `read`, `write`, `execute`, `network`, `control`. Mặc định chỉ cung cấp `read`; consent có thể cấp ít hơn số quyền client yêu cầu. Access token chỉ liệt kê/gọi các tool thuộc nhóm được cấp. Vượt scope trả `403 insufficient_scope` trước khi tới workspace.
+Các nhóm tool có thể cấp là `read`, `write`, `execute`, `network`, `control`. Mặc định chỉ cung cấp `read`; consent có thể cấp ít hơn số quyền client yêu cầu. **`control` bao gồm mọi quyền còn lại**: chọn Control trên trang phê duyệt là cấp mọi quyền bạn đang cung cấp, kể cả quyền client không yêu cầu. Access token chỉ liệt kê/gọi các tool thuộc nhóm được cấp. Vượt scope trả `403 insufficient_scope` trước khi tới workspace.
 
 Scope OAuth **không nâng permission mode**. Workspace Trust, permission mode, review, approval từng tool và audit vẫn áp dụng. Mỗi grant tạo principal riêng `oauth:<id>`.
 
@@ -94,7 +94,7 @@ Khi không điền public URL thủ công, gateway tự chọn:
 
 CodeMCP không bao giờ tự rời một địa chỉ lâu dài khi còn client được ủy quyền cho địa chỉ đó. Khi Named Tunnel bị dừng, bị Cloudflare từ chối hoặc chưa kết nối xong, OAuth chờ nó (`named_unavailable`) và các grant được giữ nguyên; khi tunnel có hostname khác, OAuth chờ bạn (`address_changed`). **Use another address…** trên trang chuyển OAuth sau khi bạn xác nhận rằng mọi client phải kết nối lại.
 
-Nếu Named OAuth khả dụng, **Authentication → Configuration** (hoặc **CodeMCP: Switch OAuth Address (Named / Quick Tunnel)…**) có nút **Switch to the Quick Tunnel** / **Switch to the Named Tunnel**. Đổi address phải xác nhận vì client đã được duyệt sẽ phải reconnect. Lựa chọn được lưu dưới `ingress=auto\|named\|quick`; `oauth.status` trả `ingress`, `prefer` và `available`. Chuyển sang Named sẽ đóng Quick.
+Nếu Named OAuth khả dụng, **Authentication → Connection settings** (hoặc **CodeMCP: Switch OAuth Address (Named / Quick Tunnel)…**) có nút **Switch to the Quick Tunnel** / **Switch to the Named Tunnel**. Đổi address phải xác nhận vì client đã được duyệt sẽ phải reconnect. Lựa chọn được lưu dưới `ingress=auto\|named\|quick`; `oauth.status` trả `ingress`, `prefer` và `available`. Chuyển sang Named sẽ đóng Quick.
 
 `oauth.configure` thực hiện **all-or-nothing**: origin mới khởi động và cấu hình mới được lưu thành công trước khi thay origin cũ và thu hồi grant issuer cũ. Khi không khởi động được (port bận, tunnel lỗi) hoặc lưu thất bại, origin cũ được giữ/khôi phục, grant không bị thu hồi, status báo trạng thái thực (`rollback_failed` nếu không khôi phục được). Consent gắn với window/workspace/activation generation khi được hỏi; nếu context đổi, kể cả đóng/mở lại đúng workspace, consent cũ bị từ chối.
 
@@ -121,7 +121,7 @@ OAuth được quản lý trong **Control Center → Authentication**, không c�
 2. Không cần tạo route riêng nếu CodeMCP chọn Named/Quick. Nếu tự nhập URL, cấu hình proxy theo dòng **Route your tunnel or proxy to**.
 3. **Copy MCP URL** hoặc **CodeMCP: Copy OAuth MCP URL** chỉ mở khi trạng thái **Ready** hoặc **awaiting approval**. **Test connection** cho biết Passed/Failed theo từng kiểm tra.
 4. Thêm URL vào MCP client, để client tự đăng ký và chuyển đến OAuth.
-5. **Approve lần đầu trong VS Code:** trang webview tự mở với tiêu đề `<client> wants to connect to this workspace`, mức xác minh client (**Verified document**, **Unverified/dynamic registration**, **Known client**), redirect URL/host, checkbox từng scope, workspace và đồng hồ đếm ngược. `Control` mặc định **không được chọn**; `Execute` và `Control` có cảnh báo rủi ro cao. Deny là mặc định; đóng trang, Escape, timeout, đổi workspace hoặc không mở được webview đều deny. Các yêu cầu xếp hàng lần lượt; dùng **CodeMCP: Review Pending OAuth Connection…** để trở lại trang.
+5. **Approve lần đầu trong VS Code:** trang webview tự mở với tiêu đề `<client> wants to connect to this workspace`, mức xác minh client (**Verified document**, **Unverified/dynamic registration**, **Known client**), redirect URL/host, checkbox từng scope, workspace và đồng hồ đếm ngược. `Control` mặc định **không được chọn** và khi chọn sẽ cấp mọi quyền đang cung cấp; `Execute` và `Control` có cảnh báo rủi ro cao. Deny là mặc định; đóng trang, Escape, timeout, đổi workspace hoặc không mở được webview đều deny. Các yêu cầu xếp hàng lần lượt; dùng **CodeMCP: Review Pending OAuth Connection…** để trở lại trang.
 6. **Quản lý quyền:** **CodeMCP: Show Authorized MCP Clients…** liệt kê client/scope/thời gian; Control Center dùng DataTable, 20 grant/trang, với **Revoke all** ở trên bảng, **Revoke** cho client đang hoạt động và **Delete** cho grant đã thu hồi. Grant từ workspace khác hiển thị `Denied: approved for another workspace`. Client bị thu hồi/hết hạn phải kết nối lại rồi được Approve lại.
 
 Tab **Sign-in** của cùng trang chứa [phương thức xác thực](#phương-thức-xác-thực); token được quản lý ở tab **Bearer tokens**. Tắt xác thực cần xác nhận rủi ro và hiện banner trên trang/sidebar trong lúc tắt. Thay HTTPS issuer cũng yêu cầu xác nhận rằng mọi client cũ ngừng hoạt động.

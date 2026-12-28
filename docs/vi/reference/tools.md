@@ -144,7 +144,7 @@ Khi mode yêu cầu `ask`:
 - Lựa chọn: **Allow once**, **Allow for session** (cùng principal, tool, workspace/generation; handoff kết thúc grant, `run_command` chỉ cùng command chính xác, `delete_path` được cho phép khi không có `recursive` không bao gồm xóa đệ quy), hoặc **Deny/dismiss**. Grant tự hết hạn sau 1 giờ và kết thúc cùng kết nối đã được cấp: tắt endpoint cục bộ, xóa hoặc đổi tunnel, hay thu hồi token sẽ kết thúc grant, các lời gọi đang chờ và đang chạy, subagent và tiến trình còn chạy của kết nối đó. Kết nối lại cùng một tunnel thì không kết thúc gì.
 - Người duyệt phải đọc được toàn bộ yêu cầu, nên các giới hạn sau nằm trong schema của tool và áp dụng ở mọi permission mode: command 1500 ký tự và 30 dòng, `cwd` 512 ký tự, 10 chỗ sửa mỗi lần gọi `edit_file` hoặc `edit_lines` với tối đa 400 ký tự cho mỗi đoạn cũ, đoạn mới hoặc dòng chèn, 300 ký tự mỗi lần gọi `browser_type`, 1500 ký tự cho biểu thức `debug_evaluate`, 4000 ký tự cho tác vụ subagent và 6000 ký tự cho patch thử nghiệm.
 - **Fail closed**: token hoặc OAuth grant của client đã bị thu hồi trong lúc chờ, thiếu UI/window mất kết nối, timeout mặc định 120 giây, câu trả lời sai, untrusted workspace, deadline hết, generation đổi trong khi hỏi → Deny; câu trả lời muộn không đến host.
-- Prompt đơn giản có thể dùng Quick Pick; prompt có diff/plan/argument dài mở trang chi tiết CSP nghiêm ngặt do extension host kiểm soát và hiển thị toàn bộ text. Nếu nội dung bị thiếu/cắt hoặc lớn hơn **512 KiB**, phải từ chối. Các prompt xếp hàng từng cửa sổ; sidebar/Control Center hiển thị số yêu cầu chờ.
+- Mọi phê duyệt đều mở một trang (CSP nghiêm ngặt, chỉ extension host quyết định) hiển thị toàn bộ nội dung cần duyệt; không có Quick Pick hay notification đứng trước. Nếu nội dung bị thiếu, bị cắt hoặc lớn hơn **512 KiB**, phê duyệt bị từ chối thay vì được đưa ra. Các prompt xếp hàng từng cửa sổ; sidebar/Control Center hiển thị số yêu cầu chờ.
 - Host cuối cùng recheck window, workspace identity và generation trước khi chạy; đổi lease sẽ hủy call.
 
 ## Các cơ chế bảo vệ khác
@@ -161,7 +161,7 @@ Khi mode yêu cầu `ask`:
 
 Environment là allow-list, không inherit biến giống `*_KEY`/`*_TOKEN`; output masking token pattern và secret-looking environment của editor. Inline output giữ **224 KiB đầu + 32 KiB cuối**.
 
-- `shell` chọn `native` (mặc định), `embedded` hoặc `auto` (= native); embedded dùng Rust Bash engine trong worker riêng ([Shell Engine](../development/shell-engine.md)). Engine hiển thị trên approval và thuộc argument được duyệt.
+- `shell` chọn engine: `auto` (mặc định) và `embedded` chạy bash engine tích hợp trong worker riêng ([Shell Engine](../development/shell-engine.md)); `native` là shell của nền tảng. Chỉ trên host không có engine này, `auto` mới dùng shell của nền tảng. Quy tắc này hiển thị trên approval và thuộc argument được duyệt.
 - `outputMode` = `auto`/`raw`/`optimized` và `maxOutputTokens` chỉ rút gọn **text kết quả** của command đơn giản nhận diện được; **không thay lệnh thực thi, exit code hay terminal**. Text rút gọn của lệnh thất bại vẫn giữ các dòng nêu lỗi, trong một giới hạn. Output piped/compound/structured/binary/truncated được giữ, object `output` giải thích filter đã áp dụng.
 - Remote disconnect khi lệnh chạy → outcome **unknown/interrupted**, không báo success, không replay.
 - Windows kill tree bằng `taskkill /T /F` và verify PID + creation time của descendants đã được liệt kê trước kill; retry survivor, không kill process không phải descendant; root đã thoát thì không bao giờ bị kill theo PID, vì PID đó có thể đã thuộc process khác. Unix gửi `SIGKILL` đến process group và kiểm tra không còn. `termination.outcome` phân biệt `gone`/`survivors`/`unknown` (kể cả khi vẫn còn thứ gì đó giữ output của lệnh), `confirmed` chỉ khi `gone`.
@@ -173,7 +173,7 @@ Environment là allow-list, không inherit biến giống `*_KEY`/`*_TOKEN`; out
 - Symlink check và dùng file xảy ra ở hai bước, link thay đổi giữa chúng vẫn có race.
 - **Không có OS sandbox:** command đã duyệt chạy với quyền của user.
 - `find_references` luôn gồm cả declaration vì provider không có option tắt.
-- Approval được test unit/gateway với window double; real editor visual test `integration-tests/visual/operations.mjs` kiểm thử Deny và fake message không quyết định được; production host suites dùng test hook không có ở production.
+- Approval được test unit/gateway với window double; visual test trong editor thật (`integration-tests/visual/{operations,approvals}.mjs`) thao tác trên chính trang phê duyệt: Deny, Escape, đóng trang, và message giả không quyết định được gì; production host suites dùng test hook không có ở production.
 - Không có Remote SSH để xác minh; Remote WSL (VS Code + Debian) đã chạy tool qua bridge.
 
 Debug tool chỉ dùng `vscode.debug` và `DebugSession.customRequest`, không gọi editor internals. Session do CodeMCP mở kết thúc khi workspace active đổi; session user tự mở không bị stop. Adapter support khác nhau theo ngôn ngữ: host suite dùng DAP fixture để test launch, breakpoint, stack, variables, evaluate, stepping, adopt, termination, không khẳng định trên mọi debug adapter thật.
@@ -199,7 +199,7 @@ Tham số của `subagent_start`:
 | --- | --- |
 | `task` | bắt buộc; được gửi tới model. Chủ sở hữu phải đọc được toàn bộ, nên tác vụ dài hơn 4000 ký tự (tính cả nội dung agent definition) bị từ chối |
 | `title` | tối đa 80 ký tự, hiển thị cho chủ sở hữu; không bao giờ lấy từ tác vụ |
-| `workload` | `light`, `coding` (mặc định), `reasoning` hoặc `multimodal`: chọn danh sách model của chủ sở hữu |
+| `workload` | `light`, `coding` (mặc định), `reasoning` hoặc `multimodal`: chọn danh sách model của chủ sở hữu. `multimodal` chỉ chọn danh sách: subagent không xem được ảnh |
 | `model`, `effort` | chọn trực tiếp: `endpoint/model`, hoặc id model mà chỉ một endpoint có |
 | `scopes` | tập con của `read`, `write`, `execute`, `network`; mặc định `["read"]`; không bao giờ có `control`. Vượt trần của chủ sở hữu thì bị từ chối |
 | `policy` | `tools.allow` / `tools.deny` (tên tool) và `paths.read` / `paths.write` / `paths.deny` (glob kiểu gitignore tính từ gốc workspace; deny luôn thắng), cùng `paths.roots` [theo từng thư mục](../concepts/multi-root.md#subagent-đường-dẫn-theo-từng-thư-mục) |
@@ -214,8 +214,8 @@ View của một lượt chạy có `runId`, `title`, `state`, `principal`, `wor
 
 ## Revision, incremental context và resource references
 
-- `skill_list`/`skill_read` có SKILL.md revision; `skill_read` với `expectedRevision` cũ vẫn trả nhưng `outdated:true`. Precedence: project roots trước personal, `.github` > `.claude` > `.agents`, bản bị che liệt kê trong `shadows`.
-- `memory_update`/`memory_delete` nhận `expectedRevision`; revision cũ → `Conflict`, không thay đổi.
+- `skill_list`/`skill_read` có SKILL.md revision; `skill_read` với `expectedRevision` cũ vẫn trả nhưng `outdated:true`. Precedence trong một root: `.cm` > `.github` > `.claude` > `.agents`, rồi đến personal; các root không che nhau; bản bị che liệt kê trong `shadows`.
+- `memory_update`/`memory_delete` nhận `expectedRevision` (không bắt buộc); revision cũ → `Conflict`, không thay đổi.
 - `project_context` chứa `digest` cho từng source, result có `revision`. `mode:"manifest"` chỉ trả digest; `mode:"delta"` + `known` chỉ trả phần đổi, phần còn lại ở `unchanged`, source không còn nội dung ở `emptied`. Editor/diagnostic không cache nên unsaved buffer xuất hiện ngay trong delta.
 - `wait` chờ điều mà `action` nêu, mỗi lời gọi tối đa 25 giây; câu trả lời chưa phải cuối cùng nêu lời gọi tiếp theo trong `next`. Subagent không dùng được tool này.
   - `approval` (`approvalId`): quyết định của chủ sở hữu cho lời gọi đã trả `pending_approval`, kèm kết quả của lời gọi đó; không truyền id thì liệt kê các phê duyệt đang mở của bạn. Xem [Chờ phê duyệt](../guides/permissions-and-operations.md#chờ-phê-duyệt).

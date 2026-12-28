@@ -78,5 +78,5 @@ only completion (`help` guide ids) contain fixed shapes and guide ids, never obj
 ## Not available
 
 Embedded-shell command tables, downloaded-runtime assets, operations, settings and external providers have no
-`codemcp://` resource; use their tools. Multi-root workspaces: Git references use the first root, other roots use the `git_*` tools
-with `root`.
+`codemcp://` resource; use their tools. Multi-root workspaces: `codemcp://git/diff`, `/status` and `/commits/<sha>` read the first root; name another
+root with `codemcp://git/roots/<rootId>/...`, or use the `git_*` tools with `root`.

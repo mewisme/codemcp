@@ -55,14 +55,7 @@ Gateway xử lý lần lượt: **rate limit → quiescing → bind current leas
 
 ## Envelope và giao thức
 
-Một envelope JSON được dùng cho mọi hop nội bộ:
-
-```text
-{v, kind, id, windowInstanceId?, correlationId?, deadlineUnixMs?,
- cancellationId?, method?, payload, error?}
-```
-
-Format NDJSON, `v=1`, tối đa **1 MiB/frame** (kiểm tra trước parse). ID theo regex `[A-Za-z0-9._:-]{1,128}`; method tối đa 64 ký tự; từ chối field lạ và key `__proto__`/`constructor`/`prototype`. Taxonomy lỗi: `NotActive`, `WorkspaceChanged`, `UntrustedWorkspace`, `ApprovalDenied`, `Cancelled`, `DeadlineExceeded`, `RemoteDisconnected`, `UnsupportedCapability`, `TransportUnavailable`, `ProtocolMismatch`, `PayloadTooLarge`, `InvalidRequest`, `UnknownMethod`, `Internal`.
+Một envelope JSON (`v`, `kind`, `id`, `windowInstanceId?`, `correlationId?`, `deadlineUnixMs?`, `cancellationId?`, `method?`, `payload`, `error?`) được dùng cho mọi hop nội bộ. Format NDJSON, `v=1`, tối đa **1 MiB/frame** (kiểm tra trước parse). ID theo regex `[A-Za-z0-9._:-]{1,128}`; method tối đa 64 ký tự; từ chối field lạ và key `__proto__`/`constructor`/`prototype`. Taxonomy lỗi: `NotActive`, `WorkspaceChanged`, `UntrustedWorkspace`, `ApprovalDenied`, `Cancelled`, `DeadlineExceeded`, `RemoteDisconnected`, `UnsupportedCapability`, `TransportUnavailable`, `ProtocolMismatch`, `PayloadTooLarge`, `InvalidRequest`, `UnknownMethod`, `Conflict`, `RateLimited`, `Internal`.
 
 Rust `crates/protocol`, TypeScript `packages/protocol` và native module kiểm tra cùng fixtures `packages/protocol/fixtures/*.json`.
 
@@ -73,8 +66,9 @@ Gateway phục vụ MCP hai kỷ nguyên: modern `2026-07-28` (stateless, `serve
 - `hello` bind workspace host với window ID đã xác thực; hello mới nhất làm ID cũ không còn hợp lệ.
 - Reply có activation nonce của callee; UI từ chối nonce từ instance khác.
 - Request mang deadline tuyệt đối; host từ chối request quá hạn trước thực thi.
-- Gateway, extension và native module phải **khớp chính xác version và protocol**, khác thì UI báo `incompatible`.
-- Native module load từ bản sao theo content hash sau xác minh SHA-256; lỗi được degrade thành `native module unavailable` với thông báo đã làm sạch, không làm crash extension host.
+- Gateway, extension và native module phải **khớp chính xác version và protocol**. Cửa sổ gặp gateway khác phiên bản sẽ báo kết nối thất bại, nêu rõ một phiên bản khác đang chạy và tiếp tục kiểm tra cho đến khi gateway đó kết thúc; native module khác phiên bản không được nạp và được báo là không dùng được.
+- Native module load từ bản sao theo content hash sau xác minh SHA-256; lỗi khi nạp được degrade thành `native module unavailable` với thông báo đã làm sạch, không làm dừng extension host.
+- Native module chạy ngay trong extension host, và bản release dừng cả tiến trình khi Rust panic (`panic = "abort"`). Lỗi do module trả về là lỗi công cụ bình thường; còn một panic trong module sẽ kết thúc toàn bộ extension host: VS Code khởi động lại host, mọi extension của cửa sổ khởi động lại theo, và công việc đang chạy bị mất. Hiện chưa biết input nào gây ra panic.
 
 UI và workspace là **hai phần của một extension**, không có extension command bridge mà extension khác giả mạo được. Các window trên cùng host chia sẻ gateway; host khác nhau (local/WSL/SSH khác máy) có gateway riêng.
 
@@ -84,12 +78,12 @@ Gateway chạy process với stdio pipe; stdin đóng thì gateway exit, không 
 
 ## Các quyết định thiết kế
 
-- **Một gateway cho mỗi host, không phải daemon:** tunnel/auth/MCP listener chạy một lần mỗi máy trong process do extension quản lý; không để process mồ côi.
+- **Một gateway cho mỗi host, không phải daemon:** tunnel, xác thực và MCP listener chạy một lần mỗi máy, trong một process riêng thuộc về extension host đã khởi động nó. Gateway crash không ảnh hưởng tới extension host. Chiều ngược lại thì không đúng: khi extension host đó kết thúc hoặc crash, gateway và các tunnel dừng theo, nên không còn process mồ côi, và một cửa sổ khác đang mở sẽ khởi động gateway mới ([điều phối](coordination.md#phục-hồi)).
 - **Một extension duy nhất:** `extensionKind ["workspace","ui"]`, host nằm tại workspace; không cần bridge qua VS Code command giữa hai extension.
 - **Policy tập trung trong Rust:** authentication/approval/permission mode chỉ một nơi. TS adapter dùng VS Code public API: documents, `workspace.fs`, `WorkspaceEdit`, terminal, Git, debug, language providers.
 - **IPC chỉ local:** Windows named pipe + DACL user, Unix socket 0600 trong dir 0700, token mỗi session và window ID đã xác thực; không mở TCP.
 - **Fencing thay heartbeat:** OS file lock xác định owner; SQLite lease một dòng với generation đơn điệu, transaction immediate; không dùng wall-clock để xác định thứ tự. Kết quả không rõ block tới khi user reconcile.
-- **MCP dispatcher tự quản:** `crates/mcp` dual-era phía sau trait `Backend`; principal/transport per-request, bind lease lúc admission. `rmcp` và TypeScript MCP SDK chỉ dùng làm independent clients trong tests.
+- **MCP dispatcher tự quản:** `crates/mcp` dual-era phía sau trait `Backend`; principal/transport per-request, bind lease lúc admission. Phía server không dùng `rmcp`: crate này là client cho các server MCP upstream (`crates/upstream`) và, cùng với TypeScript MCP SDK chính thức, là client độc lập trong test.
 - **Process do CodeMCP quản lý:** `run_command` spawn program và mirror output vào `Pseudoterminal`, không gửi text vào shell người dùng vì khó có exit code chính xác. Nhờ vậy có exit status thật, masked output giới hạn, env allow-list và terminate tree đã xác minh; đổi lại aliases/session environment mặc định không có.
 - **Edit có revision guard:** Read trả SHA-256 revision (ưu tiên dirty buffer). Write mang revision/line anchor và kiểm tra lại sát thời điểm apply, báo kết quả từng file.
 - **Git transaction:** staging trong alternate index, so digest user index trước/sau; commit chỉ chứa nội dung đã duyệt. Không push/amend/rebase/reset/switch branch.

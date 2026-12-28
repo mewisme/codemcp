@@ -65,7 +65,7 @@ Rules for tests:
   `CODEMCP_TRANSFER_DEADLINE_MS` and `CODEMCP_HOLDER_GRACE_MS` for end-to-end tests.
 - The gateway starts with the local HTTP endpoint off. Tests that read `mcp-endpoint.json` set `Config::local_http_enabled`
   (`CODEMCP_LOCAL_HTTP=1` for spawned binaries).
-- Doubles are labelled: `fake-browser`, the `mock-edge` Cloudflare Edge (proves self-consistency, not compatibility with
+- Doubles are labelled: the `mock-edge` Cloudflare Edge (proves self-consistency, not compatibility with
   the real Edge), `fake-editor`, scripted backends. Product code never mocks success.
 - The eval tests run real kernels: Python from the machine and a Bun binary found through `CODEMCP_TEST_BUN` or `PATH` (the
   product itself never reads `PATH`; it provisions Bun through the Asset Manager). Without them those tests skip, unless

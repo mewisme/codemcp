@@ -60,7 +60,7 @@ Nguyên tắc kiểm thử:
 
 - Mỗi gateway test dùng `CODEMCP_STATE_DIR` riêng vì một gateway độc quyền một state dir. Có thể giảm `CODEMCP_TRANSFER_DEADLINE_MS` và `CODEMCP_HOLDER_GRACE_MS` cho E2E.
 - Local HTTP mặc định tắt. Test cần `mcp-endpoint.json` thì đặt `Config::local_http_enabled` hoặc `CODEMCP_LOCAL_HTTP=1`.
-- Double phải được ghi nhãn: `fake-browser`, Cloudflare `mock-edge`, `fake-editor`, backend scripted. Mock chỉ chứng minh tính nhất quán, **không phải** tương thích với dịch vụ thật; production code không giả lập thành công.
+- Double phải được ghi nhãn: Cloudflare `mock-edge`, `fake-editor`, backend scripted. Mock chỉ chứng minh tính nhất quán, **không phải** tương thích với dịch vụ thật; production code không giả lập thành công.
 - Eval chạy kernel thật: Python trên máy; Bun từ `CODEMCP_TEST_BUN` hoặc `PATH` cho test (sản phẩm dùng Asset Manager, không tìm Bun từ `PATH`). Thiếu runtime → skip, trừ khi `CODEMCP_REQUIRE_RUNTIMES=1` (CI sẽ fail).
 - Test network/live opt-in: `CODEMCP_NET_TESTS=1`, `CODEMCP_BENCH=1`, `CODEMCP_LIVE_QUICK_TUNNEL=1`. Browser test skip nếu không có Camoufox (`CODEMCP_CAMOUFOX_EXE`); symlink/file-mode test skip ở nền tảng không tạo được.
 - Chạy nhiều lần test nhạy cảm timing và assert thuộc tính thực thay vì thứ tự start đồng thời.

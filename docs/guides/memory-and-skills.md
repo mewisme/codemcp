@@ -13,12 +13,13 @@ Locations follow VS Code's conventions:
 
 | Scope | Directories (searched in this order) |
 | --- | --- |
-| Project (each workspace root, root 0 first) | `.github/skills`, `.claude/skills`, `.agents/skills` |
-| Personal (home of the workspace host) | `~/.copilot/skills`, `~/.claude/skills`, `~/.agents/skills` |
+| Project (each workspace root) | `.cm/skills`, `.github/skills`, `.claude/skills`, `.agents/skills` |
+| Personal (home of the workspace host) | `~/.copilot/skills`, `~/.claude/skills`, `~/.agents/skills`, `~/.cm/skills` |
 
-**Precedence:** the first match wins: project over personal, lower root index first, then `.github` > `.claude` > `.agents`.
-VS Code documents the primary-root rule for duplicates; the cross-location order is this product's choice and is reported:
-`skill_list` and **CodeMCP: List Skills** show what each skill `shadows`, and why invalid skills were not loaded.
+**Precedence:** within one workspace root the first match wins, and a project skill comes before a personal one. Different roots never
+hide each other's skills: each is listed with its root, and `skill_read` needs `root` or `rootId` when several roots have the name.
+A personal skill stays listed while some root has no project skill of its name. The order of the directories is this product's
+choice. With `codemcp.capabilities.enabled` off, `.cm/skills` and `~/.cm/skills` are not read. `skill_list` and **CodeMCP: List Skills** show what each skill `shadows`, and why invalid skills were not loaded.
 
 Progressive disclosure: `skill_list` returns names and descriptions only; `skill_read` returns one body plus the list of
 resource files (`/skill-name` is accepted), or one text resource. Nothing is executed or installed. The frontmatter reader
@@ -33,6 +34,7 @@ An installer/updater is **not** implemented (no skill is downloaded or overwritt
 | Source | Budget | Freshness |
 | --- | --- | --- |
 | project instructions (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`) | 16 KiB | cached; unsaved editor versions win |
+| memory: `instruction` and `preference` entries, the ones you verified as rules | 8 KiB | never cached |
 | skills (names and descriptions) | 4 KiB | cached |
 | editor: active file, selection, open and unsaved documents | 8 KiB | never cached |
 | diagnostics (errors and warnings from language servers) | 4 KiB | never cached |

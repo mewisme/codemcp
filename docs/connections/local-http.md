@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/connections/local-http.md).
 
-The optional **local HTTP endpoint** serves MCP at `http://127.0.0.1:<port>/mcp` (Streamable HTTP, POST only). It is
+The optional **local HTTP endpoint** serves MCP at `http://127.0.0.1:<port>/mcp` (Streamable HTTP: POST for messages, and DELETE to end a legacy session; GET is refused). It is
 **off by default**: while off there is no listening socket, no bearer token and no `mcp-endpoint.json`. Turn it on with the
 machine-scoped setting `codemcp.localHttp.enabled` (or **CodeMCP: Turn On Local MCP HTTP**); the extension applies the
 setting to the gateway whenever it attaches and whenever it changes, so several windows agree. The port is random unless
@@ -59,16 +59,16 @@ Upgrading keeps the system token accepted, so no client is locked out. To retire
 4. On the Bearer tokens tab, choose **Disable system token** and confirm. If no active token allows the local connection you
    are warned that local clients will be locked out.
 
+While disabled, requests with the system token get 401 and its sessions end, `mcp-endpoint.json` holds only the URL (no
+`token`), and a Quick Tunnel started in bearer mode has no token of its own: use a managed token that allows the Quick
+Tunnel connection. **Accept the system token again** restores it at any time.
+
 ### Going back to 0.4.0
 
 CodeMCP 0.4.0 has no managed Bearer tokens: the tokens you created stop working, and it accepts its own system token again,
 even if you disabled it. It also cannot use two other files that 0.5.0 upgrades: Telegram is unavailable because its database
 has a newer version, and model endpoints saved by 0.5.0 are not loaded. Back up `telegram.db` and `managed/endpoints.json`
 from the CodeMCP state folder before updating from 0.4.0.
-
-While disabled, requests with the system token get 401 and its sessions end, `mcp-endpoint.json` holds only the URL (no
-`token`), and a Quick Tunnel started in bearer mode has no token of its own: use a managed token that allows the Quick
-Tunnel connection. **Accept the system token again** restores it at any time.
 
 ## Protocol versions
 
@@ -78,7 +78,8 @@ Tunnel connection. **Accept the system token again** restores it at any time.
 | Legacy | `2024-11-05` … `2025-11-25` | `initialize` → `notifications/initialized` → `Mcp-Session-Id`, bound to the caller |
 
 Unsupported versions answer `-32022`; header/body mismatches answer `-32020`. Resource subscriptions
-and completion are not advertised and answer method-not-found. Prompts (`prompts/list`, `prompts/get`) and help guides
+are not advertised and answer method-not-found. `completion/complete` is served for the ids of the help guides only
+([resources](../reference/resources.md#completion-and-subscriptions)). Prompts (`prompts/list`, `prompts/get`) and help guides
 (`codemcp://help/...`) are served in both eras ([Prompts and help](../reference/prompts.md)). The Tasks extension (`io.modelcontextprotocol/tasks`) is not a server
 capability: a modern-era client that declares it gets a task handle from `subagent_start`, whose task id is the
 [subagent](../guides/subagent.md) run id. No other tool creates a task, and task methods without the declaration fail with `-32021`.

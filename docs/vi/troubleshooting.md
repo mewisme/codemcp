@@ -18,7 +18,7 @@
 | Memory hoặc AST search unavailable | Native module không load được trên host. File, search, edit, Git và command tools vẫn có thể hoạt động. Xem Diagnostics. |
 | Subagent không khởi động | Subagent tắt mặc định và cần một model endpoint có key. Trang Subagent cho biết còn thiếu gì ([Subagent](guides/subagent.md#khi-subagent-không-dùng-được)). |
 | Mất một lượt chạy subagent hoặc kết quả của nó | Các lượt chạy nằm trong bộ nhớ và bị quên khi gateway khởi động lại. |
-| `incompatible` | Extension, gateway và native module phải khớp version/protocol. Cài lại một gói đồng nhất ([Releasing](development/releasing.md)). |
+| Kết nối gateway thất bại vì một phiên bản CodeMCP khác đang chạy, hoặc native module báo build mismatch | Extension, gateway và native module phải khớp version/protocol. Tải lại hoặc đóng các cửa sổ còn chạy phiên bản kia; nếu vẫn lỗi, cài lại một gói đồng nhất ([Releasing](development/releasing.md)). |
 | Test báo `unknown method` hoặc `native module missing` | Gateway/native module staging cũ. Sau khi sửa Rust chạy `node scripts/build-native.mjs --debug`; sau khi sửa TypeScript chạy `pnpm build:ts` ([Build và test](development/building-and-testing.md)). |
 | `cargo build` báo thiếu `cmake` | CMake không có trên `PATH`; grammar WebAssembly trong `crates/ast` build wasmtime C API bằng CMake. |
 

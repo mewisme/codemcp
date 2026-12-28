@@ -69,7 +69,10 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | [MCP modes](reference/mcp-modes.md) · [Tiếng Việt](vi/reference/mcp-modes.md) | Code mode (`search` + `execute`) and direct mode, switching, the two contracts, migration from `eval` |
 | [Resources](reference/resources.md) | The `codemcp://` read-only references: families, grammar, paging, native MCP resources |
 | [Prompts and help](reference/prompts.md) | MCP workflow prompts, `codemcp://help/...` guides, what they are and are not |
+| [Capability definition files](reference/capability-config.md) | `mcp.json`, trust and lock files, and the format of rules, prompts, agents, custom tools, workflows, profiles and bundles |
 | [Execute](reference/eval.md) | Running Python and JavaScript/TypeScript cells in retained kernels: trust, state, limits, output |
+| [Python in `execute`](reference/eval-python.md) | Interpreter, packages, helpers and lifecycle of Python kernels |
+| [Bun in `execute`](reference/eval-bun.md) | JavaScript and TypeScript kernels: runtime, packages, helpers |
 | [Storage](reference/storage.md) | Where state lives, schema handling, backup and export |
 
 ## Development
@@ -81,6 +84,9 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | [Compatibility](development/compatibility.md) | Supported editors, hosts and platforms, and what is covered by tests |
 | [Writing prompts](development/prompts.md) | Authoring tool descriptions, guides and workflow prompts; the validator, token statistics and the tests that guard them |
 | [Native prompts](development/native-ux.md) | Which editor notifications, Quick Picks and Input Boxes exist and why (a test keeps this list complete) |
+| [Webview components](development/webview-components.md) | Which components the Control Center pages use, and why the others are left out |
+| [Vietnamese glossary](development/vietnamese-glossary.md) | Terms and writing rules of the Vietnamese texts |
+| [Embedded shell engine](development/shell-engine.md) | The bundled bash engine: source, changes against upstream, output filters, measured compatibility |
 | [Upstream sources](development/upstream-sources.md) | Third-party code incorporated into first-party crates |
 | [Capability infrastructure](development/capability-infrastructure.md) | Upstream MCP and definition files: decisions, unsupported features, rollback, risk register |
 

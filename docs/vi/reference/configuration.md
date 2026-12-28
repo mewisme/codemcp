@@ -16,7 +16,7 @@ VS Code Stable, Insiders và mỗi profile VS Code có settings riêng nhưng d�
 | --- | --- | --- | --- | --- |
 | `codemcp.language` | `auto` \| `en` \| `vi` | `auto` | application | Ngôn ngữ trang và thông báo của extension. `auto` theo ngôn ngữ VS Code; tên command/setting vẫn theo editor và trang đã mở đổi khi mở lại. |
 | `codemcp.approvals.notifyWhenUnfocused` | boolean | `true` | machine | Hiện thông báo hệ thống khi một approval hoặc yêu cầu truy cập chờ 3 giây mà cửa sổ này đang ở nền. Thông báo chỉ nói có việc đang chờ |
-| `codemcp.timeouts.waitSeconds` | integer | `120` | application | Số giây CodeMCP chờ (10 đến 600): chờ phê duyệt của client không dùng được `wait` (hết giờ là từ chối), và chờ lời gọi đang chạy khi chuyển workspace (hết giờ thì workspace bị chặn, lời gọi vẫn chạy). Áp dụng khi gateway khởi động lần tới, theo giá trị của cửa sổ khởi động nó. Thay cho `codemcp.approvals.timeoutSeconds`; giá trị đã đặt ở đó được chuyển sang. |
+| `codemcp.timeouts.waitSeconds` | integer | `120` | application | Số giây CodeMCP chờ (10 đến 600): chờ phê duyệt của client không dùng được `wait` hoặc của lệnh gọi do subagent thực hiện (hết giờ là từ chối), và chờ lời gọi đang chạy khi chuyển workspace (hết giờ thì workspace bị chặn, lời gọi vẫn chạy). Áp dụng khi gateway khởi động lần tới, theo giá trị của cửa sổ khởi động nó. Thay cho `codemcp.approvals.timeoutSeconds`; giá trị đã đặt ở đó được chuyển sang. |
 | `codemcp.mcp.mode` | `code` \| `direct` | `code` | machine | Bề mặt công cụ MCP: `code` chỉ có `search` và `execute`, `direct` có mọi công cụ gốc. Client phải kết nối lại để làm mới ([Chế độ MCP](mcp-modes.md)) |
 | `codemcp.localHttp.enabled` | boolean | `false` | machine | MCP HTTP loopback được bảo vệ bằng bearer; tắt thì không socket, không token, không `mcp-endpoint.json`. |
 | `codemcp.openai.enabled` | boolean | `false` | machine | Kết nối OpenAI Secure MCP Tunnel. |
@@ -30,6 +30,9 @@ VS Code Stable, Insiders và mỗi profile VS Code có settings riêng nhưng d�
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Những nhóm tool được công bố qua Named Tunnel. |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Các browser origin được phép truy cập ngoài hostname tunnel. |
 | `codemcp.browser.privateMode` | `headless` \| `headed` | `headless` | machine | Chế độ mà phiên Camoufox riêng tư bắt đầu khi công cụ không yêu cầu chế độ nào. Phiên đang mở giữ nguyên chế độ. |
+| `codemcp.browser.allowPrivateNetwork` | boolean | `false` | machine | Cho trình duyệt truy cập địa chỉ private, loopback và link-local. Khi bật sẽ hỏi trước; phiên đang mở giữ quy tắc lúc nó bắt đầu ([trình duyệt](../guides/browser.md)). |
+| `codemcp.capabilities.enabled` | boolean | `true` | machine | Dùng server MCP upstream và các file định nghĩa trong `.agents`, `.cm` và `~/.cm`. Tắt thì đóng mọi kết nối upstream và chỉ còn công cụ có sẵn; kỹ năng trong `.cm` không được đọc; file, mức tin cậy và thông tin xác thực đã lưu vẫn được giữ ([capabilities](../guides/capabilities.md)). |
+| `codemcp.telemetry.enabled` | boolean | `false` | machine | Gửi số liệu sử dụng và lỗi ẩn danh (chỉ gồm mã). Công tắc telemetry của chính VS Code cũng phải cho phép ([telemetry](../guides/telemetry-and-support-reports.md)). |
 | `codemcp.assets.autoDownload` | boolean | `true` | machine | Tự tải và cập nhật các chương trình CodeMCP cần vào private storage, chạy nền sau khi khởi động: Bun (từ `oven-sh/bun`), trình duyệt Camoufox (từ `mewisme/camoucat-mirror`) và, khi máy không có Python dùng được, Python (từ `astral-sh/python-build-standalone`). Mỗi archive được so với SHA-256 do GitHub công bố ([bảo mật](../concepts/security.md#eval-và-runtime-tải-về)). Tắt thì không tự tải hay tự cập nhật; bản đã cài vẫn chạy, **Retry** và **Reinstall** vẫn tải. |
 | `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | Số giờ tin kết quả truy vấn latest release trước khi hỏi lại GitHub (latest channel). |
 | `codemcp.eval.bun.enabled` | boolean | `true` | machine | Cho phép JS/TS eval; tắt dừng Bun kernel và Bun download. |
@@ -39,6 +42,12 @@ VS Code Stable, Insiders và mỗi profile VS Code có settings riêng nhưng d�
 | `codemcp.eval.python.interpreter` | string | `""` | machine | Full path interpreter Python; trống thì tự tìm, có giá trị thì chỉ dùng candidate đó. |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Cho phép `ast_grammar_install` tải grammar WebAssembly đã pin khi được phê duyệt. |
 | `codemcp.problems.hover` | boolean | `true` | machine | Thêm liên kết "Sao chép prompt cho CodeMCP" vào hover của lỗi và cảnh báo. |
+| `codemcp.terminal.reveal` | `never` \| `onError` \| `first` \| `always` | `onError` | machine | Khi nào terminal của một lệnh được hiển thị. Việc hiển thị không bao giờ chiếm tiêu điểm bàn phím. |
+| `codemcp.terminal.cleanup.enabled` | boolean | `true` | machine | Tự động đóng terminal của các lệnh đã kết thúc theo số lượng và tuổi. Không bao giờ đóng terminal của lệnh đang chạy, terminal bạn đang xem hoặc terminal chưa xác minh được là đã kết thúc. |
+| `codemcp.terminal.cleanup.maxCompleted` | integer 1–100 | `5` | machine | Số terminal của lệnh đã kết thúc được giữ mở; terminal cũ nhất bị đóng trước. |
+| `codemcp.terminal.cleanup.successTtlMinutes` | integer 1–1440 | `10` | machine | Số phút giữ mở terminal của lệnh thành công sau khi kết thúc. |
+| `codemcp.terminal.cleanup.failureTtlMinutes` | integer 1–10080 | `30` | machine | Số phút giữ mở terminal của lệnh thất bại hoặc hết thời gian sau khi kết thúc. |
+| `codemcp.terminal.cleanup.onDeactivate` | boolean | `true` | machine | Đóng terminal của các lệnh đã kết thúc khi CodeMCP ngừng kích hoạt. Lệnh đang chạy không bị ảnh hưởng. |
 | `codemcp.logs.enabled` | boolean | `true` | machine | Giữ execution log đã mask output của command/process/test/eval; bật `codemcp.logs.logInput` mới lưu input. Tắt không ghi log mới, log cũ giữ đến khi clear/hết hạn. Không cấp log cho AI. |
 | `codemcp.logs.autoCleanup` | boolean | `true` | machine | Tự dọn log của run đã kết thúc sau retention, kiểm tra mỗi phút; tắt thì chỉ quota count/size và clear thủ công mới xóa. |
 | `codemcp.logs.retentionHours` | integer 1–168 | `24` | machine | Giờ giữ log run đã kết thúc; không tự xóa log đang chạy. |
@@ -70,8 +79,8 @@ Gateway đọc khi khởi động. Chủ yếu phục vụ test/CI/diagnostics; 
 | `CODEMCP_OPENAI_BASE_URL` | `https://api.openai.com` | Base URL OpenAI API; test dùng local double. |
 | `CODEMCP_BROWSER_HEADLESS` | unset | `1` hoặc `true`: máy không có màn hình (test, server); mọi cửa sổ Camoufox mở ở chế độ headless. |
 
-Biến bật test tùy chọn: `CODEMCP_NET_TESTS=1` (grammar downloads), `CODEMCP_BENCH=1` (benchmarks) and `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real
-Quick Tunnel, see [cloudflare.md](../connections/cloudflare.md)). See [building and testing](../development/building-and-testing.md#các-lớp-test).
+Biến bật test tùy chọn: `CODEMCP_NET_TESTS=1` (tải grammar), `CODEMCP_BENCH=1` (benchmark) và `CODEMCP_LIVE_QUICK_TUNNEL=1` (một Quick Tunnel
+thật, xem [Cloudflare](../connections/cloudflare.md)). Xem [build và kiểm thử](../development/building-and-testing.md#các-lớp-test).
 
 ## Cài đặt subagent
 

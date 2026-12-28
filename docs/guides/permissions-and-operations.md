@@ -135,6 +135,8 @@ A ticket belongs to the client that made the call; at most 8 are open per client
 inside their request. Tickets are kept in memory: after a gateway restart an id is unknown and the client is told to check the effect first.
 A client that has not fetched the current tool list does not know `wait`, so its calls wait inside the request for the time set in `codemcp.timeouts.waitSeconds`: refresh its tool list.
 A call made by code inside `execute` cannot outlive its cell, so its prompt closes with the cell's `timeoutMs`.
+A call that a [subagent](subagent.md) makes gets no ticket either: it waits inside its run and is refused when nobody answers within
+`codemcp.timeouts.waitSeconds` (2 minutes by default). The run goes on without it.
 
 **Moving a connection.** An OAuth connection belongs to the workspace it was approved for. When its client calls a tool after you activated
 another workspace, the call is refused and you are asked, in VS Code and on Telegram, whether the connection may follow. The client waits with `wait`;
@@ -210,11 +212,11 @@ log never touches a run or a terminal.
 
 | Area | Files |
 | --- | --- |
-| journal | `crates/coordinator/src/store.rs` (schema 2: ingress, times, summary, stop flag; list/get; retention) |
+| journal | `crates/coordinator/src/store.rs` (ingress, times, summary, stop flag; list/get; retention) |
 | registry, stop, deactivation | `crates/gateway/src/operations.rs`, `hub.rs` (`internal_call`, `execute_local` stop, `deactivate_checked`) |
 | modes | `crates/gateway/src/policy.rs`, `backend.rs` (`run`, `approve`), `governance.rs` |
 | host side | `extensions/codemcp/src/workspace/{operations,processes,debug,host}.ts` (`operations_snapshot`, `operations_stop`, `host.cancel`) |
-| approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode,approval-preview,approval-preview-vscode}.ts`, `webview/approval-detail.ts` |
+| approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode,approval-preview,approval-preview-vscode}.ts`, `src/webview/approval-detail.tsx` |
 | Control Center | `extensions/codemcp/src/ui/presentation/*`, `control-center.ts`, `panels.ts` |
 | execution logs | `extensions/codemcp/src/workspace/exec-log.ts` (store), `src/ui/log-viewer.ts` and `src/ui/logs.ts` (read-only viewer and commands), `src/ui/presentation/logs-blocks.ts` (Operations page) |
 

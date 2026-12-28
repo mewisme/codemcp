@@ -102,8 +102,10 @@ default by redefining the profile. A name with no usable profile allows nothing.
 - A definition file that exists but is not read (a link out of the folder, not UTF-8, too large, or
   past the limit of what is sent) also replaces the ones of its name. When a definition directory is
   not read completely, every definition below it that it could override is invalid.
-- With several workspace roots, a project definition belongs to its root. The same id in a second
-  place is exposed as `<id>-r<root index>`. A global server switched off by one root is off for the
+- With several workspace roots, a project definition belongs to its root. When an id is defined
+  in more than one place, each project entry is exposed as `<id>-r<tag>` and a global one keeps the plain id. The tag is six hex
+  digits that come from the folder's path, so it stays the same when folders are reordered. A long id is shortened so that the
+  whole name fits in 32 characters. Copy the name from the Capabilities page when you write a profile selector. A global server switched off by one root is off for the
   window.
 
 ## Tool names
@@ -111,6 +113,9 @@ default by redefining the profile. A name with no usable profile allows nothing.
 An upstream tool is exposed as `mcp__<server>_<tool>`, at most 64 characters of `[A-Za-z0-9_-]`.
 When the name must be changed, shortened or would collide, it ends in six hex digits of a hash of
 the original name.
+
+Custom tools and workflows are exposed as `custom__<name>` and `workflow__<name>`. When several places define the same name,
+each project definition also gets `-r<tag>`.
 
 ## `capabilities.lock.json`
 
@@ -221,7 +226,7 @@ refuses the start of the run.
 ```json
 { "schemaVersion": 1, "description": "Search the docs",
   "inputSchema": { "type": "object", "properties": { "q": { "type": "string" } } },
-  "tool": "grep", "arguments": { "pattern": { "$arg": "q" }, "path": "docs" } }
+  "tool": "search_text", "arguments": { "query": { "$arg": "q" }, "glob": "docs/**" } }
 ```
 
 A custom tool only calls an existing native or upstream tool, under that tool's own permissions.
@@ -233,8 +238,8 @@ was not given is left out. Strings are never interpolated. `inputSchema` may onl
 { "schemaVersion": 1, "description": "Find a symbol and read the first match",
   "inputSchema": { "type": "object", "properties": { "q": { "type": "string" } } },
   "steps": [
-    { "id": "find", "tool": "grep", "arguments": { "pattern": { "$arg": "q" } } },
-    { "id": "open", "tool": "read", "dependsOn": ["find"],
+    { "id": "find", "tool": "search_text", "arguments": { "query": { "$arg": "q" } } },
+    { "id": "open", "tool": "read_file", "dependsOn": ["find"],
       "arguments": { "path": { "$step": "find", "pointer": "/matches/0/path" } } }
   ] }
 ```
@@ -249,7 +254,7 @@ step may not call `subagent_*` or `execute`.
 
 <!-- example: profile -->
 ```json
-{ "schemaVersion": 1, "description": "Read only", "include": ["read", "mcp__gh_*"],
+{ "schemaVersion": 1, "description": "Read only", "include": ["read_file", "search_text", "mcp__gh_*"],
   "exclude": ["mcp__gh_delete*"], "skills": [], "rules": ["style"] }
 ```
 

@@ -10,10 +10,10 @@ Theo chuẩn **Agent Skills**: file `SKILL.md` với YAML front matter. `name` b
 
 | Phạm vi | Đường dẫn (đúng thứ tự tìm kiếm) |
 | --- | --- |
-| Project (mỗi workspace root, root 0 trước) | `.github/skills`, `.claude/skills`, `.agents/skills` |
-| Personal (home của workspace host) | `~/.copilot/skills`, `~/.claude/skills`, `~/.agents/skills` |
+| Project (mỗi workspace root) | `.cm/skills`, `.github/skills`, `.claude/skills`, `.agents/skills` |
+| Personal (home của workspace host) | `~/.copilot/skills`, `~/.claude/skills`, `~/.agents/skills`, `~/.cm/skills` |
 
-**Ưu tiên:** match đầu tiên được dùng: project trước personal; root index nhỏ trước; `.github` > `.claude` > `.agents`. VS Code xác nhận quy tắc primary-root cho tên trùng; thứ tự chéo vị trí là quy tắc CodeMCP và được thông báo. `skill_list` / **CodeMCP: List Skills** hiển thị skill nào bị shadow và lý do skill không hợp lệ không được load.
+**Ưu tiên:** trong một workspace root, kỹ năng khớp đầu tiên được dùng và kỹ năng của project đứng trước personal. Các root khác nhau không bao giờ che kỹ năng của nhau: mỗi kỹ năng được liệt kê kèm root của nó, và `skill_read` cần `root` hoặc `rootId` khi nhiều root có cùng tên. Kỹ năng personal vẫn được liệt kê khi còn root chưa có kỹ năng cùng tên. Thứ tự thư mục là lựa chọn của CodeMCP. Khi tắt `codemcp.capabilities.enabled`, `.cm/skills` và `~/.cm/skills` không được đọc. `skill_list` / **CodeMCP: List Skills** hiển thị skill nào bị shadow và lý do skill không hợp lệ không được load.
 
 **Progressive disclosure:** `skill_list` trả tên và mô tả; `skill_read` trả body và danh sách resource (cũng nhận `/skill-name`), hoặc một resource text. **Không cài, tải hoặc chạy** nội dung. Parser YAML cố ý nghiêm ngặt: chỉ `key: value` cấp trên, không chấp nhận anchor, alias, tag, nesting hoặc key trùng. Directory và resource sau khi resolve link phải nằm trong folder skill, file giới hạn kích thước. **Chưa có installer/updater skill**.
 
@@ -24,6 +24,7 @@ Theo chuẩn **Agent Skills**: file `SKILL.md` với YAML front matter. `name` b
 | Nguồn | Budget | Cache |
 | --- | --- | --- |
 | Project instructions (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`) | 16 KiB | Cache; buffer editor chưa lưu được ưu tiên |
+| Memory: các entry `instruction` và `preference`, entry bạn đã xác minh là quy tắc | 8 KiB | Không cache |
 | Skills (tên và mô tả) | 4 KiB | Cache |
 | Editor (active file, selection, open/unsaved files) | 8 KiB | Không cache |
 | Diagnostics (error/warning từ LSP) | 4 KiB | Không cache |

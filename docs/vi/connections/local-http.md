@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../connections/local-http.md) · **Tiếng Việt**.
 
-Endpoint HTTP tùy chọn phục vụ MCP tại `http://127.0.0.1:<port>/mcp` bằng **Streamable HTTP, chỉ POST**. Nó **mặc định tắt**: không có listening socket, bearer token hoặc `mcp-endpoint.json`. Bật bằng setting machine-scoped `codemcp.localHttp.enabled` (hoặc **CodeMCP: Turn On Local MCP HTTP**). Extension đồng bộ setting với gateway khi kết nối hoặc khi setting thay đổi, nên nhiều cửa sổ cùng nhận một trạng thái.
+Endpoint HTTP tùy chọn phục vụ MCP tại `http://127.0.0.1:<port>/mcp` bằng **Streamable HTTP** (POST cho message, DELETE để kết thúc phiên legacy; GET bị từ chối). Nó **mặc định tắt**: không có listening socket, bearer token hoặc `mcp-endpoint.json`. Bật bằng setting machine-scoped `codemcp.localHttp.enabled` (hoặc **CodeMCP: Turn On Local MCP HTTP**). Extension đồng bộ setting với gateway khi kết nối hoặc khi setting thay đổi, nên nhiều cửa sổ cùng nhận một trạng thái.
 
 Port ngẫu nhiên trừ khi đặt `CODEMCP_MCP_PORT`. Khi bật, gateway bind loopback, tạo bearer token ngẫu nhiên mới, rồi ghi nguyên tử thông tin kết nối vào `mcp-endpoint.json` trong thư mục state (chỉ owner trên Unix, thư mục riêng theo user trên Windows). Khi tắt: xóa file, đóng listener, những request còn tồn tại nhận `503`, thu hồi token và các phiên được token đó xác thực. **Bật lại luôn tạo token mới.** Nếu bind port hoặc ghi file thất bại, không để lại listener hoạt động và status nêu lý do.
 
@@ -51,16 +51,16 @@ Nâng cấp vẫn chấp nhận system token nên không client nào bị khóa 
 4. Ở tab Bearer tokens, chọn **Disable system token** và xác nhận. Nếu không có token nào đang hoạt động cho phép kết nối
    cục bộ, bạn được cảnh báo là client cục bộ sẽ bị khóa ngoài.
 
+Khi đã tắt, request dùng system token nhận 401 và phiên của nó bị đóng, `mcp-endpoint.json` chỉ còn URL (không có
+`token`), và Quick Tunnel khởi động ở chế độ bearer không có token riêng: dùng token được quản lý cho phép kết nối Quick Tunnel.
+**Accept the system token again** khôi phục lại bất cứ lúc nào.
+
 ### Quay lại 0.4.0
 
 CodeMCP 0.4.0 không có Bearer token được quản lý: các token bạn đã tạo không dùng được, và bản đó lại nhận system token
 của riêng nó, kể cả khi bạn đã tắt. Nó cũng không dùng được hai file mà 0.5.0 đã nâng cấp: Telegram không hoạt động vì
 database có phiên bản mới hơn, và model endpoint do 0.5.0 lưu không được nạp. Hãy sao lưu `telegram.db` và
 `managed/endpoints.json` trong thư mục state của CodeMCP trước khi cập nhật.
-
-Khi đã tắt, request dùng system token nhận 401 và phiên của nó bị đóng, `mcp-endpoint.json` chỉ còn URL (không có
-`token`), và Quick Tunnel khởi động ở chế độ bearer không có token riêng: dùng token được quản lý cho phép kết nối Quick Tunnel.
-**Accept the system token again** khôi phục lại bất cứ lúc nào.
 
 ## Phiên bản giao thức
 
@@ -69,7 +69,7 @@ Khi đã tắt, request dùng system token nhận 401 và phiên của nó bị 
 | Hiện đại | `2026-07-28` | Stateless, `server/discover`; header `MCP-Protocol-Version`, `Mcp-Method` và `Mcp-Name` phải khớp body |
 | Legacy | `2024-11-05` … `2025-11-25` | `initialize` → `notifications/initialized` → `Mcp-Session-Id` gắn với caller |
 
-Version không hỗ trợ trả `-32022`, header/body lệch trả `-32020`. Resource subscriptions và completion không được quảng bá và trả method-not-found. `prompts/list`, `prompts/get` và help `codemcp://help/...` có trong cả hai thế hệ ([Prompts và help](../reference/prompts.md)). MCP Tasks extension `io.modelcontextprotocol/tasks` không phải capability của server: client hiện đại khai báo extension thì `subagent_start` trả task handle, với task id chính là run id của [subagent](../guides/subagent.md). Không tool nào khác tạo task; gọi Tasks mà không khai báo nhận `-32021`.
+Version không hỗ trợ trả `-32022`, header/body lệch trả `-32020`. Resource subscriptions không được quảng bá và trả method-not-found. `completion/complete` chỉ có cho id của các help guide ([resources](../reference/resources.md#completion-và-subscription)). `prompts/list`, `prompts/get` và help `codemcp://help/...` có trong cả hai thế hệ ([Prompts và help](../reference/prompts.md)). MCP Tasks extension `io.modelcontextprotocol/tasks` không phải capability của server: client hiện đại khai báo extension thì `subagent_start` trả task handle, với task id chính là run id của [subagent](../guides/subagent.md). Không tool nào khác tạo task; gọi Tasks mà không khai báo nhận `-32021`.
 
 ## Bảo mật listener local
 

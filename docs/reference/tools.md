@@ -170,8 +170,8 @@ When the answer is *ask*:
   for the timeout (default 120 s), a malformed answer, an
   untrusted workspace, a request that expired or whose generation changed while the dialog was open, all deny.
   A denied or late answer never reaches the host.
-* Simple prompts are a Quick Pick. A prompt with a diff, a plan or long arguments opens a detail panel (strict CSP, decided only
-  by the extension host) that shows the complete reviewed text; if that detail cannot be retrieved, is shortened or is larger
+* Every approval opens a page (strict CSP, decided only by the extension host) that shows the complete reviewed text; no Quick Pick
+  or notification comes first. If that text cannot be retrieved, is shortened or is larger
   than 512 KiB, the approval is denied rather than offered. Prompts are queued one at a time per window; the sidebar and
   Control Center count the ones waiting.
 * The final fence is unchanged: the host runs a call only for the window, workspace identity and generation it holds, and a
@@ -194,7 +194,7 @@ Integration is not used: PowerShell integration reports exit code 1 for every fa
 nothing, whereas the managed process gives the true exit status, captured output and a killable process tree on every
 platform. The environment is an allow-list (credentials such as `*_KEY`/`*_TOKEN` are not inherited) and output is masked for
 known token shapes and for the values of secret-looking variables of the editor process. Output keeps the first 224 KiB and last
-32 KiB. `shell` (`auto` default, `embedded`, `native`) selects the engine; `auto` and `embedded` run the bundled bash engine in an isolated worker process (`docs/development/shell-engine.md`); the rule is shown in the approval prompt and is part of the approved arguments. `outputMode` (`auto`, `raw`, `optimized`) and `maxOutputTokens` condense only the returned text of simple, recognised commands, never the run, the exit status or the terminal; the condensed text of a failed run keeps the lines that state the error, up to a limit; piped, compound, structured, binary and truncated output is returned unchanged and the result's `output` object records what was applied. After a remote disconnect the outcome of a running command is unknown and recorded as interrupted, never as success or
+32 KiB. `shell` (`auto` default, `embedded`, `native`) selects the engine; `auto` and `embedded` run the bundled bash engine in an isolated worker process (`docs/development/shell-engine.md`), `native` the platform shell, which `auto` uses only on a host without the engine; the rule is shown in the approval prompt and is part of the approved arguments. `outputMode` (`auto`, `raw`, `optimized`) and `maxOutputTokens` condense only the returned text of simple, recognised commands, never the run, the exit status or the terminal; the condensed text of a failed run keeps the lines that state the error, up to a limit; piped, compound, structured, binary and truncated output is returned unchanged and the result's `output` object records what was applied. After a remote disconnect the outcome of a running command is unknown and recorded as interrupted, never as success or
 replayed. On Windows the whole tree is killed with `taskkill /T /F` and then verified (the tree is listed before the kill and every member, matched by pid and creation time, must be gone; survivors are killed again, never anything that is not a descendant, and a root that has already ended is never killed by its pid, which another process may have by then); on Unix the process group is sent `SIGKILL` and probed until it no longer exists. The result says `termination.outcome`: `gone`, `survivors` or `unknown` (also when something still holds the command's output open), and a cancellation is `confirmed` only for `gone`. With `shell: native`, cmd.exe would run only the first line of a command, so a command with several lines is refused there. With `session`, exported variables and the working directory stay for the next call: `cwd` moves the session, and without it the approval says that the command runs in the session's current directory.
 
 ## Known limits
@@ -203,8 +203,8 @@ replayed. On Windows the whole tree is killed with `taskkill /T /F` and then ver
 * No OS sandbox: an approved command has the user's privileges.
 * `find_references` always includes the declaration (the provider command offers no switch).
 * The approval prompt is verified by unit tests and the gateway policy tests with a window double, and in a real editor the
-  Quick Pick and the detail tab are clicked by `integration-tests/visual/operations.mjs` (Deny, and a forged page message that
-  decides nothing); the production host suites answer through a non-production hook.
+  approval page itself is used by `integration-tests/visual/{operations,approvals}.mjs` (Deny, Escape, closing the page, and a forged
+  page message that decides nothing); the production host suites answer through a non-production hook.
 * Remote-SSH was not available for verification; Remote-WSL (VS Code + Debian) ran every tool through the bridge and passed.
 
 Debug tools use only `vscode.debug` and `DebugSession.customRequest`; there is no route through editor internals. Sessions CodeMCP started end when the active workspace changes; the user's own sessions are never stopped by that. Adapter support differs by language: the extension-host suite proves launch, breakpoint, stack, variables, evaluate, stepping, adoption and termination against a Debug Adapter Protocol fixture, not against every real adapter.
@@ -230,7 +230,7 @@ Arguments of `subagent_start`:
 | --- | --- |
 | `task` | required; sent to the model. The owner must be able to read all of it, so a task longer than 4000 characters (with the text of its agent definition) is refused |
 | `title` | up to 80 characters, shown to the owner; never derived from the task |
-| `workload` | `light`, `coding` (default), `reasoning` or `multimodal`: picks the owner's list of models |
+| `workload` | `light`, `coding` (default), `reasoning` or `multimodal`: picks the owner's list of models. `multimodal` only picks a list: a subagent cannot see images |
 | `model`, `effort` | choose directly: `endpoint/model`, or a model id that only one endpoint has |
 | `scopes` | a subset of `read`, `write`, `execute`, `network`; default `["read"]`; never `control`. More than the owner's ceiling is refused |
 | `policy` | `tools.allow` / `tools.deny` (tool names) and `paths.read` / `paths.write` / `paths.deny` (gitignore-style globs relative to the workspace root; deny always wins), with `paths.roots` [per folder](../concepts/multi-root.md#subagents-per-folder-paths) |
@@ -249,8 +249,8 @@ that declared the MCP Tasks extension also gets a task handle from `subagent_sta
 
 ## Revisions, incremental context and resource references
 
-- `skill_list` and `skill_read` carry the SKILL.md revision; `skill_read` with an older `expectedRevision` still answers but sets `outdated`. Precedence is unchanged: project roots before personal, `.github` before `.claude` before `.agents`, the hidden copies listed in `shadows`.
-- `memory_update` and `memory_delete` take `expectedRevision`; a stale revision is a `Conflict` and changes nothing.
+- `skill_list` and `skill_read` carry the SKILL.md revision; `skill_read` with an older `expectedRevision` still answers but sets `outdated`. Within one root the order is `.cm`, `.github`, `.claude`, `.agents`, then the personal directories; roots never hide each other's skills. The hidden copies are listed in `shadows`.
+- `memory_update` and `memory_delete` take an optional `expectedRevision`; a stale revision is a `Conflict` and changes nothing.
 - `project_context` sources carry a `digest` and the answer a `revision`. `mode: "manifest"` returns digests only; `mode: "delta"` with the digests held in `known` returns only the sources whose digest differs and lists the rest in `unchanged`, and in `emptied` those that have no content any more. Editor and diagnostics sources are never cached, so unsaved buffers show up in the next delta.
 - `wait` waits for what `action` names, at most 25 seconds per call; an answer that is not final names the next call in `next`. Subagents cannot use it.
   - `approval` (`approvalId`): the owner's decision on a call of yours that returned `pending_approval`, and its result; without an id it lists your open approvals. See [Waiting for an approval](../guides/permissions-and-operations.md#waiting-for-an-approval).

@@ -112,7 +112,7 @@ The documentation index is [English](docs/README.md) · [Tiếng Việt](docs/vi
 
 - Subagent runs are kept in memory: a gateway restart forgets them and their results ([Subagent](docs/guides/subagent.md)).
 - The gateway and the single active workspace are per host machine: a local window and a WSL window each have their own.
-- Packages are unsigned. macOS, ARM64, Remote - SSH and Dev Containers were not tested.
+- Packages are unsigned. macOS (Apple silicon) is tested only on a CI runner; Remote - SSH and Dev Containers were not tested.
 - The OpenAI tunnel was verified against a local control-plane double, and a Named Tunnel against a mock Cloudflare Edge
   ([compatibility](docs/development/compatibility.md)).
 

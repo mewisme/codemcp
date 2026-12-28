@@ -41,7 +41,7 @@ Việc chuyển sang cửa sổ khác sẽ hỏi trước và nêu tên những 
 
 ## Deactivate và dừng công việc
 
-Giải phóng lease không âm thầm giết công việc. `coordinator.deactivate` bị từ chối nếu còn process, test, debug, browser session hoặc effectful call thuộc MCP. Trang **Operations** và lệnh Deactivate liệt kê chúng cùng caller, thời gian, trạng thái và khả năng dừng.
+Giải phóng lease không âm thầm giết công việc. `coordinator.deactivate` bị từ chối nếu còn process, test, debug, browser session, kernel và cell `execute` hoặc effectful call thuộc MCP. Trang **Operations** và lệnh Deactivate liệt kê chúng cùng caller, thời gian, trạng thái và khả năng dừng.
 
 **Stop eligible & Deactivate** sẽ chặn tiếp nhận effectful call mới, dừng những tác vụ có thể dừng, đợi owner xác nhận rồi mới giải phóng lease. Thao tác có kết quả `unknown` không bị tự xóa. Xem [Quyền và thao tác](../guides/permissions-and-operations.md) để biết failure matrix và state machine.
 

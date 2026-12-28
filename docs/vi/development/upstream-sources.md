@@ -15,6 +15,16 @@ reference_only:
     license: MIT
     copyright: ["Mario Zechner", "Can Bölük", "Stencil Labs, Inc."]
     note: other upstream packages were audited read-only; nothing else is incorporated
+  - repository: Pedrvisk/camoufox-rust
+    commit: 933ae2e8ba7a00e254b4d4075eb0e85a527289fc
+    license: MPL-2.0
+    copyright: ["Pedro"]
+    note: read-only reference for the Juggler pipe handshake; crates/camoufox is original code and no source was copied
+  - repository: jo-inc/camofox-browser
+    commit: unpinned
+    license: MIT
+    copyright: ["jo-inc"]
+    note: read-only reference for the browser tool contracts; the tools are rewritten and no source was copied
 # The change journal and drafts, the parse cache and stored command output were designed after reading the same project's
 # selective-commit attribution, `crates/ast/src/parse_cache.rs` and output-sink code (MIT). They are written for this codebase
 # (ast-grep documents, the host editor adapter, the alternate-index commit engine); no upstream source was copied for them.
@@ -87,4 +97,32 @@ incorporated:
     license: MIT
     license_file: crates/shell-engine/NOTICE
     changes: "the output filters of the shell-output minimizer (declarative defs in src/minimizer/defs and the pytest state machine) as ported by oh-my-pi; the extension calls it through the native module (minimize_output) on the finished output of every shell, never inside the engine; the BUSL-1.1 engine/ and proxy/ directories of rtk are not used"
+  - upstream: reui (keenthemes/reui)
+    release: "shadcn registry snapshot of 2026-12-15"
+    paths: ["registry item timeline, free primitive (reui.io/r)"]
+    codemcp_path: extensions/codemcp/src/components/registry/reui/
+    license: MIT
+    license_file: extensions/codemcp/src/components/registry/reui/LICENSE
+    changes: "the viewport (max-sm) rule of the date label is dropped because the page lays out by container width"
+  - upstream: LocalMode (LocalMode-AI/LocalMode)
+    release: "shadcn registry snapshot of 2026-12-15"
+    paths: ["registry item ui/conversation/system-notice-banner (localmode.ai/r)"]
+    codemcp_path: extensions/codemcp/src/components/registry/localmode/
+    license: MIT
+    license_file: extensions/codemcp/src/components/registry/localmode/LICENSE
+    changes: "rewritten around host-supplied icon and tone: the local-first notice kinds, lucide icons, built-in English copy, the dismiss button and its shadcn Button import are removed; theme tokens replace fixed amber colours"
+  - upstream: Dice UI (sadmann7/diceui)
+    release: "shadcn registry snapshot of 2026-12-15"
+    paths: ["registry items faceted and data-table (diceui.com/r)"]
+    codemcp_path: extensions/codemcp/src/components/data-table/
+    license: MIT
+    license_file: extensions/codemcp/src/components/registry/diceui/LICENSE
+    changes: "faceted is src/components/ui/faceted.tsx; the @base-ui utilities are replaced by src/lib/headless.ts; texts go through t(); the table state lives in the component instead of the URL; date, number and range filters are left out"
+  - upstream: tree-sitter-elisp (Wilfred Hughes)
+    release: "crate 1.7.2, as locked in Cargo.lock"
+    paths: ["grammar compiled to a wasm module"]
+    codemcp_path: crates/ast/tests/fixtures/elisp/
+    license: MIT
+    license_file: crates/ast/tests/fixtures/elisp/LICENSE
+    changes: "test fixture only, never shipped"
 ```
