@@ -284,9 +284,9 @@ export function guardEditor(inner: EditorApi, g: PathGuard): EditorApi {
       await g.require("read", uri);
       return keep(await inner.definitions(uri, line, column));
     },
-    async references(uri, line, column, includeDeclaration) {
+    async references(uri, line, column) {
       await g.require("read", uri);
-      return keep(await inner.references(uri, line, column, includeDeclaration));
+      return keep(await inner.references(uri, line, column));
     },
     async implementations(uri, line, column) {
       await g.require("read", uri);

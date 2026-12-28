@@ -184,6 +184,29 @@ describe("read tools", () => {
     expect(sc(await run("search_text", { query: "answer", maxResults: 1 }))).toMatchObject({ truncated: true });
   });
 
+  it("search_text refuses a literal query of several lines instead of finding nothing", async () => {
+    for (const query of ["answer = 42;\nconsole", "answer\r\n"]) {
+      await expect(run("search_text", { query, glob: "src/main.ts" })).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("one line at a time") });
+    }
+  });
+
+  it("find_references leaves the declaration out unless it is asked for", async () => {
+    const declaration = { uri: `${uriOf(a)}/src/main.ts`, line: 1, column: 14 };
+    editor.defs = [declaration];
+    editor.refs = [declaration, { ...declaration, line: 2, column: 13 }];
+    const at = { path: "src/main.ts", line: 2, column: 13 };
+    expect(sc(await run("find_references", at))).toMatchObject({ count: 1, locations: [{ path: "src/main.ts", line: 2, column: 13 }] });
+    expect(sc(await run("find_references", { ...at, includeDeclaration: false }))["count"]).toBe(1);
+    expect(sc(await run("find_references", { ...at, includeDeclaration: true }))["count"]).toBe(2);
+  });
+
+  it("get_diagnostics finds a file named in another case only where case does not count", async () => {
+    editor.diagnosticsList = [{ uri: `${uriOf(a)}/src/main.ts`, line: 1, column: 1, severity: "error", message: "boom" }];
+    const count = async (caseInsensitive: boolean) => sc(await CATALOG["get_diagnostics"]!.run({ path: "SRC/Main.ts" }, { ...ctx(), files: { ...files, caseInsensitive } }, env("get_diagnostics", "read", {})))["count"];
+    expect(await count(true)).toBe(1);
+    expect(await count(false)).toBe(0);
+  });
+
   it("search_text cuts a long line before a character that does not fit, not inside it", async () => {
     writeFileSync(join(a, "src", "long.txt"), `needle${"x".repeat(293)}\u{1f600}tail\n`);
     const matches = sc(await run("search_text", { query: "needle", glob: "src/long.txt" }))["matches"] as { text: string }[];

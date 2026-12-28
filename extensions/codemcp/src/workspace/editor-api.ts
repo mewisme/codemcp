@@ -164,7 +164,8 @@ export interface EditorApi {
   diagnostics(): DiagnosticItem[];
   workspaceSymbols(query: string): Promise<SymbolItem[]>;
   definitions(uri: string, line: number, column: number): Promise<Loc[]>;
-  references(uri: string, line: number, column: number, includeDeclaration: boolean): Promise<Loc[]>;
+  /** The references to a symbol, its declaration included. */
+  references(uri: string, line: number, column: number): Promise<Loc[]>;
   /** Hierarchical outline from the document-symbol provider; empty when no provider answers. */
   documentSymbols(uri: string): Promise<OutlineItem[]>;
   /** Hover text (plain markdown strings) at a position. */

@@ -287,7 +287,7 @@ async function contextAt(c: ToolCtx, env: ExecutionEnvelope, root: number, targe
     })(),
     (async () => {
       if (column === undefined) return;
-      const found = await part("references", out.missing, c.signal, () => c.editor.references(target.uri, line, column, false));
+      const found = await part("references", out.missing, c.signal, () => c.editor.references(target.uri, line, column));
       if (found) out.references = locate(found, 20);
     })(),
   ]);
@@ -311,11 +311,16 @@ function describe(c: ToolCtx, item: DiagnosticItem, root: number, path: string):
   return { root, path, line: item.line, column: item.column, endLine: item.endLine, endColumn: item.endColumn, severity: item.severity, message: item.message, source: item.source, code: item.code, ...(related.length > 0 ? { relatedInformation: related } : {}) };
 }
 
+/** Whether two workspace paths name one file: a caller may write a name in another case than the editor where case does not count. */
+export function samePath(files: { caseInsensitive: boolean }, a: string, b: string): boolean {
+  return a === b || (files.caseInsensitive && a.toLowerCase() === b.toLowerCase());
+}
+
 /** The diagnostics of one file as the editor reports them now, sanitized like stored ones. */
 function currentDiagnostics(c: ToolCtx, root: number, path: string): DiagnosticItem[] {
   return c.editor.diagnostics().flatMap((d) => {
     const at = relativeToRoot(c.roots, d.uri, root);
-    return at && at.root === root && at.path === path ? [sanitized(d, path)] : [];
+    return at && at.root === root && samePath(c.files, at.path, path) ? [sanitized(d, path)] : [];
   });
 }
 

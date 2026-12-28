@@ -235,10 +235,9 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
       return (r ?? []).map(toLoc);
     },
 
-    async references(uri, line, column, includeDeclaration) {
+    async references(uri, line, column) {
       const pos = new vscode.Position(line - 1, column - 1);
       const r = await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeReferenceProvider", vscode.Uri.parse(uri), pos);
-      void includeDeclaration; // the provider command always includes the declaration; callers may filter
       return (r ?? []).map(toLoc);
     },
 

@@ -161,6 +161,12 @@ describe("problem_trace", () => {
     expect(none["code"]).toBeDefined();
   });
 
+  it("finds the diagnostic of a file named in another case where case does not count", async (test) => {
+    if (!nodeFileAccess(open).caseInsensitive) return test.skip();
+    editor.diagnosticsList = [diagnostic()];
+    expect((await trace({ path: "SRC/A.ts", line: 2 }))["problem"]).toMatchObject({ severity: "error", line: 2 });
+  });
+
   it("traces a pasted stack trace to the workspace frame", async () => {
     const { ids, prompt } = await capture({ kind: "text", text: `TypeError: boom\n    at g (node:internal/x:1:1)\n    at f (${join(work, "src", "a.ts")}:3:3)` });
     expect(prompt).toContain("Fix this runtime error");

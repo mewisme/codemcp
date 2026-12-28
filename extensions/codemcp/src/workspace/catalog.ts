@@ -27,7 +27,7 @@ import { artifactRead, type ArtifactStore } from "./artifacts.js";
 import { NO_LOG, type ExecLogStore } from "./exec-log.js";
 import { changesList, type ChangeJournal } from "./changes.js";
 import { gitDraft, type GitDraftStore } from "./drafts.js";
-import { problemTrace, type ProblemStore } from "./problems.js";
+import { problemTrace, samePath, type ProblemStore } from "./problems.js";
 import { discoverSkills, readSkill } from "./skills.js";
 import { selectSkills, type EffectiveContext } from "./capabilities/effective.js";
 import { planEdits, type TextEdit } from "./textedit.js";
@@ -153,6 +153,8 @@ async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
   const root = c.roots[rootIndex(a)];
   if (!root) throw new ProtocolError("InvalidRequest", "no such workspace root");
   const query = str(a, "query") ?? "";
+  // An empty answer to a literal of several lines would read as proof that the text is nowhere.
+  if (!bool(a, "regex") && /[\r\n]/.test(query)) throw new ProtocolError("InvalidRequest", "search_text matches one line at a time, so a query with a line break finds nothing; search for one of its lines");
   const flags = bool(a, "caseSensitive") ? "g" : "gi";
   // Literal queries use an escaped (therefore linear-time) JavaScript expression. User regular expressions run in the native
   // linear-time engine: a backtracking engine on caller-supplied patterns could freeze the whole extension host.
@@ -234,7 +236,7 @@ async function getDiagnostics(a: Args, c: ToolCtx): Promise<ToolResult> {
     // A named root without a path narrows to that folder; a path names one file of one folder.
     if (only !== undefined) {
       const at = relativeToRoot(c.roots, d.uri, only.rootIndex);
-      if (at?.root !== only.rootIndex || at.path !== only.rel) continue;
+      if (at?.root !== only.rootIndex || !samePath(c.files, at.path, only.rel)) continue;
     } else if (named !== undefined && rel.root !== named) continue;
     const related = (d.related ?? []).flatMap((r) => {
       const at = relativeToRoot(c.roots, r.uri, named);
@@ -256,11 +258,20 @@ async function findSymbols(a: Args, c: ToolCtx): Promise<ToolResult> {
   return result({ count: Math.min(items.length, max), truncated: items.length > max, symbols: items.slice(0, max) });
 }
 
+/** The references to a symbol. The editor's command always counts the declaration in; without `declaration` its places are taken out. */
+async function references(editor: EditorApi, uri: string, line: number, column: number, declaration: boolean): Promise<Loc[]> {
+  const found = await editor.references(uri, line, column);
+  if (declaration || found.length === 0) return found;
+  const place = (l: Loc): string => `${l.line}:${l.column}:${l.uri}`;
+  const declared = new Set((await editor.definitions(uri, line, column)).map(place));
+  return found.filter((l) => !declared.has(place(l)));
+}
+
 async function atPosition(a: Args, c: ToolCtx, kind: "def" | "ref" | "impl"): Promise<ToolResult> {
   const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
   const line = num(a, "line", 1);
   const column = num(a, "column", 1);
-  const locs = kind === "def" ? await c.editor.definitions(t.uri, line, column) : kind === "impl" ? await c.editor.implementations(t.uri, line, column) : await c.editor.references(t.uri, line, column, bool(a, "includeDeclaration"));
+  const locs = kind === "def" ? await c.editor.definitions(t.uri, line, column) : kind === "impl" ? await c.editor.implementations(t.uri, line, column) : await references(c.editor, t.uri, line, column, bool(a, "includeDeclaration"));
   const { items, outside } = relLocs(c.roots, locs, typeof a["root"] === "number" ? a["root"] : undefined);
   const max = num(a, "maxResults", 200);
   return result({ count: Math.min(items.length, max), truncated: items.length > max, outsideWorkspace: outside, locations: items.slice(0, max) });
