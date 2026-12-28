@@ -7,7 +7,7 @@ import { askInput, confirmPick, pickItem } from "./flow-vscode.js";
 import { decisionHtml } from "./decision-page.js";
 import { openThemedPage } from "./approval-vscode.js";
 import { PLAN_LATEST_SCHEME, PlanFileSystem, PlanLatestContent, planUri } from "./plan-fs.js";
-import { PLAN_SCHEME, PlanDocuments, planIdOfPath } from "./plan-documents.js";
+import { PLAN_SCHEME, PlanConflict, PlanDocuments, planIdOfPath } from "./plan-documents.js";
 import { archivePlan, choosePlan, commentPlan, copyImplementPrompt, deletePlan, endSession, lockDecision, rejectPlan, resolveComment, type PlansFlowDeps, type PlansFlowUi } from "./plans-flow.js";
 import { PlanReviews, reviewView, type ReviewUi } from "./plans-review.js";
 import type { PlanSummary } from "./plans.js";
@@ -72,17 +72,41 @@ export function registerPlans(context: vscode.ExtensionContext, d: PlansDeps): v
   const cmd = (id: string, what: string, run: (arg: unknown) => Promise<void>): vscode.Disposable => vscode.commands.registerCommand(`codemcp.plans.${id}`, (arg?: unknown) => guard(what, () => run(arg))());
 
   /** A failed save: offer to compare with the latest revision or to reload it. The buffer was not touched. */
-  const conflict = (planId: string): void => {
-    void vscode.window.showErrorMessage(t("ui.plans_vscode.the_plan_changed_since_you_opened_it_your_edits_are_kept"), t("ui.plans_vscode.compare_or_reload")).then((pick) => {
-      if (pick !== undefined) void vscode.commands.executeCommand("codemcp.plans.resolveConflict", planId);
+  const conflict = (e: PlanConflict): void => {
+    const why = e.loadedRevision === undefined ? t("ui.plan_fs.your_edits_are_based_on_an_unknown_revision") : t("ui.plans_vscode.the_plan_changed_since_you_opened_it_your_edits_are_kept");
+    void vscode.window.showErrorMessage(why, t("ui.plans_vscode.compare_or_reload")).then((pick) => {
+      if (pick !== undefined) void vscode.commands.executeCommand("codemcp.plans.resolveConflict", e.planId);
     });
   };
   const fs = new PlanFileSystem(docs, conflict);
 
   const edit = async (arg: unknown): Promise<void> => {
-    const planId = await choosePlan(flow, word(arg), () => true, t("ui.plans_vscode.edit_which_plan"));
+    const planId = await choosePlan(flow, word(arg), (p) => !p.archived, t("ui.plans_vscode.edit_which_plan"));
     if (planId === undefined) return;
     await vscode.window.showTextDocument(planUri(planId), { preview: false });
+  };
+
+  /** The person's explicit choice after a comparison: their text becomes the next revision after the one they compared it with. */
+  const saveOnTop = async (planId: string): Promise<void> => {
+    const revision = docs.comparedRevision(planId);
+    if (revision === undefined) return;
+    if (!(await confirmPick(t("ui.plans_vscode.save_your_text_over_revision", { revision }), t("ui.plans_vscode.your_text_replaces_the_latest_revision_which_stays_in_the_history"), t("ui.plans_vscode.save_my_text")))) return;
+    const uri = planUri(planId);
+    const doc = await vscode.workspace.openTextDocument(uri);
+    const text = doc.getText();
+    try {
+      await docs.writeOnCompared(planId, text);
+    } catch (e) {
+      if (!(e instanceof PlanConflict)) throw e;
+      conflict(e);
+      return;
+    }
+    // The store has the text now: the editor takes it back as saved, unless something more was typed meanwhile.
+    if (doc.getText() === text) {
+      await vscode.window.showTextDocument(uri, { preview: false });
+      await vscode.commands.executeCommand("workbench.action.files.revert", uri);
+    }
+    await d.refresh().catch(() => undefined);
   };
 
   const resolveConflict = async (arg: unknown): Promise<void> => {
@@ -91,14 +115,20 @@ export function registerPlans(context: vscode.ExtensionContext, d: PlansDeps): v
     if (planId === undefined || uri === undefined) return;
     const compare = t("ui.plans_vscode.compare_with_the_latest_revision");
     const reload = t("ui.plans_vscode.reload_the_latest_revision_and_discard_my_edits");
-    const choice = await vscode.window.showQuickPick([{ label: compare, id: "compare" }, { label: reload, id: "reload" }], { title: t("ui.plans_vscode.the_plan_changed_since_you_opened_it"), placeHolder: t("ui.plans_vscode.your_edits_stay_in_the_editor_until_you_choose_reload") });
+    const compared = docs.comparedRevision(planId);
+    // Saving on top is offered only for a revision the person has seen beside their text.
+    const save = compared === undefined ? [] : [{ label: t("ui.plans_vscode.save_my_text_on_top_of_revision", { revision: compared }), id: "save" }];
+    const choice = await vscode.window.showQuickPick([{ label: compare, id: "compare" }, ...save, { label: reload, id: "reload" }], { title: t("ui.plans_vscode.the_plan_changed_since_you_opened_it"), placeHolder: t("ui.plans_vscode.your_edits_stay_in_the_editor_until_you_choose_reload") });
     if (choice === undefined) return;
     if (choice.id === "compare") {
       const latest = await docs.latest(planId);
       const left = vscode.Uri.from({ scheme: PLAN_LATEST_SCHEME, path: uri.path, query: String(Date.now()) });
       await vscode.commands.executeCommand("vscode.diff", left, uri, t("ui.plans_vscode.latest_revision_vs_your_edit", { revision: latest.revision, id: planId }));
+      const button = t("ui.plans_vscode.save_my_text_on_top_of_revision", { revision: latest.revision });
+      if ((await vscode.window.showInformationMessage(t("ui.plans_vscode.compare_then_save_your_text_or_reload"), button)) === button) await saveOnTop(planId);
       return;
     }
+    if (choice.id === "save") { await saveOnTop(planId); return; }
     if (await confirmPick(t("ui.plans_vscode.discard_your_edits_and_reload"), t("ui.plans_vscode.the_editor_shows_the_latest_revision_again_what_you_typed_is_lost"), t("ui.plans_vscode.reload_the_latest_revision"))) {
       await vscode.window.showTextDocument(uri, { preview: false });
       await vscode.commands.executeCommand("workbench.action.files.revert", uri);

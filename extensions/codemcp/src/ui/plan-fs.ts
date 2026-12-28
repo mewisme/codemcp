@@ -1,7 +1,7 @@
 // The editor side of plan files (rules in plan-documents.ts): `codemcp-plan:/<planId>.md` is a FileSystemProvider over the plan
 // store, so a plan opens, edits and saves like any Markdown file. A save becomes a new revision only if the plan's head is still
 // the revision the editor loaded; otherwise the save fails, the buffer stays exactly as typed, and the error offers to compare
-// with the latest revision or to reload it. The store's compare-and-swap decides, not the file's modification time (the time and
+// with the latest revision (and then to save on top of it) or to reload it. The store's compare-and-swap decides, not the file's modification time (the time and
 // size `stat` reports only let the editor notice a newer revision before it tries).
 import * as vscode from "vscode";
 import { PLAN_SCHEME, PlanConflict, PlanMissing, pathOfPlan, planIdOfPath, type PlanDocuments } from "./plan-documents.js";
@@ -18,7 +18,7 @@ export class PlanFileSystem implements vscode.FileSystemProvider {
   private readonly changed = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
   readonly onDidChangeFile = this.changed.event;
 
-  constructor(private readonly docs: PlanDocuments, private readonly onConflict: (planId: string) => void) {}
+  constructor(private readonly docs: PlanDocuments, private readonly onConflict: (e: PlanConflict) => void) {}
 
   watch(): vscode.Disposable {
     return new vscode.Disposable(() => undefined);
@@ -68,8 +68,8 @@ export class PlanFileSystem implements vscode.FileSystemProvider {
       await this.docs.write(planId, new TextDecoder("utf-8").decode(content));
     } catch (e) {
       if (e instanceof PlanConflict) {
-        this.onConflict(planId);
-        throw vscode.FileSystemError.Unavailable(t("ui.plan_fs.the_plan_changed_since_you_opened_it_your_edits_are_kept_compare_or_reload"));
+        this.onConflict(e);
+        throw vscode.FileSystemError.Unavailable(e.loadedRevision === undefined ? t("ui.plan_fs.your_edits_are_based_on_an_unknown_revision") : t("ui.plan_fs.the_plan_changed_since_you_opened_it_your_edits_are_kept_compare_or_reload"));
       }
       this.fail(uri, e);
     }

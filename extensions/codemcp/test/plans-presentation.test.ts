@@ -56,6 +56,9 @@ describe("the Plans route", () => {
     expect(rows[0]!.go).toMatchObject({ action: "ui.plans.select", target: PLAN_A });
     expect(buttonsIn(p.blocks).filter((x) => x.action === "plans.review")).toEqual([expect.objectContaining({ target: PLAN_A, primary: true })]);
     expect(p.head?.buttons).toEqual([expect.objectContaining({ action: "plans.edit", target: PLAN_A })]);
+    // An archived plan refuses every edit, so none is offered.
+    const archived = pageOf("plans", state({ plans: [{ ...plans[0]!, archived: true }] }), { ...freshView(), selectedPlan: PLAN_A });
+    expect(archived.head?.buttons ?? []).toEqual([]);
   });
 
   it("without the plan store it says so honestly and offers diagnostics", () => {

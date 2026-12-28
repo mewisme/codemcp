@@ -5,7 +5,7 @@ import { workspaceIdentityHash } from "../src/workspace/plans.js";
 import { parseMarkdown, parseInline } from "../src/ui/markdown-lite.js";
 import { PLAN_A, PLAN_B, SHA, readJson, session, summary } from "./support/plans.js";
 
-function rig(over: { approved?: boolean; conflict?: boolean; answers?: { confirm?: boolean; input?: string | undefined } } = {}) {
+function rig(over: { approved?: boolean; conflict?: boolean; refusal?: string; noPlans?: boolean; answers?: { confirm?: boolean; input?: string | undefined } } = {}) {
   const calls: { target: string; method: string; args: Record<string, unknown> }[] = [];
   const said: string[] = [];
   const answers = { confirm: true, input: "text" as string | undefined, ...over.answers };
@@ -15,7 +15,7 @@ function rig(over: { approved?: boolean; conflict?: boolean; answers?: { confirm
     host: (_m, p) => {
       const method = String(p["method"]);
       calls.push({ target: "host", method, args: p["args"] as Record<string, unknown> });
-      if (over.conflict && method !== "read" && method !== "list") return Promise.reject(new ProtocolError("Conflict", "stale"));
+      if (over.conflict && method !== "read" && method !== "list") return Promise.reject(new ProtocolError("Conflict", over.refusal ?? "stale: head is revision 3"));
       if (method === "read") return Promise.resolve(readJson({ ledgerVersion: 7, summary: { approved } }));
       if (method === "list") return Promise.resolve({ plans: [summary({ planId: PLAN_A, status: "in_review" }), summary({ planId: PLAN_B, title: "Archived one", archived: true })] });
       if (method === "implement_prompt") return Promise.resolve({ prompt: "PROMPT" });
@@ -65,6 +65,14 @@ describe("plan commands act as the user and check what they were pointed at", ()
     const r = rig({ conflict: true });
     await lockDecision(r.d, `${PLAN_A}:d1`);
     expect(r.said.at(-1)).toMatch(/^warn:The plan changed meanwhile/);
+  });
+
+  it("an archived plan and a used-up limit are not reported as a change by someone else", async () => {
+    for (const refusal of ["the plan is archived; restore it first", "ledger version limit reached; archive or start a new plan", "the plan database is full; delete or purge plans first"]) {
+      const r = rig({ conflict: true, refusal });
+      await expect(lockDecision(r.d, `${PLAN_A}:d1`)).rejects.toThrow(refusal);
+      expect(r.said).toEqual([]);
+    }
   });
 
   it("comment and resolve go through the store as the user; an empty comment sends nothing", async () => {
@@ -168,6 +176,24 @@ describe("the Markdown preview never makes markup", () => {
     expect(parseInline("a `b` c")).toEqual([{ kind: "text", text: "a " }, { kind: "code", text: "b" }, { kind: "text", text: " c" }]);
   });
 
+  it("keeps underscores inside names and takes a fence with more than a language", () => {
+    expect(parseInline("see my_file_name.ts and a__b__c")).toEqual([{ kind: "text", text: "see my_file_name.ts and a__b__c" }]);
+    expect(parseInline("_a my_name b_ c")).toEqual([{ kind: "em", children: [{ kind: "text", text: "a my_name b" }] }, { kind: "text", text: " c" }]);
+    expect(parseMarkdown("```ts title=x\nconst a = 1;\n```\n# After C#\n## Closed ##").blocks).toEqual([
+      { kind: "code", lang: "ts", text: "const a = 1;" },
+      { kind: "heading", level: 1, inline: [{ kind: "text", text: "After C#" }] },
+      { kind: "heading", level: 2, inline: [{ kind: "text", text: "Closed" }] },
+    ]);
+    expect(parseMarkdown("```inline``` text").blocks).toMatchObject([{ kind: "paragraph" }]);
+  });
+
+  it("reads hostile long lines in a time that grows with their length only", () => {
+    const n = 200_000;
+    const lines = [`# a${" ".repeat(n)}b`, `# a${"#".repeat(n)}b`, "[".repeat(n), `${"[".repeat(n)}](x`, "![".repeat(n / 2), "*a ".repeat(n / 3), "**a ".repeat(n / 4), " _a_b".repeat(n / 5), "_".repeat(n), `- ${" ".repeat(n)}a\u2028`];
+    const start = performance.now();
+    for (const line of lines) parseMarkdown(line);
+    expect(performance.now() - start).toBeLessThan(3000);
+  });
   it("cuts a very long source for the preview and says so", () => {
     const r = parseMarkdown(Array.from({ length: 3500 }, (_, i) => `line ${i}\n`).join("\n"));
     expect(r.cut).toBe(true);

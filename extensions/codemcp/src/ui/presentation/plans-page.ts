@@ -294,10 +294,10 @@ function previewColumn(p: PlanSummary): Block[] {
   return [...planHeading(p), { t: "buttons", label: t("presentation.plans_page.plan_actions"), items: buttons }];
 }
 
-/** Open in editor, for the plan the page is about. */
+/** Open in editor, for the plan the page is about. An archived plan takes no new revision until it is restored, so it is not offered for editing. */
 export function plansHead(st: UiState, v: Pick<ViewState, "selectedPlan">): PageHead | undefined {
   const p = st.plans ? shownPlan(st.plans, v.selectedPlan).plan : undefined;
-  return p ? { buttons: [{ label: t("presentation.plans_page.open_in_editor"), icon: "go-to-file", action: "plans.edit", target: p.planId }] } : undefined;
+  return p && !p.archived ? { buttons: [{ label: t("presentation.plans_page.open_in_editor"), icon: "go-to-file", action: "plans.edit", target: p.planId }] } : undefined;
 }
 
 /** The Plans route. `v.selectedPlan` is set only while a plan the store listed is open. */

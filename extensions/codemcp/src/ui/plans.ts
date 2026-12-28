@@ -259,8 +259,11 @@ export async function loadPlanDetail(call: PlanCall, planId: string): Promise<Pl
 
 // ------------------------------------------------------------------------------------------------ small rules
 
-/** Whether an error is the store's compare-and-swap refusal ("the plan changed since ..."). */
-export const isConflict = (e: unknown): boolean => e instanceof ProtocolError && e.code === "Conflict";
+/**
+ * Whether an error is the store's compare-and-swap refusal: "stale: head is ..." or "the plan changed since ...". The store answers
+ * an archived plan and a used-up limit with the same code; reading the plan again does not help there, so they are not conflicts.
+ */
+export const isConflict = (e: unknown): boolean => e instanceof ProtocolError && e.code === "Conflict" && /^(?:stale: |the plan changed since )/.test(e.message);
 
 /** A session handle made short for display: enough to tell two rows apart, never the whole value. */
 export function maskHandle(handle: string): string {

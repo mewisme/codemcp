@@ -54,6 +54,32 @@ describe("plan files in the editor", () => {
     await expect(docs.write(PLAN_A, "x")).rejects.toBeInstanceOf(PlanConflict);
   });
 
+  it("a restored buffer saves only on top of the revision it was compared with", async () => {
+    const store = fakeStore();
+    const docs = new PlanDocuments(store.call);
+    // After a window reload the editor has the text, but nothing was read through this instance.
+    await expect(docs.write(PLAN_A, "# mine\n")).rejects.toMatchObject({ loadedRevision: undefined });
+    await expect(docs.writeOnCompared(PLAN_A, "# mine\n")).rejects.toBeInstanceOf(PlanConflict);
+    await docs.latest(PLAN_A);
+    store.agentWrites("# newer than the comparison\n");
+    await expect(docs.writeOnCompared(PLAN_A, "# mine\n")).rejects.toBeInstanceOf(PlanConflict);
+    expect(store.revision()).toBe(2);
+    await docs.latest(PLAN_A);
+    // Comparing alone does not let an ordinary save through.
+    await expect(docs.write(PLAN_A, "# mine\n")).rejects.toBeInstanceOf(PlanConflict);
+    expect(await docs.writeOnCompared(PLAN_A, "# mine\n")).toEqual({ revision: 3 });
+    expect(await docs.write(PLAN_A, "# mine, again\n")).toEqual({ revision: 4 });
+  });
+
+  it("saving an archived plan or past a limit gives the store's reason, not a conflict", async () => {
+    for (const reason of ["the plan is archived; restore it first", "revision limit reached; archive or start a new plan"]) {
+      const docs = new PlanDocuments((method) => (method === "user_edit" ? Promise.reject(new ProtocolError("Conflict", reason)) : fakeStore().call("read", {})));
+      await docs.read(PLAN_A);
+      await expect(docs.write(PLAN_A, "x")).rejects.toThrow(reason);
+      await expect(docs.write(PLAN_A, "x")).rejects.not.toBeInstanceOf(PlanConflict);
+    }
+  });
+
   it("stat reports the head revision's time and size so the editor notices a newer revision by itself", async () => {
     const store = fakeStore({ body: "héllo\n" });
     const docs = new PlanDocuments(store.call);

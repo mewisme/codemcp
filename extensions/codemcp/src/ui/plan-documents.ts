@@ -38,6 +38,8 @@ export interface PlanFileStat { size: number; mtime: number; ctime: number }
 export class PlanDocuments {
   /** The revision each open file was last read at: what a save is checked against. */
   private readonly loaded = new Map<string, number>();
+  /** The revision last shown beside each open file: what an explicit save on top of the latest revision is checked against. */
+  private readonly compared = new Map<string, number>();
 
   constructor(private readonly call: PlanCall) {}
 
@@ -67,9 +69,10 @@ export class PlanDocuments {
     return { text: r.body, revision: r.revision };
   }
 
-  /** The latest text without touching what the open buffer was loaded from (for a comparison). */
+  /** The latest text for a comparison. What the open buffer was loaded from stays as it is. */
   async latest(planId: string): Promise<{ text: string; revision: number }> {
     const r = await this.head(planId);
+    this.compared.set(planId, r.revision);
     return { text: r.body, revision: r.revision };
   }
 
@@ -78,20 +81,38 @@ export class PlanDocuments {
     return this.loaded.get(planId);
   }
 
+  /** The revision the buffer was last compared with, if it was. */
+  comparedRevision(planId: string): number | undefined {
+    return this.compared.get(planId);
+  }
+
   /** Forgets an open file (it was closed). */
   forget(planId: string): void {
     this.loaded.delete(planId);
+    this.compared.delete(planId);
   }
 
   /** Saves `text` as a new revision on top of the one the buffer was loaded from. A newer head is a `PlanConflict`; nothing is written then. */
-  async write(planId: string, text: string): Promise<{ revision: number }> {
-    const expected = this.loaded.get(planId);
+  write(planId: string, text: string): Promise<{ revision: number }> {
+    return this.save(planId, text, this.loaded.get(planId));
+  }
+
+  /**
+   * Saves `text` on top of the revision it was compared with, for a person who chose that (the only way on for a buffer the editor
+   * restored after a window reload, whose own revision is not known). A head that moved since the comparison is still a `PlanConflict`.
+   */
+  writeOnCompared(planId: string, text: string): Promise<{ revision: number }> {
+    return this.save(planId, text, this.compared.get(planId));
+  }
+
+  private async save(planId: string, text: string, expected: number | undefined): Promise<{ revision: number }> {
     if (expected === undefined) throw new PlanConflict(planId, undefined);
     try {
       const r = parsePlanRead(await this.call("user_edit", { planId, expectedRevision: expected, body: text }));
       if (!r) throw new Error("the plan store sent a revision this editor could not read");
       // The buffer now is that revision: the next save builds on it.
       this.loaded.set(planId, r.revision);
+      this.compared.delete(planId);
       return { revision: r.revision };
     } catch (e) {
       if (isConflict(e)) throw new PlanConflict(planId, expected);

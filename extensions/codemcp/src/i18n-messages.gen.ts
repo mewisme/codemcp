@@ -2605,6 +2605,7 @@ export interface Messages {
   "ui.approval_preview.exact_command": undefined;
   "ui.approval_preview.exact_edits_as_requested": undefined;
   "ui.approval_preview.exact_patch": undefined;
+  "ui.approval_preview.isolated_copy": undefined;
   "ui.approval_preview.not_reported_by_the_workspace_host": undefined;
   "ui.approval_preview.open_complete_patch_in_editor": undefined;
   "ui.approval_preview.open_diff": { count: Arg; diff: Arg; path: Arg };
@@ -3398,6 +3399,7 @@ export interface Messages {
   "ui.panels.turn_oauth_on": undefined;
   "ui.plan_fs.plans_are_created_and_deleted_in_the_control_center_and_by_agents": { path: Arg };
   "ui.plan_fs.the_plan_changed_since_you_opened_it_your_edits_are_kept_compare_or_reload": undefined;
+  "ui.plan_fs.your_edits_are_based_on_an_unknown_revision": undefined;
   "ui.plans_flow.approve_the_plan_first_the_prompt_names_the_approved_revision": undefined;
   "ui.plans_flow.archive_which_plan": undefined;
   "ui.plans_flow.choose_a_comment_on_the_plans_page": undefined;
@@ -3503,6 +3505,7 @@ export interface Messages {
   "ui.plans_vscode.archive_the_plan": undefined;
   "ui.plans_vscode.comment_on_the_plan": undefined;
   "ui.plans_vscode.compare_or_reload": undefined;
+  "ui.plans_vscode.compare_then_save_your_text_or_reload": undefined;
   "ui.plans_vscode.compare_with_the_latest_revision": undefined;
   "ui.plans_vscode.copy_the_implement_prompt": undefined;
   "ui.plans_vscode.delete_the_plan": undefined;
@@ -3521,11 +3524,15 @@ export interface Messages {
   "ui.plans_vscode.review_plan": { title: Arg };
   "ui.plans_vscode.review_the_plan": undefined;
   "ui.plans_vscode.review_which_plan": undefined;
+  "ui.plans_vscode.save_my_text": undefined;
+  "ui.plans_vscode.save_my_text_on_top_of_revision": { revision: Arg };
+  "ui.plans_vscode.save_your_text_over_revision": { revision: Arg };
   "ui.plans_vscode.send_the_plan_back": undefined;
   "ui.plans_vscode.the_editor_shows_the_latest_revision_again_what_you_typed_is_lost": undefined;
   "ui.plans_vscode.the_plan_changed_since_you_opened_it": undefined;
   "ui.plans_vscode.the_plan_changed_since_you_opened_it_your_edits_are_kept": undefined;
   "ui.plans_vscode.your_edits_stay_in_the_editor_until_you_choose_reload": undefined;
+  "ui.plans_vscode.your_text_replaces_the_latest_revision_which_stays_in_the_history": undefined;
   "ui.problems.activate": undefined;
   "ui.problems.copied": undefined;
   "ui.problems.copied_inactive": undefined;
