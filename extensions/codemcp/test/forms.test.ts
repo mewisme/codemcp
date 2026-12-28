@@ -116,10 +116,14 @@ describe("what a form shows", () => {
     expect(f.value).toBe(120);
     expect(f.invalid).toMatch(/not a number/);
   });
-  it("filters fields by words in the label, help or id", async () => {
+  it("names the fields whose label, help or id has the words, and keeps the form whole", async () => {
     const r = rig();
-    expect((await r.host.resolve("settings.camoufox", "network"))!.fields.map((f) => f.id)).toEqual(["browser.allowPrivateNetwork"]);
-    expect((await r.host.resolve("settings.camoufox", "zzzz"))!.fields).toEqual([]);
+    const whole = (await r.host.resolve("settings.camoufox"))!;
+    const found = (await r.host.resolve("settings.camoufox", "network"))!;
+    expect(whole.matches).toBeUndefined();
+    expect(found.matches).toEqual(["browser.allowPrivateNetwork"]);
+    expect((await r.host.resolve("settings.camoufox", "zzzz"))!.matches).toEqual([]);
+    expect({ ...found, matches: undefined }, "a search never cuts the form: drafts are compared with all of it").toEqual({ ...whole, matches: undefined });
   });
   it("blocks every save, and says why, while Workspace Trust is off", async () => {
     const r = rig();

@@ -24,7 +24,7 @@ export function FormBlock({ form, settings, bare }: { form: ResolvedForm; settin
   // Host snapshot ingestion is idempotent and preserves in-progress edits.
   const d = formsStore.ingest(form);
   const fid = `form-${form.formId}`.replace(/[^A-Za-z0-9_-]/g, "-");
-  const shown = form.fields.filter((f) => formsStore.visible(form, f));
+  const shown = formsStore.shown(form);
   const sections = sectionsForForm(form, shown);
   const dirty = formsStore.dirtyIds(form).length > 0;
   const editable = form.fields.some((f) => f.kind !== "readonly" && f.readonlyReason === undefined);

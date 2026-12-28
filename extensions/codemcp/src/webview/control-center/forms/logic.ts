@@ -116,6 +116,20 @@ export class FormsStore {
     return (this.drafts.get(form.formId)?.values[c.id] ?? c.value) === f.showWhen.equals;
   }
 
+  /**
+   * The fields to draw and to save. A search narrows them to its matches, but an edited field stays listed: an edit is never
+   * out of sight, so a save sends exactly what is on screen. A match is listed even when the field that turns it on is not.
+   */
+  shown(form: ResolvedForm): ResolvedField[] {
+    const matches = form.matches;
+    if (matches === undefined) return form.fields.filter((f) => this.visible(form, f));
+    return form.fields.filter((f) => {
+      const match = matches.includes(f.id);
+      if (!match && !this.dirtyField(form.formId, f)) return false;
+      return this.visible(form, f) || (match && f.showWhen !== undefined && !matches.includes(f.showWhen.field));
+    });
+  }
+
   /** What the page keeps in its saved state: the edited values and the revisions they started from. */
   snapshot(): SavedDrafts {
     const out: SavedDrafts = {};
@@ -209,7 +223,7 @@ export class FormsStore {
     const d = this.drafts.get(formId);
     const form = d?.server;
     if (!d || !form || d.pending || !form.canSave) return { kind: "idle" };
-    const shown = form.fields.filter((f) => this.visible(form, f));
+    const shown = this.shown(form);
     if (shown.some((f) => d.bad.has(f.id))) { d.formError = t("web.legacy.forms.fix_the_marked_fields_first"); this.emit(false); return { kind: "blocked" }; }
     const changes: FormSubmit["changes"] = {};
     for (const f of shown) {

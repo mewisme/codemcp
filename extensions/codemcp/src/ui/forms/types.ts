@@ -51,7 +51,10 @@ export interface ResolvedForm {
   description?: string;
   /** Opaque revision of the whole form (changes when any field's revision changes). */
   revision: string;
+  /** Every field of the form, also under a search: a draft is only ever compared with the whole form. */
   fields: ResolvedField[];
+  /** Under a search, the ids of the fields it matches; absent when nothing is searched for. */
+  matches?: string[];
   canSave: boolean;
   blockedReason?: string;
 }

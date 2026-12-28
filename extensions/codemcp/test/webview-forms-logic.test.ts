@@ -77,6 +77,38 @@ describe("visibility", () => {
   });
 });
 
+describe("a search", () => {
+  const fields = (): ResolvedField[] => [field("logs", { value: "x", rev: rev(1) }), field("network", { value: "p", rev: rev(2) }), field("other", { value: "q", rev: rev(3) })];
+
+  it("keeps the unsaved edits of the fields it does not match", () => {
+    const { s, f } = setup(fields());
+    s.setValue(f.formId, f.fields[0]!, "mine", "mine");
+    s.ingest({ ...f, matches: ["network"] });
+    expect(s.dirtyIds(f)).toEqual(["logs"]);
+    expect(s.hasUnsavedEdits()).toBe(true);
+    s.ingest(f);
+    expect(s.draftOf(f.formId).values).toEqual({ logs: "mine" });
+    expect(s.snapshot()["settings.test"]?.values).toEqual({ logs: "mine" });
+  });
+
+  it("lists its matches and the edited fields, and a save sends what is listed", () => {
+    const { s, f } = setup(fields());
+    s.setValue(f.formId, f.fields[0]!, "mine", "mine");
+    const found = { ...f, matches: ["network"] };
+    s.ingest(found);
+    expect(s.shown(found).map((x) => x.id)).toEqual(["logs", "network"]);
+    const out = s.prepareSubmit(f.formId, "all");
+    expect(out.kind === "submit" && Object.keys(out.message.changes)).toEqual(["logs"]);
+  });
+
+  it("lists a match whose switch is off and not listed", () => {
+    const { s, f } = setup([field("mode", { kind: "boolean", value: false }), field("dep", { value: "x", showWhen: { field: "mode", equals: true } })]);
+    expect(s.shown(f).map((x) => x.id)).toEqual(["mode"]);
+    expect(s.shown({ ...f, matches: ["dep"] }).map((x) => x.id)).toEqual(["dep"]);
+    expect(s.shown({ ...f, matches: ["mode", "dep"] }).map((x) => x.id)).toEqual(["mode"]);
+  });
+});
+
 describe("host refreshes and results", () => {
   it("clean fields follow the host, dirty fields stay and a changed one becomes a conflict", () => {
     const { s, f } = setup([field("a", { value: "x", rev: rev(1) }), field("b", { value: "p", rev: rev(2) })]);

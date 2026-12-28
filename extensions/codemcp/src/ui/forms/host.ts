@@ -83,18 +83,18 @@ export class FormHost {
     return { ...base, value: cur.value, rev: cur.rev, defaultValue: f.storage.default, origin: cur.origin, ...(cur.invalid !== undefined ? { invalid: cur.invalid } : {}), ...(reason !== undefined ? { readonlyReason: reason } : {}) };
   }
 
-  /** What the form shows now. `query` keeps only fields whose label, help or id mention it (case-insensitive). */
+  /** What the form shows now. `query` marks the fields whose label, help or id mention it (case-insensitive); the form stays whole. */
   async resolve(id: string, query = ""): Promise<ResolvedForm | undefined> {
     const form = FORM_BY_ID.get(id);
     if (!form) return undefined;
     const q = query.trim().toLowerCase();
-    const defs = fieldsOf(form).filter((f) => q === "" || `${f.label} ${f.help} ${f.id}`.toLowerCase().includes(q));
+    const defs = fieldsOf(form);
     const blocked = this.d.trusted() ? undefined : untrusted();
     const fields = await Promise.all(defs.map((f) => this.field(f, blocked)));
     const writable = fields.some((f) => f.kind !== "readonly" && f.readonlyReason === undefined);
     return {
       formId: form.id, schemaVersion: FORM_SCHEMA_VERSION, title: form.title, ...(form.description !== undefined ? { description: form.description } : {}),
-      revision: digest(fields.map((f) => f.rev)), fields, canSave: blocked === undefined && writable, ...(blocked !== undefined ? { blockedReason: blocked } : {}),
+      revision: digest(fields.map((f) => f.rev)), fields, ...(q !== "" ? { matches: defs.filter((f) => `${f.label} ${f.help} ${f.id}`.toLowerCase().includes(q)).map((f) => f.id) } : {}), canSave: blocked === undefined && writable, ...(blocked !== undefined ? { blockedReason: blocked } : {}),
     };
   }
 

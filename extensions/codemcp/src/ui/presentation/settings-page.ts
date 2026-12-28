@@ -26,7 +26,7 @@ export function settingsBlocks(query: string, forms: Forms, snapshot: Snapshot, 
   const groups: Group[] = [];
   for (const id of GROUPS) {
     const found = forms.get(id);
-    const form = found && found.fields.length > 0 ? found : undefined;
+    const form = found && (found.matches ?? found.fields).length > 0 ? found : undefined;
     const extra: Block[] = id === "settings.mcp" ? mode : id === "settings.general" && form && query === "" ? related(permissionMode) : id === "settings.connections" ? connections(query, forms, snapshot) : [];
     if (!form && extra.length === 0) continue;
     const title = id === "settings.terminal" ? t("presentation.settings_page.execution") : id === "settings.mcp" ? t("presentation.mcp_mode.mcp_tool_mode")
