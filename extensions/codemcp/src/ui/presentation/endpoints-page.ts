@@ -247,7 +247,6 @@ export function endpointsBlocks(st: UiState, view: EndpointsView): Block[] {
     blocks.push({ t: "banner", tone: "neutral", icon: st.endpointsError ? "warning" : "sync", title: st.endpointsError ? t("presentation.model_api_page.model_endpoints_unavailable") : t("common.checking"), ...(st.endpointsError ? { text: plain(st.endpointsError, 240) } : {}) });
     return blocks;
   }
-  if (st.endpointsError) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.endpoints_page.disconnected_showing_last_known"), text: plain(st.endpointsError, 240) });
   if (view.panel === "templates") return [...blocks, ...providerPanel(s, view)];
   const selected = s.endpoints.find((e) => e.id === view.id);
   blocks.push({ t: "text", small: true, text: secretNote() });

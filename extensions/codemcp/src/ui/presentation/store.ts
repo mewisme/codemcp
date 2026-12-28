@@ -28,6 +28,14 @@ export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts"
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
 export const CADENCE: Record<Topic, number> = { info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, tokens: 5000, authPolicy: 5000, subagent: 5000, subagentRuns: 3000, subagentRun: 3000, endpoints: 2000, runtimes: 3000, browserHub: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000, plans: 4000, planDetail: 3000, planSessions: 4000, capSnapshot: 5000, capTools: 15000, capItems: 15000 };
 
+/** Who answers for a topic: the attached gateway, or the workspace host, which has nothing to say in a window without a folder. */
+const SOURCE: Record<Topic, "gateway" | "host"> = {
+  info: "gateway", operations: "gateway", policy: "gateway", approvals: "gateway", oauth: "gateway", oauthGrants: "gateway", oauthClients: "gateway", tokens: "gateway", authPolicy: "gateway",
+  subagent: "gateway", subagentRuns: "gateway", subagentRun: "gateway", endpoints: "gateway", browserHub: "gateway", planSessions: "gateway", capSnapshot: "gateway", capTools: "gateway", capItems: "gateway",
+  telegram: "gateway", telegramAccounts: "gateway", telegramFeatures: "gateway", telegramNotifications: "gateway", telegramActivity: "gateway",
+  work: "host", changes: "host", capabilities: "host", trace: "host", skills: "host", memory: "host", runtimes: "host", logs: "host", plans: "host", planDetail: "host",
+};
+
 export interface StoreDeps {
   snapshot(): Snapshot;
   gateway(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -52,6 +60,8 @@ export interface StoreDeps {
 }
 
 const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof Error ? e.message : t("common.request_failed")));
+/** An answer that does not parse. The view that shows it already names the fact. */
+const unreadable = (): string => t("presentation.store.the_gateway_sent_an_answer");
 
 type Data = {
   info?: GatewayInfo; infoError?: string;
@@ -99,6 +109,8 @@ export class PresentationStore {
   private readonly applied = new Map<Topic, number>();
   private readonly waiting = new Map<Topic, number>();
   private readonly lastAsked = new Map<Topic, number>();
+  /** What a watcher made us ask in this very turn: a page that opens watches its topics and then fetches them, which is one question. */
+  private readonly justAsked = new Map<Topic, Promise<void>>();
   private readonly listeners = new Set<(changed: ReadonlySet<Topic | "snapshot">) => void>();
   private readonly watchers = new Map<symbol, Set<Topic>>();
   private timer: unknown;
@@ -171,6 +183,7 @@ export class PresentationStore {
     this.applied.set(topic, this.ticket.get(topic) ?? 0);
     this.waiting.delete(topic);
     this.lastAsked.delete(topic);
+    this.justAsked.delete(topic);
   }
 
   /** Something visible needs these topics now and while the returned handle lives. */
@@ -255,16 +268,25 @@ export class PresentationStore {
     if (topics.size === 0) return;
     const now = this.d.now();
     const due = [...topics].filter((item) => !this.waiting.has(item) && now - (this.lastAsked.get(item) ?? -Infinity) >= CADENCE[item]);
-    if (due.length > 0) void this.fetch(due).catch((e: unknown) => this.d.log(`view refresh failed: ${err(e)}`));
+    for (const item of due) {
+      const asked = this.announce(item);
+      asked.catch((e: unknown) => this.d.log(`view refresh failed: ${err(e)}`));
+      this.justAsked.set(item, asked);
+    }
+    if (due.length > 0) queueMicrotask(() => this.justAsked.clear());
     this.timer = this.d.setTimeout(() => { this.timer = undefined; this.kick(); }, 1000);
   }
 
   /**
-   * Asks for these topics now (a command just changed something, or a page opened), also when an answer is still awaited.
+   * Asks for these topics now (a command just changed something, or a page opened), also when an older answer is still awaited.
    * Each is announced when it arrives, so a topic whose source hangs does not hold back the others.
    */
   async fetch(topics: readonly Topic[]): Promise<void> {
-    await Promise.all(topics.map(async (item) => { if (await this.one(item)) this.emit(new Set<Topic | "snapshot">([item])); }));
+    await Promise.all(topics.map((item) => this.justAsked.get(item) ?? this.announce(item)));
+  }
+
+  private async announce(topic: Topic): Promise<void> {
+    if (await this.one(topic)) this.emit(new Set<Topic | "snapshot">([topic]));
   }
 
   /** Asks once; true when what the topic says changed. */
@@ -276,8 +298,7 @@ export class PresentationStore {
     this.ticket.set(topic, ticket);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "tokens" || topic === "authPolicy" || topic === "subagent" || topic === "subagentRuns" || topic === "subagentRun" || topic === "endpoints" || topic === "planSessions" || topic === "capSnapshot" || topic === "capTools" || topic === "capItems" || TELEGRAM_TOPICS.includes(topic);
-    if ((needsGateway && !attached) || (!needsGateway && !identity)) return false;
+    if (SOURCE[topic] === "gateway" ? !attached : !identity) return false;
     this.waiting.set(topic, ticket);
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -422,7 +443,7 @@ export class PresentationStore {
       case "approvals": return { gatewayApprovals: ((await this.d.gateway("approvals.pending", {}))["pending"] as GatewayApproval[] | undefined) ?? [] };
       case "oauth": {
         const status = parseOAuthStatus(await this.d.gateway("oauth.status", {}));
-        return status ? { oauth: status } : { oauthError: "the gateway sent an OAuth status this editor could not read" };
+        return status ? { oauth: status } : { oauthError: unreadable() };
       }
       case "oauthGrants": {
         let offset = this.oauthOffset;
@@ -433,27 +454,27 @@ export class PresentationStore {
           this.oauthOffset = offset;
           page = parseGrantPage(await this.d.gateway("oauth.grants", { offset, limit: PAGE_SIZE }), offset);
         }
-        return page ? { oauthGrants: page } : { oauthGrantsError: "the gateway sent a list of authorized clients this editor could not read" };
+        return page ? { oauthGrants: page } : { oauthGrantsError: unreadable() };
       }
       case "oauthClients": {
         const list = parseClientList(await this.d.gateway("oauth.clients", {}));
-        return list ? { oauthClients: list } : { oauthClientsError: "the gateway sent a list of OAuth clients this editor could not read" };
+        return list ? { oauthClients: list } : { oauthClientsError: unreadable() };
       }
       case "tokens": {
         const list = parseTokenList(await this.d.gateway("tokens.list", {}));
-        return list ? { tokens: list } : { tokensError: "the gateway sent a list of bearer tokens this editor could not read" };
+        return list ? { tokens: list } : { tokensError: unreadable() };
       }
       case "authPolicy": {
         const policy = parseAuthSnapshot(await this.d.gateway("auth.status", {}));
-        return policy ? { authPolicy: policy } : { authPolicyError: "the gateway sent an authentication policy this editor could not read" };
+        return policy ? { authPolicy: policy } : { authPolicyError: unreadable() };
       }
       case "subagent": {
         const status = parseSubagentStatus(await this.d.gateway("subagent.status", {}));
-        return status ? { subagent: status } : { subagentError: "the gateway sent a subagent status this editor could not read" };
+        return status ? { subagent: status } : { subagentError: unreadable() };
       }
       case "subagentRuns": {
         const runs = parseRuns(await this.d.gateway("subagent.runs", {}));
-        return runs ? { subagentRuns: runs } : { subagentRunsError: "the gateway sent a list of runs this editor could not read" };
+        return runs ? { subagentRuns: runs } : { subagentRunsError: unreadable() };
       }
       case "runtimes": {
         const host = (await this.d.host("inspect.runtimes", {})) as unknown as RuntimesFacts;
@@ -465,7 +486,7 @@ export class PresentationStore {
         // The engine facts come from this half (the gateway and the Asset Manager live here); a page that cannot read one still shows the other.
         const [profiles, sessions, status, local] = await Promise.all([this.d.gateway("profiles.list", {}), this.d.gateway("browser.sessions", {}), this.d.gateway("browser.status", {}).catch(() => undefined), this.d.localAssets?.().catch(() => undefined)]);
         const hub = parseHub(profiles, sessions, status as unknown as BrowserStatus | undefined, local?.assets.find((a) => a.id === "camoufox"));
-        return hub ? { browserHub: hub } : { browserHubError: "the gateway sent browser profiles or sessions this editor could not read" };
+        return hub ? { browserHub: hub } : { browserHubError: unreadable() };
       }
       case "logs": {
         const r = await this.d.host("inspect.logs", {});
@@ -486,7 +507,7 @@ export class PresentationStore {
       }
       case "plans": {
         const list = parsePlanList(await this.d.host("plans.call", { identity, method: "list", args: { includeArchived: true, limit: 200 } }));
-        return list ? { plans: list } : { plansError: "the plan store sent a list of plans this editor could not read" };
+        return list ? { plans: list } : { plansError: t("ui.runtimes_flow.the_workspace_host_sent_an_answer") };
       }
       case "planDetail": {
         const id = this.planSelected;
@@ -495,29 +516,29 @@ export class PresentationStore {
       }
       case "planSessions": {
         const list = parseSessions(await this.d.gateway("plansession.list", {}));
-        return list ? { planSessions: list } : { planSessionsError: "the gateway sent a list of Plan Mode sessions this editor could not read" };
+        return list ? { planSessions: list } : { planSessionsError: unreadable() };
       }
       case "capSnapshot": {
         const snapshot = parseSnapshot(await this.d.gateway("capabilities.snapshot", {}));
-        return snapshot ? { capSnapshot: snapshot } : { capSnapshotError: "the gateway sent a capability snapshot this editor could not read" };
+        return snapshot ? { capSnapshot: snapshot } : { capSnapshotError: unreadable() };
       }
       case "capTools": {
         const tools = await readTools(this.d.gateway);
-        return tools ? { capTools: tools } : { capToolsError: "the gateway sent a list of tools this editor could not read" };
+        return tools ? { capTools: tools } : { capToolsError: unreadable() };
       }
       case "capItems": {
         const items = parseItems(await this.d.gateway("capabilities.items", {}));
-        return items ? { capItems: items } : { capItemsError: "the gateway sent a list of prompts and resources this editor could not read" };
+        return items ? { capItems: items } : { capItemsError: unreadable() };
       }
       case "endpoints": {
         const list = parseEndpoints(await this.d.gateway("model.endpoint.list", {}));
-        return list ? { endpoints: list } : { endpointsError: "the gateway sent a list of model endpoints this editor could not read" };
+        return list ? { endpoints: list } : { endpointsError: unreadable() };
       }
       case "subagentRun": {
         const id = this.runSelected;
         if (id === undefined) return {};
         const run = parseRunDetail(await this.d.gateway("subagent.run", { runId: id }));
-        return run ? { subagentRun: run } : { subagentRunError: "the gateway sent a run this editor could not read" };
+        return run ? { subagentRun: run } : { subagentRunError: unreadable() };
       }
     }
   }

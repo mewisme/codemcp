@@ -1262,7 +1262,6 @@ export interface Messages {
   "presentation.endpoints_page.create_a_profile_from_it": undefined;
   "presentation.endpoints_page.custom_gateways": undefined;
   "presentation.endpoints_page.delete_them_again": undefined;
-  "presentation.endpoints_page.disconnected_showing_last_known": undefined;
   "presentation.endpoints_page.edit_gateway": undefined;
   "presentation.endpoints_page.edit_model": undefined;
   "presentation.endpoints_page.edit_profile": undefined;
@@ -2087,6 +2086,7 @@ export interface Messages {
   "presentation.sidebar.operations_are": { count: number };
   "presentation.sidebar.operations_have_an_unknown_outcome": { count: number };
   "presentation.sidebar.running_deactivate": { blockPart: Arg; runningPart: Arg };
+  "presentation.store.the_gateway_sent_an_answer": undefined;
   "presentation.subagent_page.add_model_endpoint": undefined;
   "presentation.subagent_page.back_to_runs": undefined;
   "presentation.subagent_page.choose_another_filter": undefined;

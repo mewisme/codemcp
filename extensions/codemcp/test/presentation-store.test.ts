@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTIONS, ACTION_IDS, ROUTES } from "../src/ui/presentation/actions.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { CADENCE, PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
+import { endpointsBlocks } from "../src/ui/presentation/endpoints-page.js";
 import type { Snapshot } from "../src/ui/status.js";
+import { ENDPOINTS } from "./support/model-api.js";
 import { DETAIL, RUN, STATUS as SUBAGENT } from "./support/subagent.js";
 import { NOW, operation, policy, snap } from "./support/ui-state.js";
 
@@ -50,7 +52,7 @@ describe("webview messages are decoded strictly", () => {
   });
 });
 
-function fixture(over: { snapshot?: () => Snapshot; gateway?: StoreDeps["gateway"]; host?: StoreDeps["host"] } = {}) {
+function fixture(over: { snapshot?: () => Snapshot; gateway?: StoreDeps["gateway"]; host?: StoreDeps["host"]; identity?: StoreDeps["identity"] } = {}) {
   let now = NOW;
   let link: Snapshot = snap();
   const gateway = vi.fn(over.gateway ?? (async (m: string) => (m === "subagent.runs" ? { runs: [RUN] } : m === "subagent.status" ? SUBAGENT : m === "gateway.info" ? { version: "0.1.0" } : { events: [] })));
@@ -58,7 +60,7 @@ function fixture(over: { snapshot?: () => Snapshot; gateway?: StoreDeps["gateway
   const timers: { fn: () => void; at: number; id: number }[] = [];
   let nextId = 1;
   const d: StoreDeps = {
-    snapshot: over.snapshot ?? (() => link), gateway, host, identity: () => "w1", approvals: () => ({ pending: [], history: [] }),
+    snapshot: over.snapshot ?? (() => link), gateway, host, identity: over.identity ?? (() => "w1"), approvals: () => ({ pending: [], history: [] }),
     features: () => ({ remoteName: undefined, appName: "x", uiKind: "desktop", trusted: true, api: {} }),
     now: () => now,
     setTimeout: (fn, ms) => { const id = nextId++; timers.push({ fn, at: now + ms, id }); return id; },
@@ -124,6 +126,42 @@ describe("the presentation store", () => {
     await f.advance(60_000);
     expect(f.store.stats.fetches).toBeGreaterThan(10);
     expect(heard.length, "identical answers are not changes").toBe(first);
+  });
+  it("a page that opens asks once for each topic, and a later refresh asks again", async () => {
+    const f = fixture({ host: () => new Promise(() => undefined) });
+    f.store.noteSnapshot();
+    const w = f.store.watch([]);
+    // What the Control Center does when a page opens.
+    w.set(["skills", "changes"]);
+    void f.store.fetch(["skills", "changes"]);
+    expect(f.host.mock.calls.map(([m]) => m)).toEqual(["skills.list", "inspect.changes"]);
+    await settle();
+    void f.store.fetch(["skills"]);
+    expect(f.host, "a command that changed something is not answered by the older question").toHaveBeenCalledTimes(3);
+  });
+  it("reads the browser profiles in a window without a folder, and asks the workspace host nothing there", async () => {
+    const f = fixture({ identity: () => undefined, gateway: async (m) => (m === "profiles.list" ? { profiles: [] } : m === "browser.sessions" ? { sessions: [] } : {}) });
+    f.store.noteSnapshot();
+    f.store.watch(["browserHub", "skills"]);
+    await settle();
+    expect(f.store.state().browserHub).toMatchObject({ profiles: [], sessions: [] });
+    expect(f.host).not.toHaveBeenCalled();
+  });
+  it("one failed poll says the model endpoints are unavailable, and the open profile is back with the next answer", async () => {
+    let down = false;
+    const f = fixture({ gateway: async () => { if (down) throw new Error("deadline"); return ENDPOINTS; } });
+    f.store.noteSnapshot();
+    const shown = () => JSON.stringify(endpointsBlocks(f.store.state(), { id: "openai" }));
+    await f.store.fetch(["endpoints"]);
+    const before = shown();
+    expect(before).toContain("https://api.example.com/v1");
+    down = true;
+    await f.store.fetch(["endpoints"]);
+    expect(shown()).toContain("deadline");
+    expect(shown()).not.toContain("https://api.example.com/v1");
+    down = false;
+    await f.store.fetch(["endpoints"]);
+    expect(shown()).toBe(before);
   });
   it("a slow older answer cannot overwrite a newer one", async () => {
     let release: (v: Record<string, unknown>) => void = () => undefined;
