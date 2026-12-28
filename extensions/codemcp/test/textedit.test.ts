@@ -13,6 +13,11 @@ describe("planEdits", () => {
     expect(() => planEdits("x x", [{ oldText: "x", newText: "1" }])).toThrow(expect.objectContaining({ code: "Conflict", message: expect.stringContaining("2 places") }));
   });
 
+  it("refuses a match that overlaps another one", () => {
+    expect(() => planEdits("}\n}\n}\n", [{ oldText: "}\n}\n", newText: "x" }])).toThrow(expect.objectContaining({ code: "Conflict", message: expect.stringContaining("2 places") }));
+    expect(run("}\n}\n}\n", [{ oldText: "}\n}\n", newText: "x", replaceAll: true }])).toBe("x}\n");
+  });
+
   it("replaceAll replaces every occurrence without rescanning replaced text", () => {
     expect(run("aaa", [{ oldText: "a", newText: "aa", replaceAll: true }])).toBe("aaaaaa");
   });

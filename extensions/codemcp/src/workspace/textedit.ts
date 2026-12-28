@@ -13,9 +13,10 @@ export interface Replacement {
   newText: string;
 }
 
-function occurrences(haystack: string, needle: string): number[] {
+/** Where `needle` occurs; the search goes on `step` after each match, so a step of 1 also finds matches that overlap. */
+function occurrences(haystack: string, needle: string, step: number): number[] {
   const out: number[] = [];
-  for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + needle.length)) out.push(i);
+  for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + step)) out.push(i);
   return out;
 }
 
@@ -28,10 +29,10 @@ export function planEdits(text: string, edits: TextEdit[]): Replacement[] {
   const plan: Replacement[] = [];
   edits.forEach((e, i) => {
     if (e.oldText.length === 0) throw new ProtocolError("InvalidRequest", `edit ${i + 1}: oldText must not be empty`);
-    const hits = occurrences(text, e.oldText);
+    const hits = occurrences(text, e.oldText, e.replaceAll === true ? e.oldText.length : 1);
     if (hits.length === 0) throw new ProtocolError("Conflict", `edit ${i + 1}: oldText was not found (the file may have changed)`);
     if (hits.length > 1 && e.replaceAll !== true) throw new ProtocolError("Conflict", `edit ${i + 1}: oldText matches ${hits.length} places; add context or set replaceAll`);
-    for (const h of e.replaceAll === true ? hits : hits.slice(0, 1)) plan.push({ start: h, end: h + e.oldText.length, newText: e.newText });
+    for (const h of hits) plan.push({ start: h, end: h + e.oldText.length, newText: e.newText });
   });
   plan.sort((a, b) => a.start - b.start);
   for (let i = 1; i < plan.length; i++) {
