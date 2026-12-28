@@ -205,13 +205,18 @@ async fn a_denied_open_starts_nothing_and_a_new_activation_closes_sessions() {
         json!([])
     );
 
+    // The first call after each switch only tells the caller about it.
     b.activate().await;
+    let told = tool(&m, "browser_open", json!({})).await;
+    assert_eq!(code(&told), "WorkspaceChanged", "{told}");
     let opened = tool(&m, "browser_open", json!({})).await;
     let sid = opened["structuredContent"]["sessionId"]
         .as_str()
         .unwrap_or_else(|| panic!("{opened}"))
         .to_owned();
     a.activate().await; // generation changes: b's session must die and never be usable by anyone
+    let told = tool(&m, "browser_snapshot", json!({"sessionId": sid})).await;
+    assert_eq!(code(&told), "WorkspaceChanged", "{told}");
     let gone = tool(&m, "browser_snapshot", json!({"sessionId": sid})).await;
     assert_eq!(gone["isError"], true, "{gone}");
     assert!(
