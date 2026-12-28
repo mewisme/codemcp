@@ -33,7 +33,7 @@ const editor = fakeEditor(open);
 const iso = isolationOf(native);
 const store = new ExperimentStore(Date.now, () => iso);
 const processes = new ProcessSupervisor();
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: store, processes, debug: new DebugRegistry(editor.debug), home: undefined, isolation: iso, scratch: join(base, "scratch") });
+const ctx = (signal = new AbortController().signal): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal, memory: () => undefined, context: new ContextCache(), proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: store, processes, debug: new DebugRegistry(editor.debug), home: undefined, isolation: iso, scratch: join(base, "scratch") });
 const env = (tool: string, who = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: `o-${Math.random()}`, callerId: who, windowInstanceId: "w", workspaceIdentity: "ws1:AAA", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args: {}, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, who?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, who));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
@@ -72,13 +72,12 @@ beforeAll(() => {
   roots = [{ name: "r", uri: uriOf(repo), scheme: "file", authority: "", index: 0 }];
 });
 afterAll(async () => {
-  store.clear();
-  await processes.clear();
+  await store.clear(processes.clear());
   try { rmSync(base, { recursive: true, force: true }); } catch { /* files may still be in use */ }
 });
 
-beforeEach(() => {
-  store.clear();
+beforeEach(async () => {
+  await store.clear();
   rmSync(repo, { recursive: true, force: true });
   mkdirSync(repo);
   g("init", "-q", "-b", "main");
@@ -203,4 +202,60 @@ describe("experiments", () => {
     await expect(run("experiment_results", { experimentId: id })).rejects.toMatchObject({ code: "InvalidRequest" });
     expect(processes.list(env("experiment_results")).filter((p) => p.state === "running")).toHaveLength(0);
   }, 90_000);
+
+  it("removes ignored build output between labels", async () => {
+    const id = await prepare({ command: `${NODE} -e "const fs=require('fs');console.log('METRIC cost='+(fs.existsSync('n.txt')?1:0));"`, runs: 3 });
+    const copy = store.get(env("experiment_results"), id).copy.path;
+    writeFileSync(join(copy, "n.txt"), "left by the first label");
+    await run("experiment_run", { experimentId: id, label: "second" });
+    expect((await wait(id, "second"))["labels"]).toMatchObject([{ summary: { max: 0 } }]);
+    expect(existsSync(join(copy, "n.txt"))).toBe(false);
+  }, 90_000);
+
+  it("applies a patch to files with spaces and other alphabets in their names, and sees both names of a rename", async () => {
+    const names = ["my cost.txt", "chi phí.txt"];
+    for (const n of names) writeFileSync(join(repo, n), "1\n");
+    g("add", ".");
+    g("commit", "-q", "-m", "names");
+    for (const n of names) writeFileSync(join(repo, n), "2\n");
+    const patch = g("diff");
+    g("checkout", "-q", "--", ".");
+    const id = await prepare({ permittedPaths: names, runs: 3 });
+    const r = sc(await run("experiment_run", { experimentId: id, label: "names", patch }));
+    expect((r["patchFiles"] as string[]).sort()).toEqual([...names].sort());
+    await wait(id, "names");
+    const move = "diff --git a/cost.txt b/my cost.txt\nsimilarity index 100%\nrename from cost.txt\nrename to my cost.txt\n";
+    await expect(run("experiment_run", { experimentId: id, label: "move", patch: move })).rejects.toMatchObject({ message: expect.stringContaining("outside the permitted ones: cost.txt") });
+  }, 90_000);
+
+  it("prepares the copy off this thread, one call at a time, and stops when the call is cancelled", async () => {
+    writeFileSync(join(repo, ".gitattributes"), "cost.txt filter=slow\n");
+    g("add", ".");
+    g("commit", "-q", "-m", "attributes");
+    g("config", "filter.slow.clean", "cat");
+    g("config", "filter.slow.smudge", "sleep 1; cat");
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 20);
+    const id = await prepare({ runs: 3 }).finally(() => clearInterval(timer));
+    expect(ticks).toBeGreaterThan(15);
+
+    const both = await Promise.allSettled([run("experiment_run", { experimentId: id, label: "one" }), run("experiment_run", { experimentId: id, label: "two" })]);
+    expect(both.map((x) => x.status)).toEqual(["fulfilled", "rejected"]);
+    expect((both[1] as PromiseRejectedResult).reason).toMatchObject({ code: "Conflict" });
+    await wait(id, "one");
+    // a refused preparation leaves the name free
+    await expect(run("experiment_run", { experimentId: id, label: "again", patch: patchCost(1).replace("-100", "-5") })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await run("experiment_run", { experimentId: id, label: "again" });
+    await wait(id, "again");
+
+    g("config", "filter.slow.smudge", "sleep 20; cat");
+    const before = g("worktree", "list");
+    const stop = new AbortController();
+    const started = Date.now();
+    const call = CATALOG["experiment_prepare"]!.run({ name: "x", command: "echo", metric: { name: "m", direction: "min" } }, ctx(stop.signal), env("experiment_prepare"));
+    setTimeout(() => stop.abort(), 1500);
+    await expect(call).rejects.toMatchObject({ code: "Cancelled" });
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(g("worktree", "list")).toBe(before);
+  }, 120_000);
 });

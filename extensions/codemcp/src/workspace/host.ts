@@ -743,12 +743,13 @@ export class WorkspaceHost {
     this.changes.clear();
     this.astCache?.reset(); // parses of the previous workspace are never reachable from the next one
     this.reviews.clear();
-    this.experiments.clear();
+    const stopped = this.processes.clear(left()); // processes belong to the activation that started them
     const [processes, debug] = await Promise.all([
-      this.processes.clear(left()), // processes belong to the activation that started them
+      stopped,
       this.debug.clear(left()), // debug sessions CodeMCP started end with the activation; the user's own are left alone
       bounded(this.shellSessions.closeAll()), // shell sessions too: their state never crosses an activation
       bounded(this.deps.eval?.fence() ?? Promise.resolve()), // kernels and their processes belong to the activation that started them
+      bounded(this.experiments.clear(stopped)), // a copy can only be removed once no process works in it
     ]);
     while (effectful() > 0 && left() > 0) await pause(10);
     const found: DrainBlocker[] = [

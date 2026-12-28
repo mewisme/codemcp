@@ -156,57 +156,99 @@ fn vcs_err(e: &codemcp_vcs::VcsError) -> Error {
     )
 }
 
-fn iso_err(m: String) -> Error {
+fn iso_err(e: &codemcp_isolation::Error) -> Error {
+    use codemcp_isolation::Error as E;
+    let code = match e {
+        E::Refused(_) => "InvalidRequest",
+        E::Cancelled => "Cancelled",
+        E::TimedOut => "DeadlineExceeded",
+    };
     Error::new(
         Status::InvalidArg,
-        serde_json::json!({"code": "InvalidRequest", "message": m}).to_string(),
+        serde_json::json!({"code": code, "message": e.to_string()}).to_string(),
     )
 }
 
-/// Creates an isolated Git working copy of `root` for `id` under `scratch` (JSON: path, baseSha, baselineTree, notes).
+/// One step on an isolated Git working copy. Git runs on a worker thread, never on the calling one, and is stopped when the
+/// time is up or `cancel` is called.
 #[napi]
-pub fn isolation_create(root: String, scratch: String, id: String) -> Result<String> {
-    let c = codemcp_isolation::create(
-        std::path::Path::new(&root),
-        std::path::Path::new(&scratch),
-        &id,
-    )
-    .map_err(iso_err)?;
-    Ok(serde_json::json!({"path": c.path.to_string_lossy(), "baseSha": c.base_sha, "baselineTree": c.baseline_tree, "notes": c.notes}).to_string())
+pub struct IsolationJob {
+    limits: codemcp_isolation::Limits,
 }
 
-/// Restores an isolated copy to its baseline tree.
-#[napi]
-pub fn isolation_reset(path: String, scratch: String, baseline_tree: String) -> Result<()> {
-    codemcp_isolation::reset(
-        std::path::Path::new(&path),
-        std::path::Path::new(&scratch),
-        &baseline_tree,
-    )
-    .map_err(iso_err)
+impl IsolationJob {
+    async fn run<T: Send + 'static>(
+        &self,
+        step: impl FnOnce(
+            &codemcp_isolation::Limits,
+        ) -> std::result::Result<T, codemcp_isolation::Error>
+        + Send
+        + 'static,
+    ) -> Result<T> {
+        let limits = self.limits.clone();
+        tokio::task::spawn_blocking(move || step(&limits))
+            .await
+            .map_err(|_| Error::new(Status::GenericFailure, "isolation"))?
+            .map_err(|e| iso_err(&e))
+    }
 }
 
-/// Applies a unified diff to an isolated copy; returns the touched paths (JSON list).
 #[napi]
-pub fn isolation_apply(path: String, scratch: String, patch: String) -> Result<String> {
-    let paths = codemcp_isolation::apply_patch(
-        std::path::Path::new(&path),
-        std::path::Path::new(&scratch),
-        patch.as_bytes(),
-    )
-    .map_err(iso_err)?;
-    serde_json::to_string(&paths).map_err(|_| Error::new(Status::GenericFailure, "encode"))
-}
+impl IsolationJob {
+    /// The time starts now.
+    #[napi(constructor)]
+    pub fn new(timeout_ms: u32) -> Self {
+        Self {
+            limits: codemcp_isolation::Limits::new(std::time::Duration::from_millis(
+                timeout_ms.into(),
+            )),
+        }
+    }
 
-/// Removes an isolated copy of `root`.
-#[napi]
-pub fn isolation_remove(root: String, path: String, scratch: String) -> Result<()> {
-    codemcp_isolation::remove(
-        std::path::Path::new(&root),
-        std::path::Path::new(&path),
-        std::path::Path::new(&scratch),
-    )
-    .map_err(iso_err)
+    /// Stops the running step, and every later one.
+    #[napi]
+    pub fn cancel(&self) {
+        self.limits.cancel();
+    }
+
+    /// Creates a copy of `root` for `id` under `scratch` (JSON: path, baseSha, baselineTree, notes).
+    #[napi]
+    pub async fn create(&self, root: String, scratch: String, id: String) -> Result<String> {
+        self.run(move |l| {
+            codemcp_isolation::create(root.as_ref(), scratch.as_ref(), &id, l).map(|c| {
+                serde_json::json!({"path": c.path.to_string_lossy(), "baseSha": c.base_sha, "baselineTree": c.baseline_tree, "notes": c.notes}).to_string()
+            })
+        })
+        .await
+    }
+
+    /// Restores a copy to its baseline tree.
+    #[napi]
+    pub async fn reset(&self, path: String, scratch: String, baseline_tree: String) -> Result<()> {
+        self.run(move |l| {
+            codemcp_isolation::reset(path.as_ref(), scratch.as_ref(), &baseline_tree, l)
+        })
+        .await
+    }
+
+    /// Applies a unified diff to a copy; returns the touched paths (JSON list).
+    #[napi]
+    pub async fn apply(&self, path: String, scratch: String, patch: String) -> Result<String> {
+        self.run(move |l| {
+            codemcp_isolation::apply_patch(path.as_ref(), scratch.as_ref(), patch.as_bytes(), l)
+                .map(|paths| serde_json::json!(paths).to_string())
+        })
+        .await
+    }
+
+    /// Removes a copy of `root`.
+    #[napi]
+    pub async fn remove(&self, root: String, path: String, scratch: String) -> Result<()> {
+        self.run(move |l| {
+            codemcp_isolation::remove(root.as_ref(), path.as_ref(), scratch.as_ref(), l)
+        })
+        .await
+    }
 }
 
 /// Reads `git diff` output into files and hunks with ids (JSON); `start` and `end` of a file are its byte range in `diff`.

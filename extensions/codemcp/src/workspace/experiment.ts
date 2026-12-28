@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import { rootFsPath } from "./cwd.js";
+import { readDiff } from "./diff-lines.js";
 import type { ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
+import type { NativeApi } from "./native.js";
 import { requireRootIndex } from "./roots.js";
-import { parseAdded } from "./review.js";
 import { NO_LOG } from "./exec-log.js";
 import { displayCommand, secretValues } from "./redact.js";
 import { writeLogInput } from "./runner.js";
@@ -16,37 +17,58 @@ import type { ProcessRecord } from "./processes.js";
 type Args = Record<string, unknown>;
 const result = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
 
-/** The isolated-copy primitives of the native module. */
-export interface IsolationApi {
-  create(root: string, scratch: string, id: string): { path: string; baseSha: string; baselineTree: string; notes: string[] };
-  reset(path: string, scratch: string, baselineTree: string): void;
-  apply(path: string, scratch: string, patch: string): string[];
-  remove(root: string, path: string, scratch: string): void;
+interface IsolatedCopy {
+  path: string;
+  baseSha: string;
+  baselineTree: string;
+  notes: string[];
 }
 
-export function isolationOf(api: { isolationCreate?: unknown; isolationReset?: unknown; isolationApply?: unknown; isolationRemove?: unknown } & { isolationCreate(r: string, s: string, i: string): string; isolationReset(p: string, s: string, t: string): void; isolationApply(p: string, s: string, patch: string): string; isolationRemove(r: string, p: string, s: string): void } | undefined): IsolationApi | undefined {
-  if (!api || typeof api.isolationCreate !== "function") return undefined;
-  const fail = (e: unknown): ProtocolError => {
+/** The isolated-copy primitives of the native module. Git runs off this thread and is stopped when `signal` aborts. */
+export interface IsolationApi {
+  create(root: string, scratch: string, id: string, signal: AbortSignal): Promise<IsolatedCopy>;
+  reset(path: string, scratch: string, baselineTree: string, signal: AbortSignal): Promise<void>;
+  apply(path: string, scratch: string, patch: string, signal: AbortSignal): Promise<string[]>;
+  remove(root: string, path: string, scratch: string): Promise<void>;
+}
+
+/** Longest one step on the copy may take before its Git process is stopped. */
+const COPY_TIMEOUT_MS = 10 * 60_000;
+
+export function isolationOf(api: Pick<NativeApi, "IsolationJob"> | undefined): IsolationApi | undefined {
+  if (typeof api?.IsolationJob !== "function") return undefined;
+  const { IsolationJob } = api;
+  const run = async <T>(signal: AbortSignal | undefined, step: (job: InstanceType<typeof IsolationJob>) => Promise<T>): Promise<T> => {
+    if (signal?.aborted) throw cancelled();
+    const job = new IsolationJob(COPY_TIMEOUT_MS);
+    const stop = (): void => job.cancel();
+    signal?.addEventListener("abort", stop, { once: true });
     try {
-      const j = JSON.parse((e as Error).message) as { message?: string };
-      return new ProtocolError("InvalidRequest", j.message ?? "the isolated copy could not be prepared");
-    } catch {
-      return new ProtocolError("Internal", "the isolated copy could not be prepared");
-    }
-  };
-  const guard = <T>(f: () => T): T => {
-    try {
-      return f();
+      return await step(job);
     } catch (e) {
-      throw fail(e);
+      throw isolationError(e);
+    } finally {
+      signal?.removeEventListener("abort", stop);
     }
   };
   return {
-    create: (root, scratch, id) => guard(() => JSON.parse(api.isolationCreate(root, scratch, id)) as { path: string; baseSha: string; baselineTree: string; notes: string[] }),
-    reset: (p, s, t) => guard(() => api.isolationReset(p, s, t)),
-    apply: (p, s, patch) => guard(() => JSON.parse(api.isolationApply(p, s, patch)) as string[]),
-    remove: (r, p, s) => guard(() => api.isolationRemove(r, p, s)),
+    create: (root, scratch, id, signal) => run(signal, async (j) => JSON.parse(await j.create(root, scratch, id)) as IsolatedCopy),
+    reset: (path, scratch, tree, signal) => run(signal, (j) => j.reset(path, scratch, tree)),
+    apply: (path, scratch, patch, signal) => run(signal, async (j) => JSON.parse(await j.apply(path, scratch, patch)) as string[]),
+    remove: (root, path, scratch) => run(undefined, (j) => j.remove(root, path, scratch)),
   };
+}
+
+const cancelled = (): ProtocolError => new ProtocolError("Cancelled", "preparing the isolated copy was cancelled");
+
+function isolationError(e: unknown): ProtocolError {
+  try {
+    const { code, message } = JSON.parse((e as Error).message) as { code?: string; message?: string };
+    if (code === "Cancelled") return cancelled();
+    return new ProtocolError(code === "DeadlineExceeded" ? code : "InvalidRequest", message ?? "the isolated copy could not be prepared");
+  } catch {
+    return new ProtocolError("Internal", "the isolated copy could not be prepared");
+  }
 }
 
 export interface Sample {
@@ -83,11 +105,13 @@ export interface Experiment {
   warmup: number;
   timeoutMs: number;
   permittedPaths: string[];
-  copy: { path: string; baseSha: string; baselineTree: string; notes: string[] };
+  copy: IsolatedCopy;
   scratch: string;
   fingerprint: Record<string, unknown>;
   labels: Map<string, Label>;
   cancelRequested: boolean;
+  /** The step that is changing the copy right now: aborting `stop` ends it, `done` settles once nothing touches the copy. */
+  preparing?: { stop: AbortController; done: Promise<unknown> } | undefined;
   createdAt: number;
 }
 
@@ -101,7 +125,7 @@ export class ExperimentStore {
   private readonly items = new Map<string, Experiment>();
   constructor(private readonly now: () => number = Date.now, private readonly isolation: () => IsolationApi | undefined = () => undefined) {}
 
-  create(env: ExecutionEnvelope, e: Omit<Experiment, "caller" | "generation" | "labels" | "cancelRequested" | "createdAt">): Experiment {
+  create(env: ExecutionEnvelope, e: Omit<Experiment, "caller" | "generation" | "labels" | "cancelRequested" | "preparing" | "createdAt">): Experiment {
     this.prune();
     if (this.items.size >= MAX_EXPERIMENTS) throw new ProtocolError("RateLimited", `at most ${MAX_EXPERIMENTS} experiments exist at once; discard one with experiment_cancel (discard: true)`);
     const full: Experiment = { ...e, caller: env.callerId, generation: env.activationGeneration, labels: new Map(), cancelRequested: false, createdAt: this.now() };
@@ -122,24 +146,32 @@ export class ExperimentStore {
     return [...this.items.values()];
   }
 
-  remove(e: Experiment): void {
+  /** Forgets the experiment at once and removes its copy; settles when the copy is gone or could not be removed. */
+  async remove(e: Experiment): Promise<void> {
     this.items.delete(e.id);
+    e.cancelRequested = true;
+    e.preparing?.stop.abort();
+    await e.preparing?.done;
     try {
-      this.isolation()?.remove(e.rootPath, e.copy.path, e.scratch);
+      await this.isolation()?.remove(e.rootPath, e.copy.path, e.scratch);
     } catch { /* the copy is under private storage; a failed removal leaves it for the user to delete */ }
   }
 
-  /** The workspace changed: stop runners and remove every copy. */
-  clear(): void {
-    for (const e of [...this.items.values()]) {
+  /** The workspace changed: stop runners at once and, when `released` settles (their processes are gone), remove every copy. */
+  async clear(released: Promise<unknown> = Promise.resolve()): Promise<void> {
+    const all = [...this.items.values()];
+    this.items.clear();
+    for (const e of all) {
       e.cancelRequested = true;
-      this.remove(e);
+      e.preparing?.stop.abort();
     }
+    await released.catch(() => undefined);
+    for (const e of all) await this.remove(e);
   }
 
   private prune(): void {
     const cutoff = this.now() - TTL_MS;
-    for (const e of [...this.items.values()]) if (e.createdAt < cutoff && ![...e.labels.values()].some((l) => l.state === "running")) this.remove(e);
+    for (const e of [...this.items.values()]) if (e.createdAt < cutoff && ![...e.labels.values()].some((l) => l.state === "running")) void this.remove(e);
   }
 }
 
@@ -174,18 +206,25 @@ export async function experimentPrepare(a: Args, c: ToolCtx, env: ExecutionEnvel
   const rootPath = rootFsPath(c.roots, root);
   const scratch = join(c.scratch, "experiments");
   const id = `exp-${createHash("sha1").update(`${env.operationId}${Date.now()}${Math.random()}`).digest("hex").slice(0, 10)}`;
-  const copy = iso.create(rootPath, scratch, id);
+  const copy = await iso.create(rootPath, scratch, id, c.signal);
   let e: Experiment;
   try {
+    if (c.signal.aborted) throw cancelled(); // the workspace may be gone: nothing would remove this copy later
     e = c.experiments.create(env, { id, rootUri: c.roots[root]!.uri, rootPath, name, command, metric: { name: m["name"], direction: m["direction"] }, runs: int(a, "runs", 5, 3, 20), warmup: int(a, "warmup", 0, 0, 3), timeoutMs: int(a, "timeoutMs", 120_000, 1000, 600_000), permittedPaths, copy, scratch, fingerprint: fingerprint() });
   } catch (err) {
-    iso.remove(rootPath, copy.path, scratch);
+    await iso.remove(rootPath, copy.path, scratch).catch(() => undefined);
     throw err;
   }
   return result({ experimentId: e.id, name, metric: e.metric, runs: e.runs, warmup: e.warmup, timeoutMs: e.timeoutMs, permittedPaths, baseSha: copy.baseSha, notes: copy.notes, environment: e.fingerprint, how: `The command runs in an isolated copy that started from HEAD plus your uncommitted changes. It must print a line METRIC ${e.metric.name}=<number>. Use experiment_run with a label (no patch for the baseline).` }, `Experiment ${e.id} prepared from ${copy.baseSha.slice(0, 10)}${copy.notes.length > 0 ? ` (${copy.notes.join(" ")})` : ""}.`);
 }
 
 const underPermitted = (e: Experiment, path: string): boolean => e.permittedPaths.length === 0 || e.permittedPaths.some((p) => path === p || path.startsWith(`${p}/`));
+
+/** Whether a patch may not touch `path`: outside the permitted ones, a credential file or Git's own directory. */
+const forbidden = (e: Experiment, path: string): boolean => {
+  const segs = path.split("/");
+  return !underPermitted(e, path) || isSensitivePath(segs) || segs[0] === ".git";
+};
 
 function parseMetric(output: string, name: string): number | null {
   let value: number | null = null;
@@ -248,25 +287,40 @@ export async function experimentRun(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   if (e.cancelRequested) throw new ProtocolError("Conflict", "the experiment was cancelled");
   const patch = typeof a["patch"] === "string" ? a["patch"] : undefined;
   if (patch !== undefined && (patch.length === 0 || patch.length > MAX_PATCH)) throw bad(`patch is a unified diff of at most ${MAX_PATCH} characters`);
-  // The copy is always restored to the baseline first, so a label never inherits another label's changes or build output.
-  iso.reset(e.copy.path, e.scratch, e.copy.baselineTree);
-  let patchFiles: string[] = [];
+  const refuse = (paths: string[]): void => {
+    if (paths.length > 0) throw bad(`the patch touches paths outside the permitted ones: ${paths.slice(0, 5).join(", ")}`);
+  };
   if (patch !== undefined) {
-    const { files } = parseAdded(patch);
-    const touched = files.map((f) => f.path);
-    const outside = touched.filter((p) => !underPermitted(e, p) || isSensitivePath(splitRelative(p)) || p === ".git" || p.startsWith(".git/"));
-    if (touched.length === 0 || outside.length > 0) throw bad(touched.length === 0 ? "the patch changes no file" : `the patch touches paths outside the permitted ones: ${outside.slice(0, 5).join(", ")}`);
-    patchFiles = iso.apply(e.copy.path, e.scratch, patch);
-    const unexpected = patchFiles.filter((p) => !underPermitted(e, p));
-    if (unexpected.length > 0) {
-      iso.reset(e.copy.path, e.scratch, e.copy.baselineTree);
-      throw bad(`the patch touches paths outside the permitted ones: ${unexpected.slice(0, 5).join(", ")}`);
-    }
+    const touched = readDiff(patch).flatMap((f) => (f.oldPath === null ? [f.path] : [f.oldPath, f.path]));
+    if (touched.length === 0) throw bad("the patch changes no file");
+    refuse(touched.filter((p) => forbidden(e, p)));
   }
-  const label: Label = { name, state: "running", samples: [], patchDigest: patch === undefined ? null : createHash("sha256").update(patch).digest("hex").slice(0, 16), patchFiles };
+  // The label is taken before the first wait, so no other call can start on the same copy meanwhile.
+  const label: Label = { name, state: "running", samples: [], patchDigest: patch === undefined ? null : createHash("sha256").update(patch).digest("hex").slice(0, 16), patchFiles: [] };
   e.labels.set(name, label);
+  const stop = new AbortController();
+  const abort = (): void => stop.abort();
+  c.signal.addEventListener("abort", abort, { once: true });
+  if (c.signal.aborted) abort();
+  const prepared = (async () => {
+    // The copy is always restored to the baseline first, so a label never inherits another label's changes or build output.
+    await iso.reset(e.copy.path, e.scratch, e.copy.baselineTree, stop.signal);
+    if (patch === undefined) return;
+    label.patchFiles = await iso.apply(e.copy.path, e.scratch, patch, stop.signal);
+    refuse(label.patchFiles.filter((p) => forbidden(e, p)));
+  })();
+  e.preparing = { stop, done: prepared.catch(() => undefined) };
+  try {
+    await prepared;
+  } catch (err) {
+    e.labels.delete(name); // nothing ran, so the name stays free; the next run resets the copy again
+    throw err;
+  } finally {
+    e.preparing = undefined;
+    c.signal.removeEventListener("abort", abort);
+  }
   void runSamples(e, label, c, env);
-  return result({ experimentId: e.id, label: name, state: "running", samples: e.runs, warmup: e.warmup, patchDigest: label.patchDigest, patchFiles }, `Measuring ${name} of ${e.id}: ${e.warmup + e.runs} run(s) in the background. Poll experiment_results.`);
+  return result({ experimentId: e.id, label: name, state: "running", samples: e.runs, warmup: e.warmup, patchDigest: label.patchDigest, patchFiles: label.patchFiles }, `Measuring ${name} of ${e.id}: ${e.warmup + e.runs} run(s) in the background. Poll experiment_results.`);
 }
 
 interface Stats {
@@ -346,6 +400,7 @@ export async function experimentCompare(a: Args, c: ToolCtx, env: ExecutionEnvel
 export async function experimentCancel(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const e = c.experiments.get(env, typeof a["experimentId"] === "string" ? a["experimentId"] : "");
   e.cancelRequested = true;
+  e.preparing?.stop.abort();
   for (const p of c.processes.list(env)) {
     if (p.state === "running" && p.meta["experiment"] === e.id) await c.processes.cancel(env, p.id);
   }
@@ -355,7 +410,7 @@ export async function experimentCancel(a: Args, c: ToolCtx, env: ExecutionEnvelo
       // give the runner a moment to notice; its process is already stopped
       await new Promise<void>((r) => setTimeout(r, 200));
     }
-    c.experiments.remove(e);
+    await c.experiments.remove(e);
     return result({ experimentId: e.id, discarded: true }, `Experiment ${e.id} was cancelled and discarded.`);
   }
   return result({ experimentId: e.id, cancelRequested: true, discarded: false }, `Experiment ${e.id}: cancellation requested; recorded results are kept.`);

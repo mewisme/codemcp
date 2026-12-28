@@ -113,8 +113,8 @@ describe.skipIf(!enabled)("baseline benchmark", () => {
     let n = 0;
     await measure("isolation.create+remove (100-file repo)", 5, async () => {
       const id = `bench-${n++}`;
-      const c = iso.create(repo, join(base, "scratch"), id);
-      iso.remove(repo, c.path, join(base, "scratch"));
+      const c = await iso.create(repo, join(base, "scratch"), id, ac.signal);
+      await iso.remove(repo, c.path, join(base, "scratch"));
     });
   }, 300_000);
 });

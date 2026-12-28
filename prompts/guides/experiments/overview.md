@@ -26,7 +26,7 @@ The command runs in the copy and must print a line exactly `METRIC <name>=<numbe
 
 ## Patch rules
 
-The patch may only change `permittedPaths` (any path when empty), never credential files, `.git`, and must change at least one file. A violation is `InvalidRequest` and nothing is applied. Because the copy resets before every label, a label never inherits another's changes or build output.
+The patch may only change `permittedPaths` (any path when empty), never credential files, `.git`, and must change at least one file. A violation is `InvalidRequest` and nothing is applied. Because the copy resets before every label, a label never inherits another's changes or build output, files that `.gitignore` names included: whatever the command needs built, it must build itself.
 
 ## Limits
 

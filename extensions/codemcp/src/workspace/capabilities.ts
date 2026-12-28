@@ -40,7 +40,7 @@ export function hostCapabilities(f: HostFacts): CapabilityRow[] {
     needsNative("host.minimizer", "Command output condensing", typeof api?.minimizeOutput === "function"),
     needsNative("host.memory", "Workspace memory", api?.MemoryStore !== undefined),
     needsNative("host.plans", "Work plans", api?.PlanStore !== undefined),
-    needsNative("host.isolation", "Isolated copies for experiments", typeof api?.isolationCreate === "function"),
+    needsNative("host.isolation", "Isolated copies for experiments", typeof api?.IsolationJob === "function"),
     { id: "host.changes", domain: "capabilities", label: "Change journal (who edited which lines)", source: "workspace-host", state: "available" },
     { id: "host.artifacts", domain: "capabilities", label: "Stored output of long runs", source: "workspace-host", state: f.artifactsEnabled ? "available" : "unavailable", ...(f.artifactsEnabled ? {} : { reason: "no private storage directory was given to this host; long output stays truncated" }) },
     { id: "host.remote", domain: "capabilities", label: f.remoteName === null ? "Local workspace" : `Remote workspace (${f.remoteName})`, source: "editor", state: "available" },

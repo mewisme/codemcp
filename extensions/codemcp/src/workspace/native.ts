@@ -14,10 +14,14 @@ export interface NativeApi {
   astSearch(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
   astOutline(language: string, source: string, maxResults: number): string;
   vcsParseDiff(diff: Uint8Array): string;
-  isolationCreate(root: string, scratch: string, id: string): string;
-  isolationReset(path: string, scratch: string, baselineTree: string): void;
-  isolationApply(path: string, scratch: string, patch: string): string;
-  isolationRemove(root: string, path: string, scratch: string): void;
+  /** One step on an isolated copy: Git runs on a worker thread and is stopped after `timeoutMs` or by `cancel`. */
+  IsolationJob: new (timeoutMs: number) => {
+    cancel(): void;
+    create(root: string, scratch: string, id: string): Promise<string>;
+    reset(path: string, scratch: string, baselineTree: string): Promise<void>;
+    apply(path: string, scratch: string, patch: string): Promise<string>;
+    remove(root: string, path: string, scratch: string): Promise<void>;
+  };
   vcsApplyHunks(diff: Uint8Array, path: string, idsJson: string, base: Uint8Array): Buffer;
   vcsValidateMessage(message: string, changedJson: string): string;
   vcsOrderGroups(depsJson: string): string;
