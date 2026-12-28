@@ -154,6 +154,45 @@ fn sed_range_whose_end_was_read_past_is_over() {
     check(4, &[("'n;2,3c X'", "1 3 4")]);
 }
 
+/// A line number starts its range on the first line checked at or after it, once.
+#[test]
+fn sed_range_starts_after_a_line_another_command_took() {
+    check(
+        9,
+        &[
+            ("-n -e 2d -e '2,4p'", "3 4"),
+            ("-n -e 2d -e '2,3p'", "3"),
+            ("-n -e '2,5d' -e '2,5p'", ""),
+            ("-n -e '2,5d' -e '2,7p'", "6 7"),
+            ("-n -e 2d -e '2,2p'", ""),
+            ("-n -e 3d -e '3,2p'", ""),
+            ("-n -e 2d -e '2,+2p'", "3 4 5"),
+            ("-n -e 2d -e '2,+0p'", "3"),
+            ("-n -e '2,5d' -e '2,~4p'", "6 7 8"),
+            ("-n -e 2d -e '2,/5/p'", "3 4 5"),
+            ("-n -e 2d -e '2,/3/p'", "3 4 5 6 7 8 9"),
+            ("-n -e 8d -e '8,$p'", "9"),
+            ("-n -e 2d -e '2,4!p'", "1 5 6 7 8 9"),
+            ("-e 2d -e '2,4c X'", "1 X 5 6 7 8 9"),
+            ("-n -e 2d -e 2p", ""),
+            ("-n -e 1n -e '1,3p'", "2 3"),
+            // A step is no range: the lines before it do not matter.
+            ("-n -e 2d -e '2~3p'", "5 8"),
+            ("-e 2d -e '2~3c X'", "1 3 4 X 6 7 X 9"),
+            // `D` runs the script again on the line that was the whole range.
+            ("-n '2,+0{=;/x/!{s/^/x\nx/;D}}'", "2"),
+            ("-n '/2/,+0{=;/x/!{s/^/x\nx/;D}}'", "2 2"),
+        ],
+    );
+    let files = ["1\n2\n3\n", "4\n5\n6\n"];
+    assert_eq!(sed("-s -n -e 2d -e '2,3p'", &files), "3\n6\n");
+    assert_eq!(sed("-n -e 2d -e '2,/6/p'", &files), "3\n4\n5\n6\n");
+    // Adjacent blocks: each start opens a range of its own.
+    let blocks = "#a\n1\n#b\n2\nend\n";
+    assert_eq!(sed("'/^#/,+1d'", &[blocks]), "end\n");
+    assert_eq!(sed("-e '/^#/d' -e '1,3d'", &["#\nx\ny\nz\n"]), "z\n");
+}
+
 #[test]
 fn sed_ranges_over_several_files() {
     let files = ["1\n2\n3\n", "4\n5\n6\n"];

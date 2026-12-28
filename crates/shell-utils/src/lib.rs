@@ -87,6 +87,9 @@ mod base32;
 mod base64;
 #[cfg(feature = "util.basename")]
 mod basename;
+#[cfg(any(feature = "util.awk", feature = "util.grep", feature = "util.sed"))]
+mod longest;
+
 /// Shared POSIX basic-regular-expression translation behind `grep`, `sed`,
 /// and `nl`.
 #[cfg(feature = "util.bre")]

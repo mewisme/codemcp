@@ -23,6 +23,7 @@ use globset::{Glob, GlobMatcher};
 use grep_matcher::{LineTerminator, Matcher};
 use codemcp_shell_xfs::grep::pcre::RegexMatcherBuilder as PcreMatcherBuilder;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
+use regex_automata::util::syntax;
 use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkContext, SinkFinish, SinkMatch};
 use codemcp_shell_xfs::{
 	FileType,
@@ -34,6 +35,7 @@ use codemcp_shell_xfs::{
 use crate::bre;
 use crate::host::{AsyncUtility, Host, StdoutFile, StreamWriter, strip_errno};
 use crate::locale;
+use crate::longest::Longest;
 use crate::root_guard;
 use crate::stdio;
 
@@ -155,8 +157,10 @@ impl RecordFormat {
 
 /// Calls `visit` with each non-empty match in `line`, left to right as `-o`
 /// prints them, plus its absolute byte offset given the line's `line_offset`.
+/// With `longest`, each is the longest match at its position, as POSIX wants.
 pub(crate) fn for_each_nonempty_match<M: Matcher>(
 	matcher: &M,
+	longest: Option<&Longest>,
 	line: &[u8],
 	line_offset: u64,
 	mut visit: impl FnMut(grep_matcher::Match, u64) -> io::Result<()>,
@@ -169,6 +173,8 @@ pub(crate) fn for_each_nonempty_match<M: Matcher>(
 		else {
 			break;
 		};
+		let found = longest
+			.map_or(found, |longest| found.with_end(longest.end(line, found.start(), found.end())));
 		if found.is_empty() {
 			at = found.end() + 1;
 			continue;
@@ -487,6 +493,9 @@ struct Options {
 	files_with_matches:  bool,
 	files_without_match: bool,
 	only_matching:       bool,
+	/// Under `-o`, extends each match to the longest one at its position,
+	/// where the patterns can match more than the matcher finds.
+	longest:             Option<Arc<Longest>>,
 	max_count:           Option<u64>,
 	before:              usize,
 	after:               usize,
@@ -775,10 +784,10 @@ fn build_default_matcher<P: AsRef<str>, F: AsRef<str>>(
 	patterns: &[P],
 	fallbacks: &[F],
 	utf8: bool,
-) -> Result<RegexMatcher, String> {
+) -> Result<(RegexMatcher, Option<Vec<String>>), String> {
 	debug_assert_eq!(patterns.len(), fallbacks.len());
 	let error = match builder.build_many(patterns) {
-		Ok(matcher) => return Ok(matcher),
+		Ok(matcher) => return Ok((matcher, None)),
 		// Every pattern parsed, so none falls back, and built again they are
 		// no smaller.
 		Err(error) if exceeds_size_limit(&error) => return Err(engine_error_message(&error)),
@@ -800,7 +809,28 @@ fn build_default_matcher<P: AsRef<str>, F: AsRef<str>>(
 		.collect::<Result<_, _>>()?;
 	builder
 		.build_many(&sanitized)
+		.map(|matcher| (matcher, Some(sanitized)))
 		.map_err(|_| engine_error_message(&error))
+}
+
+/// What extends the matches `-o` prints to the longest ones, for a matcher
+/// built from `patterns`: the engine takes the first alternative that
+/// matches, GNU grep the longest match. Under `-x` a match is the whole line.
+fn longest_match<P: AsRef<str>>(
+	cli: &GrepArgs,
+	patterns: &[P],
+	ignore_case: bool,
+	utf8: bool,
+) -> Option<Longest> {
+	if !cli.only_matching || cli.line_regexp {
+		return None;
+	}
+	let mut any = patterns.iter().map(|pattern| format!("(?:{})", pattern.as_ref())).collect::<Vec<_>>().join("|");
+	if cli.word {
+		any = format!(r"\b{{start-half}}(?:{any})\b{{end-half}}");
+	}
+	let syntax = syntax::Config::new().case_insensitive(ignore_case).unicode(utf8).utf8(false);
+	Longest::new(&any, syntax)
 }
 
 /// Whether a translated pattern holds a `\1`-`\9` back-reference.
@@ -908,7 +938,7 @@ fn build_matcher(
 	cli: &GrepArgs,
 	mode: MatchMode,
 	ignore_case: bool,
-) -> Result<Engine, String> {
+) -> Result<(Engine, Option<Longest>), String> {
 	// In the C locale each byte is a character, as GNU grep reads it: `.` and
 	// a bracket expression match one byte, and the classes, word edges and
 	// case folding are ASCII. grep is in the C locale where any category the
@@ -936,7 +966,7 @@ fn build_matcher(
 			.jit_if_available(pcre2_jit_enabled(host.var("CODEMCP_PCRE2_JIT")));
 		return builder
 			.build_many(patterns)
-			.map(Engine::Pcre)
+			.map(|matcher| (Engine::Pcre(matcher), None))
 			.map_err(|error| error.to_string());
 	}
 
@@ -959,6 +989,9 @@ fn build_matcher(
 	if cli.null_data {
 		builder.line_terminator(Some(b'\0'));
 	}
+	let found = |matcher, patterns: &[String]| {
+		(Engine::Rust(matcher), longest_match(cli, patterns, ignore_case, utf8))
+	};
 	if mode == MatchMode::Fixed {
 		let escaped: Vec<String> = patterns
 			.iter()
@@ -968,7 +1001,7 @@ fn build_matcher(
 			.collect();
 		return builder
 			.build_many(&escaped)
-			.map(Engine::Rust)
+			.map(|matcher| found(matcher, &escaped))
 			.map_err(|error| engine_error_message(&error));
 	}
 
@@ -997,12 +1030,13 @@ fn build_matcher(
 			.map_err(|error: bre::BreError| error.gnu_message().to_owned())?;
 		if locale_utf8
 			&& let Some(letters) = utf8_letter_patterns(&translated, ignore_case)
-			&& let Ok(matcher) =
+			&& let Ok((matcher, used)) =
 				build_default_matcher(&utf8_classes_builder(&builder), &letters, patterns, utf8)
 		{
-			return Ok(Engine::Rust(matcher));
+			return Ok(found(matcher, &used.unwrap_or(letters)));
 		}
-		return build_default_matcher(&builder, &translated, patterns, utf8).map(Engine::Rust);
+		return build_default_matcher(&builder, &translated, patterns, utf8)
+			.map(|(matcher, used)| found(matcher, &used.unwrap_or(translated)));
 	}
 
 	let patterns = patterns
@@ -1023,12 +1057,12 @@ fn build_matcher(
 		&& let Some(letters) = utf8_letter_patterns(&patterns, ignore_case)
 		&& let Ok(matcher) = utf8_classes_builder(&builder).build_many(&letters)
 	{
-		return Ok(Engine::Rust(matcher));
+		return Ok(found(matcher, &letters));
 	}
 
 	builder
 		.build_many(&patterns)
-		.map(Engine::Rust)
+		.map(|matcher| found(matcher, &patterns.iter().map(|pattern| pattern.to_string()).collect::<Vec<_>>()))
 		.map_err(|error| engine_error_message(&error))
 }
 
@@ -1167,7 +1201,7 @@ impl<M: Matcher, W: Write> GrepSink<'_, M, W> {
 		// Match the line without its terminator, as GNU grep does, so `$`
 		// anchors at its end.
 		let line = line.strip_suffix(&[self.opts.record.terminator]).unwrap_or(line);
-		for_each_nonempty_match(self.matcher, line, line_offset, |found, match_offset| {
+		for_each_nonempty_match(self.matcher, self.opts.longest.as_deref(), line, line_offset, |found, match_offset| {
 			self.write_prefix(line_number, match_offset, b':')?;
 			self.write_record(&line[found.start()..found.end()])
 		})
@@ -2365,7 +2399,7 @@ impl AsyncUtility for Grep {
 	if max_count == Some(0) && (!files_without_match || cli.quiet || host.stdout_is_null_device()) {
 		return 1;
 	}
-	let matcher = match build_matcher(
+	let (matcher, longest) = match build_matcher(
 		host,
 		&patterns,
 		&cli,
@@ -2420,6 +2454,7 @@ impl AsyncUtility for Grep {
 		files_with_matches,
 		files_without_match,
 		only_matching: cli.only_matching,
+		longest: longest.map(Arc::new),
 		max_count,
 		before,
 		after,

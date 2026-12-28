@@ -42,7 +42,14 @@ Behaviour corrected against upstream (keep these when updating; tests in `crates
 - Path operands: an empty operand names nothing (`shell-utils/src/host.rs`), and on Windows so does a last name of only dots
   and spaces other than `.` and `..`. `rm` refuses `.` and `..` with either separator, `find` refuses `-delete` with `-prune`
   unless `-depth` is given, and `ln -f` checks the source before it removes the destination.
-- `cat` refuses an input that is also its output; `sed` closes every kind of range on its last line.
+- `cat` refuses an input that is also its output; `sed` closes every kind of range on its last line, and a
+  range that starts at a line number starts on the first line checked at or after it.
+- `sed` and `grep -o` take the longest match at the leftmost position, as `awk` does (`shell-utils/src/longest.rs`). In
+  `sed` a pattern with back-references falls back to the first match when the search for a longer one takes too many steps.
+- `sort -n` compares whole lines as floating point numbers only when the line is the only key.
+- In `awk`, `cmd | getline` binds tighter than comparison, `&&` and `||`; the branches of `? :` in `print` leave out `>`.
+- `jq`: `reduce` and `foreach` keep one accumulator (the last output of an update, `null` without one), `strptime` gives an
+  input with an offset in UTC, and local times and `~` follow the shell's `TZ` and `HOME`.
 - The body of `>(...)` is not an orphaned job. At the end of a script the shell waits up to 5 seconds for such bodies; in a
   one-shot run a body still running after that is ended without a message.
 - `$_` is set in bash mode. Programs started by the shell get their path in `_`; bundled utilities see their bare name.

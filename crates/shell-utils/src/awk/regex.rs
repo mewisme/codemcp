@@ -2,31 +2,20 @@
 //! crate's syntax, and POSIX leftmost-longest matching.
 //!
 //! The `regex` crate finds leftmost-first matches; POSIX (and GoAWK, via
-//! `Regexp.Longest`) wants the longest match at the leftmost position. The
-//! leftmost start is the same under both rules, so a match is found with
-//! `regex`, then extended with an anchored `MatchKind::All` lazy DFA search
-//! from that start, whose last match is the longest one.
+//! `Regexp.Longest`) wants the longest match at the leftmost position, to
+//! which [`Longest`] extends the match that `regex` finds.
 
-use std::{cell::RefCell, fmt::Write as _};
+use std::fmt::Write as _;
 
 use regex::bytes::{Regex, RegexBuilder};
-use regex_automata::{
-	Anchored, Input, MatchKind,
-	hybrid::dfa::{Cache, DFA},
-	nfa::thompson,
-	util::syntax,
-};
+use regex_automata::util::syntax;
+
+use crate::longest::Longest;
 
 /// A compiled AWK regular expression.
 pub(super) struct AwkRegex {
 	re:      Regex,
 	longest: Option<Longest>,
-}
-
-/// The anchored all-matches DFA that extends a leftmost match to the longest.
-struct Longest {
-	dfa:   DFA,
-	cache: RefCell<Cache>,
 }
 
 impl AwkRegex {
@@ -37,20 +26,7 @@ impl AwkRegex {
 			.dot_matches_new_line(true)
 			.build()
 			.map_err(|err| format!("invalid regex {:?}: {}", String::from_utf8_lossy(src), first_line(&err.to_string())))?;
-		let longest = if src.iter().any(|c| matches!(c, b'|' | b'*' | b'+' | b'?' | b'{')) {
-			DFA::builder()
-				.configure(DFA::config().match_kind(MatchKind::All))
-				.syntax(syntax::Config::new().dot_matches_new_line(true).utf8(false))
-				.thompson(thompson::Config::new().utf8(false))
-				.build(&pattern)
-				.ok()
-				.map(|dfa| {
-					let cache = RefCell::new(dfa.create_cache());
-					Longest { dfa, cache }
-				})
-		} else {
-			None
-		};
+		let longest = Longest::new(&pattern, syntax::Config::new().dot_matches_new_line(true).utf8(false));
 		Ok(Self { re, longest })
 	}
 
@@ -74,13 +50,8 @@ impl AwkRegex {
 	/// The leftmost-longest match starting at or after `start`.
 	pub fn find_at(&self, hay: &[u8], start: usize) -> Option<(usize, usize)> {
 		let found = self.re.find_at(hay, start)?;
-		let (begin, mut end) = (found.start(), found.end());
-		if let Some(longest) = &self.longest {
-			let input = Input::new(hay).range(begin..).anchored(Anchored::Yes);
-			if let Ok(Some(half)) = longest.dfa.try_search_fwd(&mut longest.cache.borrow_mut(), &input) {
-				end = end.max(half.offset());
-			}
-		}
+		let (begin, end) = (found.start(), found.end());
+		let end = self.longest.as_ref().map_or(end, |longest| longest.end(hay, begin, end));
 		Some((begin, end))
 	}
 }

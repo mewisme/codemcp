@@ -647,7 +647,7 @@ impl<M: Matcher, W: Write> RgSink<'_, M, W> {
 		line_offset: u64,
 	) -> io::Result<()> {
 		let matcher = self.matcher;
-		for_each_nonempty_match(matcher, line, line_offset, |found, match_offset| {
+		for_each_nonempty_match(matcher, None, line, line_offset, |found, match_offset| {
 			self.write_prefix(line_number, Some(found.start() + 1), match_offset, b':')?;
 			if let Some(replacement) = self.opts.replacement.as_deref() {
 				let matched = matcher

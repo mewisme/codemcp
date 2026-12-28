@@ -36,7 +36,11 @@ Upstream build với Rust nightly, trong khi CodeMCP dùng **stable cố định
 Hành vi đã sửa so với upstream (giữ lại khi cập nhật; test nằm trong `crates/shell-worker/tests`):
 
 - Đường dẫn: toán hạng rỗng không chỉ tới gì cả (`shell-utils/src/host.rs`); trên Windows, tên cuối chỉ gồm dấu chấm và khoảng trắng (khác `.` và `..`) cũng vậy. `rm` từ chối `.` và `..` với cả hai loại dấu phân cách, `find` từ chối `-delete` đi cùng `-prune` nếu không có `-depth`, và `ln -f` kiểm tra nguồn trước khi xóa đích.
-- `cat` từ chối input đồng thời là output của nó; `sed` đóng mọi loại khoảng dòng ở đúng dòng cuối.
+- `cat` từ chối input đồng thời là output của nó; `sed` đóng mọi loại khoảng dòng ở đúng dòng cuối, và khoảng bắt đầu bằng số dòng được mở ở dòng đầu tiên được kiểm tra có số bằng hoặc lớn hơn.
+- `sed` và `grep -o` lấy chuỗi khớp dài nhất ở vị trí trái nhất, giống `awk` (`shell-utils/src/longest.rs`). Với mẫu có tham chiếu ngược, `sed` dùng chuỗi khớp đầu tiên khi việc tìm chuỗi dài hơn cần quá nhiều bước.
+- `sort -n` chỉ so sánh cả dòng dưới dạng số thực khi dòng là khóa duy nhất.
+- Trong `awk`, `cmd | getline` ưu tiên cao hơn phép so sánh, `&&` và `||`; các nhánh của `? :` trong `print` không nhận `>`.
+- `jq`: `reduce` và `foreach` giữ một biến tích lũy duy nhất (kết quả cuối của mỗi lần cập nhật, `null` khi không có kết quả), `strptime` trả thời gian UTC cho input có offset, còn giờ địa phương và `~` theo `TZ` và `HOME` của shell.
 - Phần thân của `>(...)` không bị coi là job mồ côi. Khi script kết thúc, shell chờ các phần này tối đa 5 giây; ở chế độ chạy một lần, phần còn chạy sau đó bị dừng mà không có thông báo.
 - `$_` được đặt ở chế độ bash. Chương trình do shell chạy nhận đường dẫn của mình trong `_`; tiện ích tích hợp chỉ thấy tên.
 - Bộ lọc output (test trong `minimizer_filters.rs`): lần chạy Gradle, pytest, rspec, Cargo, nextest, Go hoặc test JavaScript thất bại giữ lại các dòng nêu nguyên nhân, và chuyển sang giữ phần đầu và phần cuối khi bộ lọc không nhận ra dòng nào. Output thất bại bị rút gọn có dấu ở mọi chỗ bị cắt. Những gì chương trình in ra khi chạy `cargo run`, `cargo bench` hoặc `cargo test -- --nocapture` không bị rút gọn. `cat` trả nguyên file tới 16 KiB; file mã nguồn dài hơn giữ phần đầu và phần cuối thay vì dàn ý.

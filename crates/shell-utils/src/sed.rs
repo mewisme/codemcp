@@ -482,6 +482,7 @@ pub struct Command {
 	pub addr2:      Option<Address>,              // End address
 	pub non_select: bool,                         // True if '!'
 	pub start_line: Option<usize>,                // Start line number (or None if unlatched)
+	pub range_used: bool,                         // Whether the range has started in this input
 	pub data:       CommandData,                  // Command-specific data
 	pub next:       Option<Rc<RefCell<Command>>>, // Pointer to next command
 	pub location:   ScriptLocation,               // Command's definition location
@@ -502,6 +503,7 @@ impl Command {
 			addr2:      None,
 			non_select: false,
 			start_line: None,
+			range_used: false,
 			data:       CommandData::None,
 			next:       None,
 			location:   place,
@@ -6848,12 +6850,23 @@ pub mod fast_regex {
 // For the full copyright and license information, please view the LICENSE
 // file that was distributed with this source code.
 
-use std::{borrow::Cow, cell::OnceCell, error::Error, ops::ControlFlow};
+use std::{
+	borrow::Cow,
+	cell::OnceCell,
+	error::Error,
+	ops::{ControlFlow, Range},
+	sync::LazyLock,
+};
 
 use fancy_regex::{Captures as FancyCaptures, Regex as FancyRegex};
 use memchr::memmem;
-use onig::{EncodedBytes, MatchParam, RegexOptions, Region, SearchOptions, Syntax};
+use onig::{
+	EncodedBytes, EncodedChars, MatchParam, RegexOptions, Region, SearchOptions, Syntax,
+	SyntaxOperator,
+};
 use regex::{Captures as UnicodeCaptures, Regex as RustRegex};
+use regex_automata::util::syntax;
+use crate::longest::Longest;
 use crate::sed::error_handling::{SedError, SedResult};
 
 use crate::sed::fast_io::IOChunk;
@@ -6865,6 +6878,8 @@ fn needs_backreferences(pattern: &str) -> bool {
 }
 
 /// Detects metacharacters and escapes that require more than literal matching.
+/// An escape missing here must stand for the escaped character itself, as every
+/// other one of a letter or of punctuation does in GNU sed.
 fn needs_regex(pattern: &str) -> bool {
 	let bytes = pattern.as_bytes();
 	bytes.iter().enumerate().any(|(at, &b)| {
@@ -6872,7 +6887,10 @@ fn needs_regex(pattern: &str) -> bool {
 			b'.' | b'?' | b'|' | b'+' | b'(' | b'[' | b'{' | b'*' => true,
 			b'\\' => matches!(
 				bytes.get(at + 1),
-				Some(b'W' | b'w' | b'D' | b'd' | b'S' | b's' | b'P' | b'p' | b'A' | b'z' | b'B' | b'b' | b'0'..=b'9')
+				Some(
+					b'W' | b'w' | b'D' | b'd' | b'S' | b's' | b'P' | b'p' | b'A' | b'z' | b'B' | b'b' | b'<' | b'>'
+						| b'0'..=b'9'
+				)
 			),
 			_ => false,
 		};
@@ -7016,15 +7034,42 @@ pub enum Regex {
 	Fancy(FancyRegex, RawRegex),
 }
 
+/// The pattern for the searches the engine of a [`Regex`] cannot do: in text
+/// that is not UTF-8, and for the longest match at the position of its first
+/// one, which POSIX wants (`s/foo|foobar/X/` replaces all of `foobar`).
 #[derive(Debug)]
 pub struct RawRegex {
 	pattern: Box<str>,
 	compiled: OnceCell<Result<onig::Regex, onig::Error>>,
+	/// Extends a match found in UTF-8; `None` where the first match is always
+	/// the longest.
+	longest: Option<Longest>,
+	/// Extend a match with back-references, and one in text that is not UTF-8.
+	longest_utf8: OnceCell<Option<onig::Regex>>,
+	longest_raw: OnceCell<Option<onig::Regex>>,
 }
+
+/// Perl's syntax with `\<` and `\>`, which match at the edges of a word.
+static RAW_SYNTAX: LazyLock<Syntax> = LazyLock::new(|| {
+	let mut syntax = *Syntax::perl();
+	syntax.enable_operators(SyntaxOperator::SYNTAX_OPERATOR_ESC_LTGT_WORD_BEGIN_END);
+	syntax
+});
+
+/// The backtracking steps a search for a longer match may take. It tries every
+/// way to match, which can grow exponentially with the text; past the limit
+/// the first match stands.
+const LONGEST_STEPS: u32 = 100_000;
 
 impl RawRegex {
 	fn new(pattern: String) -> Self {
-		Self { pattern: pattern.into_boxed_str(), compiled: OnceCell::new() }
+		Self {
+			longest: Longest::new(&pattern, syntax::Config::new()),
+			pattern: pattern.into_boxed_str(),
+			compiled: OnceCell::new(),
+			longest_utf8: OnceCell::new(),
+			longest_raw: OnceCell::new(),
+		}
 	}
 
 	fn compiled(&self) -> SedResult<&onig::Regex> {
@@ -7034,10 +7079,75 @@ impl RawRegex {
 			onig::Regex::with_options_and_encoding(
 				EncodedBytes::ascii(self.pattern.as_bytes()),
 				RegexOptions::REGEX_OPTION_NONE,
-				Syntax::perl(),
+				&RAW_SYNTAX,
 			)
 		}).as_ref().map_err(|e| SedError::new(4, e))
 	}
+
+	/// The first match in `text`, which is not UTF-8, at or after `at`.
+	fn find_raw(&self, text: &[u8], at: usize, region: &mut Region) -> SedResult<bool> {
+		if !raw_search(self.compiled()?, text, at, Some(region))? {
+			return Ok(false);
+		}
+		let (start, end) = region.pos(0).unwrap();
+		if self.can_extend(text, end) {
+			let longest = self.longest_raw.get_or_init(|| {
+				onig::Regex::with_options_and_encoding(
+					EncodedBytes::ascii(self.pattern.as_bytes()),
+					RegexOptions::REGEX_OPTION_FIND_LONGEST,
+					&RAW_SYNTAX,
+				).ok()
+			});
+			if let Some(longer) = longer_match(longest.as_ref(), EncodedBytes::ascii(text), start, end) {
+				*region = longer;
+			}
+		}
+		Ok(true)
+	}
+
+	/// The groups of the longest match that starts where the match
+	/// `start..end` of a pattern with back-references does, if it is longer.
+	fn longer_with_backreferences(&self, text: &str, start: usize, end: usize) -> Option<Region> {
+		if !self.can_extend(text.as_bytes(), end) {
+			return None;
+		}
+		let longest = self.longest_utf8.get_or_init(|| {
+			onig::Regex::with_options(&self.pattern, RegexOptions::REGEX_OPTION_FIND_LONGEST, &RAW_SYNTAX).ok()
+		});
+		longer_match(longest.as_ref(), text, start, end)
+	}
+
+	/// The end of the longest match that starts where the match `start..end`
+	/// does, if it is longer. Not for a pattern with back-references.
+	fn longest_end(&self, text: &str, start: usize, end: usize) -> Option<usize> {
+		let longest = self.longest.as_ref()?.end(text.as_bytes(), start, end);
+		(longest > end).then_some(longest)
+	}
+
+	/// Whether a match in `text` that ends at `end` may not be the longest.
+	fn can_extend(&self, text: &[u8], end: usize) -> bool {
+		self.longest.is_some() && end < text.len()
+	}
+}
+
+/// The longest match of `longest` at `start`, if it ends after `end`.
+fn longer_match(
+	longest: Option<&onig::Regex>,
+	text: impl EncodedChars,
+	start: usize,
+	end: usize,
+) -> Option<Region> {
+	let mut region = Region::new();
+	let mut limits = MatchParam::default();
+	limits.set_retry_limit_in_match(LONGEST_STEPS);
+	// `onig_match` returns the longest match only when its own options ask for
+	// it, whatever those of the pattern say. (`onig_search` would look at later
+	// positions too, and restricting it to one cuts the text there.)
+	let options = SearchOptions::from_bits_retain(RegexOptions::REGEX_OPTION_FIND_LONGEST.bits());
+	longest?
+		.match_with_param(text, start, options, Some(&mut region), limits)
+		.ok()??;
+	(region.pos(0)?.1 > end).then_some(region)
 }
 
 fn raw_search(
@@ -7076,6 +7186,26 @@ pub fn ensure_dotall(pattern: &str) -> String {
 	}
 }
 
+/// Where a scan over the matches of one text goes on.
+#[derive(Default)]
+struct MatchCursor {
+	at:           usize,
+	previous_end: Option<usize>,
+}
+
+impl MatchCursor {
+	/// Goes past the match `start..end`, whose next character takes `next`
+	/// bytes, and returns whether it counts: an empty match right after another
+	/// one does not.
+	fn advance(&mut self, start: usize, end: usize, next: usize) -> bool {
+		let empty = start == end;
+		self.at = if empty { end + next } else { end };
+		let counts = !empty || self.previous_end != Some(end);
+		self.previous_end = Some(end);
+		counts
+	}
+}
+
 impl Regex {
 	/// Construct the most efficient RE-like matching engine possible.
 	pub fn new(pattern: &str) -> Result<Self, Box<dyn Error>> {
@@ -7090,19 +7220,17 @@ impl Regex {
 		}
 	}
 
-	fn raw_for(&self, chunk: &IOChunk) -> SedResult<Option<&onig::Regex>> {
+	fn raw_for(&self, chunk: &IOChunk) -> Option<&RawRegex> {
 		match self {
-			Self::Unicode(_, raw) | Self::Fancy(_, raw) if chunk.as_str().is_none() => {
-				raw.compiled().map(Some)
-			},
-			_ => Ok(None),
+			Self::Unicode(_, raw) | Self::Fancy(_, raw) if chunk.as_str().is_none() => Some(raw),
+			_ => None,
 		}
 	}
 
 	/// Check if the regex matches the content of the IOChunk.
 	pub fn is_match(&self, chunk: &IOChunk) -> SedResult<bool> {
-		if let Some(re) = self.raw_for(chunk)? {
-			return raw_search(re, chunk.as_bytes(), 0, None);
+		if let Some(raw) = self.raw_for(chunk) {
+			return raw_search(raw.compiled()?, chunk.as_bytes(), 0, None);
 		}
 
 		match self {
@@ -7119,19 +7247,15 @@ impl Regex {
 		chunk: &IOChunk,
 		mut visit: impl FnMut(Captures<'_>) -> SedResult<ControlFlow<()>>,
 	) -> SedResult<()> {
-		if let Some(re) = self.raw_for(chunk)? {
+		if let Some(raw) = self.raw_for(chunk) {
 			let text = chunk.as_bytes();
 			let mut region = Region::new();
-			let mut at = 0;
-			let mut previous_end = None;
-			while at <= text.len() && raw_search(re, text, at, Some(&mut region))? {
+			let mut cursor = MatchCursor::default();
+			while cursor.at <= text.len() && raw.find_raw(text, cursor.at, &mut region)? {
 				let (start, end) = region.pos(0).unwrap();
-				at = end + usize::from(start == end);
-				if start == end && previous_end == Some(end) {
-					continue;
-				}
-				previous_end = Some(end);
-				if visit(Captures::Raw(Cow::Borrowed(&region), text))?.is_break() {
+				if cursor.advance(start, end, 1)
+					&& visit(Captures::Raw(Cow::Borrowed(&region), text))?.is_break()
+				{
 					break;
 				}
 			}
@@ -7146,22 +7270,53 @@ impl Regex {
 					}
 				}
 			},
-			Self::Unicode(re, _) => {
+			Self::Unicode(re, raw) if raw.longest.is_none() => {
 				for caps in re.captures_iter(chunk.as_str().unwrap()) {
 					if visit(Captures::Unicode(caps))?.is_break() {
 						break;
 					}
 				}
 			},
-			Self::Fancy(re, _) => {
-				for caps in re.captures_iter(chunk.as_str().unwrap()) {
-					if visit(Captures::Fancy(caps?))?.is_break() {
+			Self::Unicode(..) | Self::Fancy(..) => {
+				let text = chunk.as_str().unwrap();
+				let mut cursor = MatchCursor::default();
+				while cursor.at <= text.len()
+					&& let Some(caps) = self.captures_at(text, cursor.at)?
+				{
+					let m = caps.get(0).unwrap();
+					let next = text[m.end..].chars().next().map_or(1, char::len_utf8);
+					if cursor.advance(m.start, m.end, next) && visit(caps)?.is_break() {
 						break;
 					}
 				}
 			},
 		}
 		Ok(())
+	}
+
+	/// The longest match at the first position at or after `at` that has one,
+	/// for the engines of UTF-8 text.
+	fn captures_at<'t>(&self, text: &'t str, at: usize) -> SedResult<Option<Captures<'t>>> {
+		match self {
+			Self::Literal(_) => unreachable!("a literal has one way to match"),
+			Self::Unicode(re, raw) => Ok(re.captures_at(text, at).map(|caps| {
+				let m = caps.get(0).unwrap();
+				match raw.longest_end(text, m.start(), m.end()) {
+					Some(end) => {
+						let longest = raw.longest.as_ref().unwrap();
+						Captures::Longest(longest.groups(text.as_bytes(), m.start(), end), text.as_bytes())
+					},
+					None => Captures::Unicode(caps),
+				}
+			})),
+			Self::Fancy(re, raw) => Ok(re.captures_from_pos(text, at)?.map(|caps| {
+				let m = caps.get(0).unwrap();
+				match raw.longer_with_backreferences(text, m.start(), m.end()) {
+					Some(region) => Captures::Raw(Cow::Owned(region), text.as_bytes()),
+					None => Captures::Fancy(caps),
+				}
+			})),
+		}
 	}
 
 	/// Return the number of capture groups, including group 0.
@@ -7176,26 +7331,25 @@ impl Regex {
 	/// Return the elements of the first capture.
 	pub fn captures<'t>(&self, chunk: &'t IOChunk) -> SedResult<Option<Captures<'t>>> {
 		let bytes = chunk.as_bytes();
-		if let Some(re) = self.raw_for(chunk)? {
+		if let Some(raw) = self.raw_for(chunk) {
 			let mut region = Region::new();
-			return Ok(raw_search(re, bytes, 0, Some(&mut region))?
+			return Ok(raw.find_raw(bytes, 0, &mut region)?
 				.then_some(Captures::Raw(Cow::Owned(region), bytes)));
 		}
 
 		match self {
 			Self::Literal(m) => Ok(m.find(bytes)
 				.map(|(start, end, text)| Captures::Literal(Match { start, end, text }))),
-			Self::Unicode(re, _) => Ok(re.captures(chunk.as_str().unwrap()).map(Captures::Unicode)),
-			Self::Fancy(re, _) => Ok(re.captures(chunk.as_str().unwrap())?.map(Captures::Fancy)),
+			Self::Unicode(..) | Self::Fancy(..) => self.captures_at(chunk.as_str().unwrap(), 0),
 		}
 	}
 
 	/// Return a non-capturing result for a single match.
 	pub fn find<'t>(&self, chunk: &'t IOChunk) -> SedResult<Option<Match<'t>>> {
 		let bytes = chunk.as_bytes();
-		if let Some(re) = self.raw_for(chunk)? {
+		if let Some(raw) = self.raw_for(chunk) {
 			let mut region = Region::new();
-			return if raw_search(re, bytes, 0, Some(&mut region))? {
+			return if raw.find_raw(bytes, 0, &mut region)? {
 				let (start, end) = region.pos(0).unwrap();
 				Ok(Some(Match { start, end, text: &bytes[start..end] }))
 			} else {
@@ -7205,10 +7359,23 @@ impl Regex {
 
 		match self {
 			Self::Literal(m) => Ok(m.find(bytes).map(|(start, end, text)| Match { start, end, text })),
-			Self::Unicode(re, _) => Ok(re.find(chunk.as_str().unwrap())
-				.map(|m| Match { start: m.start(), end: m.end(), text: m.as_str().as_bytes() })),
-			Self::Fancy(re, _) => Ok(re.find(chunk.as_str().unwrap())?
-				.map(|m| Match { start: m.start(), end: m.end(), text: m.as_str().as_bytes() })),
+			Self::Unicode(re, raw) => {
+				let text = chunk.as_str().unwrap();
+				Ok(re.find(text).map(|m| {
+					let (start, end) = (m.start(), m.end());
+					let end = raw.longest_end(text, start, end).unwrap_or(end);
+					Match { start, end, text: &bytes[start..end] }
+				}))
+			},
+			Self::Fancy(re, raw) => {
+				let text = chunk.as_str().unwrap();
+				Ok(re.find(text)?.map(|m| {
+					let (start, end) = (m.start(), m.end());
+					let longer = raw.longer_with_backreferences(text, start, end);
+					let end = longer.and_then(|region| region.pos(0)).map_or(end, |(_, end)| end);
+					Match { start, end, text: &bytes[start..end] }
+				}))
+			},
 		}
 	}
 }
@@ -7241,6 +7408,8 @@ pub enum Captures<'t> {
 	Literal(Match<'t>), // only group 0
 	Unicode(UnicodeCaptures<'t>),
 	Fancy(FancyCaptures<'t, str>),
+	/// The groups of a match longer than the engine's first one.
+	Longest(Vec<Option<Range<usize>>>, &'t [u8]),
 	Raw(Cow<'t, Region>, &'t [u8]),
 }
 
@@ -7253,6 +7422,8 @@ impl<'t> Captures<'t> {
 				.map(|m| Match { start: m.start(), end: m.end(), text: m.as_str().as_bytes() }),
 			Self::Fancy(caps) => caps.get(i)
 				.map(|m| Match { start: m.start(), end: m.end(), text: m.as_str().as_bytes() }),
+			Self::Longest(groups, bytes) => groups.get(i)?.as_ref()
+				.map(|span| Match { start: span.start, end: span.end, text: &bytes[span.clone()] }),
 			Self::Raw(region, bytes) => region.pos(i)
 				.map(|(start, end)| Match { start, end, text: &bytes[start..end] }),
 		}
@@ -8405,7 +8576,10 @@ fn applies(
 		Ok(true)
 	} else if let Some(addr2) = &command.addr2 {
 		// Two addresses
-		if let Some(start) = command.start_line {
+		if let (Some(Address::Line(first)), Address::StepMatch(step)) = (&command.addr1, addr2) {
+			// `first~step` is no range: the line alone decides.
+			Ok(linenum >= *first && (linenum - first).is_multiple_of(*step))
+		} else if let Some(start) = command.start_line {
 			// Range is already latched active. Unlike upstream, every kind of
 			// range is unlatched on its last line, not on the line after it:
 			// `c` writes its text there, and the next line can start the range
@@ -8426,8 +8600,20 @@ fn applies(
 			}
 			Ok(selected)
 		} else if let Some(addr1) = &command.addr1 {
-			// See if latch must start.
-			if match_address(addr1, reader, pattern, context)? {
+			// See if latch must start. A line number starts its range once: on
+			// that line or, when no check was made there because another
+			// command had deleted or read it, on the first line checked after
+			// it, unless the range ends at a line number passed by then.
+			let starts = match addr1 {
+				Address::Line(first) => {
+					!command.range_used
+						&& linenum >= *first
+						&& (linenum == *first || !matches!(addr2, Address::Line(last) if linenum > *last))
+				},
+				_ => match_address(addr1, reader, pattern, context)?,
+			};
+			if starts {
+				command.range_used = true;
 				match addr2 {
 					// The first line is the last one too.
 					Address::Line(n) if linenum >= *n => {},
@@ -9100,13 +9286,10 @@ fn reset_latched_address_ranges(range_commands: &mut [Rc<RefCell<Command>>]) {
 	for cmd_rc in range_commands.iter() {
 		let mut cmd = cmd_rc.borrow_mut();
 
-		cmd.start_line =
-            // Check for address-spec line 0 pre-latch extension.
-            if let Some(addr1) = &cmd.addr1 && matches!(addr1, Address::Line(0)) {
-                Some(0)
-            } else {
-                None
-            };
+		// Address 0 is before the first line, so its range has started.
+		let started = matches!(cmd.addr1, Some(Address::Line(0)));
+		cmd.start_line = started.then_some(0);
+		cmd.range_used = started;
 	}
 }
 
