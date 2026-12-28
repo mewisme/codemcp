@@ -31,12 +31,14 @@ pub struct Log {
 }
 
 impl Log {
+    /// The tools that callers used. What the gateway itself asks for when a caller's work ends comes at any time.
     pub fn tools(&self) -> Vec<String> {
         self.exec
             .lock()
             .unwrap()
             .iter()
             .map(|p| p["tool"].as_str().unwrap_or("").to_owned())
+            .filter(|t| t != "operations_end")
             .collect()
     }
     pub fn count(&self, tool: &str) -> usize {

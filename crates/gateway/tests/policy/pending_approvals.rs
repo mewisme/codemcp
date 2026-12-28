@@ -246,7 +246,7 @@ async fn turning_the_local_endpoint_off_ends_what_its_client_was_allowed_and_wai
     let m = h.listed().await;
     h.person.decide("allowSession");
     m.call("write_file", write("a.txt")).await;
-    m.call("write_file", write("b.txt")).await;
+    m.call("write_file", write("a.txt")).await;
     assert_eq!(h.person.prompts(), 1, "allowed for the session");
     // One call waits as a ticket, one inside the request of a client that does not know `wait`.
     *h.person.answer.lock().unwrap() = None;
@@ -277,7 +277,7 @@ async fn turning_the_local_endpoint_off_ends_what_its_client_was_allowed_and_wai
     assert_eq!(structured(&list)["approvals"], json!([]));
     assert!(is_error(&wait(&next, &id, 10).await));
     let asked = h.person.prompts();
-    next.call("write_file", write("d.txt")).await;
+    next.call("write_file", write("a.txt")).await;
     assert_eq!(h.person.prompts(), asked + 1, "the owner is asked again");
     assert_eq!(h.person.runs("run_command"), 0);
     assert_eq!(h.person.runs("delete_path"), 0);

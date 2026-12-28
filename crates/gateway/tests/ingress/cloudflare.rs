@@ -361,6 +361,7 @@ async fn stopping_a_named_tunnel_or_changing_its_rules_ends_session_approvals() 
 
     let r = configure(json!({"scopes": ["write"]})).await;
     assert!(r.error.is_none(), "{r:?}");
+    edge.push_config(1, ANY_HOST).await.unwrap();
     wait_named_ready(&w).await;
     write().await;
     w.request("tunnel.cloudflare.stop", json!({"mode": "named"}))

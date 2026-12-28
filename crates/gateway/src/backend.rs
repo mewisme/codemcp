@@ -396,10 +396,12 @@ impl HubBackend {
         };
         let given_up = async {
             tokio::select! {
-                () = stop.cancelled() => ProtocolError::new(
-                    ErrorCode::Cancelled,
-                    "this call was cancelled before it was approved; nothing ran",
-                ),
+                // A credential that ended stops the call too, and says so.
+                () = stop.cancelled() => self
+                    .hub
+                    .admitted(ctx, env.category, &env.workspace_identity, stop)
+                    .err()
+                    .unwrap_or_else(cancelled_before_it_ran),
                 e = moved => e,
             }
         };
@@ -1557,6 +1559,8 @@ impl HubBackend {
         ctx.request_id = format!("{}.{request_id}", parent.operation_id);
         let remaining = parent.deadline_unix_ms.saturating_sub(now_ms());
         let payload = tokio::select! {
+            // The call first: when its parent ends because the caller lost its access, the call can say so.
+            biased;
             r = self.run_with(&ctx, tool, args, Some(&parent), parent.ticket.as_ref()) => r?,
             () = child.cancelled() => {
                 return Err(ProtocolError::new(ErrorCode::Cancelled, "the cell gave up on this tool call"));
