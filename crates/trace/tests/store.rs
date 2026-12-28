@@ -302,6 +302,47 @@ fn events_replay_detects_gap_and_listener_gets_committed_events() {
     assert_eq!(gap.unwrap()["reason"], "retention");
 }
 
+/// The status of a call once it is not open any more.
+fn closed(s: &TraceStore, span: &str) -> String {
+    let mut status = String::new();
+    for _ in 0..500 {
+        let v = s.get(span).unwrap().expect("the call is kept");
+        status = v["call"]["status"].as_str().unwrap().to_owned();
+        if status != "received" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    status
+}
+
+#[test]
+fn a_call_whose_end_did_not_fit_the_queue_is_closed_all_the_same() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let busy = Arc::new(Mutex::new(()));
+    let gate = Arc::clone(&busy);
+    // The listener runs on the writer: while it is held, nothing leaves the queue.
+    s.set_listener(Arc::new(move |_| drop(gate.lock())));
+    let early = s.begin(info("early"), &json!({}));
+    s.flush();
+    let held = busy.lock().unwrap();
+    let late = s.begin(info("late"), &json!({}));
+    // More than the queue and the batch the writer may have taken hold.
+    for _ in 0..4_500 {
+        s.mark(&early, Mark::default());
+    }
+    assert_ne!(s.health()["dropped"], 0);
+    s.finish(&early, fin("completed"), Ok(&json!({"content": []})));
+    // The beginning of this one is still in the queue when its end is lost.
+    s.finish(&late, fin("failed"), Err(("Internal", "x")));
+    drop(held);
+    assert_eq!(closed(&s, &early), "completed");
+    assert_eq!(closed(&s, &late), "failed");
+    s.clear(ClearScope::All).unwrap();
+    assert!(s.get(&early).unwrap().is_none(), "history can be cleared");
+}
+
 #[test]
 fn workspace_scope_hides_other_workspaces_but_not_unbound_rejections() {
     let d = tempfile::tempdir().unwrap();

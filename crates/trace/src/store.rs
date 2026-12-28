@@ -8,7 +8,9 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
+};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -359,6 +361,8 @@ struct Shared {
     epoch: AtomicU64,
     head: AtomicU64,
     dropped: AtomicU64,
+    /// Ends of calls the writer never stored, kept beside the queue so that those calls do not stay open.
+    lost_ends: Mutex<Vec<LostEnd>>,
     queued: AtomicUsize,
     last_error: Mutex<Option<String>>,
     reader: Mutex<Connection>,
@@ -405,6 +409,39 @@ struct FinishMsg {
     output_state: CaptureState,
     output: Option<Payload>,
     error: Option<Payload>,
+}
+
+/// The end of a call without its result, which was lost.
+struct LostEnd {
+    at: u64,
+    span_id: String,
+    info: FinishInfo,
+}
+
+/// Most ends remembered: beyond it the store has failed for so long that the next start closes the calls.
+const MAX_LOST_ENDS: usize = 4096;
+/// How soon ends that could not be stored are tried again when no other message comes.
+const RETRY_ENDS: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl From<LostEnd> for Msg {
+    fn from(e: LostEnd) -> Self {
+        Self::Finish(Box::new(FinishMsg {
+            at: e.at,
+            span_id: e.span_id,
+            info: e.info,
+            output_state: CaptureState::DroppedBackpressure,
+            output: None,
+            error: None,
+        }))
+    }
+}
+
+impl Shared {
+    fn lose_ends(&self, ends: impl IntoIterator<Item = LostEnd>) {
+        let mut lost = lock(&self.lost_ends);
+        let room = MAX_LOST_ENDS.saturating_sub(lost.len());
+        lost.extend(ends.into_iter().take(room));
+    }
 }
 
 enum AdminOp {
@@ -676,6 +713,7 @@ impl TraceStore {
             epoch: AtomicU64::new(epoch),
             head: AtomicU64::new(head),
             dropped: AtomicU64::new(0),
+            lost_ends: Mutex::default(),
             queued: AtomicUsize::new(0),
             last_error: Mutex::new(None),
             reader: Mutex::new(reader),
@@ -699,9 +737,21 @@ impl TraceStore {
 
     fn send(&self, m: Msg) {
         self.shared.queued.fetch_add(1, Ordering::Relaxed);
-        if self.tx.try_send(m).is_err() {
+        if let Err(TrySendError::Full(m) | TrySendError::Disconnected(m)) = self.tx.try_send(m) {
             self.shared.queued.fetch_sub(1, Ordering::Relaxed);
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            if let Msg::Finish(f) = m {
+                self.shared.lose_ends([LostEnd {
+                    at: f.at,
+                    span_id: f.span_id,
+                    info: f.info,
+                }]);
+                // The writer may have emptied the queue meanwhile; when it is still full, it comes back by itself.
+                self.shared.queued.fetch_add(1, Ordering::Relaxed);
+                if self.tx.try_send(Msg::Flush(sync_channel(1).0)).is_err() {
+                    self.shared.queued.fetch_sub(1, Ordering::Relaxed);
+                }
+            }
         }
     }
 
@@ -1339,23 +1389,52 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
     // Retention does not wait for traffic: once at start and then at least hourly while the gateway is idle.
     let _ = sweep(&conn, sh);
     loop {
-        let first = match rx.recv_timeout(std::time::Duration::from_secs(3600)) {
-            Ok(m) => m,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+        let retry = !lock(&sh.lost_ends).is_empty();
+        let wait = if retry {
+            RETRY_ENDS
+        } else {
+            std::time::Duration::from_secs(3600)
+        };
+        let mut batch = match rx.recv_timeout(wait) {
+            Ok(m) => vec![m],
+            Err(RecvTimeoutError::Timeout) if retry => Vec::new(),
+            Err(RecvTimeoutError::Timeout) => {
                 let _ = sweep(&conn, sh);
                 continue;
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => break,
         };
-        let mut batch = vec![first];
+        // Taken before the queue is emptied: the beginning of each of these calls is stored, in this batch, or was lost.
+        let mut lost = std::mem::take(&mut *lock(&sh.lost_ends));
+        let mut emptied = false;
         while batch.len() < BATCH {
             match rx.try_recv() {
                 Ok(m) => batch.push(m),
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => {
+                    emptied = true;
+                    break;
+                }
             }
         }
         sh.queued.fetch_sub(batch.len(), Ordering::Relaxed);
         let n = batch.len() as u64;
+        if emptied {
+            batch.extend(lost.drain(..).map(Msg::from));
+        } else {
+            sh.lose_ends(lost);
+        }
+        // Kept in case the batch fails.
+        let ends: Vec<LostEnd> = batch
+            .iter()
+            .filter_map(|m| match m {
+                Msg::Finish(f) => Some(LostEnd {
+                    at: f.at,
+                    span_id: f.span_id.clone(),
+                    info: f.info.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
         let mut flushes = Vec::new();
         let mut replies: Vec<(Reply, Result<Value, TraceError>)> = Vec::new();
         let mut pushed: Pushed = Vec::new();
@@ -1414,6 +1493,7 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
             }
             Err(e) => {
                 let _ = conn.execute_batch("ROLLBACK");
+                sh.lose_ends(ends);
                 sh.dropped.fetch_add(n, Ordering::Relaxed);
                 *lock(&sh.last_error) = Some(e.to_string());
                 for (_, r) in &mut replies {
