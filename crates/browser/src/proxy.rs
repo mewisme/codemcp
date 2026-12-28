@@ -16,6 +16,8 @@ use tokio::net::{TcpListener, TcpStream};
 /// Largest request head accepted from the browser.
 const MAX_HEAD: usize = 32 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
+/// Pause after a failed accept: the usual cause (no free descriptor) needs a moment to pass.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(50);
 
 /// A running proxy; it stops when dropped.
 pub(crate) struct PinProxy {
@@ -31,24 +33,42 @@ impl Drop for PinProxy {
 
 impl PinProxy {
     pub(crate) async fn start(net: Arc<NetGuard>) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+        let listener = Arc::new(TcpListener::bind(("127.0.0.1", 0)).await?);
         let addr = listener.local_addr()?;
         let task = tokio::spawn(async move {
-            loop {
-                let Ok((stream, _)) = listener.accept().await else {
-                    return;
-                };
-                let net = net.clone();
-                tokio::spawn(async move {
-                    let _ = serve(stream, net).await;
-                });
-            }
+            accept_all(
+                || {
+                    let listener = listener.clone();
+                    async move { listener.accept().await.map(|(stream, _)| stream) }
+                },
+                net,
+            )
+            .await;
         });
         Ok(Self { addr, task })
     }
 
     pub(crate) fn addr(&self) -> SocketAddr {
         self.addr
+    }
+}
+
+/// Serves every connection `accept` yields, each in its own task. It never ends: every browser of the gateway keeps the
+/// address of this one proxy, so a connection that could not be accepted costs that connection and nothing else.
+async fn accept_all<F: Future<Output = std::io::Result<TcpStream>>>(
+    accept: impl Fn() -> F,
+    net: Arc<NetGuard>,
+) -> std::convert::Infallible {
+    loop {
+        match accept().await {
+            Ok(stream) => {
+                let net = net.clone();
+                tokio::spawn(async move {
+                    let _ = serve(stream, net).await;
+                });
+            }
+            Err(_) => tokio::time::sleep(ACCEPT_PAUSE).await,
+        }
     }
 }
 
@@ -191,6 +211,30 @@ mod tests {
         let mut out = String::new();
         let _ = tokio::time::timeout(Duration::from_secs(5), c.read_to_string(&mut out)).await;
         out
+    }
+
+    #[tokio::test]
+    async fn a_failed_accept_does_not_stop_the_proxy() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let port = origin_server(hits.clone()).await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let calls = AtomicUsize::new(0);
+        let net = Arc::new(NetGuard::new(true));
+        let accept = || async {
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(std::io::Error::other("too many open files"));
+            }
+            listener.accept().await.map(|(stream, _)| stream)
+        };
+        let request = format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\n\r\n");
+        tokio::select! {
+            _ = accept_all(accept, net) => unreachable!("the proxy stopped"),
+            answer = via_proxy(addr, &request) => {
+                assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+            }
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 
     /// A name the BROWSER never resolves: the proxy resolves it, judges the answer and connects to that address.
