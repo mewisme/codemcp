@@ -62,10 +62,17 @@ impl OwnTargets {
     }
 }
 
-/// Kills a browser whose launch was abandoned: nobody else would end the process.
-struct KillUnlessReady(Option<Process>);
+/// Kills the browser when dropped without [`Self::release`]: for a launch that is abandoned, and for a runtime that ends
+/// while the browser runs. Nobody else would end the process then.
+struct KillOnDrop(Option<Process>);
 
-impl Drop for KillUnlessReady {
+impl KillOnDrop {
+    fn release(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for KillOnDrop {
     fn drop(&mut self) {
         if let Some(p) = &self.0 {
             p.kill_tree();
@@ -99,10 +106,12 @@ impl Browser {
             env: options.env.clone(),
         })?;
         let process = spawned.process.clone();
-        let mut abandoned = KillUnlessReady(Some(process.clone()));
+        let abandoned = KillOnDrop(Some(process.clone()));
 
         let (ready_tx, mut ready_rx) = watch::channel(false);
         let stdout = spawned.stdout;
+        // A runtime waits for its blocking reads before it is gone, and those on the pipes end only with the browser.
+        let orphaned = KillOnDrop(Some(process.clone()));
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -110,6 +119,7 @@ impl Browser {
                     let _ = ready_tx.send(true);
                 }
             }
+            orphaned.release();
         });
         let conn = Arc::new(Connection::new(spawned.write, spawned.read));
 
@@ -158,7 +168,7 @@ impl Browser {
         };
         let downloads = Arc::new(std::sync::Mutex::new(Vec::new()));
         track_downloads(&conn, downloads.clone());
-        abandoned.0 = None;
+        abandoned.release();
         Ok(Self {
             conn,
             process,

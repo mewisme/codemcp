@@ -42,6 +42,33 @@ async fn launch_navigate_evaluate_screenshot_close() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A runtime waits for its blocking reads before it is gone; those on the pipes of a browser nobody closed must end.
+#[test]
+fn the_end_of_the_runtime_ends_a_browser_nobody_closed() {
+    let dir = std::env::temp_dir().join(format!("codemcp-cf-runtime-{}", std::process::id()));
+    let Some(opts) = options(true, &dir) else {
+        eprintln!("SKIPPED: CODEMCP_CAMOUFOX_EXE not set");
+        return;
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let browser = rt.block_on(Browser::launch(&opts)).expect("launch");
+        tx.send(browser).unwrap();
+        drop(rt);
+        drop(tx);
+    });
+    let browser = rx.recv_timeout(Duration::from_secs(60)).expect("launched");
+    let ended = rx.recv_timeout(Duration::from_secs(20));
+    assert_eq!(
+        ended.err(),
+        Some(std::sync::mpsc::RecvTimeoutError::Disconnected),
+        "the runtime is still waiting"
+    );
+    assert!(!browser.is_running());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn headed_launch_works() {
     let dir = std::env::temp_dir().join(format!("codemcp-cf-headed-{}", std::process::id()));
