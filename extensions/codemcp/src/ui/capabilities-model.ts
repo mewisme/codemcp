@@ -433,11 +433,12 @@ export const bundleKey = (b: Pick<CapBundle, "scope" | "name" | "root" | "folder
 
 export interface CapPrompt { alias: string; name: string; description: string; arguments: string[] }
 export interface CapResource { alias: string; uri: string; name: string; description: string; mimeType: string; template: boolean }
-export interface CapItems { prompts: CapPrompt[]; resources: CapResource[] }
+export interface CapItems { prompts: CapPrompt[]; resources: CapResource[]; /** More exist than were read. */ partial?: boolean }
 
-const MAX_ITEMS = 1024;
+/** Most prompts, and most resources and templates together, that are kept. */
+const MAX_ITEMS = 4096;
 
-/** `capabilities.items`: what trusted servers offer besides tools, under their own names. All of it is the server's text. */
+/** One page of `capabilities.items`: what trusted servers offer besides tools, under their own names. All of it is the server's text. */
 export function parseItems(raw: unknown): CapItems | undefined {
   if (!isObject(raw) || !Array.isArray(raw["prompts"]) || !Array.isArray(raw["resources"])) return undefined;
   const prompts = list(raw["prompts"], MAX_ITEMS).flatMap((v): CapPrompt[] => {
@@ -456,6 +457,24 @@ export function parseItems(raw: unknown): CapItems | undefined {
     return uri ? [{ alias: v["alias"], uri, name: text(v["name"], 128), description: text(v["description"], 300), mimeType: text(v["mimeType"], 80), template }] : [];
   };
   return { prompts, resources: [...list(raw["resources"], MAX_ITEMS).flatMap(resource(false)), ...list(raw["templates"], MAX_ITEMS).flatMap(resource(true))] };
+}
+
+/** Reads the pages of `capabilities.items`, up to a bound; a page it cannot read is an error, not an empty list. */
+export async function readItems(request: (method: string, payload: Record<string, unknown>) => Promise<unknown>): Promise<CapItems | undefined> {
+  const prompts: CapPrompt[] = [];
+  const resources: CapResource[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 32; page++) {
+    const raw = await request("capabilities.items", cursor !== undefined ? { cursor } : {});
+    const next = parseItems(raw);
+    if (!next) return undefined;
+    prompts.push(...next.prompts);
+    resources.push(...next.resources);
+    cursor = isObject(raw) && typeof raw["nextCursor"] === "string" && raw["nextCursor"] !== "" ? raw["nextCursor"] : undefined;
+    if (cursor === undefined || (prompts.length >= MAX_ITEMS && resources.length >= MAX_ITEMS)) break;
+  }
+  const partial = cursor !== undefined || prompts.length > MAX_ITEMS || resources.length > MAX_ITEMS;
+  return { prompts: prompts.slice(0, MAX_ITEMS), resources: resources.slice(0, MAX_ITEMS), partial };
 }
 
 /** The id a button uses for a definition (the Control Center never sends a path). */

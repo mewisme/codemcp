@@ -226,15 +226,19 @@ function permissionFacts(st: UiState, s: CapServer): { k: string; v: string }[] 
 function serverItems(st: UiState, s: CapServer): Block[] {
   if (s.counts.prompts === 0 && s.counts.resources === 0) return [];
   if (!st.capItems) return [unavailable(t("capabilities.items.heading"), st.capItemsError)];
-  const table = (label: string, head: string[], rows: string[][]): Block[] => (rows.length === 0 ? [] : [
-    { t: "heading", text: `${label} · ${rows.length}`, level: 3 },
-    { t: "table", label, head, rows: rows.slice(0, MAX_ITEM_ROWS) },
-    ...(rows.length > MAX_ITEM_ROWS ? [{ t: "text", small: true, text: t("capabilities.tools.partial", { shown: MAX_ITEM_ROWS }) } satisfies Block] : []),
-  ]);
+  const partial = st.capItems.partial === true;
+  const table = (label: string, count: number, head: string[], rows: string[][]): Block[] => {
+    const missing = partial && rows.length < count;
+    return rows.length === 0 && !missing ? [] : [
+      { t: "heading", text: `${label} · ${missing ? count : rows.length}`, level: 3 },
+      { t: "table", label, head, rows: rows.slice(0, MAX_ITEM_ROWS) },
+      ...(missing || rows.length > MAX_ITEM_ROWS ? [{ t: "text", small: true, text: t("capabilities.tools.partial", { shown: Math.min(rows.length, MAX_ITEM_ROWS) }) } satisfies Block] : []),
+    ];
+  };
   return [
-    ...table(t("capabilities.fact.prompts"), [t("capabilities.items.name"), t("capabilities.items.arguments"), t("capabilities.items.description")],
+    ...table(t("capabilities.fact.prompts"), s.counts.prompts, [t("capabilities.items.name"), t("capabilities.items.arguments"), t("capabilities.items.description")],
       st.capItems.prompts.filter((p) => p.alias === s.alias).map((p) => [p.name, p.arguments.join(", "), clean(p.description, 180)])),
-    ...table(t("capabilities.fact.resources"), [t("capabilities.items.name"), t("capabilities.items.uri"), t("capabilities.items.description")],
+    ...table(t("capabilities.fact.resources"), s.counts.resources, [t("capabilities.items.name"), t("capabilities.items.uri"), t("capabilities.items.description")],
       st.capItems.resources.filter((r) => r.alias === s.alias).map((r) => [r.name, r.uri, clean([r.mimeType, r.description].filter(Boolean).join(" · "), 180)])),
   ];
 }

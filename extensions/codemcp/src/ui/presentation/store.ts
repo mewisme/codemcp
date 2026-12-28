@@ -15,7 +15,7 @@ import { parseAuthSnapshot } from "../auth-policy.js";
 import { parseTokenList } from "../tokens.js";
 import { ACTIVITY_PAGE, TelegramClient } from "../telegram.js";
 import { loadPlanDetail, parsePlanList, parseSessions } from "../plans.js";
-import { parseSnapshot, readTools, parseItems, type CapItems, type CapSnapshot, type CapToolList } from "../capabilities-model.js";
+import { parseSnapshot, readItems, readTools, type CapItems, type CapSnapshot, type CapToolList } from "../capabilities-model.js";
 import type { BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
@@ -527,7 +527,7 @@ export class PresentationStore {
         return tools ? { capTools: tools } : { capToolsError: unreadable() };
       }
       case "capItems": {
-        const items = parseItems(await this.d.gateway("capabilities.items", {}));
+        const items = await readItems(this.d.gateway);
         return items ? { capItems: items } : { capItemsError: unreadable() };
       }
       case "endpoints": {

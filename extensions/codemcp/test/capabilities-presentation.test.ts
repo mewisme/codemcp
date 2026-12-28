@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { definitionKey, parseItems, parseLocks, parseSnapshot, parseToolPage, safeTarget, type CapTool } from "../src/ui/capabilities-model.js";
+import { definitionKey, parseItems, parseLocks, readItems, parseSnapshot, parseToolPage, safeTarget, type CapTool } from "../src/ui/capabilities-model.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
 import { freshView, pageOf, type ViewState } from "../src/ui/presentation/pages.js";
 import type { UiState } from "../src/ui/models.js";
@@ -192,6 +192,31 @@ describe("what the server offers and what the lockfile says", () => {
     expect(text).not.toMatch(/hunter2|not-mine/);
     expect(text).toContain("docs-mcp@4.0.0");
     expect(text).toContain("differs from the definition");
+  });
+
+  it("reads prompts and resources from every page the gateway answers with", async () => {
+    const resource = (i: number) => ({ alias: "docs", original: `file:///${i}`, name: `r${i}` });
+    const pages: Record<string, unknown> = {
+      first: { prompts: [{ alias: "docs", original: "greet" }], resources: [resource(0)], templates: [], nextCursor: "a" },
+      a: { prompts: [], resources: [resource(1)], templates: [], nextCursor: "b" },
+      b: { prompts: [], resources: [resource(2)], templates: [{ alias: "docs", uriTemplate: "codemcp://mcp/docs/t1/{x}", name: "t" }] },
+    };
+    const read = await readItems(async (_method, p) => pages[typeof p["cursor"] === "string" ? p["cursor"] : "first"]);
+    expect(read?.prompts.map((p) => p.name)).toEqual(["greet"]);
+    expect(read?.resources.map((r) => r.name)).toEqual(["r0", "r1", "r2", "t"]);
+    expect(read?.partial).toBe(false);
+    expect(await readItems(async (_method, p) => (p["cursor"] === undefined ? pages["first"] : {}))).toBeUndefined();
+  });
+
+  it("stops at a bound when the pages never end, and says that more exist", async () => {
+    let asked = 0;
+    const read = await readItems(async () => ({ prompts: [], resources: [{ alias: "docs", original: `file:///${asked++}`, name: "r" }], templates: [], nextCursor: String(asked) }));
+    expect(asked).toBeLessThanOrEqual(64);
+    const s = state({ capSnapshot: snapshot({ servers: [rawServer({ counts: { tools: 0, resources: 500, prompts: 0 } })] }), capItems: read! });
+    const text = JSON.stringify(page(s, { capSelected: "docs" }));
+    expect(text).toContain("Resources · 500");
+    expect(text).toContain(`Showing ${asked}.`);
+    expect(text).not.toContain("Prompts ·");
   });
 });
 
