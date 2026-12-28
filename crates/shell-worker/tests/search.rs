@@ -104,7 +104,10 @@ fn grep_reads_utf8_where_no_variable_names_a_locale() {
     // The shell inherits the variables of the process that runs the tests.
     let unnamed = |script: &str| format!("unset LC_ALL LC_CTYPE LANG; {script}");
     dir.write("f", "Tiếng VIỆT\nđường\nệ\n");
-    assert_eq!(lines(&dir, &unnamed("grep -i 'tiếng việt' f"), 0), ["Tiếng VIỆT"]);
+    assert_eq!(
+        lines(&dir, &unnamed("grep -i 'tiếng việt' f"), 0),
+        ["Tiếng VIỆT"]
+    );
     assert_eq!(lines(&dir, &unnamed("grep -i 'ĐƯỜNG' f"), 0), ["đường"]);
     assert_eq!(lines(&dir, &unnamed("grep -x . f"), 0), ["ệ"]);
     assert_eq!(lines(&dir, &unnamed("grep -x '[aệ]' f"), 0), ["ệ"]);
