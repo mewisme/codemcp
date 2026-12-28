@@ -97,6 +97,27 @@ describe("StreamMasker", () => {
     expect(held.push("a secret:\n") + held.push("hunter2-hunter2\n") + held.flush()).not.toContain("hunter2");
   });
 
+  it("releases a line that ends in a key name at once when no separator follows it", () => {
+    for (const line of ["Enter token\n", "Type your password \r\n", "waiting for the client secret\n"]) {
+      expect(new StreamMasker([]).push(line)).toBe(line);
+    }
+  });
+
+  it("holds a key name with its separator until the value has arrived, and masks the value", () => {
+    for (const chunks of [
+      ["token:\n", "hunter2-hunter2\n"],
+      ["token =\n", "hunter2-hunter2\n"],
+      ["token = \n", "hunter2-", "hunter2\n"],
+      ["token\n= hunter2-hunter2\n"],
+      ["token: hunter2-", "hunter2\n"],
+    ]) {
+      const m = new StreamMasker([]);
+      const out = chunks.map((c) => m.push(c)).join("") + m.flush();
+      expect(out, chunks.join("|")).not.toContain("hunter2");
+      expect(out).toContain("***");
+    }
+  });
+
   it("does not hold an endless line forever, and never lets a token straddle the release point", () => {
     const token = "sk-abcdefghijklmnopqrstuvwx";
     const filler = "word ".repeat(3000);

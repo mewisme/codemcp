@@ -130,12 +130,13 @@ export class StreamMasker {
       }
     }
     // A name whose value has not arrived, or has only begun: `Bearer` at the end of a line, `token=` before a line break.
+    // A key name with no `=` or `:` after it is ordinary text ("Enter token") and is released at once.
     let tail = data.length;
     while (tail > 0 && !VALUE_END.test(data.charAt(tail - 1))) tail--;
     const head = data.slice(0, tail);
     const name = AWAITS_VALUE.exec(head);
     // A name that is the end of a known secret goes with it (known secrets are masked first), so no value can follow it.
-    if (name !== null && AWAITS_VALUE.test(maskKnown(head, this.secrets)) && (name[1] !== undefined || /^bearer/i.test(name[0]) || tail === data.length || /[=:]/.test(data.charAt(tail)))) add(name.index, Infinity);
+    if (name !== null && AWAITS_VALUE.test(maskKnown(head, this.secrets)) && (name[1] !== undefined || /^bearer/i.test(name[0]) || /[=:]/.test(data.charAt(tail)))) add(name.index, Infinity);
     return first;
   }
 

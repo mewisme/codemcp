@@ -120,6 +120,7 @@ Webview không được tự đặt setting key, secret key, command, gateway me
 - **Visibility:** `changes_list` chỉ trả record của caller; ID caller khác như unknown. Người dùng editor thấy tất cả trên Changes page (path/count), không MCP tool nào xem view tổng.
 - **Draft:** `git_draft` phân loại uncommitted hunks `own`/`other`/`review`/`unattributed`, chỉ tự chọn own hunk saved/unstaged/non-credential. Draft thuộc caller+activation, TTL **15 phút**, stale khi HEAD/branch/index/file đổi hoặc file selected có unsaved buffer. `git_commit_plan` nhận `draftId`, sau đó apply vẫn qua approval và alternate-index, draft không cấp quyền commit. Không chọn hunk của caller khác; `review/unattributed` chỉ với `acceptUnverified`. Hunk chỉ xóa dòng, file xóa, rename hoặc mode change không tự chọn vì delete không có author line.
 - **Stored output:** `run_command`/`process_start`/`test_run` output >256 KiB được mask (kể cả split token) rồi ghi private extension storage. `artifact_read` chỉ chủ sở hữu đúng activation, foreign/stale/expired/forged ID như nhau. Cap 8 MiB/output, 50 outputs, 64 MiB tổng, TTL 1 giờ; xóa khi activation kết thúc. Nếu không lưu được, result nêu rõ nhưng exit status không đổi.
+- **Giới hạn của việc che theo luồng:** dòng kết thúc bằng từ như `token`, `secret`, `password` mà sau đó không có `:` hay `=` được hiện ngay, để câu hỏi nhập liệu không bị trễ. Giá trị đến sau, ở dòng tiếp theo bắt đầu bằng dấu phân cách, có thể không bị che.
 
 ## Lịch sử tool call (Activity)
 

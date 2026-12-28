@@ -156,6 +156,8 @@ accepts only the messages below; objects must be plain, and anything else drops 
 - **Stored output.** Output of a long `run_command`, `process_start` or `test_run` beyond 256 KiB is also written, already masked by
   the stream masker (secrets split across chunks included), to a private directory of the extension's storage. Reading it takes
   `artifact_read` by the owning caller in the same activation; unknown, foreign, forged, stale and expired ids answer identically.
+- **Limit of stream masking.** A line that ends in a word such as `token`, `secret` or `password` with no `:` or `=` after it is shown at
+  once, so prompts are not delayed. A value that arrives later, on a following line that begins with the separator, may not be masked.
   Limits: 8 MiB per output, 50 outputs, 64 MiB in total, one hour; dropped when the activation ends. When it cannot be stored the
   result says so and the exit status is unaffected.
 
