@@ -209,6 +209,12 @@ fn mv_does_not_replace_a_file_with_a_directory() {
     assert_eq!(dir.read("target/dir/inner"), b"x");
     ok(&dir.sh("mkdir empty other && mv -T other empty"));
     assert!(!dir.exists("other"));
+    // `tool.exe` is another name, although Windows lookups of `tool` find it.
+    dir.write("target/tool.exe", "program");
+    dir.write("tool/inner", "x");
+    ok(&dir.sh("mv tool target/"));
+    assert_eq!(dir.read("target/tool.exe"), b"program");
+    assert_eq!(dir.read("target/tool/inner"), b"x");
 
     let dir = Dir::new();
     if can_link(&dir) {
