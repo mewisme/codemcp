@@ -1,12 +1,20 @@
 /** Shared, deterministic interface pieces. All animation state comes in as props. */
 import type { CSSProperties, ReactNode } from "react";
-import { AbsoluteFill } from "remotion";
+import { AbsoluteFill, Img, staticFile } from "remotion";
 import { color, font, shadow } from "../design/tokens.ts";
 import { rand } from "../design/motion.ts";
 import { CODICONS, type IconName } from "./icons.gen.ts";
 
 export function Icon({ name, size = 18, style }: { name: IconName; size?: number; style?: CSSProperties }) {
   return <span style={{ fontFamily: font.icons, fontSize: size, lineHeight: 1, display: "inline-block", width: size, height: size, ...style }}>{String.fromCodePoint(CODICONS[name])}</span>;
+}
+
+/**
+ * Static noise of 0–3 levels added over the whole picture. The faint glows span only a few 8-bit
+ * steps, which show as rings (banding) without it. Goes on top of everything else.
+ */
+export function Dither() {
+  return <Img src={staticFile("dither.png")} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", mixBlendMode: "plus-lighter", pointerEvents: "none" }} />;
 }
 
 /** The film's ground: warm darkness with two slow lights and faint parallax dust. */

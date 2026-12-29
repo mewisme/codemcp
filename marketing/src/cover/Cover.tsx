@@ -6,7 +6,7 @@ import { AbsoluteFill } from "remotion";
 import { Thread, Wordmark } from "../brand/Brand.tsx";
 import { color, font } from "../design/tokens.ts";
 import { ApprovalPage, PAGE_H, PAGE_W } from "../scenes/gate/ApprovalPage.tsx";
-import { Cursor } from "../ui/kit.tsx";
+import { Cursor, Dither } from "../ui/kit.tsx";
 import { display } from "../ui/Type.tsx";
 
 const CARD_SCALE = 0.78;
@@ -48,6 +48,7 @@ export function Cover({ play = false }: { play?: boolean }) {
       <div style={{ position: "absolute", left: 108, top: 958, fontFamily: font.sans, fontWeight: 650, fontSize: 34, color: color.text2, whiteSpace: "nowrap" }}>
         Your AI, in your VS Code project. Every change waits for you.
       </div>
+      <Dither />
     </AbsoluteFill>
   );
 }

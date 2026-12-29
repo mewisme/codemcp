@@ -7,6 +7,7 @@ import { ease, tween } from "./design/motion.ts";
 import { color } from "./design/tokens.ts";
 import { OVERLAP, SCENES, type SceneId, type TransitionKind } from "./timeline/timeline.ts";
 import { scenes } from "./scenes/index.ts";
+import { Dither } from "./ui/kit.tsx";
 
 /** How a scene looks while it arrives (t: 0 → 1) or leaves (t: 0 → 1). */
 function transition(kind: TransitionKind, side: "in" | "out", t: number): CSSProperties {
@@ -60,6 +61,7 @@ export function Film({ soundtrack = true }: { soundtrack?: boolean }) {
   return (
     <AbsoluteFill style={{ background: color.ink }}>
       {SCENES.map((s, i) => <SceneSequence key={s.id} index={i} />)}
+      <Dither />
       {soundtrack && <Audio src={staticFile("audio/soundtrack.wav")} />}
     </AbsoluteFill>
   );
@@ -71,6 +73,7 @@ export function SoloScene({ id }: { id: SceneId }) {
   return (
     <AbsoluteFill style={{ background: color.ink }}>
       <Scene />
+      <Dither />
     </AbsoluteFill>
   );
 }
