@@ -2,6 +2,7 @@ packages:
   - packages/*
   - extensions/*
   - integration-tests
+  - marketing/getting-started
   - marketing/revision-01
   - marketing/revision-02
 minimumReleaseAgeExclude:

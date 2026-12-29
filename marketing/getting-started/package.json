@@ -1,0 +1,41 @@
+{
+  "name": "codemcp-getting-started",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "remotion studio src/index.ts",
+    "timeline": "node scripts/timeline.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "captions": "node scripts/captions.ts",
+    "sounds": "node scripts/sounds.ts",
+    "check": "node scripts/check.ts",
+    "check:text": "node scripts/text.ts",
+    "check:profiles": "node scripts/profiles.ts",
+    "demo:check": "node demo/check.mjs",
+    "demo:record": "node demo/record.mjs",
+    "render:draft": "node scripts/render.ts --draft",
+    "render:preview": "node scripts/render.ts --preview",
+    "render:master": "node scripts/render.ts --master",
+    "render:sound": "node scripts/render.ts --sound",
+    "render:voice": "node scripts/render.ts --voice",
+    "render:chapter": "node scripts/render.ts --chapter",
+    "stills": "node scripts/render.ts --stills",
+    "contact-sheet": "node scripts/render.ts --contact-sheet",
+    "qa": "node scripts/verify.ts && node ../shared/qa.mts --timeline src/timeline.json out/codemcp-getting-started-1080p60.mp4"
+  },
+  "devDependencies": {
+    "@fontsource-variable/funnel-display": "^5.2.7",
+    "@fontsource-variable/instrument-sans": "^5.2.8",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@remotion/cli": "4.0.551",
+    "@remotion/fonts": "4.0.551",
+    "@remotion/media": "4.0.551",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vscode/codicons": "^0.0.45",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.551"
+  }
+}

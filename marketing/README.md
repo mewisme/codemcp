@@ -1,12 +1,13 @@
-# CodeMCP product film
+# CodeMCP films
 
-Each revision of the film is its own [Remotion](https://remotion.dev) package in the root pnpm workspace. The product build
+The product film, one package per revision, and the getting-started tutorial. Each is its own [Remotion](https://remotion.dev) package in the root pnpm workspace. The product build
 uses none of them.
 
 | Folder | Package | What |
 |---|---|---|
 | [`revision-01/`](revision-01/README.md) | `codemcp-film-revision-01` | "Keep the keys", the 75-second launch film. Published: <https://youtu.be/bZFc7Q0v4Qk> |
 | [`revision-02/`](revision-02/README.md) | `codemcp-film-revision-02` | "Once", a 75.6-second film: Blender world, live interface, recorded instruments. Not published |
+| [`getting-started/`](getting-started/README.md) | `codemcp-getting-started` | "From chat to a working feature", the tutorial of about eight and a half minutes, without a voice. Not published |
 | `shared/` | none | `qa.mts`, the technical check of a rendered film |
 
 ## Rendering
@@ -31,4 +32,12 @@ pnpm render:master     # out/codemcp-once-4k60.mp4
 pnpm qa
 ```
 
-Rendered videos go to each revision's `out/` folder, which is not committed.
+**Getting started** builds its sound in Python first; its [README](getting-started/README.md) has every step.
+
+```sh
+cd marketing/getting-started
+pnpm render:master     # out/codemcp-getting-started-1080p60.mp4
+pnpm qa
+```
+
+Rendered videos go to each package's `out/` folder, which is not committed.

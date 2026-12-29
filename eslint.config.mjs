@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/dist-types/**", "**/node_modules/**", "**/target/**", ".local/**", "**/.vscode-test/**", "**/bin/**", "**/native/**"] },
+  { ignores: ["**/dist/**", "**/dist-types/**", "**/node_modules/**", "**/target/**", ".local/**", "**/.vscode-test/**", "**/bin/**", "**/native/**", "marketing/*/out/**", "marketing/getting-started/demo/task-board/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
