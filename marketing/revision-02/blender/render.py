@@ -78,6 +78,7 @@ def reset():
         e.motion_blur_steps = 1
         e.shadow_ray_count = 2
         e.shadow_step_count = 8
+        e.shadow_pool_size = "2048"  # MB; at 4K the default drops shadows of the lamp-lit row
     return sc
 
 
