@@ -6,8 +6,8 @@ Cut of 31,224 frames (8:40.4), checked on 2026-12-29.
 
 | File | What | SHA-256 (start) |
 |---|---|---|
-| `out/codemcp-getting-started-1080p60.mp4` | master: music and effects, no voice | `8d444214b13bfd6b` |
-| `out/codemcp-getting-started-1080p60-voice.mp4` | the same picture with English voice-over over ducked music | `cd066c3db8c587b4` |
+| `out/codemcp-getting-started-1080p60.mp4` | master: music and effects, no voice | `dbb046e1569f0e43` |
+| `out/codemcp-getting-started-1080p60-voice.mp4` | the same picture with English voice-over over ducked music | `1348d0cbd47733f7` |
 | `out/preview.mp4` | 1080p30 preview of the master | |
 
 ## Measured
@@ -34,7 +34,7 @@ Maya's three, still three after a reload). Both launch films still type-check an
 
 Two rounds of three independent reviewers (first-time viewer, motion, facts) each found blockers that were fixed. Changes made after the
 second round at the owner's request were checked with stills by their author and the lead, not by an independent reviewer: the light
-Execute shot, the picker rows, the ChatGPT entry screen, the tunnel-token steps, the manual reconnect and the narrated version.
+Execute shot, the picker rows (including "or Cloudflare" on the Local LLM row), the ChatGPT entry screen, the tunnel-token steps, the manual reconnect and the narrated version.
 
 ## Not verified
 

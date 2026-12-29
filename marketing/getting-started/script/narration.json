@@ -16,7 +16,7 @@
  "act.check": "In Control Center, check the name and Ready.",
  "act.one": "One workspace per machine is active. Only Activate here moves it.",
  "act.where": "Local, WSL, SSH, or a container.",
- "pick.routes": "Which chat do you use? You only need one route. Claude, ChatGPT and other clients can all use Cloudflare. ChatGPT also has OpenAI's tunnel. A local model connects on your own computer. We'll start with Claude.",
+ "pick.routes": "Which chat do you use? You only need one route. Claude, ChatGPT and other clients can all use Cloudflare. ChatGPT also has OpenAI's tunnel. A local model can connect on your own computer, or through Cloudflare too. We'll start with Claude.",
  "cl.oauth": "Turn on OAuth under Authentication. Save, then apply. This opens a temporary public address.",
  "cl.url": "Copy the MCP URL.",
  "cl.add": "In Claude, add a custom connector, paste the URL, and keep OAuth.",

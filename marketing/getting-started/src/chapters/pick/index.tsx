@@ -16,7 +16,7 @@ const ROUTES: Route[] = [
 ];
 
 /** Closed height of each row; ChatGPT has a second way in. */
-const SLIM = [112, 168, 112, 112], OPEN = 198, GAP = 14, TOP = 206;
+const SLIM = [112, 168, 112, 168], OPEN = 198, GAP = 14, TOP = 206;
 /** Where the way in begins, and the lane that ties the rows with the same way together. */
 const WAY = 744, LANE = WAY + 31;
 const COLUMNS = [44, 816];
@@ -68,6 +68,7 @@ export const Pick = () => {
               {i < 3 ? <Pill x={WAY} y={PILL.y} icon="cloud" text="Cloudflare" look="shared" /> : <Pill x={WAY} y={PILL.y} icon="vm" text="Local MCP" look="own" />}
               <span style={{ position: "absolute", left: 1030, top: PILL.y, font: `560 33px/60px ${font.ui}`, letterSpacing: "-0.012em", color: color.ink, whiteSpace: "nowrap" }}>{i < 3 ? "Quick or Named, OAuth" : "Bearer token"}</span>
               {i === 1 && <Pill x={COLUMNS[1]!} y={PILL.y + PILL.h + 9} icon="add" text="or OpenAI Secure MCP Tunnel" look="own" />}
+              {i === 3 && <Pill x={COLUMNS[1]!} y={PILL.y + PILL.h + 9} icon="add" text="or Cloudflare, with OAuth" look="own" />}
             </div>
             <div style={{ position: "absolute", right: 44, top: 0, height: SLIM[0], display: "flex", alignItems: "center", gap: 14, opacity: ramp(t, T.open[i]! + 14, T.open[i]! + 34), whiteSpace: "nowrap" }}>
               {first && start > 0
@@ -84,7 +85,7 @@ export const Pick = () => {
         );
       })}
       {tops.slice(0, 2).map((bottom, i) => <Lane key={i} top={bottom - GAP - 1} height={GAP + 2} p={Math.min(ramp(t, T.open[i + 1]!, T.open[i + 1]! + 26), t >= T.leave ? 0 : 1)} />).map((lane, i) => <div key={i} style={{ position: "absolute", left: 96, top: 0 }}>{lane}</div>)}
-      <Callout x={96 + WAY} y={TOP + 768} from={T.open[2]! + 20} to={T.leave}><span style={{ display: "flex", alignItems: "center", gap: 12, fontWeight: 540, color: color.soft }}><Icon name="globe" size={28} />Permanent address: Named, at {clock(chapter("cloudflare").from)}</span></Callout>
+      <Callout x={96 + WAY} y={TOP + 814} from={T.open[2]! + 20} to={T.leave}><span style={{ display: "flex", alignItems: "center", gap: 12, fontWeight: 540, color: color.soft }}><Icon name="globe" size={28} />Permanent address: Named, at {clock(chapter("cloudflare").from)}</span></Callout>
     </>
   );
 };

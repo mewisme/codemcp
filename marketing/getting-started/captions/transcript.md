@@ -33,7 +33,7 @@ The film has no voice. This is every instruction it shows, with the time it appe
 
 ## 1:33 Pick one route
 
-- **1:33** Which chat do you use? You need one route. Claude: Cloudflare, Quick or Named, with OAuth. Check your plan. ChatGPT: the same, or OpenAI's Secure MCP Tunnel. Other MCP clients: Cloudflare, Quick or Named, with OAuth. A local LLM: Local MCP on this computer, with a Bearer token. We start with Claude.
+- **1:33** Which chat do you use? You need one route. Claude: Cloudflare, Quick or Named, with OAuth. Check your plan. ChatGPT: the same, or OpenAI's Secure MCP Tunnel. Other MCP clients: Cloudflare, Quick or Named, with OAuth. A local LLM: Local MCP with a Bearer token, or Cloudflare. We start with Claude.
 
 ## 1:53 Connect Claude
 

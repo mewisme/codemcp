@@ -67,8 +67,8 @@ One workspace per machine is active. Only Activate here moves it.
 Local, WSL, SSH, or a container.
 
 18
-00:01:34,250 --> 00:01:47,902
-Which chat do you use? You only need one route. Claude, ChatGPT and other clients can all use Cloudflare. ChatGPT also has OpenAI's tunnel. A local model connects on your own computer. We'll start with Claude.
+00:01:34,250 --> 00:01:49,505
+Which chat do you use? You only need one route. Claude, ChatGPT and other clients can all use Cloudflare. ChatGPT also has OpenAI's tunnel. A local model can connect on your own computer, or through Cloudflare too. We'll start with Claude.
 
 19
 00:01:53,650 --> 00:01:59,791
