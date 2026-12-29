@@ -1,0 +1,311 @@
+Once. Waltz, 3/4, 100 BPM, 42 bars. Times are bar.beat; velocities are in per cent.
+
+Bar  1  frame    0   C (night) @1
+    cello        2.22 C3 14 | 2.22 G3 14
+    viola        3.78 E4 13
+
+Bar  2  frame  108   Cmaj7 @1  Am9 @3   ding1=108  titleOrder=120  ding2=180
+    bell         1.00 B5 80 | 3.00 B5 88
+    cello        2.94 A2 13 | 2.94 E3 13
+    viola        2.94 C4 12 | 2.94 G4 12
+
+Bar  3  frame  216   (as before)   titleTwice=216
+
+Bar  4  frame  324   Em7 @1   typeStart=342
+    piano        1.00 E2 27 | 1.00 D5 40 | 1.25 B2 20 | 2.00 G3 19 | 2.00 B3 19 | 3.00 G5 43
+
+Bar  5  frame  432   Cmaj7(#11) @1   typeEnd=486  send=504  replyStart=524
+    piano        1.00 C3 27 | 1.00 F#5 41 | 2.00 E3 18 | 2.00 B3 18 | 2.00 E5 36 | 3.00 A5 40
+
+Bar  6  frame  540   Am7 @1   replyEnd=588
+    piano        1.00 A2 24 | 1.00 E3 24 | 2.00 C4 18 | 2.00 G4 18 | 3.00 E4 16
+
+Bar  7  frame  648   Am11 @1   slideStart=660
+    cello        1.00 A2 20 | 1.00 E3 20
+    harp         1.00 A3 22 | 1.50 E4 24 | 2.00 A4 25 | 2.50 C5 27 | 3.00 E5 28 | 3.50 G5 30
+    piano        1.00 A2 24
+    viola        1.00 C4 20
+    violin       2.00 E4 18
+
+Bar  8  frame  756   Bm7 @1
+    cello        1.00 B2 36 | 1.00 F#3 36
+    harp         1.00 B3 30 | 1.50 F#4 32 | 2.00 A4 35 | 2.50 D5 37 | 3.00 F#5 40 | 3.50 A5 42
+    piano        1.00 B2 28
+    viola        1.00 D4 36
+    violin       1.00 A4 38
+
+Bar  9  frame  864   Cmaj9 @1   dock=864  titleConnect=882
+    bass         1.00 C2 60
+    cello        1.00 C3 40 | 1.00 G3 40
+    harp         1.50 G4 30
+    piano        1.00 D4 42 | 1.00 D5 42 | 3.00 G5 44
+    pizz_viola   2.00 E4 32 | 2.00 B4 32 | 3.00 E4 34 | 3.00 G4 34
+    viola        1.00 E4 36
+    violin       1.00 D5 40 | 3.00 G5 42
+
+Bar 10  frame  972   D6/9 @1   pushThrough=990
+    bass         1.00 D2 50
+    cello        1.00 D3 30 | 1.00 A3 30
+    harp         1.50 D4 28 | 2.00 A4 29 | 2.50 D5 30
+    piano        1.00 F#5 42 | 2.00 E5 38 | 3.00 A5 40
+    pizz_viola   2.00 F#4 30 | 2.00 A4 30 | 3.00 F#4 28 | 3.00 A4 28
+    viola        1.00 F#4 28
+    violin       1.00 F#5 38 | 2.00 E5 34 | 3.00 A5 34
+
+Bar 11  frame 1080   Em7(11) @1   titleEditor=1104  callSearch=1116  searchResults=1140
+    bass         1.00 E2 45
+    pizz_viola   1.99 G3 30 | 1.99 D4 30
+    pizz_violin  2.00 D5 44 | 2.67 G4 40 | 3.00 B3 33 | 3.00 D4 33 | 3.00 A4 43 | 3.33 B4 47 | 3.67 D5 50
+    wood         2.00 D6 24 | 3.00 D6 30
+
+Bar 12  frame 1188   Cmaj9 @1
+    bass         1.00 C2 45
+    glock        1.00 E6 20
+    pizz_viola   1.99 G3 30 | 1.99 E4 30
+    pizz_violin  1.00 E5 43 | 2.50 D5 36 | 3.00 E4 33 | 3.00 G4 38
+    wood         2.00 D6 24 | 3.00 D6 30
+
+Bar 13  frame 1296   Am7 @1   callRead=1296  titleEditorOut=1296  fileOpen=1314
+    bass         1.00 A1 45
+    harp         1.50 C4 30 | 1.75 E4 30 | 2.00 G4 31 | 2.25 C5 31 | 2.50 E5 32 | 2.75 G5 32
+    pizz_viola   1.99 C4 30 | 1.99 E4 30
+    pizz_violin  1.00 A4 44 | 3.00 C4 33 | 3.00 E4 33
+    wood         2.00 D6 24 | 3.00 D6 30
+
+Bar 14  frame 1404   D7 @1   callRefs=1404  refsResults=1424
+    bass         1.00 D2 43
+    glock        2.50 D6 20
+    harp         3.00 D5 34
+    pizz_cello   2.00 D4 46
+    pizz_viola   1.99 A3 28 | 1.99 C4 28
+    pizz_violin  1.00 F#5 42 | 1.56 D5 50 | 3.00 F#4 31 | 3.00 A4 31 | 3.50 C5 38
+    wood         2.00 D6 24 | 3.00 D6 30
+
+Bar 15  frame 1512   Bm7 @1   callTest=1512  testAllowed=1540  testRun=1548
+    bass         1.00 B1 45
+    marimba      2.00 D4 32 | 2.25 F#4 34 | 2.50 A4 36 | 2.75 D5 38 | 3.00 F#4 40 | 3.25 A4 42
+    pizz_viola   1.99 F#3 30 | 1.99 D4 30
+    pizz_violin  1.00 B4 44 | 3.00 A3 33 | 3.00 D4 33
+    wood         2.00 D6 26 | 3.00 D6 32
+
+Bar 16  frame 1620   C#m7b5 @1   testFail=1620
+    bass         1.00 C#2 46
+    cello        2.00 C#3 18
+    marimba      1.00 B4 52 | 3.00 B4 42
+    piano        1.00 C#3 24 | 1.00 G3 24
+    pizz_cello   2.00 E3 28
+    pizz_viola   1.00 G3 36 | 1.00 E4 36
+
+Bar 17  frame 1728   F#m7b5/C @1   stamp1=1764  titleKey=1790
+    bass         1.00 C2 42
+    cello        1.00 C3 30 | 1.00 F#3 30
+    marimba      2.00 E4 42
+    piano        2.00 E3 28
+    viola        1.00 A3 28
+
+Bar 18  frame 1836   Bm7b5 @1  Em/B @3   stamp2=1836  foundReply=1908
+    bass         1.00 B1 44
+    cello        1.00 B2 30 | 1.00 F3 30 | 3.00 B2 24 | 3.00 E3 24
+    marimba      1.00 F4 48
+    piano        1.00 F3 30 | 3.00 G4 28
+    viola        1.00 A3 28 | 1.00 D4 28 | 3.00 G3 24 | 3.00 D4 24
+
+Bar 19  frame 1944   B7sus4 @1   foundReplyEnd=1998
+    bass         1.00 B1 36
+    cello        1.00 B2 30 | 1.00 F#3 30
+    piano        1.00 A4 28 | 2.50 D5 30
+    viola        1.00 A3 30 | 1.00 E4 30
+
+Bar 20  frame 2052   Em7(9,11) @1   callEdit=2070  tokenFall=2100
+    bass         1.00 E2 48
+    cello        1.00 E3 38
+    piano        1.00 D4 40 | 1.00 D5 40
+    pizz_cello   2.33 E3 32 | 3.00 E3 34 | 3.67 E3 36
+    pizz_viola   1.99 G3 32 | 1.99 D4 32 | 2.33 B3 24 | 2.33 D4 24 | 2.67 B3 26 | 2.67 D4 26 | 3.00 B3 27 | 3.00 D4 27 | 3.33 B3 28 | 3.33 D4 28 | 3.67 B3 30 | 3.67 D4 30
+    pizz_violin  1.50 G4 42 | 2.33 G5 42 | 2.67 F#5 44 | 3.00 E5 46 | 3.33 D5 48 | 3.67 E5 50
+    solo         3.00 A5 25
+    viola        1.00 G3 36 | 1.00 D4 36
+    wood         2.00 D6 26
+
+Bar 21  frame 2160   (open, A held) @1   freeze=2160  titleSay=2172  waitNote=2196
+    piano        2.00 D4 27
+
+Bar 22  frame 2268   (as before)   pageIn=2268  titleSayOut=2310
+    piano        1.00 E4 25
+
+Bar 23  frame 2376   (as before)   cursorIn=2448
+    harp         1.00 F#4 22
+    piano        1.00 D3 18 | 3.00 G4 24
+
+Bar 24  frame 2484   (as before)   cursorOnAllow=2556
+    harp         1.00 A4 22
+    piano        3.00 D5 25
+
+Bar 25  frame 2592   Am11 @1   allow=2592  diffLand=2628
+    bass         1.00 A1 24
+    cello        1.00 A2 20 | 1.00 E3 20
+    harp         2.00 G4 27 | 2.25 E5 26 | 2.50 C5 24
+    piano        1.00 D5 26
+    pizz_cello   2.50 A2 24
+    viola        1.00 C4 20 | 1.00 G4 20
+    violin       1.00 D5 21
+
+Bar 26  frame 2700   G/B @1  C6(#11) @3   callRetest=2760  retestRun=2772  retestFirst=2802
+    bass         1.00 B1 33 | 3.00 C2 36
+    cello        1.00 B2 28 | 1.00 G3 28 | 3.00 C3 31 | 3.00 A3 31
+    harp         1.50 B3 25 | 2.00 D4 25 | 2.50 G4 25
+    marimba      3.00 C4 27 | 3.25 E4 29 | 3.50 A4 31 | 3.75 C5 32
+    piano        1.00 G5 36 | 3.00 F#5 36
+    pizz_violin  2.67 D5 34
+    viola        1.00 D4 28 | 3.00 E4 31
+    violin       1.00 G5 30 | 3.00 F#5 32
+
+Bar 27  frame 2808   D7 @1.83333   retestPass=2838
+    bass         1.83 D2 36
+    cello        1.83 D3 31 | 1.83 A3 31
+    glock        1.83 D6 18
+    harp         1.83 D4 27 | 1.92 F#4 28 | 2.00 A4 29 | 2.08 D5 30 | 3.00 D3 23
+    marimba      1.00 E4 34 | 1.25 A4 36 | 1.50 C5 38
+    piano        1.00 E5 36 | 1.83 D4 30 | 1.83 A4 30 | 1.83 A5 30
+    viola        1.83 C4 31 | 1.83 F#4 31
+    violin       1.00 E5 32 | 1.83 A5 33
+
+Bar 28  frame 2916   G @1   dingOnce=2916  titleOnce=2934
+    arco         1.00 G1 40
+    bass         1.00 G1 48
+    bell         1.00 B5 100
+    cello        1.00 G2 42 | 1.00 D3 42
+    harp         1.00 G2 18 | 1.08 D3 19 | 1.17 G3 19 | 1.25 B3 20 | 1.33 D4 21 | 1.42 G4 21 | 1.50 B4 22 | 1.58 D5 22 | 1.67 G5 23 | 2.00 D5 29
+    piano        1.00 G2 27 | 1.00 D3 27 | 1.00 B3 27 | 1.00 G4 27 | 3.00 D6 34
+    pizz_viola   1.99 B3 35 | 1.99 D4 35 | 3.00 B3 37 | 3.00 D4 37
+    viola        1.00 B3 42 | 1.00 G4 42
+    violin       1.00 D5 40 | 3.00 D6 42
+    wood         2.00 D6 27 | 3.00 D6 33
+
+Bar 29  frame 3024   D/F# @1   titleOnceOut=3114
+    arco         1.00 F#1 31
+    bass         1.00 F#1 51
+    cello        1.00 D3 38 | 1.00 A3 38
+    harp         1.00 D4 29 | 1.50 F#4 29 | 2.00 A4 29 | 2.50 D5 29 | 3.00 A4 29 | 3.50 F#4 29
+    piano        1.00 A4 32 | 1.00 A5 41 | 3.00 F#4 28 | 3.00 F#5 37
+    pizz_viola   1.99 A3 34 | 1.99 D4 34
+    pizz_violin  3.00 D4 38 | 3.00 F#4 38
+    viola        1.00 D4 35 | 1.00 F#4 35
+    violin       1.00 A5 51 | 3.00 F#5 46
+    wood         2.00 D6 26 | 3.00 D6 33
+
+Bar 30  frame 3132   Em7 @1   commitPlan=3150  commitAllowed=3222
+    arco         1.00 E2 31
+    bass         1.00 E2 51
+    cello        1.00 E3 38 | 1.00 B3 38
+    harp         1.00 G4 29 | 1.50 B4 29 | 2.00 D5 29 | 2.50 G5 29 | 3.00 D5 29 | 3.50 B4 29
+    piano        1.00 G4 31 | 1.00 G5 40 | 3.00 D4 26 | 3.00 D5 34
+    pizz_viola   1.99 G3 34 | 1.99 B3 34
+    pizz_violin  3.00 B3 38 | 3.00 E4 38
+    viola        1.00 D4 35 | 1.00 G4 35
+    violin       1.00 G5 49 | 3.00 D5 42
+    wood         2.00 D6 26 | 3.00 D6 33
+
+Bar 31  frame 3240   G/D @1   commitDone=3240
+    arco         1.00 D2 31
+    bass         1.00 D2 51
+    cello        1.00 D3 38 | 1.00 G3 38
+    glock        3.00 D6 16 | 3.50 G6 16
+    harp         1.00 G4 31 | 1.50 B4 31 | 2.00 D5 31 | 2.50 G5 31 | 3.00 D5 31 | 3.50 B4 31
+    piano        1.00 D2 33 | 1.00 D3 33 | 1.00 B3 26 | 1.00 B4 34 | 2.00 D4 27 | 2.00 D5 35 | 3.00 G4 29 | 3.00 G5 38
+    pizz_viola   1.99 G3 34 | 1.99 B3 34
+    pizz_violin  3.00 B3 38 | 3.00 D4 38
+    viola        1.00 B3 35 | 1.00 G4 35
+    violin       1.00 B4 42 | 2.00 D5 44 | 3.00 G5 48
+    wood         2.00 D6 26 | 3.00 D6 33
+
+Bar 32  frame 3348   Cmaj9 @1   client1=3348
+    arco         1.00 C2 30
+    bass         1.00 C2 51
+    cello        1.00 C3 35 | 1.00 G3 35
+    harp         1.50 E4 24 | 2.00 G4 24 | 3.00 E5 24 | 3.50 G4 24
+    marimba      1.00 G4 46 | 1.00 G5 46
+    pizz_viola   2.00 G3 35 | 2.00 E4 35 | 3.00 G3 35 | 3.00 D4 35
+    viola        1.00 B3 35 | 1.00 E4 35
+    violin       1.00 E5 42
+    wood         2.00 D6 29 | 3.00 D6 29
+
+Bar 33  frame 3456   Em7 @1   client2=3456
+    arco         1.00 E2 34
+    bass         1.00 E2 51
+    cello        1.00 E3 38 | 1.00 B3 38
+    harp         1.00 B3 37 | 1.00 B4 37 | 1.50 G4 25 | 2.00 D5 25 | 2.50 E5 25 | 3.00 G5 25 | 3.50 D5 25
+    pizz_viola   2.00 B3 35 | 2.00 E4 35 | 3.00 B3 35 | 3.00 D4 35
+    pizz_violin  1.00 B4 42
+    viola        1.00 D4 38 | 1.00 G4 38
+    violin       1.00 G5 46
+    wood         2.00 D6 29 | 3.00 D6 29
+
+Bar 34  frame 3564   D(add9) @1   client3=3564
+    arco         1.00 D2 35
+    bass         1.00 D2 51
+    cello        1.00 D3 40 | 1.00 A3 40
+    glock        1.00 D6 27
+    harp         1.50 A4 26 | 2.00 F#4 26 | 2.50 A4 26 | 3.00 D5 26
+    marimba      1.00 D4 44 | 1.00 D5 44
+    piano        1.00 D3 33 | 1.00 A3 33 | 1.00 D4 33 | 1.00 D5 33
+    pizz_viola   2.00 A3 35 | 2.00 F#4 35 | 3.00 A3 35 | 3.00 D4 35
+    viola        1.00 D4 40 | 1.00 F#4 40
+    violin       1.00 F#5 49 | 3.00 E5 38
+    wood         2.00 D6 29 | 3.00 D6 29
+
+Bar 35  frame 3672   G/B @1  Am7 @2.5   home1=3672  home2=3726
+    bass         1.00 B1 51 | 2.50 A1 48
+    cello        1.00 D3 32 | 1.00 G3 32 | 2.50 E3 30
+    harp         1.00 D4 35 | 2.50 C4 34
+    piano        1.00 D5 44 | 2.50 C5 42
+    pizz_viola   1.50 B3 27 | 3.00 G3 26 | 3.00 C4 26
+    pizz_violin  1.00 D5 44 | 2.50 C5 42
+    viola        1.00 B3 30 | 2.50 G3 29 | 2.50 C4 29
+
+Bar 36  frame 3780   G @1  D/F# @2.5   home3=3780  home4=3834
+    bass         1.00 G1 46 | 2.50 F#1 44
+    cello        1.00 D3 29 | 2.50 D3 27
+    harp         1.00 B3 32 | 2.50 A3 30
+    piano        1.00 B4 40 | 2.50 A4 38
+    pizz_viola   1.50 G3 25 | 1.50 B3 25
+    pizz_violin  1.00 B4 40 | 2.50 A4 38
+    viola        1.00 G3 27 | 1.00 B3 27 | 2.50 F#3 26 | 2.50 A3 26
+
+Bar 37  frame 3888   Em7 @1   titleWorkspace=3888
+    cello        2.00 E3 20 | 2.00 B3 20
+    piano        1.00 E2 30 | 1.00 D5 44 | 1.25 B2 22 | 2.00 G3 21 | 2.00 B3 21 | 3.00 G5 46
+
+Bar 38  frame 3996   C6(#11) @1  D7 @3
+    bass         1.00 C2 40 | 3.00 D2 46
+    cello        1.00 C3 32 | 1.00 A3 32 | 3.00 D3 42 | 3.00 A3 42
+    harp         1.00 E4 26 | 1.50 A4 28 | 2.00 C5 30 | 2.50 E4 32 | 3.00 F#4 34 | 3.50 C5 36
+    piano        1.00 C3 32 | 1.00 F#5 44 | 2.00 E5 42 | 3.00 A4 46 | 3.00 A5 46
+    viola        1.00 E4 32 | 3.00 C4 42 | 3.00 F#4 42
+    violin       1.00 F#5 30 | 2.00 E5 34 | 3.00 A5 44
+
+Bar 39  frame 4104   G @1   finalDock=4104  flat=4176
+    arco         1.00 G1 36
+    bass         1.00 G1 60
+    cello        1.00 G2 46 | 1.00 D3 46
+    harp         1.00 G2 32 | 1.10 D3 32 | 1.19 G3 33 | 1.29 B3 34 | 1.39 D4 34 | 1.49 G4 34 | 1.58 D5 35 | 3.00 G5 34 | 3.50 D5 28
+    piano        1.00 G2 40 | 1.00 D3 40 | 1.00 B3 40 | 1.00 G4 40 | 1.00 G5 40
+    viola        1.00 B3 44 | 1.00 D4 44
+    violin       1.00 G5 44
+
+Bar 40  frame 4212   C/G @1   wordmark=4230  titlePiece=4266
+    bass         1.00 G1 34
+    cello        1.00 G2 30 | 1.00 E3 30
+    glock        2.50 G6 15
+    harp         1.50 C5 30 | 2.00 E5 28 | 2.50 G5 26
+    piano        3.00 G4 24
+    viola        1.00 C4 28 | 1.00 G4 28
+
+Bar 41  frame 4320   G (third in the bell) @1   dingFinal=4320  titleFree=4356
+    bell         1.00 B5 62
+    cello        1.00 G2 20 | 1.00 D3 20
+    harp         2.00 D4 20
+    piano        1.00 G2 24 | 1.00 D3 24
+    viola        1.00 G3 18 | 1.00 D4 18
+
+Bar 42  frame 4428   (as before)   fadeOut=4470
