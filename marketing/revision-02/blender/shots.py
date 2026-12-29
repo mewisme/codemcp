@@ -365,12 +365,12 @@ def once(mats):
         if f <= hit:
             # the very token that was stopped: it still hangs there, then it is let go
             k = ramp(f, 2890, hit, lambda v: v**2.4)
-            t.location = (0, 0, mix(HANG + 0.12, 0.945, k))
+            t.location = (0, 0, mix(HANG, 0.945, k))
             t.rotation_euler = mix((0.42, -0.3, 0.35), (0.05, 0.03, -0.7), k)
         else:
             tumble(t, f, hit, (0, 0), (1.02, -0.5), 0.895, 1, -0.7, 0.14)
         p = ramp(f, 2880, 3132, lambda v: out(v, 1.6))
-        cam.set((1.1 - 0.1 * p, -7.5 + 0.5 * p, 1.9), (0.92, 0, 0.55), focus=(0.15, -0.4, 0.5))
+        cam.set((1.1 - 0.1 * p, -7.5 + 0.5 * p, 1.9), (0.92, 0, 0.60), focus=(0.15, -0.4, 0.5))
     del s, front, wall
     return up
 

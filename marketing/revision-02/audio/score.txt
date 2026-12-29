@@ -116,13 +116,13 @@ Bar 19  frame 1944   B7sus4 @1   foundReplyEnd=1998
     piano        1.00 A4 28 | 2.50 D5 30
     viola        1.00 A3 30 | 1.00 E4 30
 
-Bar 20  frame 2052   Em7(9,11) @1   callEdit=2070  tokenFall=2100
+Bar 20  frame 2052   Em7(9,11) @1   callEdit=2052  tokenFall=2100
     bass         1.00 E2 48
     cello        1.00 E3 38
     piano        1.00 D4 40 | 1.00 D5 40
     pizz_cello   2.33 E3 32 | 3.00 E3 34 | 3.67 E3 36
     pizz_viola   1.99 G3 32 | 1.99 D4 32 | 2.33 B3 24 | 2.33 D4 24 | 2.67 B3 26 | 2.67 D4 26 | 3.00 B3 27 | 3.00 D4 27 | 3.33 B3 28 | 3.33 D4 28 | 3.67 B3 30 | 3.67 D4 30
-    pizz_violin  1.50 G4 42 | 2.33 G5 42 | 2.67 F#5 44 | 3.00 E5 46 | 3.33 D5 48 | 3.67 E5 50
+    pizz_violin  1.00 G4 42 | 2.33 G5 42 | 2.67 F#5 44 | 3.00 E5 46 | 3.33 D5 48 | 3.67 E5 50
     solo         3.00 A5 25
     viola        1.00 G3 36 | 1.00 D4 36
     wood         2.00 D6 26
