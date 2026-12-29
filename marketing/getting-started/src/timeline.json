@@ -1,0 +1,997 @@
+{
+ "title": "CodeMCP Getting Started: From chat to a working feature",
+ "fps": 60,
+ "frames": 31224,
+ "chapters": [
+  {
+   "id": "intro",
+   "title": "Getting Started",
+   "from": 0,
+   "to": 360
+  },
+  {
+   "id": "why",
+   "title": "Why another subscription?",
+   "from": 360,
+   "to": 1986
+  },
+  {
+   "id": "trip",
+   "title": "One request, there and back",
+   "from": 1986,
+   "to": 3594
+  },
+  {
+   "id": "activate",
+   "title": "Activate your workspace",
+   "from": 3594,
+   "to": 5634
+  },
+  {
+   "id": "pick",
+   "title": "Pick one route",
+   "from": 5634,
+   "to": 6798
+  },
+  {
+   "id": "claude",
+   "title": "Connect Claude",
+   "from": 6798,
+   "to": 10230
+  },
+  {
+   "id": "decide",
+   "title": "Decide what AI can do",
+   "from": 10230,
+   "to": 15078
+  },
+  {
+   "id": "build",
+   "title": "Build the feature",
+   "from": 15078,
+   "to": 20070
+  },
+  {
+   "id": "chatgpt",
+   "title": "Connect ChatGPT",
+   "from": 20070,
+   "to": 22752
+  },
+  {
+   "id": "cloudflare",
+   "title": "Cloudflare: permanent or temporary",
+   "from": 22752,
+   "to": 25860
+  },
+  {
+   "id": "other",
+   "title": "Other MCP clients",
+   "from": 25860,
+   "to": 26772
+  },
+  {
+   "id": "bearer",
+   "title": "Local LLM",
+   "from": 26772,
+   "to": 28488
+  },
+  {
+   "id": "recover",
+   "title": "Disconnect and recover",
+   "from": 28488,
+   "to": 30588
+  },
+  {
+   "id": "close",
+   "title": "Let AI in. Keep the keys.",
+   "from": 30588,
+   "to": 31224
+  }
+ ],
+ "shots": [
+  {
+   "from": 0
+  },
+  {
+   "from": 360
+  },
+  {
+   "from": 630
+  },
+  {
+   "from": 1206
+  },
+  {
+   "from": 1506
+  },
+  {
+   "from": 1830
+  },
+  {
+   "from": 1986
+  },
+  {
+   "from": 2394
+  },
+  {
+   "from": 2664
+  },
+  {
+   "from": 3072
+  },
+  {
+   "from": 3282
+  },
+  {
+   "from": 3594
+  },
+  {
+   "from": 3954
+  },
+  {
+   "from": 4254
+  },
+  {
+   "from": 4644
+  },
+  {
+   "from": 5004
+  },
+  {
+   "from": 5394
+  },
+  {
+   "from": 5634
+  },
+  {
+   "from": 6798
+  },
+  {
+   "from": 7374
+  },
+  {
+   "from": 7638
+  },
+  {
+   "from": 8154
+  },
+  {
+   "from": 8544
+  },
+  {
+   "from": 9060
+  },
+  {
+   "from": 9510
+  },
+  {
+   "from": 9870
+  },
+  {
+   "from": 10230
+  },
+  {
+   "from": 10746
+  },
+  {
+   "from": 11286
+  },
+  {
+   "from": 11610
+  },
+  {
+   "from": 11946
+  },
+  {
+   "from": 12546
+  },
+  {
+   "from": 13086
+  },
+  {
+   "from": 13602
+  },
+  {
+   "from": 13986
+  },
+  {
+   "from": 14502
+  },
+  {
+   "from": 15078
+  },
+  {
+   "from": 15348
+  },
+  {
+   "from": 16068
+  },
+  {
+   "from": 16488
+  },
+  {
+   "from": 16998
+  },
+  {
+   "from": 17778
+  },
+  {
+   "from": 18198
+  },
+  {
+   "from": 18678
+  },
+  {
+   "from": 19122
+  },
+  {
+   "from": 19542
+  },
+  {
+   "from": 19746
+  },
+  {
+   "from": 20070
+  },
+  {
+   "from": 20586
+  },
+  {
+   "from": 21126
+  },
+  {
+   "from": 21618
+  },
+  {
+   "from": 22188
+  },
+  {
+   "from": 22752
+  },
+  {
+   "from": 23412
+  },
+  {
+   "from": 24072
+  },
+  {
+   "from": 24516
+  },
+  {
+   "from": 25056
+  },
+  {
+   "from": 25536
+  },
+  {
+   "from": 25860
+  },
+  {
+   "from": 26436
+  },
+  {
+   "from": 26772
+  },
+  {
+   "from": 27108
+  },
+  {
+   "from": 27684
+  },
+  {
+   "from": 28104
+  },
+  {
+   "from": 28488
+  },
+  {
+   "from": 28932
+  },
+  {
+   "from": 29592
+  },
+  {
+   "from": 29952
+  },
+  {
+   "from": 30588
+  },
+  {
+   "from": 30774
+  }
+ ],
+ "beats": [
+  {
+   "id": "intro.mark",
+   "chapter": "intro",
+   "from": 0,
+   "to": 360,
+   "title": "CodeMCP • Getting Started",
+   "note": "From chat to a working feature",
+   "captions": null
+  },
+  {
+   "id": "why.ask",
+   "chapter": "why",
+   "from": 360,
+   "to": 630,
+   "title": "Want to vibe code without paying for another coding agent?",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "why.loop",
+   "chapter": "why",
+   "from": 630,
+   "to": 1206,
+   "title": "The chat writes the code. You do the rest.",
+   "note": "Ask. Copy. Paste. Test. Copy the error. Ask again.",
+   "captions": null
+  },
+  {
+   "id": "why.connect",
+   "chapter": "why",
+   "from": 1206,
+   "to": 1506,
+   "title": "What if the chat could work in your project?",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "why.tease",
+   "chapter": "why",
+   "from": 1506,
+   "to": 1830,
+   "title": "One request. Still there after a refresh.",
+   "note": "Interfaces are recreated and simplified for clarity.",
+   "captions": null
+  },
+  {
+   "id": "why.lets",
+   "chapter": "why",
+   "from": 1830,
+   "to": 1986,
+   "title": "Let's build it together.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "trip.out",
+   "chapter": "trip",
+   "from": 1986,
+   "to": 2394,
+   "title": "You ask. The request takes one path.",
+   "note": "Chat → connection → CodeMCP → your active workspace",
+   "captions": null
+  },
+  {
+   "id": "trip.read",
+   "chapter": "trip",
+   "from": 2394,
+   "to": 2664,
+   "title": "Reading just runs.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "trip.write",
+   "chapter": "trip",
+   "from": 2664,
+   "to": 3072,
+   "title": "A change waits for you.",
+   "note": "Ask for Approval is the mode you start in.",
+   "captions": null
+  },
+  {
+   "id": "trip.back",
+   "chapter": "trip",
+   "from": 3072,
+   "to": 3282,
+   "title": "The result goes back to the chat.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "trip.costs",
+   "chapter": "trip",
+   "from": 3282,
+   "to": 3594,
+   "title": "CodeMCP brings no AI model.",
+   "note": "Your chat's plan, limits and prices apply.",
+   "captions": null
+  },
+  {
+   "id": "act.install",
+   "chapter": "activate",
+   "from": 3594,
+   "to": 3954,
+   "title": "Install CodeMCP.",
+   "note": "VS Code → Extensions → search CodeMCP → Install",
+   "captions": null
+  },
+  {
+   "id": "act.trust",
+   "chapter": "activate",
+   "from": 3954,
+   "to": 4254,
+   "title": "Open a project you trust.",
+   "note": "Workspace Trust is VS Code's own setting.",
+   "captions": null
+  },
+  {
+   "id": "act.click",
+   "chapter": "activate",
+   "from": 4254,
+   "to": 4644,
+   "title": "Open CodeMCP and choose Activate here.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "act.check",
+   "chapter": "activate",
+   "from": 4644,
+   "to": 5004,
+   "title": "Open Control Center. Check the name and Ready.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "act.one",
+   "chapter": "activate",
+   "from": 5004,
+   "to": 5394,
+   "title": "One workspace per machine is active at a time.",
+   "note": "Only Activate here moves it.",
+   "captions": null
+  },
+  {
+   "id": "act.where",
+   "chapter": "activate",
+   "from": 5394,
+   "to": 5634,
+   "title": "Local, WSL, SSH or Dev Container.",
+   "note": "Keep VS Code open.",
+   "captions": null
+  },
+  {
+   "id": "pick.routes",
+   "chapter": "pick",
+   "from": 5634,
+   "to": 6798,
+   "title": "Which chat do you use? You need one route.",
+   "note": null,
+   "captions": [
+    "Which chat do you use? You need one route.",
+    "Claude: Cloudflare, Quick or Named, with OAuth. Check your plan.",
+    "ChatGPT: the same, or OpenAI's Secure MCP Tunnel.",
+    "Other MCP clients: Cloudflare, Quick or Named, with OAuth.",
+    "A local LLM: Local MCP on this computer, with a Bearer token.",
+    "We start with Claude."
+   ]
+  },
+  {
+   "id": "cl.oauth",
+   "chapter": "claude",
+   "from": 6798,
+   "to": 7374,
+   "title": "Turn on OAuth.",
+   "note": "Control Center → Access → Authentication → OAuth → Save changes → Apply",
+   "captions": [
+    "Turn on OAuth. Control Center → Access → Authentication → OAuth → Save changes → Apply",
+    "This opens a temporary public address. Clients still need your approval."
+   ]
+  },
+  {
+   "id": "cl.url",
+   "chapter": "claude",
+   "from": 7374,
+   "to": 7638,
+   "title": "Copy the MCP URL.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "cl.add",
+   "chapter": "claude",
+   "from": 7638,
+   "to": 8154,
+   "title": "Add it to Claude as a custom connector.",
+   "note": "claude.ai/customize/connectors → Add → Add custom connector",
+   "captions": null
+  },
+  {
+   "id": "cl.code",
+   "chapter": "claude",
+   "from": 8154,
+   "to": 8544,
+   "title": "Two codes. They must match.",
+   "note": "If they don't, or you didn't start this, choose Deny.",
+   "captions": null
+  },
+  {
+   "id": "cl.scope",
+   "chapter": "claude",
+   "from": 8544,
+   "to": 9060,
+   "title": "Check where it leads. Keep only Read.",
+   "note": null,
+   "captions": [
+    "Check where it leads: the redirect host must be claude.ai.",
+    "More boxes ticked? Clear them. Keep only Read, then Approve."
+   ]
+  },
+  {
+   "id": "cl.ask",
+   "chapter": "claude",
+   "from": 9060,
+   "to": 9510,
+   "title": "Turn CodeMCP on in the chat. Ask something harmless.",
+   "note": "Claude may ask too. That is separate from VS Code.",
+   "captions": null
+  },
+  {
+   "id": "cl.proof",
+   "chapter": "claude",
+   "from": 9510,
+   "to": 9870,
+   "title": "The right answer is your proof.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "cl.temp",
+   "chapter": "claude",
+   "from": 9870,
+   "to": 10230,
+   "title": "Closed VS Code? The address changes.",
+   "note": "Remove the connector, add the new MCP URL, approve again.",
+   "captions": null
+  },
+  {
+   "id": "dec.gates",
+   "chapter": "decide",
+   "from": 10230,
+   "to": 10746,
+   "title": "Three checks before anything changes.",
+   "note": "The grant, the permission mode, and you.",
+   "captions": null
+  },
+  {
+   "id": "dec.modes",
+   "chapter": "decide",
+   "from": 10746,
+   "to": 11286,
+   "title": "Five permission modes. Stay on Ask for Approval.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "dec.practice",
+   "chapter": "decide",
+   "from": 11286,
+   "to": 11610,
+   "title": "Watch all five permissions in a practice window.",
+   "note": "Nothing to do here.",
+   "captions": null
+  },
+  {
+   "id": "dec.read",
+   "chapter": "decide",
+   "from": 11610,
+   "to": 11946,
+   "title": "Read: look, change nothing.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "dec.deny",
+   "chapter": "decide",
+   "from": 11946,
+   "to": 12546,
+   "title": "Write: read the edit before you decide.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "dec.revise",
+   "chapter": "decide",
+   "from": 12546,
+   "to": 13086,
+   "title": "Ask for a better version. Allow it once.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "dec.execute",
+   "chapter": "decide",
+   "from": 13086,
+   "to": 13602,
+   "title": "Execute: check the command and the directory.",
+   "note": "It runs with your permissions.",
+   "captions": null
+  },
+  {
+   "id": "dec.network",
+   "chapter": "decide",
+   "from": 13602,
+   "to": 13986,
+   "title": "Network: see what is fetched.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "dec.control",
+   "chapter": "decide",
+   "from": 13986,
+   "to": 14502,
+   "title": "Control: only when you need it.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "dec.once",
+   "chapter": "decide",
+   "from": 14502,
+   "to": 15078,
+   "title": "What did you just allow?",
+   "note": null,
+   "captions": [
+    "Deny: nothing changes. Allow once: this request.",
+    "Allow for this session: matching requests, one hour at most.",
+    "Missing permission? Reconnect to add it."
+   ]
+  },
+  {
+   "id": "bld.back",
+   "chapter": "build",
+   "from": 15078,
+   "to": 15348,
+   "title": "Back in task-board: Activate here.",
+   "note": "The practice never touched it.",
+   "captions": null
+  },
+  {
+   "id": "bld.grant",
+   "chapter": "build",
+   "from": 15348,
+   "to": 16068,
+   "title": "Your client needs Write and Execute now.",
+   "note": "Access → Authentication → Authorized clients → Revoke. Then connect again.",
+   "captions": [
+    "Your client needs Write and Execute now. OAuth: Authorized clients → Revoke",
+    "Connect again. Keep Read, Write, Execute; clear Network. Local token: edit."
+   ]
+  },
+  {
+   "id": "bld.ask",
+   "chapter": "build",
+   "from": 16068,
+   "to": 16488,
+   "title": "The request from the beginning.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "bld.filter",
+   "chapter": "build",
+   "from": 16488,
+   "to": 16998,
+   "title": "First the rule: only the current user's tasks.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "bld.board",
+   "chapter": "build",
+   "from": 16998,
+   "to": 17778,
+   "title": "Then the button, and a choice that is saved.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "bld.tests",
+   "chapter": "build",
+   "from": 17778,
+   "to": 18198,
+   "title": "Claude writes tests too.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "bld.run",
+   "chapter": "build",
+   "from": 18198,
+   "to": 18678,
+   "title": "Check the command. Run the tests.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "bld.use",
+   "chapter": "build",
+   "from": 18678,
+   "to": 19122,
+   "title": "Now try it yourself.",
+   "note": "In a terminal: npm start. Then open localhost:4173.",
+   "captions": [
+    "Now try it yourself. In a terminal: npm start. Then open localhost:4173."
+   ]
+  },
+  {
+   "id": "bld.refresh",
+   "chapter": "build",
+   "from": 19122,
+   "to": 19542,
+   "title": "Refresh. Still selected.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "bld.result",
+   "chapter": "build",
+   "from": 19542,
+   "to": 19746,
+   "title": "Asked, reviewed, tested, working.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "bld.explore",
+   "chapter": "build",
+   "from": 19746,
+   "to": 20070,
+   "title": "You're connected. Explore other ways.",
+   "note": "Cloudflare routes start with OAuth.",
+   "captions": null
+  },
+  {
+   "id": "gpt.plan",
+   "chapter": "chatgpt",
+   "from": 20070,
+   "to": 20586,
+   "title": "Add it from Plugins.",
+   "note": "Plugins → + → Add custom MCP server",
+   "captions": [
+    "In ChatGPT: Plugins → + → Add custom MCP server.",
+    "Using Cloudflare? Skip the OpenAI tunnel."
+   ]
+  },
+  {
+   "id": "gpt.platform",
+   "chapter": "chatgpt",
+   "from": 20586,
+   "to": 21126,
+   "title": "In the OpenAI Platform: a tunnel and a restricted key.",
+   "note": "platform.openai.com → Tunnels, then API keys",
+   "captions": [
+    "In the OpenAI Platform: a tunnel and a restricted key.",
+    "platform.openai.com → Tunnels: link your ChatGPT workspace.",
+    "API keys: Restricted, only Tunnels Read and Use."
+   ]
+  },
+  {
+   "id": "gpt.codemcp",
+   "chapter": "chatgpt",
+   "from": 21126,
+   "to": 21618,
+   "title": "In CodeMCP: the tunnel ID, then the key.",
+   "note": "Access → Connections → OpenAI → Set up tunnel",
+   "captions": null
+  },
+  {
+   "id": "gpt.add",
+   "chapter": "chatgpt",
+   "from": 21618,
+   "to": 22188,
+   "title": "In ChatGPT: a custom MCP server through the tunnel.",
+   "note": "Plugins → + → Add custom MCP server",
+   "captions": [
+    "In ChatGPT: a custom MCP server through the tunnel. Plugins → + → Add custom MCP server",
+    "Cloudflare works too: Server URL with OAuth."
+   ]
+  },
+  {
+   "id": "gpt.ask",
+   "chapter": "chatgpt",
+   "from": 22188,
+   "to": 22752,
+   "title": "Mention @CodeMCP and ask the same question.",
+   "note": null,
+   "captions": [
+    "Mention @CodeMCP and ask the same question.",
+    "OpenAI tunnel: no consent page. Stay on Ask for Approval.",
+    "Next: “Decide what AI can do”. OpenAI tunnel: skip the reconnect."
+   ]
+  },
+  {
+   "id": "cf.token",
+   "chapter": "cloudflare",
+   "from": 22752,
+   "to": 23412,
+   "title": "First, get a tunnel token from Cloudflare.",
+   "note": "Networking → Tunnels → Create Tunnel. Copy the part after “service install”.",
+   "captions": [
+    "First, get a tunnel token from Cloudflare.",
+    "Networking → Tunnels → Create Tunnel. Give it a name.",
+    "Copy only the token: the part after “service install”. Don't run the command."
+   ]
+  },
+  {
+   "id": "cf.named",
+   "chapter": "cloudflare",
+   "from": 23412,
+   "to": 24072,
+   "title": "Named Tunnel: one address that stays.",
+   "note": "Needs a Cloudflare account and your own domain.",
+   "captions": [
+    "Named Tunnel: one address that stays. Needs a Cloudflare account and your own domain.",
+    "First turn on OAuth.",
+    "Paste the token. Set the hostname, and Who may call to OAuth."
+   ]
+  },
+  {
+   "id": "cf.dash",
+   "chapter": "cloudflare",
+   "from": 24072,
+   "to": 24516,
+   "title": "In Cloudflare: route the hostname to CodeMCP.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "cf.check",
+   "chapter": "cloudflare",
+   "from": 24516,
+   "to": 25056,
+   "title": "Turn it on. Add it to your chat. Ask.",
+   "note": "Remove an old connector first.",
+   "captions": [
+    "Turn it on. Add it to your chat. Ask.",
+    "Remove an old connector first. Works for Claude, ChatGPT and others.",
+    "Next: “Decide what AI can do”."
+   ]
+  },
+  {
+   "id": "cf.quick",
+   "chapter": "cloudflare",
+   "from": 25056,
+   "to": 25536,
+   "title": "Quick Tunnel with a Bearer token: read only.",
+   "note": "No account, no domain. A new address on every start.",
+   "captions": null
+  },
+  {
+   "id": "cf.oauth",
+   "chapter": "cloudflare",
+   "from": 25536,
+   "to": 25860,
+   "title": "Not the same as your OAuth address.",
+   "note": "That one can edit.",
+   "captions": null
+  },
+  {
+   "id": "oth.add",
+   "chapter": "other",
+   "from": 25860,
+   "to": 26436,
+   "title": "Most clients ask for the same three things.",
+   "note": "Turn on OAuth and copy the MCP URL, as for Claude.",
+   "captions": [
+    "Most clients ask for the same three things: a name, the MCP URL, a sign-in.",
+    "No URL yet? Turn on OAuth and copy it, as for Claude."
+   ]
+  },
+  {
+   "id": "oth.ask",
+   "chapter": "other",
+   "from": 26436,
+   "to": 26772,
+   "title": "Approve it in VS Code. Ask the same question.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "br.local",
+   "chapter": "bearer",
+   "from": 26772,
+   "to": 27108,
+   "title": "For an app that runs a local model.",
+   "note": "Access → Connections → Local MCP → Turn on → Copy URL",
+   "captions": null
+  },
+  {
+   "id": "br.create",
+   "chapter": "bearer",
+   "from": 27108,
+   "to": 27684,
+   "title": "One token per app.",
+   "note": "Access → Authentication → Bearer tokens → Create token",
+   "captions": null
+  },
+  {
+   "id": "br.once",
+   "chapter": "bearer",
+   "from": 27684,
+   "to": 28104,
+   "title": "Shown once. Paste it into the client's key field.",
+   "note": null,
+   "captions": [
+    "Shown once. Paste it into the client's key field.",
+    "A JSON config wants the header: Authorization: Bearer <token>."
+   ]
+  },
+  {
+   "id": "br.check",
+   "chapter": "bearer",
+   "from": 28104,
+   "to": 28488,
+   "title": "Check that it works.",
+   "note": "To edit files: Edit the token, add Write and Execute.",
+   "captions": null
+  },
+  {
+   "id": "rec.fail",
+   "chapter": "recover",
+   "from": 28488,
+   "to": 28932,
+   "title": "Disconnect, or fix a failure.",
+   "note": "No answer? Look for an active workspace.",
+   "captions": null
+  },
+  {
+   "id": "rec.reconnect",
+   "chapter": "recover",
+   "from": 28932,
+   "to": 29592,
+   "title": "Stuck on “Reconnecting…”? Reconnect by hand.",
+   "note": "Access → Connections → Cloudflare Named → Technical details → Reconnect",
+   "captions": [
+    "Stuck on “Reconnecting…”? Reconnect by hand.",
+    "Named Tunnel: Technical details → Reconnect. OpenAI: Reconnect on its page.",
+    "Temporary address: stop and start again. Cloudflare: allow UDP 7844."
+   ]
+  },
+  {
+   "id": "rec.revoke",
+   "chapter": "recover",
+   "from": 29592,
+   "to": 29952,
+   "title": "Done? Revoke the client.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "rec.stop",
+   "chapter": "recover",
+   "from": 29952,
+   "to": 30588,
+   "title": "Then close the address.",
+   "note": "This stops everyone on it.",
+   "captions": [
+    "Then close the address: OAuth off. It stops everyone on it.",
+    "OpenAI tunnel: off. Named Tunnel: off. Quick Tunnel: Stop tunnel.",
+    "Local: revoke the token, Local MCP off."
+   ]
+  },
+  {
+   "id": "end.board",
+   "chapter": "close",
+   "from": 30588,
+   "to": 30774,
+   "title": "Your chat. Your project. Your decision.",
+   "note": null,
+   "captions": null
+  },
+  {
+   "id": "end.line",
+   "chapter": "close",
+   "from": 30774,
+   "to": 31224,
+   "title": "Let AI in. Keep the keys.",
+   "note": "Install CodeMCP from the VS Code Marketplace",
+   "captions": null
+  }
+ ]
+}
