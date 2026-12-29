@@ -1,6 +1,6 @@
 /**
  * The demo story shared by every scene. The code, the failing and passing test output and the line numbers
- * are those of marketing/demo/checkout (`pnpm demo:test` reproduces the failure).
+ * are those of marketing/revision-01/demo/checkout (`pnpm demo:test` reproduces the failure).
  */
 export const PROJECT = "checkout";
 export const PROMPT = "Customers are being charged twice. Find out why.";

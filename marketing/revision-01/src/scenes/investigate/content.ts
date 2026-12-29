@@ -1,4 +1,4 @@
-/** The demo project's files (marketing/demo/checkout), laid out for the screen. */
+/** The demo project's files (marketing/revision-01/demo/checkout), laid out for the screen. */
 import { BUGGY } from "../../story.ts";
 import type { CodeLine } from "../../ui/kit.tsx";
 
