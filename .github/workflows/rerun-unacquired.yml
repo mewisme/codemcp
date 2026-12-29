@@ -1,0 +1,67 @@
+name: rerun-unacquired
+
+# GitHub marks a run as failed when a job found no runner (macOS runners are scarce). Such a job ran nothing, so
+# it is started again until the run is green. A run with any other failed or cancelled job is left as it is.
+# The job loops itself: a re-run started with GITHUB_TOKEN is not certain to raise `workflow_run` again.
+on:
+  workflow_run:
+    workflows: [ci, release]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: rerun-unacquired-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Re-run jobs no runner picked up
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Re-run while every failure is a missing runner
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          max_attempts=6
+          rerun_of=0
+          while true; do
+            read -r status conclusion attempt < <(gh api "repos/$REPO/actions/runs/$RUN" \
+              --jq '"\(.status) \(.conclusion) \(.run_attempt)"')
+            if [ "$status" != completed ] || [ "$attempt" = "$rerun_of" ]; then
+              sleep 120
+              continue
+            fi
+            [ "$conclusion" = failure ] || { echo "run $RUN ended as $conclusion"; exit 0; }
+            [ "$attempt" -lt "$max_attempts" ] || { echo "run $RUN still failing after $attempt attempts"; exit 1; }
+            # An older ci run shares the concurrency group of the newer one and would cancel it.
+            if [ "$WORKFLOW" = ci ] && [ "$(gh api "repos/$REPO/commits/$BRANCH" --jq .sha)" != "$SHA" ]; then
+              echo "$BRANCH has moved on; leaving run $RUN"
+              exit 0
+            fi
+            jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$attempt/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+            [ -n "$jobs" ] || exit 0
+            for job in $jobs; do
+              notes=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')
+              if [[ "$notes" != *"not acquired by Runner"* ]]; then
+                echo "job $job failed for another reason; leaving run $RUN"
+                exit 0
+              fi
+            done
+            echo "attempt $attempt: re-running jobs no runner picked up"
+            gh run rerun "$RUN" --repo "$REPO" --failed
+            rerun_of=$attempt
+            sleep 120
+          done

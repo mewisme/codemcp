@@ -168,6 +168,7 @@ Webview CSS switches on `body.vscode-dark`, `.vscode-high-contrast`, `.vscode-hi
 - `engines.vscode ^1.82.0` and `@types/vscode` 1.82.0: newer APIs don't compile; feature-detect in try/catch. Public stable APIs only; no editor-brand detection. Node 18.15 floor: `AbortSignal.any` via `workspace/abort-any.ts`, no `Promise.withResolvers`.
 - Targets `win32-x64`, `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`; one `.node` + gateway per target. Release builds remap paths (`trim-paths`, `CFLAGS`). Extension and gateway versions and protocol must match.
 - CI jobs: `checks`, `platforms` and `macos` (both call `platform.yml`: nextest Rust tests, Windows in two shards from one archive; `integration` on VS Code 1.82.0 and Stable; `build-test` push only), `audit`, `gate` ("Release gate": needs `checks`, `platforms`, `audit`; macOS never gates), advisory `live-provisioning`, `live-browser`; Python 3.12, Bun 1.4.5, `CODEMCP_REQUIRE_RUNTIMES=1`; actions SHA-pinned.
+- `rerun-unacquired.yml`: after a failed `ci` or `release` run it re-runs the jobs while every failure is "not acquired by Runner" (scarce macOS runners), at most 6 attempts; any other failure is left alone.
 - `release.yml`: tag `v<ver>` on the default branch, matching versions, a passed `Release gate` job of `ci` for the commit; publish gated by `vars.CODEMCP_RELEASE_ENABLED`; macOS packages are built and added to the release afterwards, each on its own.
 
 ## Testing & QA
