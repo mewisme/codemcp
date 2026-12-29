@@ -1,0 +1,14 @@
+diff --git a/src/payments/charge.ts b/src/payments/charge.ts
+index 51cd452..d29a77c 100644
+--- a/src/payments/charge.ts
++++ b/src/payments/charge.ts
+@@ -7,8 +7,8 @@ export async function chargeOrder(
+   gateway: Gateway,
+   order: Order,
+ ) {
++  const idempotencyKey = `order-${order.id}`;
+   for (let attempt = 1; ; attempt++) {
+-    const idempotencyKey = crypto.randomUUID();
+     try {
+       return await gateway.charge({
+         amount: order.total,

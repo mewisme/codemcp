@@ -1,0 +1,10 @@
+commit 1e0590f8232b86f7d8bc5ece7a11c26fec885fa9
+Author:     Sam Rivera <sam@example.com>
+AuthorDate: Tue Dec 29 10:42:00 2026 +0000
+Commit:     Sam Rivera <sam@example.com>
+CommitDate: Tue Dec 29 10:42:00 2026 +0000
+
+    fix(payments): reuse one idempotency key per order
+
+ src/payments/charge.ts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)

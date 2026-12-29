@@ -1,0 +1,63 @@
+{
+  "root": 0,
+  "matches": [
+    {
+      "path": "src/payments/charge.ts",
+      "line": 11,
+      "column": 11,
+      "text": "    const idempotencyKey = crypto.randomUUID();"
+    },
+    {
+      "path": "src/payments/charge.ts",
+      "line": 15,
+      "column": 9,
+      "text": "        idempotencyKey,"
+    },
+    {
+      "path": "src/payments/gateway.ts",
+      "line": 4,
+      "column": 3,
+      "text": "  idempotencyKey: string;"
+    },
+    {
+      "path": "src/payments/gateway.ts",
+      "line": 9,
+      "column": 3,
+      "text": "  idempotencyKey: string;"
+    },
+    {
+      "path": "src/payments/refund.ts",
+      "line": 4,
+      "column": 9,
+      "text": "  const idempotencyKey = `refund-${charge.id}`;"
+    },
+    {
+      "path": "src/payments/refund.ts",
+      "line": 5,
+      "column": 47,
+      "text": "  await gateway.refund({ chargeId: charge.id, idempotencyKey });"
+    },
+    {
+      "path": "test/support/fake-gateway.ts",
+      "line": 11,
+      "column": 28,
+      "text": "    async charge({ amount, idempotencyKey }) {"
+    },
+    {
+      "path": "test/support/fake-gateway.ts",
+      "line": 12,
+      "column": 42,
+      "text": "      let charge = charges.find((c) => c.idempotencyKey === idempotencyKey);"
+    },
+    {
+      "path": "test/support/fake-gateway.ts",
+      "line": 14,
+      "column": 60,
+      "text": "        charge = { id: `ch_${charges.length + 1}`, amount, idempotencyKey };"
+    }
+  ],
+  "scannedFiles": 11,
+  "skippedFiles": 0,
+  "truncated": false,
+  "filesTruncated": false
+}

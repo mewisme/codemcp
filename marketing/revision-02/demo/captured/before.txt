@@ -1,0 +1,30 @@
+✔ charges the order total (0ms)
+✖ charges once when the gateway times out (0ms)
+✔ sends a receipt for the amount charged (0ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 2
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 0
+
+✖ failing tests:
+
+test at test/charge.test.ts:15:1
+✖ charges once when the gateway times out (0ms)
+  AssertionError [ERR_ASSERTION]: expected 1 charge, got 2 ($48.00 + $48.00)
+  
+  2 !== 1
+  
+      at TestContext.<anonymous> (file:///checkout/test/charge.test.ts:19:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

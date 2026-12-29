@@ -1,0 +1,9 @@
+{
+  "edits": [
+    {
+      "newText": "  const idempotencyKey = `order-${order.id}`;\n  for (let attempt = 1; ; attempt++) {\n",
+      "oldText": "  for (let attempt = 1; ; attempt++) {\n    const idempotencyKey = crypto.randomUUID();\n"
+    }
+  ],
+  "path": "src/payments/charge.ts"
+}

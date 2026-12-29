@@ -1,0 +1,49 @@
+{
+  "count": 7,
+  "truncated": false,
+  "outsideWorkspace": 0,
+  "locations": [
+    {
+      "root": 0,
+      "path": "src/orders/collect-unpaid.ts",
+      "line": 1,
+      "column": 10
+    },
+    {
+      "root": 0,
+      "path": "src/orders/collect-unpaid.ts",
+      "line": 8,
+      "column": 11
+    },
+    {
+      "root": 0,
+      "path": "src/orders/place-order.ts",
+      "line": 1,
+      "column": 10
+    },
+    {
+      "root": 0,
+      "path": "src/orders/place-order.ts",
+      "line": 7,
+      "column": 24
+    },
+    {
+      "root": 0,
+      "path": "test/charge.test.ts",
+      "line": 4,
+      "column": 10
+    },
+    {
+      "root": 0,
+      "path": "test/charge.test.ts",
+      "line": 11,
+      "column": 9
+    },
+    {
+      "root": 0,
+      "path": "test/charge.test.ts",
+      "line": 17,
+      "column": 9
+    }
+  ]
+}
