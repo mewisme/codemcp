@@ -1,0 +1,42 @@
+{
+  "practice": [
+    "$ npm test",
+    "",
+    "> task-board@1.0.0 test",
+    "> node --test",
+    "",
+    "✔ the board shows every task (8.4817ms)",
+    "✔ each task stands in its column (0.165ms)",
+    "ℹ tests 2",
+    "ℹ suites 0",
+    "ℹ pass 2",
+    "ℹ fail 0",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "ℹ todo 0",
+    "ℹ duration_ms 68.5752",
+    "",
+    "[CodeMCP] exit code 0 in 605 ms"
+  ],
+  "build": [
+    "$ npm test",
+    "",
+    "> task-board@1.0.0 test",
+    "> node --test",
+    "",
+    "✔ the board shows every task (1.3367ms)",
+    "✔ each task stands in its column (0.2211ms)",
+    "✔ My tasks shows only Maya's tasks (1.8351ms)",
+    "✔ My tasks is still selected after a refresh (0.3906ms)",
+    "ℹ tests 4",
+    "ℹ suites 0",
+    "ℹ pass 4",
+    "ℹ fail 0",
+    "ℹ cancelled 0",
+    "ℹ skipped 0",
+    "ℹ todo 0",
+    "ℹ duration_ms 78.4948",
+    "",
+    "[CodeMCP] exit code 0 in 678 ms"
+  ]
+}
