@@ -9,8 +9,7 @@ score. `timeline.json` is the one clock of all three.
 
 ## Requirements
 
-Node 22 or newer, pnpm, ffmpeg, Blender 5.3 with a GPU, Python 3 with `audio/requirements.txt`. Plates need about 1 GB of disk at 1080p
-and several times that at 4K.
+Node 22 or newer, pnpm, ffmpeg, Blender 5.3 with a GPU, Python 3 with `audio/requirements.txt`. Plates need 1.2 GB of disk at 1080p and 4.3 GB at 4K.
 
 ## Build
 
@@ -23,14 +22,15 @@ python audio/render.py && python audio/analyse.py   # score, effects, stems, mix
 
 blender -b --python blender/render.py -- all --tracks                     # camera tracks only, seconds
 blender -b --python blender/render.py -- all --height 1080 --samples 32   # plates for the preview
-blender -b --python blender/render.py -- all --height 2160 --samples 48   # plates for the master
+blender -b --python blender/render.py -- all --height 2160 --samples 32   # plates for the master
 
 pnpm render:preview      # out/codemcp-once-1080p60.mp4
 pnpm render:master       # out/codemcp-once-4k60.mp4
 pnpm qa
 ```
 
-Plates that exist are skipped, so a stopped render continues where it was. **After changing a shot, delete its folder in
+At 4K, search Blender's output for `Shadow buffer full`: such frames may lack shadows. `shadow_pool_size` in `blender/render.py` is set to its
+maximum for this reason. Plates that exist are skipped, so a stopped render continues where it was. **After changing a shot, delete its folder in
 `plates/<height>/` (or pass `--force`) and write its tracks again.** Two shots can render side by side on a 16 GB GPU.
 
 ## Work on one part
