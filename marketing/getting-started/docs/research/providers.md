@@ -244,6 +244,30 @@ Before filming a claim of success, run route 1 once with a real Claude Free acco
 - **VS Code Marketplace:** `mewisme.codemcp` is public, not a preview, version 0.6.0 for win32-x64, linux-x64, linux-arm64, darwin-arm64 and
   darwin-x64: https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp
 
+### 9.1 Other MCP clients and local LLM apps (added 2026-12-29)
+
+Read as official documentation, partly through search excerpts. None of these clients was run against CodeMCP.
+
+| Client | Where | Fields | Authentication | Source |
+| --- | --- | --- | --- | --- |
+| Mistral (Vibe, formerly Le Chat) | Connectors → + Add Connector → Custom MCP Connector → Connect | Connector name, Server URL, Description (optional) | detected from the URL: none, Bearer/Basic header, OAuth 2.1 with DCR | [X1] |
+| Perplexity | Add custom → Add MCP connector → Remote | Name, MCP server URL (`https://`), Description (optional) | Advanced: OAuth, API Key, None | [X2] |
+| Grok | grok.com/connectors → New Connector → Custom | MCP server URL | "complete any required authentication" | [X3] |
+| LM Studio (local) | Program → Install → Edit mcp.json | JSON: `url`, `headers` | `"Authorization": "Bearer <token>"` in `headers` | [X4] |
+| Open WebUI (local or hosted) | Settings → Integrations → Connectors → + → MCP | URL, Auth, Connection ID | None, Bearer (**Key**), OAuth 2.1 and others | [X5] |
+| Jan (local) | Settings → MCP Servers | Transport HTTP, URL | an Auth line per remote server | [X6] |
+
+- **Common to hosted clients:** a name (Grok's page mentions only the URL), the MCP URL and the sign-in. CodeMCP fits with OAuth over the OAuth Quick session or a Named
+  Tunnel in OAuth mode. The Bearer Quick Tunnel is read only.
+- **ChatGPT with a Server URL** and **OAuth** fits the same two addresses: ChatGPT supports CIMD and DCR [O2], CodeMCP accepts both
+  (`docs/connections/oauth.md:57`). ChatGPT's plan limits still apply (section 3). The OpenAI tunnel is its additional option.
+- **A local app may use Local MCP with a Bearer token**, as a key field or as a JSON header. A JSON header value includes the word `Bearer`; a key field takes the
+  token alone. The port is random and changes when Local MCP is turned on again or the gateway restarts; a managed token stays valid
+  (`docs/connections/local-http.md:5-12,21-32`). An app in a container or on another machine does not reach this computer at `127.0.0.1`.
+- **Local LLM:** the model runs on the viewer's computer, so no AI provider's plan is needed for it. Such apps can also use cloud models, which do need
+  one. Tool use depends on the model: Jan asks for a model with tool calling [X7]; LM Studio marks models with native support [X8] and warns that some
+  MCP servers fill a local model's context quickly [X4].
+
 ## 10. Sources (all accessed 2026-12-29)
 
 OpenAI
@@ -281,6 +305,17 @@ Cloudflare and MCP
 - [F5] Cloudflare Tunnel overview: https://developers.cloudflare.com/tunnel/
 - [F6] Connection limits: https://developers.cloudflare.com/fundamentals/reference/connection-limits/
 - [M1] MCP Streamable HTTP, 2026-07-28: https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
+
+Other clients
+
+- [X1] https://docs.mistral.ai/le-chat/knowledge-integrations/connectors/mcp-connectors
+- [X2] https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors
+- [X3] https://docs.grok.com/grok/connectors
+- [X4] https://lmstudio.ai/docs/app/mcp
+- [X5] https://docs.openwebui.com/features/tools/mcp
+- [X6] https://www.jan.ai/docs/desktop/integrations/mcp-servers
+- [X7] https://www.jan.ai/docs/desktop/mcp
+- [X8] https://lmstudio.ai/docs/developer/openai-compat/tools
 
 ## Owner observation, 2026-12-29
 
