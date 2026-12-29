@@ -1,0 +1,8 @@
+out/
+plates/
+public/plates
+public/tracks/
+public/audio/
+audio/stems/
+__pycache__/
+*.blend1

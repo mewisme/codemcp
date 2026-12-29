@@ -1,0 +1,144 @@
+{
+  "fps": 60,
+  "bpm": 100,
+  "meter": "3/4",
+  "beat": 36,
+  "bar": 108,
+  "bars": 42,
+  "frames": 4536,
+  "shots": [
+    {
+      "id": "twice",
+      "from": 0,
+      "to": 324
+    },
+    {
+      "id": "outside",
+      "from": 324,
+      "to": 648
+    },
+    {
+      "id": "piece",
+      "from": 648,
+      "to": 1080
+    },
+    {
+      "id": "inside",
+      "from": 1080,
+      "to": 1728
+    },
+    {
+      "id": "stamp",
+      "from": 1728,
+      "to": 1890
+    },
+    {
+      "id": "found",
+      "from": 1890,
+      "to": 2088
+    },
+    {
+      "id": "ask",
+      "from": 2088,
+      "to": 2610
+    },
+    {
+      "id": "retest",
+      "from": 2610,
+      "to": 2880
+    },
+    {
+      "id": "once",
+      "from": 2880,
+      "to": 3132
+    },
+    {
+      "id": "commit",
+      "from": 3132,
+      "to": 3348
+    },
+    {
+      "id": "any",
+      "from": 3348,
+      "to": 3672
+    },
+    {
+      "id": "homes",
+      "from": 3672,
+      "to": 3996
+    },
+    {
+      "id": "lockup",
+      "from": 3996,
+      "to": 4536
+    }
+  ],
+  "cues": {
+    "ding1": 108,
+    "titleOrder": 120,
+    "ding2": 180,
+    "titleTwice": 216,
+    "typeStart": 342,
+    "typeEnd": 486,
+    "send": 504,
+    "replyStart": 524,
+    "replyEnd": 588,
+    "slideStart": 660,
+    "dock": 864,
+    "titleConnect": 882,
+    "pushThrough": 990,
+    "titleEditor": 1104,
+    "callSearch": 1116,
+    "searchResults": 1140,
+    "callRead": 1296,
+    "titleEditorOut": 1296,
+    "fileOpen": 1314,
+    "callRefs": 1404,
+    "refsResults": 1424,
+    "callTest": 1512,
+    "testAllowed": 1540,
+    "testRun": 1548,
+    "testFail": 1620,
+    "stamp1": 1764,
+    "titleKey": 1790,
+    "stamp2": 1836,
+    "foundReply": 1908,
+    "foundReplyEnd": 1998,
+    "callEdit": 2052,
+    "tokenFall": 2100,
+    "freeze": 2160,
+    "titleSay": 2172,
+    "waitNote": 2196,
+    "pageIn": 2268,
+    "titleSayOut": 2310,
+    "cursorIn": 2448,
+    "cursorOnAllow": 2556,
+    "allow": 2592,
+    "diffLand": 2628,
+    "callRetest": 2760,
+    "retestRun": 2772,
+    "retestFirst": 2802,
+    "retestPass": 2838,
+    "dingOnce": 2916,
+    "titleOnce": 2934,
+    "titleOnceOut": 3114,
+    "commitPlan": 3150,
+    "commitAllowed": 3222,
+    "commitDone": 3240,
+    "client1": 3348,
+    "client2": 3456,
+    "client3": 3564,
+    "home1": 3672,
+    "home2": 3726,
+    "home3": 3780,
+    "home4": 3834,
+    "titleWorkspace": 3888,
+    "finalDock": 4104,
+    "flat": 4176,
+    "wordmark": 4230,
+    "titlePiece": 4266,
+    "dingFinal": 4320,
+    "titleFree": 4356,
+    "fadeOut": 4470
+  }
+}
