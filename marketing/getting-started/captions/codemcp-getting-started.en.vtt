@@ -1,0 +1,397 @@
+WEBVTT
+
+00:00:00.100 --> 00:00:03.583
+[Calm instrumental music]
+CodeMCP • Getting Started
+
+00:00:03.617 --> 00:00:05.933
+From chat to a working feature
+
+00:00:06.100 --> 00:00:10.433
+Want to vibe code without
+paying for another coding agent?
+
+00:00:10.600 --> 00:00:14.967
+The chat writes the code. You do the rest.
+
+00:00:15.000 --> 00:00:20.033
+Ask. Copy. Paste. Test.
+Copy the error. Ask again.
+
+00:00:20.200 --> 00:00:25.033
+What if the chat could work in your project?
+
+00:00:25.200 --> 00:00:27.550
+One request. Still there after a refresh.
+
+00:00:27.583 --> 00:00:30.433
+Interfaces are recreated
+and simplified for clarity.
+
+00:00:30.600 --> 00:00:33.033
+Let's build it together.
+
+00:00:33.200 --> 00:00:36.050
+You ask. The request takes one path.
+
+00:00:36.083 --> 00:00:39.833
+Chat → connection → CodeMCP
+→ your active workspace
+
+00:00:40.000 --> 00:00:44.333
+Reading just runs.
+
+00:00:44.500 --> 00:00:51.133
+A change waits for you.
+Ask for Approval is the mode you start in.
+
+00:00:51.300 --> 00:00:54.633
+The result goes back to the chat.
+
+00:00:54.800 --> 00:00:59.833
+CodeMCP brings no AI model.
+Your chat's plan, limits and prices apply.
+
+00:01:00.000 --> 00:01:05.833
+Install CodeMCP.
+VS Code → Extensions → search CodeMCP → Install
+
+00:01:06.000 --> 00:01:10.833
+Open a project you trust.
+Workspace Trust is VS Code's own setting.
+
+00:01:11.000 --> 00:01:17.333
+Open CodeMCP and choose Activate here.
+
+00:01:17.500 --> 00:01:23.333
+Open Control Center. Check the name and Ready.
+
+00:01:23.500 --> 00:01:29.833
+One workspace per machine is active at a time.
+Only Activate here moves it.
+
+00:01:30.000 --> 00:01:33.833
+Local, WSL, SSH or Dev Container.
+Keep VS Code open.
+
+00:01:34.000 --> 00:01:36.800
+Which chat do you use? You need one route.
+
+00:01:36.833 --> 00:01:40.783
+Claude: Cloudflare, Quick or
+Named, with OAuth. Check your plan.
+
+00:01:40.817 --> 00:01:44.000
+ChatGPT: the same, or
+OpenAI's Secure MCP Tunnel.
+
+00:01:44.033 --> 00:01:47.667
+Other MCP clients: Cloudflare,
+Quick or Named, with OAuth.
+
+00:01:47.700 --> 00:01:51.500
+A local LLM: Local MCP on this
+computer, with a Bearer token.
+
+00:01:51.533 --> 00:01:53.233
+We start with Claude.
+
+00:01:53.400 --> 00:01:58.467
+Turn on OAuth. Control Center → Access →
+Authentication → OAuth → Save changes → Apply
+
+00:01:58.500 --> 00:02:02.833
+This opens a temporary public address.
+Clients still need your approval.
+
+00:02:03.000 --> 00:02:07.233
+Copy the MCP URL.
+
+00:02:07.400 --> 00:02:10.900
+Add it to Claude as a custom connector.
+
+00:02:10.933 --> 00:02:15.833
+claude.ai/customize/connectors
+→ Add → Add custom connector
+
+00:02:16.000 --> 00:02:18.350
+Two codes. They must match.
+
+00:02:18.383 --> 00:02:22.333
+If they don't, or you didn't
+start this, choose Deny.
+
+00:02:22.500 --> 00:02:26.633
+Check where it leads: the
+redirect host must be claude.ai.
+
+00:02:26.667 --> 00:02:30.933
+More boxes ticked? Clear them.
+Keep only Read, then Approve.
+
+00:02:31.100 --> 00:02:34.817
+Turn CodeMCP on in the chat.
+Ask something harmless.
+
+00:02:34.850 --> 00:02:38.433
+Claude may ask too. That
+is separate from VS Code.
+
+00:02:38.600 --> 00:02:44.433
+The right answer is your proof.
+
+00:02:44.600 --> 00:02:46.967
+Closed VS Code? The address changes.
+
+00:02:47.000 --> 00:02:50.433
+Remove the connector, add the
+new MCP URL, approve again.
+
+00:02:50.600 --> 00:02:59.033
+Three checks before anything changes.
+The grant, the permission mode, and you.
+
+00:02:59.200 --> 00:03:08.033
+Five permission modes.
+Stay on Ask for Approval.
+
+00:03:08.200 --> 00:03:11.633
+Watch all five permissions
+in a practice window.
+
+00:03:11.667 --> 00:03:13.433
+Nothing to do here.
+
+00:03:13.600 --> 00:03:19.033
+Read: look, change nothing.
+
+00:03:19.200 --> 00:03:29.033
+Write: read the edit before you decide.
+
+00:03:29.200 --> 00:03:38.033
+Ask for a better version. Allow it once.
+
+00:03:38.200 --> 00:03:46.633
+Execute: check the command and the directory.
+It runs with your permissions.
+
+00:03:46.800 --> 00:03:53.033
+Network: see what is fetched.
+
+00:03:53.200 --> 00:04:01.633
+Control: only when you need it.
+
+00:04:01.800 --> 00:04:04.850
+Deny: nothing changes.
+Allow once: this request.
+
+00:04:04.883 --> 00:04:08.550
+Allow for this session: matching
+requests, one hour at most.
+
+00:04:08.583 --> 00:04:11.233
+Missing permission? Reconnect to add it.
+
+00:04:11.400 --> 00:04:15.733
+Back in task-board: Activate here.
+The practice never touched it.
+
+00:04:15.900 --> 00:04:21.800
+Your client needs Write and Execute
+now. OAuth: Authorized clients → Revoke
+
+00:04:21.833 --> 00:04:27.733
+Connect again. Keep Read, Write, Execute;
+clear Network. Local token: edit.
+
+00:04:27.900 --> 00:04:34.733
+The request from the beginning.
+
+00:04:34.900 --> 00:04:43.233
+First the rule: only the current user's tasks.
+
+00:04:43.400 --> 00:04:56.233
+Then the button, and a choice that is saved.
+
+00:04:56.400 --> 00:05:03.233
+Claude writes tests too.
+
+00:05:03.400 --> 00:05:11.233
+Check the command. Run the tests.
+
+00:05:11.400 --> 00:05:18.633
+Now try it yourself. In a terminal:
+npm start. Then open localhost:4173.
+
+00:05:18.800 --> 00:05:25.633
+Refresh. Still selected.
+
+00:05:25.800 --> 00:05:29.033
+Asked, reviewed, tested, working.
+
+00:05:29.200 --> 00:05:34.433
+You're connected. Explore other ways.
+Cloudflare routes start with OAuth.
+
+00:05:34.600 --> 00:05:39.067
+In ChatGPT: Plugins → +
+→ Add custom MCP server.
+
+00:05:39.100 --> 00:05:43.033
+Using Cloudflare? Skip the OpenAI tunnel.
+
+00:05:43.200 --> 00:05:46.133
+In the OpenAI Platform: a
+tunnel and a restricted key.
+
+00:05:46.167 --> 00:05:49.333
+platform.openai.com → Tunnels:
+link your ChatGPT workspace.
+
+00:05:49.367 --> 00:05:52.033
+API keys: Restricted,
+only Tunnels Read and Use.
+
+00:05:52.200 --> 00:06:00.233
+In CodeMCP: the tunnel ID, then the key.
+Access → Connections → OpenAI → Set up tunnel
+
+00:06:00.400 --> 00:06:06.350
+In ChatGPT: a custom MCP server through the
+tunnel. Plugins → + → Add custom MCP server
+
+00:06:06.383 --> 00:06:09.733
+Cloudflare works too: Server URL with OAuth.
+
+00:06:09.900 --> 00:06:12.400
+Mention @CodeMCP and ask the same question.
+
+00:06:12.433 --> 00:06:15.583
+OpenAI tunnel: no consent
+page. Stay on Ask for Approval.
+
+00:06:15.617 --> 00:06:19.133
+Next: “Decide what AI can do”.
+OpenAI tunnel: skip the reconnect.
+
+00:06:19.300 --> 00:06:22.083
+First, get a tunnel token from Cloudflare.
+
+00:06:22.117 --> 00:06:25.483
+Networking → Tunnels → Create
+Tunnel. Give it a name.
+
+00:06:25.517 --> 00:06:30.133
+Copy only the token: the part after
+“service install”. Don't run the command.
+
+00:06:30.300 --> 00:06:35.483
+Named Tunnel: one address that stays. Needs
+a Cloudflare account and your own domain.
+
+00:06:35.517 --> 00:06:37.200
+First turn on OAuth.
+
+00:06:37.233 --> 00:06:41.133
+Paste the token. Set the hostname,
+and Who may call to OAuth.
+
+00:06:41.300 --> 00:06:48.533
+In Cloudflare: route the hostname to CodeMCP.
+
+00:06:48.700 --> 00:06:51.200
+Turn it on. Add it to your chat. Ask.
+
+00:06:51.233 --> 00:06:55.350
+Remove an old connector first. Works
+for Claude, ChatGPT and others.
+
+00:06:55.383 --> 00:06:57.533
+Next: “Decide what AI can do”.
+
+00:06:57.700 --> 00:07:01.333
+Quick Tunnel with a Bearer token: read only.
+
+00:07:01.367 --> 00:07:05.533
+No account, no domain. A
+new address on every start.
+
+00:07:05.700 --> 00:07:10.933
+Not the same as your OAuth address.
+That one can edit.
+
+00:07:11.100 --> 00:07:16.483
+Most clients ask for the same three
+things: a name, the MCP URL, a sign-in.
+
+00:07:16.517 --> 00:07:20.533
+No URL yet? Turn on OAuth
+and copy it, as for Claude.
+
+00:07:20.700 --> 00:07:26.133
+Approve it in VS Code. Ask the same question.
+
+00:07:26.300 --> 00:07:28.567
+For an app that runs a local model.
+
+00:07:28.600 --> 00:07:31.733
+Access → Connections → Local
+MCP → Turn on → Copy URL
+
+00:07:31.900 --> 00:07:34.833
+One token per app.
+
+00:07:34.867 --> 00:07:41.333
+Access → Authentication →
+Bearer tokens → Create token
+
+00:07:41.500 --> 00:07:44.567
+Shown once. Paste it into
+the client's key field.
+
+00:07:44.600 --> 00:07:48.333
+A JSON config wants the header:
+Authorization: Bearer <token>.
+
+00:07:48.500 --> 00:07:50.533
+Check that it works.
+
+00:07:50.567 --> 00:07:54.733
+To edit files: Edit the
+token, add Write and Execute.
+
+00:07:54.900 --> 00:08:02.133
+Disconnect, or fix a failure.
+No answer? Look for an active workspace.
+
+00:08:02.300 --> 00:08:05.000
+Stuck on “Reconnecting…”? Reconnect by hand.
+
+00:08:05.033 --> 00:08:09.233
+Named Tunnel: Technical details →
+Reconnect. OpenAI: Reconnect on its page.
+
+00:08:09.267 --> 00:08:13.133
+Temporary address: stop and start
+again. Cloudflare: allow UDP 7844.
+
+00:08:13.300 --> 00:08:19.133
+Done? Revoke the client.
+
+00:08:19.300 --> 00:08:23.000
+Then close the address: OAuth
+off. It stops everyone on it.
+
+00:08:23.033 --> 00:08:27.050
+OpenAI tunnel: off. Named Tunnel:
+off. Quick Tunnel: Stop tunnel.
+
+00:08:27.083 --> 00:08:29.733
+Local: revoke the token, Local MCP off.
+
+00:08:29.900 --> 00:08:32.833
+Your chat. Your project. Your decision.
+
+00:08:33.000 --> 00:08:40.333
+Let AI in. Keep the keys.
+Install CodeMCP from the VS Code Marketplace

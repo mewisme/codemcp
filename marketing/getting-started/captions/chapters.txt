@@ -1,0 +1,13 @@
+0:00 Why another subscription?
+0:33 One request, there and back
+0:59 Activate your workspace
+1:33 Pick one route
+1:53 Connect Claude
+2:50 Decide what AI can do
+4:11 Build the feature
+5:34 Connect ChatGPT
+6:19 Cloudflare: permanent or temporary
+7:11 Other MCP clients
+7:26 Local LLM
+7:54 Disconnect and recover
+8:29 Let AI in. Keep the keys.
