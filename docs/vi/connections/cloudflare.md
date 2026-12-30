@@ -11,7 +11,7 @@ CodeMCP có thể công khai gateway bằng **Named Tunnel** (nên dùng lâu d�
 | Named connector token (SecretStorage → RAM gateway) | Connector CodeMCP với Cloudflare | MCP caller |
 | Cloudflare Access assertion (`Cf-Access-Jwt-Assertion`) | Caller trên Named route `access` | OAuth route, Quick, connector |
 | OAuth access token | Caller trên Named route `oauth` | Access route, Quick |
-| Quick bearer (ngẫu nhiên mỗi lần chạy) | Caller trên Quick route, các tool mà quyền của token cho phép | Mọi route khác |
+| Quick bearer (ngẫu nhiên mỗi lần chạy) | Caller trên Quick route, **chỉ đọc** | Mọi route khác |
 
 Gateway chọn cơ chế theo bảng ánh xạ hostname được xây từ settings. Request không thể tự chọn auth scheme khác. `Host` lạ bị từ chối `403` **trước** khi đến router.
 
@@ -52,7 +52,7 @@ Hướng dẫn thực hành từng trường: [Kết nối ChatGPT — Cloudflar
 
 **CodeMCP: Cloudflare: Start Quick Tunnel…** hiển thị Quick Pick giải thích rủi ro công khai, rồi yêu cầu URL `*.trycloudflare.com` từ Quick Tunnel API (một POST, giới hạn kích thước kết quả, không follow redirect, hostname phải có đúng một nhãn trước `trycloudflare.com`).
 
-Quick Tunnel này **không tự chạy** và khác với Quick Tunnel dành riêng cho OAuth khi chưa có Named Tunnel ([OAuth](oauth.md)). Người có URL có thể kết nối tới Cloudflare route, nên gateway còn yêu cầu bearer token: [token được quản lý](local-http.md#bearer-token) cho phép kết nối từ xa, hoặc **token ngẫu nhiên mỗi lần chạy**, chỉ hiển thị một lần kèm nút Copy, và có mọi quyền (chế độ quyền của workspace vẫn áp dụng). Nó chỉ phục vụ đúng hostname API cấp, không dùng chung danh tính Named và không phục vụ OAuth.
+Quick Tunnel này **không tự chạy** và khác với Quick Tunnel dành riêng cho OAuth khi chưa có Named Tunnel ([OAuth](oauth.md)). Người có URL có thể kết nối tới Cloudflare route, nên gateway còn yêu cầu bearer token: [token được quản lý](local-http.md#bearer-token) cho phép kết nối từ xa, hoặc **token ngẫu nhiên mỗi lần chạy**, chỉ hiển thị một lần kèm nút Copy, và chỉ cung cấp **read-only tools**; managed token làm theo quyền được cấp. Nó chỉ phục vụ đúng hostname API cấp, không dùng chung danh tính Named và không phục vụ OAuth.
 
 Quick Tunnel đang bật được khởi động lại sau khi gateway restart, với địa chỉ và token mới chỉ hiển thị một lần. Địa chỉ Quick Tunnel đổi mỗi lần khởi động và không cam kết uptime: cần địa chỉ cố định hoặc dịch vụ chạy lâu thì dùng Named Tunnel. Phiên OAuth Quick là phiên riêng, có dòng riêng và được quản lý ở Authentication.
 

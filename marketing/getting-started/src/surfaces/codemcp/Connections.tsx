@@ -166,7 +166,7 @@ export const CloudflareQuick = ({ theme, running, address = "soft-lake-demo.tryc
       </StateCard>
       <div data-a="quick-warning" style={{ marginTop: 14, padding: "12px 16px", borderRadius: 9, boxShadow: `inset 0 0 0 1px ${c.warning}` }}>
         <div style={{ display: "flex", gap: 9, ...text.row, color: c.text }}><Icon name="warning" size={17} color={c.warning} />Anyone with the address can reach it</div>
-        {["The address is public.", "Every request needs a Bearer token that is allowed on Quick (or the system token while it is still accepted).", "A caller can do what that token is granted: the system token has every permission.", "The workspace permission mode still applies.", "OAuth is not offered on this address and there is no uptime guarantee."].map((l) => <div key={l} style={{ margin: "4px 0 0 26px", ...text.small, color: c.text2 }}>{l}</div>)}
+        {["The address is public.", "Every request needs a Bearer token that is allowed on Quick (or the system token while it is still accepted).", "A managed token can do what it was granted; the system token only reads.", "The workspace permission mode still applies.", "OAuth is not offered on this address and there is no uptime guarantee."].map((l) => <div key={l} style={{ margin: "4px 0 0 26px", ...text.small, color: c.text2 }}>{l}</div>)}
       </div>
       <Heading theme={theme}>{running ? "Current session" : "Access"}</Heading>
       {running && <Row a="quick-address" theme={theme} first tight icon="globe" title="Temporary address" detail={`https://${address}/mcp`}><Button a="quick-stop" theme={theme} look="danger" icon="debug-stop" label="Stop tunnel" /></Row>}
@@ -185,7 +185,7 @@ export const CloudflareQuick = ({ theme, running, address = "soft-lake-demo.tryc
 /** The question after Start on Cloudflare Quick. */
 export const StartQuickDialog = ({ theme, at, until }: { theme: ThemeName; at: number; until?: number }) => (
   <PageDialog theme={theme} at={at} {...(until === undefined ? {} : { until })} icon="warning" tone="warn" title="Start a public Quick Tunnel?" confirm="Start Quick Tunnel"
-    lines={["A Quick Tunnel publishes CodeMCP on a temporary public trycloudflare.com URL.", "Anyone who has both the URL and an access token can use the active workspace with that token's permissions, within the workspace permission mode."]} />
+    lines={["A Quick Tunnel publishes CodeMCP on a temporary public trycloudflare.com URL.", "Anyone who has both the URL and an access token can use the active workspace with that token's permissions, within the workspace permission mode. The token shown at start only reads."]} />
 );
 
 /** Access → Connections → Local MCP. Anchors: `local-state`, `local-switch`, `local-url`, `local-copy`. */

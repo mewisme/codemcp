@@ -549,7 +549,8 @@ impl CloudflareManager {
                     tokens: Arc::clone(&tokens),
                     hostname: Arc::clone(&hostname),
                 },
-                scopes: crate::tokens::ALL_SCOPES.to_vec(),
+                // For the per-run system token only, which nobody granted scopes to: managed tokens carry their own.
+                scopes: vec![Category::Read],
                 allowed_origins: Vec::new(),
                 transport: "cloudflare-quick",
             },
@@ -595,7 +596,7 @@ impl CloudflareManager {
         }
         *slot = Some(Slot {
             handle,
-            detail: json!({"scopes": ["read", "write", "execute", "network", "control"], "development": true}),
+            detail: json!({"scopes": ["read"], "development": true}),
             redo: None,
         });
         self.quick_settled.store(true, Ordering::Relaxed);
