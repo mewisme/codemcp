@@ -3,6 +3,7 @@
 // `test/releases.test.ts` runs it over every file).
 import r050 from "../releases/0.5.0.json";
 import r060 from "../releases/0.6.0.json";
+import r061 from "../releases/0.6.1.json";
 
 export interface Localized { en: string; vi: string }
 export const CONNECTIONS = ["openai-tunnel", "cloudflare", "local-http"] as const;
@@ -77,4 +78,4 @@ export function parseRelease(v: unknown): Release {
 }
 
 /** Every release with notes, oldest first. */
-export const RELEASES: readonly Release[] = [r050, r060].map(parseRelease).sort((a, b) => compareVersions(a.version, b.version));
+export const RELEASES: readonly Release[] = [r050, r060, r061].map(parseRelease).sort((a, b) => compareVersions(a.version, b.version));

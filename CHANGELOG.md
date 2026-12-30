@@ -4,6 +4,8 @@ All notable changes to CodeMCP for VS Code (the default branch; `legacy` holds a
 
 ## Unreleased
 
+## 0.6.1 - 2026-12-30
+
 ### Changed
 
 - **A Cloudflare Quick Tunnel now gives the same permissions as a Named Tunnel.** It was limited to reading. A managed token allowed on Quick can now write, run commands, use the network and control CodeMCP if it was granted that. The per-run system token shown when the tunnel starts still only reads. **If you gave such a token more than Read, it takes effect now**: review your tokens. The workspace permission mode and approvals still apply.

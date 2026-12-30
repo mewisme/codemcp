@@ -1,0 +1,37 @@
+{
+  "version": "0.6.1",
+  "highlights": [
+    {
+      "en": "A Cloudflare Quick Tunnel now gives the same permissions as a Named Tunnel. It was limited to reading: a token you allowed on Quick can now write, run commands, use the network and control CodeMCP if you granted that. If you gave such a token more than Read, it takes effect now. The token shown when the tunnel starts still only reads, and your permission mode and approvals still apply.",
+      "vi": "Cloudflare Quick Tunnel nay cấp quyền giống Named Tunnel. Trước đây chỉ được đọc: token bạn cho phép dùng qua Quick giờ có thể ghi, chạy lệnh, dùng mạng và điều khiển CodeMCP nếu bạn đã cấp các quyền đó. Nếu bạn từng cấp cho token như vậy nhiều hơn Read, quyền đó có hiệu lực ngay. Token hiện ra khi bật tunnel vẫn chỉ được đọc, chế độ quyền và phê duyệt của bạn vẫn áp dụng."
+    },
+    {
+      "en": "The OAuth Quick Tunnel also accepts tokens you allowed on Quick, as a Named Tunnel in OAuth mode does.",
+      "vi": "OAuth Quick Tunnel cũng nhận token bạn đã cho phép dùng qua Quick, giống Named Tunnel ở chế độ OAuth."
+    }
+  ],
+  "actions": [
+    {
+      "id": "review-tokens",
+      "type": "openRoute",
+      "params": {
+        "route": "authentication"
+      },
+      "title": {
+        "en": "Review the permissions of the tokens allowed on Quick Tunnel",
+        "vi": "Kiểm tra quyền của các token được phép dùng qua Quick Tunnel"
+      }
+    },
+    {
+      "id": "quick-guide",
+      "type": "openDoc",
+      "params": {
+        "path": "docs/connections/cloudflare.md"
+      },
+      "title": {
+        "en": "Read what a Quick Tunnel accepts",
+        "vi": "Đọc Quick Tunnel chấp nhận những gì"
+      }
+    }
+  ]
+}
