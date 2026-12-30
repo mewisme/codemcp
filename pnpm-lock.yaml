@@ -365,7 +365,7 @@ importers:
         specifier: 4.0.551
         version: 4.0.551(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  marketing/revision-01:
+  marketing/launch/revision-01:
     devDependencies:
       '@fontsource-variable/jetbrains-mono':
         specifier: ^5.2.8
@@ -407,7 +407,7 @@ importers:
         specifier: 4.0.551
         version: 4.0.551(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 
-  marketing/revision-02:
+  marketing/launch/revision-02:
     devDependencies:
       '@fontsource-variable/funnel-display':
         specifier: ^5.2.7

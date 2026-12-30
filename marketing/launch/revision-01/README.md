@@ -43,7 +43,7 @@ pnpm render:master            # 4K60 (same composition at twice the pixel densit
 pnpm render:scene gate        # one scene, silent; add --4k for 2160p
 pnpm still scene-gate out/gate.png --frame=600
 pnpm render:cover             # docs/cover.jpg (src/cover/Cover.tsx)
-pnpm render:readme-cover      # ../../docs/images/codemcp-cover.jpg, with a play button
+pnpm render:readme-cover      # ../../../docs/images/codemcp-cover.jpg, with a play button
 pnpm contact-sheet            # docs/contact-sheet.jpg from the preview
 pnpm qa                       # format, constant 60 FPS, frame count, loudness, black/frozen stretches
 pnpm typecheck

@@ -1,25 +1,23 @@
 {
-  "name": "codemcp-film-revision-01",
+  "name": "codemcp-film-revision-02",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "remotion studio src/index.ts",
+    "plates": "node scripts/plates.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "audio": "node scripts/audio.ts",
-    "demo:test": "node --test demo/checkout/test/*.test.ts",
-    "still": "remotion still src/index.ts",
-    "render:scene": "node scripts/render.ts --scene",
     "render:preview": "node scripts/render.ts --preview",
     "render:master": "node scripts/render.ts --master",
-    "render:cover": "remotion still src/index.ts cover docs/cover.jpg --scale=2 --image-format=jpeg --jpeg-quality=92",
-    "render:readme-cover": "remotion still src/index.ts cover-play ../../docs/images/codemcp-cover.jpg --image-format=jpeg --jpeg-quality=90",
-    "contact-sheet": "node scripts/contact-sheet.ts",
-    "qa": "node scripts/qa.ts"
+    "render:shot": "node scripts/render.ts --shot",
+    "stills": "node scripts/render.ts --stills",
+    "contact-sheet": "node scripts/render.ts --contact-sheet",
+    "qa": "node ../../shared/qa.mts --timeline timeline.json out/codemcp-once-1080p60.mp4 out/codemcp-once-4k60.mp4"
   },
   "devDependencies": {
+    "@fontsource-variable/funnel-display": "^5.2.7",
+    "@fontsource-variable/instrument-sans": "^5.2.8",
     "@fontsource-variable/jetbrains-mono": "^5.2.8",
-    "@fontsource-variable/manrope": "^5.2.8",
     "@remotion/cli": "4.0.551",
     "@remotion/fonts": "4.0.551",
     "@remotion/media": "4.0.551",
@@ -27,7 +25,6 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vscode/codicons": "^0.0.45",
-    "playwright-core": "^1.57.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "remotion": "4.0.551"

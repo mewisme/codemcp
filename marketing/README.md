@@ -1,13 +1,13 @@
 # CodeMCP films
 
-The product film, one package per revision, and the getting-started tutorial. Each is its own [Remotion](https://remotion.dev) package in the root pnpm workspace. The product build
+The launch film (`launch/`, one package per revision) and the getting-started tutorial. Each is its own [Remotion](https://remotion.dev) package in the root pnpm workspace. The product build
 uses none of them.
 
 | Folder | Package | What |
 |---|---|---|
-| [`revision-01/`](revision-01/README.md) | `codemcp-film-revision-01` | "Keep the keys", the 75-second launch film. Published: <https://youtu.be/bZFc7Q0v4Qk> |
-| [`revision-02/`](revision-02/README.md) | `codemcp-film-revision-02` | "Once", a 75.6-second film: Blender world, live interface, recorded instruments. Not published |
-| [`getting-started/`](getting-started/README.md) | `codemcp-getting-started` | "From chat to a working feature", the tutorial of about eight and a half minutes, without a voice. Not published |
+| [`launch/revision-01/`](launch/revision-01/README.md) | `codemcp-film-revision-01` | "Keep the keys", the 75-second launch film. Published: <https://youtu.be/bZFc7Q0v4Qk> |
+| [`launch/revision-02/`](launch/revision-02/README.md) | `codemcp-film-revision-02` | "Once", a 75.6-second film: Blender world, live interface, recorded instruments. Not published |
+| [`getting-started/`](getting-started/README.md) | `codemcp-getting-started` | "From chat to a working feature", the tutorial of about eight and a half minutes, rendered with music only and with a voice-over. Not published |
 | `shared/` | none | `qa.mts`, the technical check of a rendered film |
 
 ## Rendering
@@ -17,16 +17,16 @@ Install once at the repository root with `pnpm install --frozen-lockfile`. `ffmp
 **Revision 01**
 
 ```sh
-cd marketing/revision-01
+cd marketing/launch/revision-01
 pnpm render:preview    # out/codemcp-launch-1080p60.mp4
 pnpm render:master     # out/codemcp-launch-4k60.mp4
 pnpm qa                # checks both files
 ```
 
-**Revision 02** renders its plates in Blender first; its [README](revision-02/README.md) has every step.
+**Revision 02** renders its plates in Blender first; its [README](launch/revision-02/README.md) has every step.
 
 ```sh
-cd marketing/revision-02
+cd marketing/launch/revision-02
 pnpm render:preview    # out/codemcp-once-1080p60.mp4
 pnpm render:master     # out/codemcp-once-4k60.mp4
 pnpm qa
