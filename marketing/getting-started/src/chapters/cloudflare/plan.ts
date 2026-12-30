@@ -20,7 +20,7 @@ export const plan: Plan = {
     { at: at("cf.token", 0.1), kind: "turn" }, click(T.newTunnel), ...typing(T.name, T.nameEnd), click(T.made), { at: T.made + 10, kind: "open" }, { at: T.closer + 40, kind: "tick" }, { at: T.picked, kind: "tick" }, { at: T.namedIn, kind: "move" }, click(T.token), { at: T.token + 6, kind: "open" }, { at: T.paste, kind: "key" }, click(T.tokenOk), click(T.editForm), ...typing(T.host, T.hostEnd), click(T.who), click(T.whoOauth), click(T.review), { at: T.review + 6, kind: "open" },
     click(T.apply), { at: T.dashIn, kind: "move" }, { at: T.hostname, kind: "tick" }, { at: T.service, kind: "tick" }, click(T.add), { at: T.add + 12, kind: "success" },
     { at: T.on, kind: "toggle" }, { at: T.on + 6, kind: "open" }, click(T.enable), { at: T.ready, kind: "connect" }, click(T.copy), { at: T.split, kind: "move" }, { at: T.ask, kind: "send" }, { at: T.answer, kind: "success" },
-    { at: T.quickIn, kind: "move" }, click(T.start), { at: T.start + 6, kind: "open" }, click(T.startOk), { at: T.startOk + 14, kind: "connect" }, { at: T.read + 26, kind: "success" }, { at: T.edit + 26, kind: "deny" },
+    { at: T.quickIn, kind: "move" }, click(T.start), { at: T.start + 6, kind: "open" }, click(T.startOk), { at: T.startOk + 14, kind: "connect" }, { at: T.read + 26, kind: "success" }, { at: T.edit + 26, kind: "tick" },
     { at: T.bearer, kind: "tick" }, { at: T.oauth, kind: "tick" }, { at: T.oauthEdit, kind: "success" },
   ],
 };

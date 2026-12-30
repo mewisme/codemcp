@@ -1,5 +1,7 @@
 # Permissions, tools and approvals: screenwriting facts
 
+> Superseded on 2026-12-30 (commit 418d3ea8): a Quick Tunnel is no longer read-only. A Bearer token there gets the permissions it was granted, as on Named; the permission mode and approvals still apply, and the OAuth Quick session also accepts managed tokens allowed on Quick. Statements below that say otherwise describe the earlier product.
+
 Source: CodeMCP 0.6.0 (`extensions/codemcp/package.json`), commit cf0866b7. Labels are verbatim English from `extensions/codemcp/l10n/en.json`.
 Approval page contents in section 4 were produced by running the real page model (`approval-detail.ts`, `approval-preview.ts`) on sample requests, not by a live window. Tool categories were checked with `codemcp-gateway --print-tools` (148 tools, no difference from source).
 Example file names, ids and test counts are placeholders: replace them with what the demo project really returns.

@@ -111,8 +111,8 @@ warm dark, so that the bright board with the working filter is the release. At t
 | 6:30 | Named Tunnel: one address that stays. *Needs a Cloudflare account and your own domain.* | Token, hostname, OAuth, Review, Apply. |
 | 6:41 | In Cloudflare: route the hostname to CodeMCP. | Hostname and service URL travel into Cloudflare's route form. |
 | 6:48 | Turn it on. Add it to your chat. Ask. *Remove an old connector first.* | Switch on, copy the URL, add it to the chat, a harmless question. |
-| 6:57 | Quick Tunnel with a Bearer token: read only. *No account, no domain. A new address on every start.* | Start, read works, edit refused. |
-| 7:05 | Not the same as your OAuth address. *That one can edit.* | The two temporary addresses side by side. |
+| 6:57 | Quick Tunnel: no domain needed. *The token's permissions decide what AI can do. A new address every start.* | Start; read works with Read, editing needs Write and the permission mode applies. |
+| 7:05 | OAuth has its own Quick address. *Your grant sets what it can do.* | The two temporary addresses side by side. |
 
 ## 7:11 Other MCP clients
 

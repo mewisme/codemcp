@@ -1,5 +1,7 @@
 # Routes and authentication: what the screen really shows
 
+> Superseded on 2026-12-30 (commit 418d3ea8): a Quick Tunnel is no longer read-only. A Bearer token there gets the permissions it was granted, as on Named; the permission mode and approvals still apply, and the OAuth Quick session also accepts managed tokens allowed on Quick. Statements below that say otherwise describe the earlier product.
+
 Source state: CodeMCP 0.6.0 (`extensions/codemcp/package.json`), commit `dcb1f7b0`, read 2026-12-29. Method: source and repo docs only. No live tunnel, client or account was used. Text in "double quotes" is verbatim UI text; `{x}` is a placeholder filled at run time.
 
 Path prefixes used below:

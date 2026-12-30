@@ -433,14 +433,14 @@
         {
           "id": "cf.quick",
           "seconds": 8,
-          "title": "Quick Tunnel with a Bearer token: read only.",
-          "note": "No account, no domain. A new address on every start."
+          "title": "Quick Tunnel: no domain needed.",
+          "note": "The token's permissions decide what AI can do. A new address every start."
         },
         {
           "id": "cf.oauth",
           "seconds": 5.4,
-          "title": "Not the same as your OAuth address.",
-          "note": "That one can edit."
+          "title": "OAuth has its own Quick address.",
+          "note": "Your grant sets what it can do."
         }
       ]
     },

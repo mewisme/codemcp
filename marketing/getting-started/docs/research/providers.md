@@ -1,5 +1,7 @@
 # Provider eligibility, costs and setup labels
 
+> Superseded on 2026-12-30 (commit 418d3ea8): a Quick Tunnel is no longer read-only. A Bearer token there gets the permissions it was granted, as on Named; the permission mode and approvals still apply, and the OAuth Quick session also accepts managed tokens allowed on Quick. Statements below that say otherwise describe the earlier product.
+
 All pages were read on **2026-12-29** (that is the access date of every source below). CodeMCP 0.6.0.
 Evidence is documentation only. No provider account was used, so **no hosted client connection was tested here**.
 Quotes are verbatim. "UNVERIFIED" means no official source proves it.

@@ -1,8 +1,11 @@
 """The narrated version: speaks script/narration.json with Kokoro-82M and lays it over the music and effects stems.
 
     python audio/voice.py        # after mix.py; writes public/audio/mix-voice.wav and captions/*.voice.en.srt and .vtt
+    python audio/voice.py --check [file.json]   # only says whether every line fits, for all beats or those in the file
 
-A line starts shortly after its beat and must end inside it; a line that is too long is spoken a little faster, and refused beyond 1.15.
+narration.json maps a beat to its steps, `[[seconds, text], ...]`: each text is spoken when the picture reaches that step,
+`seconds` after the beat starts. A step's text must end before the next one; a text that is too long is spoken a little
+faster, and refused beyond 1.15.
 """
 import hashlib
 import json
@@ -20,7 +23,7 @@ LINES = ROOT / "audio" / "build" / "voice"
 STEMS = ROOT / "audio" / "build" / "stems"
 RATE = 48_000
 VOICE = "af_heart"
-LEAD, TAIL = 0.35, 0.12
+LEAD, GAP, TAIL = 0.15, 0.1, 0.12  # after a step appears, between two steps, before the beat ends
 # Spelled as phonemes so the names come out right.
 SAY = {"CodeMCP": "[CodeMCP](/kˈOd ˌɛmsˌipˈi/)", "MCP": "[MCP](/ˌɛmsˌipˈi/)", "OAuth": "[OAuth](/ˈOˌɔθ/)", "VS Code": "[VS](/vˌiˈɛs/) Code"}
 
@@ -52,7 +55,26 @@ def line(box: dict, beat_id: str, text: str, room: float) -> tuple[np.ndarray, f
         x, _ = sf.read(wav)
         if len(x) / RATE <= room:
             return x, len(x) / RATE
-    raise SystemExit(f"{beat_id}: {len(x) / RATE:.1f} s of speech for {room:.1f} s of room, shorten: {text}")
+    raise ValueError(f"{beat_id}: {len(x) / RATE:.1f} s of speech for {room:.1f} s of room, shorten or move: {text}")
+
+def lines(box: dict, timeline: dict, words: dict) -> list[tuple[float, np.ndarray, str]]:
+    """Every step's (start in the film, speech, text), or all the reasons why some do not fit."""
+    cues, errors = [], []
+    for beat in timeline["beats"]:
+        if beat["id"] not in words:
+            continue
+        first, end = beat["from"] / timeline["fps"], beat["to"] / timeline["fps"]
+        steps = words[beat["id"]]
+        for i, (at, text) in enumerate(steps):
+            start = first + at + LEAD
+            limit = first + steps[i + 1][0] + LEAD - GAP if i + 1 < len(steps) else end - TAIL
+            try:
+                cues.append((start, line(box, f"{beat['id']}+{at}", text, limit - start)[0], text))
+            except ValueError as e:
+                errors.append(str(e))
+    if errors:
+        raise SystemExit("\n".join(errors))
+    return cues
 
 
 def envelope(voice: np.ndarray) -> np.ndarray:
@@ -78,20 +100,27 @@ def stamp(seconds: float, dot: str) -> str:
 
 
 def main() -> None:
+    check = sys.argv[1:2] == ["--check"]
     timeline = json.loads((ROOT / "src" / "timeline.json").read_text("utf8"))
-    words = json.loads((ROOT / "script" / "narration.json").read_text("utf8"))
+    source = Path(sys.argv[2]) if check and len(sys.argv) > 2 else ROOT / "script" / "narration.json"
+    words = json.loads(source.read_text("utf8"))
     LINES.mkdir(parents=True, exist_ok=True)
+    silent = [b["id"] for b in timeline["beats"] if b["id"] not in words]
+    if silent and len(sys.argv) < 3:
+        raise SystemExit(f"beats without narration: {silent}")
+    spoken_lines = lines({}, timeline, words)
+    if check:
+        print(f"{len(spoken_lines)} steps fit")
+        return
     music, _ = sf.read(STEMS / "music.wav")
     effects, _ = sf.read(STEMS / "effects.wav")
     if len(music) != timeline["frames"] * RATE // timeline["fps"]:
         raise SystemExit("the stems belong to another cut: run python audio/mix.py first")
-    voice, box, cues = np.zeros(len(music)), {}, []
-    for beat in timeline["beats"]:
-        start, end = beat["from"] / timeline["fps"] + LEAD, beat["to"] / timeline["fps"] - TAIL
-        x, seconds = line(box, beat["id"], words[beat["id"]], end - start)
+    voice, cues = np.zeros(len(music)), []
+    for start, x, text in spoken_lines:
         at = round(start * RATE)
         voice[at:at + len(x)] += x
-        cues.append((start, start + seconds, words[beat["id"]]))
+        cues.append((start, start + len(x) / RATE, text))
     voice = sosfiltfilt(butter(2, 80, "highpass", fs=RATE, output="sos"), voice)
     # Gentle compression, then every part at a known level.
     level = np.sqrt(sosfiltfilt(butter(1, 8, fs=RATE, output="sos"), voice ** 2).clip(1e-9))
@@ -118,7 +147,7 @@ def main() -> None:
     (captions / "codemcp-getting-started.voice.en.vtt").write_text("WEBVTT\n\n" + vtt, "utf8", newline="\n")
     i, peak = loudness(out)
     under = 20 * np.log10(np.sqrt(np.mean(voice[duck > 0.99] ** 2)) / np.sqrt(np.mean((music * 10 ** (-14 / 20))[duck > 0.99] ** 2)))
-    print(f"{len(cues)} lines, {i:.1f} LUFS, {peak:.1f} dBTP, voice {under:.0f} dB above the music while speaking")
+    print(f"{len(cues)} steps, {i:.1f} LUFS, {peak:.1f} dBTP, voice {under:.0f} dB above the music while speaking")
 
 
 if __name__ == "__main__":

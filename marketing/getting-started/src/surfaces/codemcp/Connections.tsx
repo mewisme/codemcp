@@ -153,7 +153,7 @@ export const EnableNamedDialog = ({ theme, at, until }: { theme: ThemeName; at: 
 
 /**
  * Access → Connections → Cloudflare Quick. `running` shows the session with its temporary address.
- * Anchors: `quick-state`, `quick-start`, `quick-copy`, `quick-warning`, `quick-address`, `quick-stop`, `quick-auth`, `quick-limit`, `quick-readonly`, `quick-oauth`.
+ * Anchors: `quick-state`, `quick-start`, `quick-copy`, `quick-warning`, `quick-address`, `quick-stop`, `quick-auth`, `quick-oauth`.
  */
 export const CloudflareQuick = ({ theme, running, address = "soft-lake-demo.trycloudflare.com", oauthAddress, copied }: { theme: ThemeName; running: boolean; address?: string; oauthAddress?: string; copied?: boolean }) => {
   const c = themes[theme];
@@ -166,12 +166,11 @@ export const CloudflareQuick = ({ theme, running, address = "soft-lake-demo.tryc
       </StateCard>
       <div data-a="quick-warning" style={{ marginTop: 14, padding: "12px 16px", borderRadius: 9, boxShadow: `inset 0 0 0 1px ${c.warning}` }}>
         <div style={{ display: "flex", gap: 9, ...text.row, color: c.text }}><Icon name="warning" size={17} color={c.warning} />Anyone with the address can reach it</div>
-        {["The address is public.", "Every request needs a Bearer token that is allowed on Quick with read permission.", "With one, a caller can read files of the active workspace.", "OAuth is not offered and there is no uptime guarantee."].map((l) => <div key={l} style={{ margin: "4px 0 0 26px", ...text.small, color: c.text2 }}>{l}</div>)}
+        {["The address is public.", "Every request needs a Bearer token that is allowed on Quick (or the system token while it is still accepted).", "A caller can do what that token is granted: the system token has every permission.", "The workspace permission mode still applies.", "OAuth is not offered on this address and there is no uptime guarantee."].map((l) => <div key={l} style={{ margin: "4px 0 0 26px", ...text.small, color: c.text2 }}>{l}</div>)}
       </div>
       <Heading theme={theme}>{running ? "Current session" : "Access"}</Heading>
       {running && <Row a="quick-address" theme={theme} first tight icon="globe" title="Temporary address" detail={`https://${address}/mcp`}><Button a="quick-stop" theme={theme} look="danger" icon="debug-stop" label="Stop tunnel" /></Row>}
       <Row a="quick-auth" theme={theme} first={!running} tight icon="shield" title="Authentication" detail="Only Bearer tokens allowed on Quick are accepted."><Button theme={theme} look="link" icon="arrow-right" label="Manage tokens" /></Row>
-      <Row a="quick-limit" theme={theme} tight icon="lock" title="Access limit" detail="The Quick Bearer route is limited to read access."><span data-a="quick-readonly" style={{ font: `600 13px/19px ${font.ui}`, color: c.text }}>Read only</span></Row>
       {oauthAddress && (
         <>
           <Heading theme={theme}>OAuth Quick session</Heading>
@@ -186,7 +185,7 @@ export const CloudflareQuick = ({ theme, running, address = "soft-lake-demo.tryc
 /** The question after Start on Cloudflare Quick. */
 export const StartQuickDialog = ({ theme, at, until }: { theme: ThemeName; at: number; until?: number }) => (
   <PageDialog theme={theme} at={at} {...(until === undefined ? {} : { until })} icon="warning" tone="warn" title="Start a public Quick Tunnel?" confirm="Start Quick Tunnel"
-    lines={["A Quick Tunnel publishes CodeMCP on a temporary public trycloudflare.com URL.", "Anyone who has both the URL and the access token can read files of the active workspace."]} />
+    lines={["A Quick Tunnel publishes CodeMCP on a temporary public trycloudflare.com URL.", "Anyone who has both the URL and an access token can use the active workspace with that token's permissions, within the workspace permission mode."]} />
 );
 
 /** Access → Connections → Local MCP. Anchors: `local-state`, `local-switch`, `local-url`, `local-copy`. */

@@ -1,279 +1,931 @@
 1
-00:00:00,350 --> 00:00:04,217
-CodeMCP. Getting started. From chat to a working feature.
+00:00:01,550 --> 00:00:03,640
+CodeMCP. Getting started.
 
 2
-00:00:06,350 --> 00:00:09,283
-Want to vibe code without paying for another coding agent?
+00:00:03,750 --> 00:00:05,393
+From chat to a working feature.
 
 3
-00:00:10,850 --> 00:00:16,390
-The chat writes the code, and you do the rest. Copy it, paste it, run the tests, send back the error.
+00:00:06,550 --> 00:00:09,483
+Want to vibe code without paying for another coding agent?
 
 4
-00:00:20,450 --> 00:00:22,647
-What if the chat could work right in your project?
+00:00:11,000 --> 00:00:12,627
+The chat writes. You do the rest.
 
 5
-00:00:25,450 --> 00:00:28,646
-One request, and a feature that's still there after a refresh.
+00:00:13,050 --> 00:00:13,585
+Paste.
 
 6
-00:00:30,850 --> 00:00:32,040
-Let's build it together.
+00:00:13,700 --> 00:00:14,551
+Run the tests.
 
 7
-00:00:33,450 --> 00:00:37,950
-You ask in the chat. The request takes one path, into your active workspace.
+00:00:14,700 --> 00:00:15,575
+Copy the error.
 
 8
-00:00:40,250 --> 00:00:41,356
-Reading just runs.
+00:00:15,700 --> 00:00:16,531
+Send it back.
 
 9
-00:00:44,750 --> 00:00:47,865
-A change stops and waits for you. That's the default mode.
+00:00:16,950 --> 00:00:17,728
+Paste again.
 
 10
-00:00:51,550 --> 00:00:52,965
-Then the result goes back.
+00:00:17,850 --> 00:00:18,754
+Another error.
 
 11
-00:00:55,050 --> 00:00:58,917
-CodeMCP brings no AI model. Your chat's limits apply.
+00:00:19,200 --> 00:00:19,873
+And again.
 
 12
-00:01:00,250 --> 00:01:03,809
-Install CodeMCP from the VS Code extensions view.
+00:00:20,600 --> 00:00:22,578
+What if the chat could work in your project?
 
 13
-00:01:06,250 --> 00:01:07,676
-Open a project you trust.
+00:00:23,250 --> 00:00:24,252
+Edit, and test.
 
 14
-00:01:11,250 --> 00:01:14,665
-Open the CodeMCP sidebar, and choose Activate here.
+00:00:25,650 --> 00:00:26,501
+One request,
 
 15
-00:01:17,750 --> 00:01:20,204
-In Control Center, check the name and Ready.
+00:00:26,700 --> 00:00:27,887
+a My tasks filter,
 
 16
-00:01:23,750 --> 00:01:27,669
-One workspace per machine is active. Only Activate here moves it.
+00:00:28,350 --> 00:00:29,946
+still there after a refresh.
 
 17
-00:01:30,250 --> 00:01:33,201
-Local, WSL, SSH, or a container.
+00:00:31,050 --> 00:00:32,240
+Let's build it together.
 
 18
-00:01:34,250 --> 00:01:49,505
-Which chat do you use? You only need one route. Claude, ChatGPT and other clients can all use Cloudflare. ChatGPT also has OpenAI's tunnel. A local model can connect on your own computer, or through Cloudflare too. We'll start with Claude.
+00:00:34,850 --> 00:00:35,979
+You ask in the chat.
 
 19
-00:01:53,650 --> 00:01:59,791
-Turn on OAuth under Authentication. Save, then apply. This opens a temporary public address.
+00:00:36,250 --> 00:00:37,745
+The request takes one path,
 
 20
-00:02:03,250 --> 00:02:04,885
-Copy the MCP URL.
+00:00:38,300 --> 00:00:39,719
+into your active workspace.
 
 21
-00:02:07,650 --> 00:02:11,549
-In Claude, add a custom connector, paste the URL, and keep OAuth.
+00:00:40,650 --> 00:00:41,756
+Reading just runs.
 
 22
-00:02:16,250 --> 00:02:18,143
-Two codes appear. They must match.
+00:00:45,150 --> 00:00:46,760
+A change stops and waits for you.
 
 23
-00:02:22,750 --> 00:02:25,581
-Check where it leads. Keep only Read, then approve.
+00:00:47,450 --> 00:00:48,808
+That's the default mode.
 
 24
-00:02:31,350 --> 00:02:34,823
-Turn CodeMCP on in the chat, and ask something harmless.
+00:00:49,100 --> 00:00:49,895
+Allow once.
 
 25
-00:02:38,850 --> 00:02:40,299
-The right answer is your proof.
+00:00:50,350 --> 00:00:50,973
+Changed.
 
 26
-00:02:44,850 --> 00:02:48,137
-If you close VS Code, the address changes. Add it again.
+00:00:51,800 --> 00:00:53,215
+Then the result goes back.
 
 27
-00:02:50,850 --> 00:02:54,301
-Three checks come before any change: the grant, the mode, and you.
+00:00:55,350 --> 00:00:57,422
+CodeMCP brings no AI model.
 
 28
-00:02:59,450 --> 00:03:02,597
-There are five permission modes. Stay on Ask for Approval.
+00:00:57,550 --> 00:00:58,946
+Your chat's limits apply.
 
 29
-00:03:08,450 --> 00:03:11,382
-Now watch all five permissions, in a practice window.
+00:01:01,050 --> 00:01:02,112
+Open Extensions,
 
 30
-00:03:13,850 --> 00:03:15,590
-Read looks, and changes nothing.
+00:01:02,250 --> 00:01:03,488
+search CodeMCP,
 
 31
-00:03:19,450 --> 00:03:23,397
-Write. Read the edit first. This one hard-codes a name, so deny it.
+00:01:03,650 --> 00:01:04,436
+and install.
 
 32
-00:03:29,450 --> 00:03:32,269
-Ask for a better version, check it, and allow it once.
+00:01:06,400 --> 00:01:07,826
+Open a project you trust.
 
 33
-00:03:38,450 --> 00:03:42,568
-Execute. Check the command and the folder. It runs with your permissions.
+00:01:09,150 --> 00:01:10,643
+Yes, I trust the authors.
 
 34
-00:03:47,050 --> 00:03:49,098
-Network. See what is being downloaded.
+00:01:12,050 --> 00:01:13,939
+Open the CodeMCP sidebar,
 
 35
-00:03:53,450 --> 00:03:57,262
-Control changes the editor itself. Grant it only when you need it.
+00:01:14,350 --> 00:01:15,708
+and choose Activate here.
 
 36
-00:04:02,050 --> 00:04:07,068
-Once means this request. A session grant covers matching ones, for an hour at most.
+00:01:18,750 --> 00:01:19,883
+In Control Center,
 
 37
-00:04:11,650 --> 00:04:13,758
-Back in your project, activate it again.
+00:01:20,050 --> 00:01:20,854
+check the name,
 
 38
-00:04:16,150 --> 00:04:22,380
-Claude now needs Write and Execute. Revoke the old access, connect again, and keep only what's needed.
+00:01:21,750 --> 00:01:22,418
+and Ready.
 
 39
-00:04:28,150 --> 00:04:30,004
-Now send the request from the beginning.
+00:01:23,950 --> 00:01:25,954
+One workspace per machine is active.
 
 40
-00:04:35,150 --> 00:04:37,835
-First the rule: only the current user's tasks.
+00:01:26,250 --> 00:01:27,898
+Only Activate here moves it.
 
 41
-00:04:43,650 --> 00:04:48,012
-Then the button, and a choice that is saved. Read the exact edit, and allow it.
+00:01:28,150 --> 00:01:29,429
+Cancel, and it stays.
 
 42
-00:04:56,650 --> 00:04:57,957
-Claude writes tests too.
+00:01:30,550 --> 00:01:33,501
+Local, WSL, SSH, or a container.
 
 43
-00:05:03,650 --> 00:05:06,652
-Check the command, and run the tests. All four pass.
+00:01:35,400 --> 00:01:36,475
+Which chat do you use?
 
 44
-00:05:11,650 --> 00:05:13,880
-Now try it yourself. Click My tasks.
+00:01:36,650 --> 00:01:37,908
+Claude uses Cloudflare.
 
 45
-00:05:19,050 --> 00:05:20,737
-Refresh. It's still selected.
+00:01:38,050 --> 00:01:39,379
+You only need one route.
 
 46
-00:05:26,050 --> 00:05:27,888
-Asked, reviewed, tested, working.
+00:01:39,650 --> 00:01:42,545
+ChatGPT can use it too, or OpenAI's tunnel.
 
 47
-00:05:29,450 --> 00:05:31,402
-You're connected. Here are other ways.
+00:01:43,550 --> 00:01:45,678
+Other MCP clients use Cloudflare.
 
 48
-00:05:34,850 --> 00:05:39,944
-In ChatGPT, open Plugins, press plus, and add a custom MCP server.
+00:01:47,150 --> 00:01:50,425
+A local model connects on your computer, or through Cloudflare.
 
 49
-00:05:43,450 --> 00:05:47,227
-For OpenAI's tunnel, first create a tunnel and a restricted key.
+00:01:50,650 --> 00:01:51,744
+We'll start with Claude.
 
 50
-00:05:52,450 --> 00:05:56,182
-In CodeMCP, set up the tunnel with its ID, then the key.
+00:01:55,000 --> 00:01:56,325
+Open Authentication.
 
 51
-00:06:00,650 --> 00:06:04,500
-Back in ChatGPT, add the server through the tunnel, and install it.
+00:01:56,700 --> 00:01:57,678
+Turn on OAuth.
 
 52
-00:06:10,150 --> 00:06:15,425
-Mention CodeMCP, and ask the same question. The tunnel has no consent page.
+00:01:57,800 --> 00:01:58,339
+Save.
 
 53
-00:06:19,550 --> 00:06:28,575
-For a permanent address, first get a token. In Cloudflare, create a tunnel, then copy only the part after service install. Don't run the command.
+00:01:58,450 --> 00:02:00,677
+This opens a temporary public address.
 
 54
-00:06:30,550 --> 00:06:35,277
-Turn on OAuth. Then give CodeMCP the token, your hostname, and choose OAuth.
+00:02:00,900 --> 00:02:01,537
+Apply.
 
 55
-00:06:41,550 --> 00:06:44,441
-In Cloudflare, route that hostname to CodeMCP.
+00:02:04,850 --> 00:02:06,485
+Copy the MCP URL.
 
 56
-00:06:48,950 --> 00:06:51,536
-Turn it on, add the address to your chat, and ask.
+00:02:07,850 --> 00:02:08,566
+Choose Add,
 
 57
-00:06:57,950 --> 00:07:00,553
-A Quick Tunnel with a Bearer token can only read.
+00:02:08,950 --> 00:02:10,379
+then Add custom connector.
 
 58
-00:07:05,950 --> 00:07:08,450
-Your OAuth address is separate, and can edit.
+00:02:10,500 --> 00:02:11,521
+Paste the URL.
 
 59
-00:07:11,350 --> 00:07:15,640
-Most clients ask for three things: a name, the URL, and how to sign in.
+00:02:11,950 --> 00:02:12,747
+Keep OAuth.
 
 60
-00:07:20,950 --> 00:07:22,970
-Approve it, and ask the same question.
+00:02:12,950 --> 00:02:13,504
+Add it,
 
 61
-00:07:26,550 --> 00:07:29,103
-For a local model, turn on Local MCP.
+00:02:14,350 --> 00:02:15,205
+then Connect.
 
 62
-00:07:32,150 --> 00:07:35,384
-Create one token per app, with Read only, and an expiry.
+00:02:17,150 --> 00:02:18,112
+Two codes appear.
 
 63
-00:07:41,750 --> 00:07:44,523
-It's shown once. Paste it into the app's key field.
+00:02:18,550 --> 00:02:19,480
+They must match.
 
 64
-00:07:48,750 --> 00:07:49,756
-Check that it works.
+00:02:23,550 --> 00:02:24,562
+Check where it leads.
 
 65
-00:07:55,150 --> 00:07:57,903
-If nothing answers, look for an active workspace.
+00:02:26,850 --> 00:02:27,852
+Keep only Read,
 
 66
-00:08:02,550 --> 00:08:09,107
-Stuck on reconnecting? Open the connection, and press Reconnect yourself. If it stays stuck, check your firewall.
+00:02:29,550 --> 00:02:30,429
+then approve.
 
 67
-00:08:13,550 --> 00:08:15,245
-When you're done, revoke the client.
+00:02:31,800 --> 00:02:33,575
+Turn CodeMCP on in the chat.
 
 68
-00:08:19,550 --> 00:08:21,981
-Then close the address, so nobody can reach it.
+00:02:33,700 --> 00:02:34,881
+Ask something harmless.
 
 69
-00:08:30,150 --> 00:08:31,569
-Your chat. Your project.
+00:02:35,250 --> 00:02:36,377
+Claude may ask too.
 
 70
-00:08:33,250 --> 00:08:37,990
-Let AI in. Keep the keys. Install CodeMCP from the Marketplace.
+00:02:39,850 --> 00:02:41,299
+The right answer is your proof.
+
+71
+00:02:45,050 --> 00:02:47,463
+If you close VS Code, the address changes.
+
+72
+00:02:47,600 --> 00:02:48,369
+Add it again.
+
+73
+00:02:52,000 --> 00:02:53,518
+Three checks before any change.
+
+74
+00:02:53,650 --> 00:02:54,366
+The grant,
+
+75
+00:02:54,650 --> 00:02:55,266
+the mode,
+
+76
+00:02:55,650 --> 00:02:56,218
+and you.
+
+77
+00:02:57,400 --> 00:02:58,946
+Not granted? It stops.
+
+78
+00:02:59,850 --> 00:03:01,380
+There are five permission modes.
+
+79
+00:03:04,100 --> 00:03:05,483
+Stay on Ask for Approval.
+
+80
+00:03:09,050 --> 00:03:10,533
+Now, a practice window.
+
+81
+00:03:11,250 --> 00:03:12,755
+Watch all five permissions.
+
+82
+00:03:14,650 --> 00:03:15,700
+Read only looks.
+
+83
+00:03:17,100 --> 00:03:18,171
+Nothing changes.
+
+84
+00:03:19,700 --> 00:03:21,157
+Write. Read the edit first.
+
+85
+00:03:21,650 --> 00:03:23,141
+This one hard-codes a name.
+
+86
+00:03:23,650 --> 00:03:25,120
+Theo would see Maya's tasks.
+
+87
+00:03:25,350 --> 00:03:26,174
+So deny it.
+
+88
+00:03:26,850 --> 00:03:28,224
+The file is unchanged.
+
+89
+00:03:29,850 --> 00:03:31,145
+Ask for a better version.
+
+90
+00:03:32,850 --> 00:03:33,460
+Check it,
+
+91
+00:03:35,100 --> 00:03:36,078
+and allow it once.
+
+92
+00:03:38,750 --> 00:03:40,414
+Execute. Check the command,
+
+93
+00:03:41,400 --> 00:03:42,221
+and the folder.
+
+94
+00:03:42,600 --> 00:03:44,095
+It runs with your permissions.
+
+95
+00:03:44,750 --> 00:03:45,930
+Both tests pass.
+
+96
+00:03:47,350 --> 00:03:49,398
+Network. See what is being downloaded.
+
+97
+00:03:50,350 --> 00:03:52,327
+It goes to CodeMCP's storage.
+
+98
+00:03:53,750 --> 00:03:55,934
+Control changes the editor itself.
+
+99
+00:03:56,200 --> 00:03:57,429
+Here, one breakpoint.
+
+100
+00:03:57,650 --> 00:03:59,087
+Grant it only when you need it:
+
+101
+00:03:59,650 --> 00:04:00,777
+it ticks everything.
+
+102
+00:04:02,350 --> 00:04:03,571
+Deny changes nothing.
+
+103
+00:04:03,750 --> 00:04:05,162
+Once means this request.
+
+104
+00:04:05,300 --> 00:04:08,543
+A session grant covers matching ones, for an hour at most.
+
+105
+00:04:12,950 --> 00:04:14,486
+Activate your project again.
+
+106
+00:04:14,850 --> 00:04:15,519
+Confirm.
+
+107
+00:04:16,350 --> 00:04:18,156
+Claude now needs Write and Execute.
+
+108
+00:04:18,950 --> 00:04:20,295
+Revoke the old access.
+
+109
+00:04:20,450 --> 00:04:21,284
+Connect again.
+
+110
+00:04:22,250 --> 00:04:23,576
+Check that the codes match.
+
+111
+00:04:24,050 --> 00:04:25,068
+Untick Network.
+
+112
+00:04:25,250 --> 00:04:26,802
+Keep Read, Write, Execute.
+
+113
+00:04:26,950 --> 00:04:27,617
+Approve.
+
+114
+00:04:28,750 --> 00:04:30,604
+Now send the request from the beginning.
+
+115
+00:04:31,350 --> 00:04:32,426
+Claude reads the board,
+
+116
+00:04:32,550 --> 00:04:33,518
+then the filter.
+
+117
+00:04:35,450 --> 00:04:36,308
+First the rule.
+
+118
+00:04:37,350 --> 00:04:40,257
+Only the current user's tasks, not a typed-in name.
+
+119
+00:04:40,450 --> 00:04:41,054
+Allow it.
+
+120
+00:04:44,350 --> 00:04:45,365
+Then the new button.
+
+121
+00:04:46,250 --> 00:04:47,331
+It reads the choice,
+
+122
+00:04:47,450 --> 00:04:48,290
+and saves it.
+
+123
+00:04:49,050 --> 00:04:50,190
+Here's what changes.
+
+124
+00:04:50,450 --> 00:04:51,860
+The browser keeps your choice.
+
+125
+00:04:53,850 --> 00:04:55,830
+Read the exact edit, and allow it.
+
+126
+00:04:56,950 --> 00:04:58,257
+Claude writes tests too.
+
+127
+00:04:58,450 --> 00:05:00,201
+For My tasks, and for refresh.
+
+128
+00:05:01,050 --> 00:05:01,654
+Allow it.
+
+129
+00:05:04,250 --> 00:05:05,148
+Check the command,
+
+130
+00:05:05,250 --> 00:05:05,855
+and where.
+
+131
+00:05:06,250 --> 00:05:06,854
+Allow it.
+
+132
+00:05:07,250 --> 00:05:08,202
+Run the tests.
+
+133
+00:05:08,850 --> 00:05:09,815
+All four pass.
+
+134
+00:05:11,950 --> 00:05:13,135
+Now try it yourself.
+
+135
+00:05:13,450 --> 00:05:14,557
+Here's the new button.
+
+136
+00:05:15,450 --> 00:05:16,480
+Click My tasks.
+
+137
+00:05:16,850 --> 00:05:18,515
+Nine become three, all Maya's.
+
+138
+00:05:19,650 --> 00:05:20,391
+Refresh.
+
+139
+00:05:21,250 --> 00:05:22,392
+It's still selected.
+
+140
+00:05:23,550 --> 00:05:24,781
+You asked. It works.
+
+141
+00:05:26,250 --> 00:05:28,088
+Asked, reviewed, tested, working.
+
+142
+00:05:29,850 --> 00:05:31,802
+You're connected. Here are other ways.
+
+143
+00:05:35,050 --> 00:05:36,340
+Connect ChatGPT.
+
+144
+00:05:36,450 --> 00:05:37,423
+Open Plugins,
+
+145
+00:05:37,550 --> 00:05:38,331
+press plus,
+
+146
+00:05:38,450 --> 00:05:40,352
+and add a custom MCP server.
+
+147
+00:05:43,750 --> 00:05:45,088
+First, create a tunnel.
+
+148
+00:05:45,350 --> 00:05:46,346
+Copy its ID.
+
+149
+00:05:46,850 --> 00:05:48,049
+Then an API key.
+
+150
+00:05:48,250 --> 00:05:49,016
+Restricted,
+
+151
+00:05:49,150 --> 00:05:50,422
+Tunnels Read and Use.
+
+152
+00:05:50,950 --> 00:05:51,607
+Copy it.
+
+153
+00:05:52,850 --> 00:05:54,913
+In CodeMCP, set up the tunnel.
+
+154
+00:05:55,050 --> 00:05:56,062
+Enter the ID,
+
+155
+00:05:56,750 --> 00:05:57,580
+then the key.
+
+156
+00:05:59,150 --> 00:05:59,814
+Connected.
+
+157
+00:06:00,950 --> 00:06:02,949
+Back in ChatGPT, add the server.
+
+158
+00:06:03,050 --> 00:06:03,808
+Choose Tunnel,
+
+159
+00:06:04,250 --> 00:06:05,196
+and pick yours.
+
+160
+00:06:06,050 --> 00:06:07,012
+Accept the warning,
+
+161
+00:06:07,150 --> 00:06:07,970
+and create it.
+
+162
+00:06:08,250 --> 00:06:09,153
+Then install.
+
+163
+00:06:10,650 --> 00:06:12,603
+Mention CodeMCP, and ask.
+
+164
+00:06:12,750 --> 00:06:14,469
+The tunnel has no consent page.
+
+165
+00:06:20,650 --> 00:06:21,919
+First, get a token.
+
+166
+00:06:22,050 --> 00:06:23,562
+Create a tunnel in Cloudflare.
+
+167
+00:06:24,750 --> 00:06:26,064
+This part is the token.
+
+168
+00:06:26,350 --> 00:06:27,450
+Don't run the command.
+
+169
+00:06:28,050 --> 00:06:29,276
+Just copy the token.
+
+170
+00:06:30,450 --> 00:06:31,331
+With OAuth on,
+
+171
+00:06:31,500 --> 00:06:32,465
+press Set token,
+
+172
+00:06:32,600 --> 00:06:33,532
+and paste it in.
+
+173
+00:06:34,100 --> 00:06:34,856
+Press Edit,
+
+174
+00:06:35,100 --> 00:06:36,033
+type your hostname,
+
+175
+00:06:36,350 --> 00:06:37,343
+and choose OAuth.
+
+176
+00:06:37,650 --> 00:06:38,772
+Review the changes,
+
+177
+00:06:39,750 --> 00:06:40,484
+and apply.
+
+178
+00:06:41,650 --> 00:06:42,547
+In Cloudflare,
+
+179
+00:06:42,850 --> 00:06:43,790
+add your hostname,
+
+180
+00:06:44,350 --> 00:06:45,615
+and the service URL.
+
+181
+00:06:45,950 --> 00:06:46,724
+Add the route.
+
+182
+00:06:46,850 --> 00:06:48,424
+It now points to CodeMCP.
+
+183
+00:06:49,350 --> 00:06:50,381
+Turn the tunnel on,
+
+184
+00:06:51,300 --> 00:06:52,130
+and confirm.
+
+185
+00:06:52,350 --> 00:06:53,295
+Add that address,
+
+186
+00:06:53,550 --> 00:06:54,279
+and ask.
+
+187
+00:06:58,650 --> 00:07:00,491
+No domain? Start a Quick Tunnel.
+
+188
+00:07:01,850 --> 00:07:03,678
+The token decides what it can do.
+
+189
+00:07:04,050 --> 00:07:05,188
+Editing needs Write.
+
+190
+00:07:06,550 --> 00:07:07,981
+OAuth has its own address.
+
+191
+00:07:08,750 --> 00:07:10,553
+Your grant decides what it can do.
+
+192
+00:07:12,550 --> 00:07:13,380
+Add a server.
+
+193
+00:07:14,050 --> 00:07:14,637
+A name,
+
+194
+00:07:15,100 --> 00:07:15,900
+the URL,
+
+195
+00:07:16,450 --> 00:07:17,707
+and OAuth to sign in.
+
+196
+00:07:19,250 --> 00:07:20,232
+Match the codes.
+
+197
+00:07:22,150 --> 00:07:22,873
+Approve it,
+
+198
+00:07:23,150 --> 00:07:24,506
+and ask the same question.
+
+199
+00:07:27,550 --> 00:07:28,613
+For a local model,
+
+200
+00:07:29,150 --> 00:07:30,566
+turn on Local MCP.
+
+201
+00:07:30,700 --> 00:07:31,680
+Copy the URL.
+
+202
+00:07:32,350 --> 00:07:33,513
+One token per app.
+
+203
+00:07:33,950 --> 00:07:34,921
+Set an expiry.
+
+204
+00:07:36,050 --> 00:07:37,257
+Read only is enough.
+
+205
+00:07:37,750 --> 00:07:38,457
+Review it,
+
+206
+00:07:40,250 --> 00:07:41,070
+and create it.
+
+207
+00:07:41,750 --> 00:07:42,711
+It's shown once,
+
+208
+00:07:43,000 --> 00:07:43,847
+so copy it.
+
+209
+00:07:44,250 --> 00:07:45,053
+Paste the key,
+
+210
+00:07:45,400 --> 00:07:46,111
+and save.
+
+211
+00:07:47,150 --> 00:07:48,279
+Now ask a question.
+
+212
+00:07:48,750 --> 00:07:49,451
+It works.
+
+213
+00:07:49,950 --> 00:07:50,948
+To edit files,
+
+214
+00:07:51,450 --> 00:07:52,789
+add Write and Execute.
+
+215
+00:07:57,250 --> 00:07:58,039
+No answer?
+
+216
+00:07:58,250 --> 00:07:59,325
+Check the workspace.
+
+217
+00:07:59,450 --> 00:08:00,308
+Activate it.
+
+218
+00:08:00,550 --> 00:08:01,504
+Then try again.
+
+219
+00:08:02,850 --> 00:08:04,073
+Stuck on reconnecting?
+
+220
+00:08:04,800 --> 00:08:06,189
+Open Technical details,
+
+221
+00:08:06,350 --> 00:08:07,477
+and press Reconnect.
+
+222
+00:08:07,850 --> 00:08:09,680
+The OpenAI tunnel has one too.
+
+223
+00:08:10,550 --> 00:08:12,383
+Still stuck? Check your firewall.
+
+224
+00:08:13,750 --> 00:08:15,139
+Done? Revoke the client.
+
+225
+00:08:16,850 --> 00:08:17,617
+Confirm it.
+
+226
+00:08:17,850 --> 00:08:18,929
+Now it's refused.
+
+227
+00:08:19,650 --> 00:08:20,959
+Then close the address.
+
+228
+00:08:22,050 --> 00:08:22,687
+Apply.
+
+229
+00:08:22,950 --> 00:08:24,257
+Now nobody can reach it.
+
+230
+00:08:24,950 --> 00:08:26,246
+Here's how for each route.
+
+231
+00:08:30,350 --> 00:08:31,769
+Your chat. Your project.
+
+232
+00:08:34,550 --> 00:08:36,291
+Let AI in. Keep the keys.
+
+233
+00:08:37,250 --> 00:08:39,669
+Install CodeMCP from the Marketplace.

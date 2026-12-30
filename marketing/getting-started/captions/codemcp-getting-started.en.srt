@@ -395,18 +395,18 @@ for Claude, ChatGPT and others.
 Next: “Decide what AI can do”.
 
 88
-00:06:57,700 --> 00:07:01,333
-Quick Tunnel with a Bearer token: read only.
+00:06:57,700 --> 00:07:00,317
+Quick Tunnel: no domain needed.
 
 89
-00:07:01,367 --> 00:07:05,533
-No account, no domain. A
-new address on every start.
+00:07:00,350 --> 00:07:05,533
+The token's permissions decide what
+AI can do. A new address every start.
 
 90
 00:07:05,700 --> 00:07:10,933
-Not the same as your OAuth address.
-That one can edit.
+OAuth has its own Quick address.
+Your grant sets what it can do.
 
 91
 00:07:11,100 --> 00:07:16,483

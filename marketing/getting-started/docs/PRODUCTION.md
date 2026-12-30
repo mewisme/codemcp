@@ -13,7 +13,7 @@ account. The full evidence with sources and quotes is in [`research/`](research/
 | ChatGPT, web: Business, Enterprise, Edu | OpenAI Secure MCP Tunnel | tunnel ID, restricted runtime API key | by OpenAI; no CodeMCP consent page | all five categories; the permission mode decides | no URL, stable tunnel ID | OpenAI's pages disagree about Plus and Pro. Free and Go are not listed. No tunnel price is published |
 | ChatGPT (plans as above) or another hosted MCP client | OAuth over CodeMCP's OAuth Quick session, entered as the server URL | nothing | OAuth, approved in VS Code | what you tick, up to all five | new on every start | documented field by field in providers.md 9.1, not run live |
 | Claude, ChatGPT (plans as above) or another hosted MCP client | Cloudflare Named, "Who may call" = OAuth | Cloudflare account, own domain, tunnel token | OAuth, approved in VS Code | what you tick, up to all five | stable | Cloudflare Access mode does not fit these clients |
-| Client with an API key or header field | Cloudflare Quick, Bearer | CodeMCP Bearer token | Bearer | **read only** | new on every start | not for edits |
+| Client with an API key or header field | Cloudflare Quick, Bearer | CodeMCP Bearer token | Bearer | what the token is granted | new on every start | without a domain |
 | Client on the same computer, for example an app with a local LLM | Local MCP | CodeMCP Bearer token | Bearer, as a key field or a JSON header | the token's permissions | this computer only; the port changes on every start | hosted chats cannot reach it; the model must support tools |
 
 **Is there a free route?** On paper, yes: Claude Free with one custom connector and CodeMCP's OAuth Quick session needs no paid plan, domain

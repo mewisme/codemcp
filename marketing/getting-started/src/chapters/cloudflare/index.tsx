@@ -22,12 +22,12 @@ const left = (b: Box): Box => ({ ...b, x: -b.w - 80 }), right = (b: Box): Box =>
 /** One call through the Bearer address and what became of it. */
 const Outcome = ({ x, from, icon, call, result, good }: { x: number; from: number; icon: string; call: string; result: string; good: boolean }) => {
   const t = useT(), p = ramp(t, from, from + 20), out = ramp(t, T.quickOut, T.quickOut + 30, 0, 1, travel);
-  const tone = good ? color.green : color.red;
+  const tone = good ? color.green : color.clay;
   return p <= 0 ? null : (
     <div style={{ position: "absolute", left: x - out * 1900, top: 838 + (1 - p) * 24, width: 852, height: 108, boxSizing: "border-box", padding: "0 28px", display: "flex", alignItems: "center", gap: 20, borderRadius: 14, background: color.paper, boxShadow: `inset 0 0 0 1.5px ${color.line}`, opacity: p }}>
       <Icon name={icon} size={36} color={color.ink} />
       <div style={{ flex: 1 }}><div style={{ font: `620 32px/40px ${font.ui}`, color: color.ink }}>{call}</div><div style={{ font: `560 28px/36px ${font.ui}`, color: tone, opacity: ramp(t, from + 26, from + 40) }}>{result}</div></div>
-      <span style={{ display: "grid", transform: `scale(${ramp(t, from + 26, from + 42)})` }}><Icon name={good ? "pass-filled" : "error"} size={42} color={tone} /></span>
+      <span style={{ display: "grid", transform: `scale(${ramp(t, from + 26, from + 42)})` }}><Icon name={good ? "pass-filled" : "shield"} size={42} color={tone} /></span>
     </div>
   );
 };
@@ -46,12 +46,12 @@ const Quick = () => {
         <Screen name="cf-quick" w={w} h={h} size={PAGE} back={color.paper}
           shots={[{ key: "quick", at: 0, view: { to: [0, 156, 820, 272], pad: 0 }, ui: <QuickPage /> }]}
           camera={[{ at: T.start, to: "dialog", max: 1, dur: 30 }, { at: T.startOk + 6, to: "quick-auth", max: 1 }]}
-          marks={[{ at: T.start + 34, until: T.startOk - 6, to: "line2" }, { at: T.limit + 12, until: T.quickOut, to: "quick-limit", pad: 2 }]}
+          marks={[{ at: T.start + 34, until: T.startOk - 6, to: "line2" }, { at: T.limit + 12, until: T.quickOut, to: "quick-auth", pad: 2 }]}
           cursor={[{ at: T.start - 22, to: "quick-start", click: T.start, gone: T.start + 6, dur: 26 }, { at: T.startOk - 26, to: "confirm", click: T.startOk, gone: T.startOk + 8 }]}
         />
       )}</Window>
-      <Outcome x={96} from={T.read} icon="file" call="Read src/filter.js" result="Works" good />
-      <Outcome x={972} from={T.edit} icon="edit" call="Edit src/filter.js" result="this credential may not use write tools" good={false} />
+      <Outcome x={96} from={T.read} icon="file" call="Read src/filter.js" result="Works: the token has Read" good />
+      <Outcome x={972} from={T.edit} icon="edit" call="Edit src/filter.js" result="Needs Write, and your mode still applies" good={false} />
       <Callout x={100} y={972} from={T.start + 10} to={T.quickOut + 6}><Line icon="key" text={`Every request needs a Bearer token. Make one at ${clock(chapter("bearer").from)} and tick Quick Tunnel.`} /></Callout>
     </>
   );
@@ -85,10 +85,10 @@ const Two = () => {
       <Signal way={LEFT_WAY} line={{ at: T.bearer + 24 }} moves={[{ at: T.bearer + 60, dur: 60, to: 1, tone: "green" }]} gone={T.twoOut} />
       <Signal way={RIGHT_WAY} line={{ at: T.oauth + 24 }} moves={[{ at: T.oauth + 60, dur: 60, to: 1, tone: "green" }]} gone={T.twoOut} />
       <Address x={96} from={T.bearer} name="Cloudflare Quick" host={BEARER} icon="key" who="A Bearer token you made">
-        <Can from={T.bearer + 34} icon="check" text="Read" tone={color.green} /><Can from={T.bearer + 48} icon="circle-slash" text="Never edits" tone={color.red} />
+        <Can from={T.bearer + 34} icon="check" text="Read" tone={color.green} /><Can from={T.bearer + 48} icon="edit" text="More, if you tick it" tone={color.green} />
       </Address>
       <Address x={1000} from={T.oauth} name="OAuth Quick session" host={OAUTH} icon="account" who="A sign-in you approved">
-        <Can from={T.oauth + 34} icon="check" text="Read" tone={color.green} /><Can from={T.oauthEdit} icon="edit" text="Edits, if you allow it" tone={color.green} />
+        <Can from={T.oauth + 34} icon="check" text="Read" tone={color.green} /><Can from={T.oauthEdit} icon="edit" text="More, if you grant it" tone={color.green} />
       </Address>
       <div style={{ position: "absolute", left: 960, top: 884 + out * 300, transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 18, height: 104, padding: "0 44px", borderRadius: 18, background: color.dark, color: "#ECEBE6", font: `620 38px/50px ${font.title}`, opacity: p }}><Icon name="folder-active" size={42} />task-board</div>
     </>

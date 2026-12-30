@@ -87,8 +87,8 @@ The film has no voice. This is every instruction it shows, with the time it appe
 - **6:30** Named Tunnel: one address that stays. Needs a Cloudflare account and your own domain. First turn on OAuth. Paste the token. Set the hostname, and Who may call to OAuth.
 - **6:41** In Cloudflare: route the hostname to CodeMCP.
 - **6:48** Turn it on. Add it to your chat. Ask. Remove an old connector first. Works for Claude, ChatGPT and others. Next: “Decide what AI can do”.
-- **6:57** Quick Tunnel with a Bearer token: read only. No account, no domain. A new address on every start.
-- **7:05** Not the same as your OAuth address. That one can edit.
+- **6:57** Quick Tunnel: no domain needed. The token's permissions decide what AI can do. A new address every start.
+- **7:05** OAuth has its own Quick address. Your grant sets what it can do.
 
 ## 7:11 Other MCP clients
 

@@ -97,4 +97,5 @@ python audio/voice.py                          # script/narration.json -> public
 pnpm render:voice                              # out/codemcp-getting-started-1080p60-voice.mp4
 ```
 
-The narration has one line per beat in `script/narration.json`; `voice.py` refuses a line that does not fit its beat.
+`script/narration.json` lists, per beat, what is said at each step: `[[seconds into the beat, text], ...]`, so a sentence is spoken when
+the picture reaches it. `voice.py` refuses a text that does not end before the next step; `python audio/voice.py --check` only tests that.
