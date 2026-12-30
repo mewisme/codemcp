@@ -1,4 +1,4 @@
-import { font, themes, type ThemeName } from "../../lib/design";
+import { themes, type ThemeName } from "../../lib/design";
 import { Icon } from "../../ui/Icon";
 import { useTouch } from "../../ui/pointer";
 import { Button, Field, Switch } from "../vscode/controls";
