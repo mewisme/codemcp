@@ -19,6 +19,7 @@ Blender 5.3 only for the two halves of the mark in the intro; without its frames
 Run in `marketing/getting-started`, after `pnpm install` at the repository root.
 
 ```sh
+pnpm thumbnail                    # docs/thumbnail.jpg, the YouTube cover
 python audio/fetch_samples.py     # CC0 instrument samples, once
 node blender/plates.ts            # public/plates/intro, once; BLENDER names the program if it is not on PATH
 

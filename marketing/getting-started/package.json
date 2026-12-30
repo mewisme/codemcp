@@ -17,6 +17,7 @@
     "render:draft": "node scripts/render.ts --draft",
     "render:preview": "node scripts/render.ts --preview",
     "render:master": "node scripts/render.ts --master",
+    "thumbnail": "remotion still src/thumbnail.tsx thumbnail docs/thumbnail.jpg --image-format=jpeg --jpeg-quality=92",
     "render:sound": "node scripts/render.ts --sound",
     "render:voice": "node scripts/render.ts --voice",
     "render:chapter": "node scripts/render.ts --chapter",

@@ -17,6 +17,7 @@ Run in `marketing/revision-02`, after `pnpm install` at the repository root. `bl
 
 ```sh
 node demo/run.mjs                                   # the real bug, fix, tests and commit shown on screen
+pnpm thumbnail                                      # docs/thumbnail.jpg, the YouTube cover
 python audio/fetch_samples.py                       # CC0 instrument samples, then
 python audio/render.py && python audio/analyse.py   # score, effects, stems, mix and their measurements
 
