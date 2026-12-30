@@ -18,6 +18,7 @@
     "render:preview": "node scripts/render.ts --preview",
     "render:master": "node scripts/render.ts --master",
     "thumbnail": "remotion still src/thumbnail.tsx thumbnail docs/thumbnail.jpg --image-format=jpeg --jpeg-quality=92",
+    "render:readme-cover": "remotion still src/thumbnail.tsx readme-cover ../../docs/images/codemcp-getting-started-cover.jpg --image-format=jpeg --jpeg-quality=90",
     "render:sound": "node scripts/render.ts --sound",
     "render:voice": "node scripts/render.ts --voice",
     "render:chapter": "node scripts/render.ts --chapter",

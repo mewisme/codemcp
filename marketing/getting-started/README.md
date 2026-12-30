@@ -22,6 +22,7 @@ Run in `marketing/getting-started`, after `pnpm install` at the repository root.
 
 ```sh
 pnpm thumbnail                    # docs/thumbnail.jpg, the YouTube cover
+pnpm render:readme-cover          # ../../docs/images/codemcp-getting-started-cover.jpg, with a play button
 python audio/fetch_samples.py     # CC0 instrument samples, once
 node blender/plates.ts            # public/plates/intro, once; BLENDER names the program if it is not on PATH
 

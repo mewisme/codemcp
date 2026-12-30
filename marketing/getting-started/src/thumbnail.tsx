@@ -9,7 +9,7 @@ const card = { position: "absolute", background: color.paper, borderRadius: 28, 
 const TASKS = ["Write the welcome email", "Redraw the empty state", "Choose the new typeface"];
 
 /** The YouTube cover of the tutorial: the request from the chat, and the feature it became. */
-const Thumbnail = () => (
+const Thumbnail = ({ play }: { play: boolean }) => (
   <AbsoluteFill style={{ background: color.bone, color: color.ink }}>
     <Wordmark w={480} style={{ position: "absolute", left: 100, top: 90 }} />
     <div style={{ position: "absolute", left: 96, top: 300, font: `700 176px/0.98 ${display}`, letterSpacing: "-0.035em" }}>
@@ -35,7 +35,18 @@ const Thumbnail = () => (
     </div>
 
     <div style={{ position: "absolute", left: 1140, top: 900, background: color.clayFill, color: color.paper, borderRadius: 22, padding: "34px 52px", font: `650 58px/1 ${body}`, boxShadow: "0 24px 50px rgb(169 70 38 / 0.35)" }}>Allow once</div>
+    {play && (
+      <div style={{ position: "absolute", left: 960 - 100, top: 540 - 100, width: 200, height: 200, borderRadius: "50%", background: "rgb(18 17 16 / 0.82)", border: `6px solid ${color.paper}`, boxSizing: "border-box" }}>
+        <div style={{ position: "absolute", left: 74, top: 56, borderLeft: `68px solid ${color.paper}`, borderTop: "44px solid transparent", borderBottom: "44px solid transparent" }} />
+      </div>
+    )}
   </AbsoluteFill>
 );
 
-registerRoot(() => <Still id="thumbnail" component={Thumbnail} width={1920} height={1080} />);
+/** `play` marks the image as a link to the tutorial, for the READMEs. */
+registerRoot(() => (
+  <>
+    <Still id="thumbnail" component={Thumbnail} width={1920} height={1080} defaultProps={{ play: false }} />
+    <Still id="readme-cover" component={Thumbnail} width={1920} height={1080} defaultProps={{ play: true }} />
+  </>
+));
