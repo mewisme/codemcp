@@ -149,7 +149,7 @@ Khi mode yêu cầu `ask`:
 
 ## Các cơ chế bảo vệ khác
 
-- **Scopes:** mỗi credential chỉ dùng những category được cấp; Named Tunnel có `scopes`, Quick chỉ `read`. Tool ngoài scope không liệt kê/gọi được.
+- **Scopes:** mỗi credential chỉ dùng những category được cấp; theo scope của token, hoặc `scopes` của Named Tunnel sau Cloudflare Access. Tool ngoài scope không liệt kê/gọi được.
 - **Rate limits** theo principal: read burst 60 / 30 mỗi giây; write/execute burst 10 / 2 mỗi giây.
 - **Call history:** **Control Center → Work → Tools & data → Activity & Approvals** hoặc **CodeMCP: Show Live Activity Log** ghi input/result thực trả, masking/withholding secrets, outcome approval kể cả `auto`, mode, error, timing. Riêng tư với user, MCP client không đọc được. Xem [Activity](../guides/activity-and-call-history.md). `audit.list` metadata-only cũ giữ để tương thích.
 - **Workspace Trust:** chỉ `workspace_info` được phép khi workspace chưa trusted.

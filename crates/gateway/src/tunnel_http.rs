@@ -45,8 +45,9 @@ pub struct HostRoutes {
     routes: Vec<(String, RouteSource)>,
     /// Quick Tunnels: one router answers every host (it checks the assigned name itself).
     any: Option<Router>,
-    /// Quick Tunnel serving the OAuth origin: any host that equals the live OAuth public host.
-    any_oauth: Option<Weak<Hub>>,
+    /// Quick Tunnel serving the OAuth origin (any host that equals the live OAuth public host) and, for managed
+    /// tokens, the router beside it (it checks the assigned name itself).
+    any_oauth: Option<(Weak<Hub>, Router)>,
 }
 
 impl HostRoutes {
@@ -62,12 +63,13 @@ impl HostRoutes {
         }
     }
 
-    /// The OAuth origin on whatever name a Quick Tunnel was assigned (it must equal the OAuth public host).
-    pub fn oauth_any(hub: Weak<Hub>) -> Self {
+    /// The OAuth origin on whatever name a Quick Tunnel was assigned (it must equal the OAuth public host), with
+    /// managed tokens judged by `bearer` as on a Named Tunnel.
+    pub fn oauth_any(hub: Weak<Hub>, bearer: Router) -> Self {
         Self {
             routes: Vec::new(),
             any: None,
-            any_oauth: Some(hub),
+            any_oauth: Some((hub, bearer)),
         }
     }
 
@@ -84,7 +86,10 @@ impl HostRoutes {
         if let Some(r) = &self.any {
             return Some(r.clone());
         }
-        if let Some(hub) = &self.any_oauth {
+        if let Some((hub, bearer)) = &self.any_oauth {
+            if managed(req) {
+                return Some(bearer.clone());
+            }
             let (oauth_host, router) = hub.upgrade()?.oauth_manager()?.tunnel_route()?;
             return (oauth_host == host).then_some(router);
         }
@@ -96,11 +101,7 @@ impl HostRoutes {
                 tokens,
                 bearer,
             } => {
-                let managed = matches!(
-                    credential(req.headers()),
-                    Credential::Bearer(p) if p.starts_with(SECRET_PREFIX)
-                );
-                if managed {
+                if managed(req) {
                     return Some(bearer.clone());
                 }
                 hub.upgrade()?
@@ -115,6 +116,14 @@ impl HostRoutes {
             }
         }
     }
+}
+
+/// Whether the request presents a credential of the managed-token namespace.
+fn managed(req: &http::Request<Bytes>) -> bool {
+    matches!(
+        credential(req.headers()),
+        Credential::Bearer(p) if p.starts_with(SECRET_PREFIX)
+    )
 }
 
 fn host_name(req: &http::Request<Bytes>) -> Option<String> {

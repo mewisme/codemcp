@@ -15,7 +15,7 @@ ingress name is metadata only; no ingress has a privileged bypass.
 | Named connector token (SecretStorage → gateway memory) | this connector to Cloudflare | any MCP caller |
 | Cloudflare Access assertion (`Cf-Access-Jwt-Assertion`) | a caller on an `access` Named route | OAuth routes, Quick, the connector |
 | OAuth access token | a caller on an `oauth` Named route (the existing OAuth server, unchanged) | Access routes, Quick |
-| Quick bearer (random per run) | a caller on the Quick route, read-only tools | anything else |
+| Quick bearer (random per run) | a caller on the Quick route, the tools its permissions allow | anything else |
 | Managed Bearer token granted to the connection | a caller on the Quick route, or on an `oauth` Named route | `access` routes |
 
 The gateway chooses the scheme from a host-keyed table it built from your settings; nothing in a request can select a
@@ -87,8 +87,9 @@ long-running service. The OAuth Quick session is separate, listed on its own row
 followed and the returned hostname must be a single `trycloudflare.com` label). This bearer Quick Tunnel is never started
 implicitly (OAuth starts a separate Quick Tunnel of its own when no Named Tunnel carries it, see `docs/connections/oauth.md`). Anyone
 who has the URL can reach the tunnel, so the route additionally requires a bearer token: a per-run one (shown once, with a copy
-button) or a [managed token](local-http.md#bearer-tokens) that allows the remote connection and exposes **read-only** tools, only on the hostname the API assigned. It never reuses a Named identity and does
-not serve OAuth. Known limits: no uptime guarantee, no Server-Sent Events, the hostname changes on every start. Stopping
+button) or a [managed token](local-http.md#bearer-tokens) that allows the remote connection, only on the hostname the API assigned. The caller can use what that token is granted (the per-run
+token has every permission), and the workspace permission mode and approvals still apply. It never reuses a Named identity and does
+not serve OAuth; the separate OAuth Quick Tunnel also accepts such managed tokens, as a Named Tunnel in OAuth mode does. Known limits: no uptime guarantee, no Server-Sent Events, the hostname changes on every start. Stopping
 it (or the gateway exiting) unregisters and closes the connection.
 
 ## Edge protocol notes
@@ -120,7 +121,7 @@ it (or the gateway exiting) unregisters and closes the connection.
 
 The connector is tested end to end against a **labelled mock Edge** (`codemcp_cf_tunnel::mock_edge`): token parsing and redaction; ingress rule validation, matching, atomic replacement and 503 before the first configuration; request framing limits and path-confusion refusal; the Quick provisioning checks; registration, remote configuration, serving, reconnect, abandoned requests, permanent refusal, shutdown while connecting and TLS with the wrong roots. The gateway's Access, scope, Host/Origin, Quick and OAuth-over-tunnel paths run through that mock (`crates/gateway/tests/ingress/{cloudflare,oauth_tunnel}.rs`), and a real gateway process has no TCP listener at all while Local HTTP is off (`crates/gateway/tests/runtime/process.rs`). The mock proves self-consistency, not compatibility with the real Edge.
 
-A live Quick Tunnel run is opt-in. It covers Edge discovery, QUIC/TLS with the Cloudflare roots only, registration, a public `*.trycloudflare.com` URL, a read-only MCP `tools/call` over HTTPS with the bearer token, 401 without it and a clean stop:
+A live Quick Tunnel run is opt-in. It covers Edge discovery, QUIC/TLS with the Cloudflare roots only, registration, a public `*.trycloudflare.com` URL, an MCP `tools/call` over HTTPS with the bearer token, 401 without it and a clean stop:
 
 ```sh
 CODEMCP_LIVE_QUICK_TUNNEL=1 cargo test -p codemcp-gateway --test ingress live_quick_tunnel_end_to_end -- --nocapture

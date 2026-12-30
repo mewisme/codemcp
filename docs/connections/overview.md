@@ -10,7 +10,7 @@ dispatcher, so the same binding, permission mode, approval and audit rules apply
 | Local HTTP | loopback only | per-run system token or a [managed token](local-http.md#bearer-tokens) (can be [turned off](oauth.md#authentication-methods)) | MCP clients on the same machine | [Local HTTP](local-http.md) |
 | OpenAI Secure MCP Tunnel | outbound only | your OpenAI API key (secret storage) and tunnel ID | OpenAI clients | [OpenAI tunnel](openai-tunnel.md) |
 | Cloudflare Named Tunnel | public hostname | Cloudflare Access JWT checked by the gateway plus a caller allow-list, or (`authMode: oauth`) OAuth and Bearer tokens granted to it | your own hosted clients | [Cloudflare](cloudflare.md) |
-| Cloudflare Quick Tunnel | random public URL | Bearer token, read-only tools | temporary address (use a Named Tunnel for a fixed one); a separate Quick Tunnel also carries OAuth when no Named Tunnel does | [Cloudflare](cloudflare.md), [OAuth](oauth.md) |
+| Cloudflare Quick Tunnel | random public URL | Bearer token, with the permissions it is granted | temporary address (use a Named Tunnel for a fixed one); a separate Quick Tunnel also carries OAuth when no Named Tunnel does | [Cloudflare](cloudflare.md), [OAuth](oauth.md) |
 
 **Copy URL** on the Connections page (its Overview list and each transport's tab) copies the `/mcp` URL of Local MCP, Named, Quick or the OAuth Quick
 session (the OpenAI tunnel has no URL to copy). When nothing usable can be copied, the button says why. The Local MCP tab

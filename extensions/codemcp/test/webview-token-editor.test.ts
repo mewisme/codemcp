@@ -23,7 +23,7 @@ describe("custom expiry input", () => {
 });
 const data: BearerData = {
   existing: [], scopeOptions: [{ id: "read", label: "Read", high: false, ask: false }, { id: "write", label: "Write", high: true, ask: false }],
-  limits: { local: ["read", "write"], remote: ["read"], named: ["read"] }, denied: [],
+  denied: [],
 };
 const draw = (errors: Record<string, string> = {}): string =>
   renderToStaticMarkup(React.createElement(BearerForm, { draft, data, errors, disabled: false, change: () => undefined, action: () => undefined }));

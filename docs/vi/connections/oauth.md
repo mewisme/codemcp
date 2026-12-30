@@ -90,7 +90,7 @@ ngừng hoạt động.
 Khi không điền public URL thủ công, gateway tự chọn:
 
 1. **Named Tunnel** có `authMode: oauth`: OAuth dùng hostname của Named. Khi hostname giữ nguyên, grant có thể tiếp tục hợp lệ.
-2. **Nếu không có Named phù hợp:** CodeMCP khởi động Quick Tunnel **riêng cho OAuth**, dừng khi tắt OAuth. Đây là môi trường phát triển: mỗi lần khởi động hostname khác, issuer khác, grant cũ bị thay và client phải cấu hình lại. Nó **khác** Quick Tunnel bearer read-only khởi động bằng lệnh **Start Quick Tunnel…**. Khi tunnel này kết thúc hẳn (máy ngủ, mất mạng vài phút), trạng thái là **Unreachable** và gateway tự mở tunnel mới; thông báo **The public URL changed** hiện cho đến khi có client được duyệt ở địa chỉ mới.
+2. **Nếu không có Named phù hợp:** CodeMCP khởi động Quick Tunnel **riêng cho OAuth**, dừng khi tắt OAuth. Đây là môi trường phát triển: mỗi lần khởi động hostname khác, issuer khác, grant cũ bị thay và client phải cấu hình lại. Giống Named Tunnel ở chế độ OAuth, địa chỉ này cũng nhận managed token được cấp kết nối Quick Tunnel. Nó **khác** Quick Tunnel bearer khởi động bằng lệnh **Start Quick Tunnel…**. Khi tunnel này kết thúc hẳn (máy ngủ, mất mạng vài phút), trạng thái là **Unreachable** và gateway tự mở tunnel mới; thông báo **The public URL changed** hiện cho đến khi có client được duyệt ở địa chỉ mới.
 
 CodeMCP không bao giờ tự rời một địa chỉ lâu dài khi còn client được ủy quyền cho địa chỉ đó. Khi Named Tunnel bị dừng, bị Cloudflare từ chối hoặc chưa kết nối xong, OAuth chờ nó (`named_unavailable`) và các grant được giữ nguyên; khi tunnel có hostname khác, OAuth chờ bạn (`address_changed`). **Use another address…** trên trang chuyển OAuth sau khi bạn xác nhận rằng mọi client phải kết nối lại.
 

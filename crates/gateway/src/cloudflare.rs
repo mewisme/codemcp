@@ -545,11 +545,11 @@ impl CloudflareManager {
             Arc::clone(&self.mcp),
             OriginConfig {
                 auth: OriginAuth::QuickToken {
-                    token: token.clone(),
+                    token: Some(token.clone()),
                     tokens: Arc::clone(&tokens),
                     hostname: Arc::clone(&hostname),
                 },
-                scopes: crate::tokens::REMOTE_SCOPES.to_vec(),
+                scopes: crate::tokens::ALL_SCOPES.to_vec(),
                 allowed_origins: Vec::new(),
                 transport: "cloudflare-quick",
             },
@@ -595,7 +595,7 @@ impl CloudflareManager {
         }
         *slot = Some(Slot {
             handle,
-            detail: json!({"scopes": ["read"], "development": true}),
+            detail: json!({"scopes": ["read", "write", "execute", "network", "control"], "development": true}),
             redo: None,
         });
         self.quick_settled.store(true, Ordering::Relaxed);
@@ -653,13 +653,38 @@ impl CloudflareManager {
         if let Some(old) = old {
             old.handle.shutdown().await;
         }
-        let handler: Arc<dyn TunnelHttpHandler> = Arc::new(HostRoutes::oauth_any(self.hub.clone()));
+        // Like a Named Tunnel in OAuth mode, the address also takes managed tokens (those granted the remote
+        // connection), never the system token.
+        let tokens = self
+            .hub
+            .upgrade()
+            .map(|h| Arc::clone(&h.tokens))
+            .ok_or_else(|| bad("the gateway is shutting down"))?;
+        let hostname = Arc::new(std::sync::OnceLock::new());
+        let bearer = router(
+            Arc::clone(&self.mcp),
+            OriginConfig {
+                auth: OriginAuth::QuickToken {
+                    token: None,
+                    tokens,
+                    hostname: Arc::clone(&hostname),
+                },
+                scopes: crate::tokens::ALL_SCOPES.to_vec(),
+                allowed_origins: Vec::new(),
+                transport: "cloudflare-quick",
+            },
+        );
+        let handler: Arc<dyn TunnelHttpHandler> =
+            Arc::new(HostRoutes::oauth_any(self.hub.clone(), bearer));
         let config = tunnel_config(TunnelConfig::quick(), &self.seams);
         let handle = start_and_wait(config, handler, self.ready_wait(QUICK_READY_WAIT)).await?;
         let url = handle
             .quick()
             .map(|q| q.url.clone())
             .ok_or_else(|| bad("the Quick Tunnel was not assigned an address"))?;
+        if let Some(q) = handle.quick() {
+            let _ = hostname.set(q.hostname.clone());
+        }
         let mut slot = self.oauth_quick.lock().await;
         if self.oauth_quick_stops.load(Ordering::SeqCst) != stops {
             drop(slot);

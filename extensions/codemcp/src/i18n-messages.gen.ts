@@ -1119,7 +1119,6 @@ export interface Messages {
   "presentation.channels.count_unconfigured": { count: Arg };
   "presentation.channels.last_known": { status: Arg };
   "presentation.connections_page.access": undefined;
-  "presentation.connections_page.access_limit": undefined;
   "presentation.connections_page.access_policy": undefined;
   "presentation.connections_page.anyone_can_reach_the_address": undefined;
   "presentation.connections_page.anyone_who_has_the_temporary_address": undefined;
@@ -1183,7 +1182,6 @@ export interface Messages {
   "presentation.connections_page.openai_tunnel_actions": undefined;
   "presentation.connections_page.quick_promises_no_uptime_for_a": undefined;
   "presentation.connections_page.reached_from_outside": undefined;
-  "presentation.connections_page.read_only": undefined;
   "presentation.connections_page.ready_connector_registered_routes_received": undefined;
   "presentation.connections_page.ready_means_the_connector_is_registered": undefined;
   "presentation.connections_page.registered_with_cloudflare": undefined;
@@ -1207,7 +1205,6 @@ export interface Messages {
   "presentation.connections_page.test_connection": undefined;
   "presentation.connections_page.the_connection_is_outbound_only_openai": undefined;
   "presentation.connections_page.the_last_oauth_self_test_failed": undefined;
-  "presentation.connections_page.the_quick_bearer_route_is_limited": undefined;
   "presentation.connections_page.the_running_tunnel_uses_a_different": undefined;
   "presentation.connections_page.the_setting_and_what_the_gateway": undefined;
   "presentation.connections_page.the_tunnel_cannot_accept_requests": undefined;

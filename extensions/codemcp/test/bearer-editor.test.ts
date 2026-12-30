@@ -22,12 +22,11 @@ async function open(target: EditorTarget, o: { tokens?: unknown[]; fail?: (token
   const writes: [string, Record<string, unknown>][] = [];
   const revealed: string[] = [];
   const posted: EditorState[] = [];
-  const rules: { named: string[]; denied: string[]; ask: string[] } = { named: ["read"], denied: [], ask: [] };
+  const rules: { denied: string[]; ask: string[] } = { denied: [], ask: [] };
   const adapter = createBearerAdapter({
     gateway: async (method, payload) => {
       if (method === "tokens.list") return {
         tokens, nowUnixMs: NOW, scopes: ["read", "write", "execute", "network", "control"],
-        limits: { local: ["read", "write", "execute", "network", "control"], remote: ["read"], named: rules.named },
         workspace: { active: true, mode: "ask", denied: rules.denied, ask: rules.ask }, localHttp: { enabled: true, auth: "bearer" },
         legacy: { accepted: true, lastUsedAtUnixMs: null }, storageError: null,
       };
@@ -68,8 +67,10 @@ describe("creating a bearer token", () => {
     expect(JSON.stringify([e.posted, e.record])).not.toContain("f".repeat(64));
   });
 
-  it("cannot be submitted when the connection leaves no right", async () => {
+  it("cannot be submitted when the policy leaves no right", async () => {
     const e = await open({});
+    e.rules.denied = ["write"];
+    await e.session.refresh();
     await e.type({ name: "CI", scopes: ["write"], connections: ["remote"] });
     expect(e.state().primary.disabled).toBe(true);
     expect(e.state().errors["rights"]).toBeTruthy();
@@ -144,8 +145,7 @@ describe("editing a bearer token", () => {
 });
 
 describe("a confirmation given for rights that have since changed", () => {
-  const changes: [string, (rules: { named: string[]; denied: string[]; ask: string[] }) => void][] = [
-    ["the connection allows more", (r) => { r.named = ["read", "write"]; }],
+  const changes: [string, (rules: { denied: string[]; ask: string[] }) => void][] = [
     ["the workspace denies a permission", (r) => { r.denied = ["write"]; }],
     ["a permission starts to need approval", (r) => { r.ask = ["write"]; }],
   ];

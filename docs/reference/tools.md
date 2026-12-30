@@ -181,7 +181,7 @@ When the answer is *ask*:
 
 ## Other protections
 
-* Scopes: each ingress credential carries the tool categories it may use (Named Tunnel `scopes`, Quick = read); out-of-scope
+* Scopes: each ingress credential carries the tool categories it may use (a token's scopes, or Named Tunnel `scopes` behind Cloudflare Access); out-of-scope
   tools are not listed and not callable.
 * Rate limit per principal: 60 burst / 30 s⁻¹ for reads, 10 burst / 2 s⁻¹ for write/execute.
 * Call history (Control Center → Work → Tools & data → Activity & Approvals; `CodeMCP: Show Live Activity Log`): every call with its input and result as returned, credentials masked or withheld, approval outcome incl. `auto`, permission mode, result code and timing; private to the user and not readable by any MCP caller. See [Activity and call history](../guides/activity-and-call-history.md). The in-memory `audit.list` (metadata only) is kept for compatibility.

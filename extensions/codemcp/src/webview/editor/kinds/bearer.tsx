@@ -114,7 +114,7 @@ export function BearerForm({ draft, data, errors, disabled, change }: EditorForm
       <section className="cm-editor-group" role="status">
         <h2>{t("web.tokens.effective_permissions")}</h2>
         {draft.connections.map((c) => {
-          const scopes = effectiveScopes(draft.scopes, c, data);
+          const scopes = effectiveScopes(draft.scopes, data);
           return <div key={c} className="flex flex-wrap justify-between gap-2"><span>{connectionName(c)}</span><span>{scopes.length > 0 ? scopes.map(label).join(", ") : t("web.tokens.none")}</span></div>;
         })}
         <p className="cm-editor-hint">{t("web.tokens.limited_by_connection_and_policy")}</p>

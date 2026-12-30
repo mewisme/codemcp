@@ -140,7 +140,7 @@ When you do not enter your own URL, the gateway chooses the public address:
    when it is set up, changed or stopped; a stable hostname keeps its grants.
 2. **Otherwise a Quick Tunnel**, started on demand when OAuth is enabled and stopped when OAuth is turned off. It serves only the
    OAuth origin, on the one name Cloudflare assigned; any other host is refused. The address is new on every
-   start, so grants made for the old address are replaced (clients must be added again). It is separate from the read-only
+   start, so grants made for the old address are replaced (clients must be added again). Like a Named Tunnel in OAuth mode, it also accepts managed tokens granted the Quick Tunnel connection. It is separate from the
    bearer Quick Tunnel of *Start Quick Tunnel…*. When it ends for good (the computer slept, the network was away for minutes), the
    state is **Unreachable** and the gateway starts a new one by itself; **The public URL changed** is shown until a client is
    approved at the new address.

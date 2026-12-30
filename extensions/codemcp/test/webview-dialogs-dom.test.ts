@@ -68,7 +68,7 @@ describe("a question on the page", () => {
 
 describe("the form editor", () => {
   const draft: BearerDraft = { name: "CI", scopes: ["read"], connections: ["local"], expiry: "24h", customAt: null };
-  const data: BearerData = { existing: [], scopeOptions: [{ id: "read", label: "Read", high: false, ask: false }], limits: { local: ["read"], remote: ["read"], named: ["read"] }, denied: [] };
+  const data: BearerData = { existing: [], scopeOptions: [{ id: "read", label: "Read", high: false, ask: false }], denied: [] };
   const state = (over: Partial<EditorState> = {}): EditorState => ({ kind: "bearer", title: "Add token", crumb: "", status: "editing", rev: 3, draft, data, pending: false, errors: {}, primary: { label: "Create", disabled: false }, ...over });
   const editor = (s: EditorState) => createElement(TooltipProvider, null, createElement(EditorApp, { state: s }));
 

@@ -693,7 +693,7 @@ async fn local_sessions_are_bound_to_their_principal_and_follow_scope_reductions
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_valid_token_without_usable_scope_is_insufficient_scope() {
+async fn a_token_granted_write_can_use_it_over_the_quick_tunnel() {
     let e = boot("mx-route-scope", false).await;
     e.ok(
         "tunnel.cloudflare.quick.start",
@@ -701,16 +701,18 @@ async fn a_valid_token_without_usable_scope_is_insufficient_scope() {
     )
     .await;
     assert!(e.edge.wait_registrations(1, LIVE).await);
-    // The Quick Tunnel is read-only, so a write-only grant has nothing usable there, while it works locally.
     let (t, _) = e.token("writer", &["local", "remote"], &["write"]).await;
-    let r = e.quick().init(&t).await;
-    assert_eq!(r.status, 403, "{} {}", r.www, r.body);
-    assert!(
-        r.www.contains("error=\"insufficient_scope\""),
-        "{:?}",
-        r.www
-    );
-    assert_eq!(e.local().0.init(&t).await.status, 200);
+    let quick = e.quick();
+    let session = quick.open(&bearer(&t)).await;
+    let r = quick
+        .call(
+            &bearer(&t),
+            &session,
+            "write_file",
+            json!({"path": "a.txt", "content": "x"}),
+        )
+        .await;
+    assert!(succeeded(&r), "{}", r.body);
     // Workspace policy is a per-call denial, not an authentication failure.
     e.ok(
         "policy.set",
@@ -1350,7 +1352,7 @@ async fn quick_tunnel_takes_only_its_grants_and_follows_the_bearer_switch() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn oauth_quick_tunnel_challenges_and_refuses_every_bearer_token() {
+async fn oauth_quick_tunnel_challenges_and_takes_only_managed_tokens_allowed_on_quick() {
     let e = boot("mx-oauth-quick", false).await;
     e.ok(
         "oauth.configure",
@@ -1370,12 +1372,14 @@ async fn oauth_quick_tunnel_challenges_and_refuses_every_bearer_token() {
     let (every, _) = e
         .token("every", &["local", "remote", "named"], &["read"])
         .await;
-    for t in ["garbage", &system, &every] {
+    let (here, _) = e.token("here", &["local"], &["read"]).await;
+    for t in ["garbage", &system, &here] {
         invalid_token(&q.init(t).await, "bearer token on the OAuth origin");
     }
+    assert_eq!(q.init(&every).await.status, 200, "as on a Named Tunnel");
     let s = e.auth().await;
-    assert_eq!(route(&s, "oauth")["supported"], json!(["oauth"]));
-    assert_eq!(route(&s, "oauth")["effective"], json!(["oauth"]));
+    assert_eq!(route(&s, "oauth")["supported"], json!(["oauth", "bearer"]));
+    assert_eq!(route(&s, "oauth")["effective"], json!(["oauth", "bearer"]));
 
     let access = oauth_token(&q, &format!("https://{QUICK_HOST}/mcp")).await;
     let session = q.open(&bearer(&access)).await;

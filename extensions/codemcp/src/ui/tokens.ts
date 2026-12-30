@@ -22,7 +22,6 @@ export interface ManagedToken {
 export interface TokenList {
   tokens: ManagedToken[];
   nowUnixMs: number;
-  limits: Record<TokenConnection, TokenScope[]>;
   workspace: { active: boolean; denied: TokenScope[]; ask: TokenScope[] };
   localHttp: { enabled: boolean; auth: "bearer" | "none" };
   legacy: { accepted: boolean; lastUsedAtUnixMs: number | null };
@@ -63,7 +62,6 @@ export function parseTokenList(raw: unknown): TokenList | undefined {
   const workspace = object(o?.["workspace"]);
   const local = object(o?.["localHttp"]);
   const legacy = object(o?.["legacy"]);
-  const limits = bySide(o?.["limits"]);
   const list = o?.["tokens"];
   const now = o?.["nowUnixMs"];
   const denied = subset(TOKEN_SCOPES, workspace?.["denied"]);
@@ -71,14 +69,14 @@ export function parseTokenList(raw: unknown): TokenList | undefined {
   const used = optTime(legacy?.["lastUsedAtUnixMs"]);
   const auth = local?.["auth"];
   const storageError = o?.["storageError"];
-  if (!o || !workspace || !local || !legacy || !limits || !Array.isArray(list) || !time(now) || !denied || !ask || used === undefined || (auth !== "bearer" && auth !== "none") || typeof legacy["accepted"] !== "boolean" || (storageError !== null && typeof storageError !== "string")) return undefined;
+  if (!o || !workspace || !local || !legacy || !Array.isArray(list) || !time(now) || !denied || !ask || used === undefined || (auth !== "bearer" && auth !== "none") || typeof legacy["accepted"] !== "boolean" || (storageError !== null && typeof storageError !== "string")) return undefined;
   const tokens: ManagedToken[] = [];
   for (const item of list) {
     const token = parseToken(item);
     if (!token) return undefined;
     tokens.push(token);
   }
-  return { tokens, nowUnixMs: now, limits, workspace: { active: workspace["active"] === true, denied, ask }, localHttp: { enabled: local["enabled"] === true, auth }, legacy: { accepted: legacy["accepted"], lastUsedAtUnixMs: used }, storageError };
+  return { tokens, nowUnixMs: now, workspace: { active: workspace["active"] === true, denied, ask }, localHttp: { enabled: local["enabled"] === true, auth }, legacy: { accepted: legacy["accepted"], lastUsedAtUnixMs: used }, storageError };
 }
 
 /** The `slug` of a gateway error message `"<slug>: <text>"`, or "" when it has none. */

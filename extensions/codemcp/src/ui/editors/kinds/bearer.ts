@@ -71,7 +71,7 @@ function problems(draft: BearerDraft, data: BearerData, now: number): Record<str
   if (name === "" || [...name].length > NAME_MAX || CONTROL.test(name)) errors["name"] = t("ui.tokens_flow.invalid_name", { max: NAME_MAX });
   if (draft.connections.length === 0) errors["connections"] = t("ui.tokens_flow.choose_a_connection");
   if (draft.scopes.length === 0) errors["scopes"] = t("ui.tokens_flow.choose_a_permission");
-  if (!errors["connections"] && !errors["scopes"] && draft.connections.every((c) => effectiveScopes(draft.scopes, c, data).length === 0)) errors["rights"] = t("ui.tokens_flow.no_effective_scope");
+  if (!errors["connections"] && !errors["scopes"] && effectiveScopes(draft.scopes, data).length === 0) errors["rights"] = t("ui.tokens_flow.no_effective_scope");
   const expiry = expiryOf(draft);
   const at = expiry === undefined ? undefined : expiryAt(expiry, now);
   if (expiry === undefined ? !data.current : at === undefined || at <= now || at - now > MAX_LIFETIME_MS) errors["expiry"] = t("ui.tokens_flow.invalid_expiry");
@@ -81,14 +81,14 @@ function problems(draft: BearerDraft, data: BearerData, now: number): Record<str
 const list = (words: string): string => (words === "" ? t("editor.bearer.none") : words);
 const connectionWords = (connections: readonly TokenConnection[]): string => list(connections.map(connectionLabel).join(", "));
 const effectiveWords = (scopes: readonly string[], connections: readonly TokenConnection[], rules: TokenLimits): string =>
-  list(connections.map((c) => `${connectionLabel(c)}: ${list(scopeWords(effectiveScopes(scopes, c, rules)))}`).join("\n"));
+  list(connections.map((c) => `${connectionLabel(c)}: ${list(scopeWords(effectiveScopes(scopes, rules)))}`).join("\n"));
 
 /** Of these scopes, the ones the workspace asks about before each use. */
 const asked = (data: BearerData, scopes: readonly string[]): TokenScope[] => data.scopeOptions.filter((o) => o.ask && scopes.includes(o.id)).map((o) => o.id);
 
 /** The rights a confirmation is about: what each connection gets now, and what still needs approval. */
 const impactOf = (data: BearerData, scopes: readonly string[], connections: readonly TokenConnection[]): unknown =>
-  [connections.map((c) => [c, effectiveScopes(scopes, c, data)]), asked(data, scopes)];
+  [connections.map((c) => [c, effectiveScopes(scopes, data)]), asked(data, scopes)];
 
 /** The saved token next to what the draft would make of it. */
 function rows(data: BearerData, draft: BearerDraft, now: number): ReviewRow[] {
@@ -218,7 +218,6 @@ export function createBearerAdapter(d: BearerAdapterDeps): EditorAdapter<BearerD
         ...(token ? { current: { name: token.name, scopes: token.scopes, connections: token.connections, expiresAtUnixMs: token.expiresAtUnixMs } } : {}),
         existing: tokens.tokens.map((x) => x.id),
         scopeOptions: TOKEN_SCOPES.map((id) => ({ id, label: scopeInfo(id).word, high: scopeInfo(id).high, ask: tokens.workspace.ask.includes(id) })),
-        limits: tokens.limits,
         denied: tokens.workspace.denied,
       };
       return {

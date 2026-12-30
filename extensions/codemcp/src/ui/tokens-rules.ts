@@ -15,15 +15,13 @@ export const MAX_LIFETIME_MS = 366 * 86_400_000;
 export const PRESET_MS: Record<ExpiryPreset, number> = { "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000 };
 
 export interface TokenLimits {
-  /** Transport ceiling of each connection. */
-  limits: Record<TokenConnection, readonly string[]>;
   /** Scopes the active workspace policy denies. */
   denied: readonly string[];
 }
 
-/** What a token with these scopes could do over one connection now. */
-export function effectiveScopes(scopes: readonly string[], connection: TokenConnection, rules: TokenLimits): TokenScope[] {
-  return TOKEN_SCOPES.filter((s) => scopes.includes(s) && rules.limits[connection].includes(s) && !rules.denied.includes(s));
+/** What a token with these scopes could do now, over any connection it names. */
+export function effectiveScopes(scopes: readonly string[], rules: TokenLimits): TokenScope[] {
+  return TOKEN_SCOPES.filter((s) => scopes.includes(s) && !rules.denied.includes(s));
 }
 
 export const expiryAt = (expiry: TokenExpiry, nowUnixMs: number): number => ("preset" in expiry ? nowUnixMs + PRESET_MS[expiry.preset] : expiry.atUnixMs);

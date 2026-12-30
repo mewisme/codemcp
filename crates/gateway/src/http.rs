@@ -270,14 +270,6 @@ pub(crate) fn invalid_request(metadata: Option<&str>) -> Response {
     )
 }
 
-/// 403: a valid credential that may use nothing here.
-pub(crate) fn insufficient_scope() -> Response {
-    challenge(
-        json_error(StatusCode::FORBIDDEN, -32600, "insufficient scope"),
-        &bearer_challenge(Some("insufficient_scope"), None),
-    )
-}
-
 pub(crate) fn hdr<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|v| v.to_str().ok())
 }

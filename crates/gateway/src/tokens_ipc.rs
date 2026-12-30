@@ -160,11 +160,6 @@ impl Hub {
                     "tokens": self.tokens.list(&denied),
                     "nowUnixMs": now_ms(),
                     "scopes": ALL_SCOPES,
-                    "limits": {
-                        "local": Connection::Local.limit(),
-                        "remote": Connection::Remote.limit(),
-                        "named": Connection::Named.limit(),
-                    },
                     "workspace": {"active": mode.is_some(), "mode": mode, "denied": denied, "ask": ask},
                     "localHttp": {
                         "enabled": local.is_some_and(|l| l.is_enabled()),

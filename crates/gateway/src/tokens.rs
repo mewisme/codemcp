@@ -31,8 +31,6 @@ pub const ALL_SCOPES: [Category; 5] = [
     Category::Network,
     Category::Control,
 ];
-/// The most a caller of the bearer remote origin (Quick Tunnel) may use.
-pub const REMOTE_SCOPES: [Category; 1] = [Category::Read];
 
 const MAX_TOKENS: usize = 64;
 const MAX_NAME_CHARS: usize = 64;
@@ -62,14 +60,6 @@ impl Connection {
             "cloudflare-quick" => Some(Self::Remote),
             "cloudflare-named" => Some(Self::Named),
             _ => None,
-        }
-    }
-
-    /// The most a caller arriving this way may use.
-    pub fn limit(self) -> &'static [Category] {
-        match self {
-            Self::Local | Self::Named => &ALL_SCOPES,
-            Self::Remote => &REMOTE_SCOPES,
         }
     }
 }
@@ -259,7 +249,7 @@ fn check_expiry(at: u64, now: u64) -> Result<u64, ProtocolError> {
     Ok(at)
 }
 
-/// Scopes a token holds that its connections and the workspace policy would let through at all.
+/// Scopes a token holds that the workspace policy would let through over `connection`, if the token names it.
 fn effective(
     scopes: &[Category],
     connections: &[Connection],
@@ -272,7 +262,7 @@ fn effective(
     scopes
         .iter()
         .copied()
-        .filter(|c| connection.limit().contains(c) && !denied.contains(c))
+        .filter(|c| !denied.contains(c))
         .collect()
 }
 
@@ -505,7 +495,6 @@ impl TokenStore {
                     && r.active(now_ms())
                     && r.connections.contains(&connection)
                     && r.scopes.contains(&category)
-                    && connection.limit().contains(&category)
             })
             .map(|_| ())
             .ok_or_else(denied)

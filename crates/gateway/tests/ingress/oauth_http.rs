@@ -2058,7 +2058,7 @@ async fn tokens_do_not_cross_ingresses_or_gateways() {
                 tokens: std::sync::Arc::new(codemcp_gateway::tokens::TokenStore::open(
                     temp_state_dir("oauth-quick-tokens").join("tokens.json"),
                 )),
-                token: "quick-secret".to_owned(),
+                token: Some("quick-secret".to_owned()),
                 hostname: assigned,
             },
             scopes: vec![Category::Read],

@@ -155,7 +155,14 @@ fn routes(f: &Facts, p: Policy) -> Vec<Route> {
     let mut named = route("named", f.named.is_some(), &["oauth", "bearer"][..]);
     let mut quick = route("quick", f.quick, &["bearer"][..]);
     let oauth_elsewhere = f.oauth_enabled && f.oauth_ingress.as_deref() != Some("named");
-    let mut own = route("oauth", p.oauth && oauth_elsewhere, &["oauth"][..]);
+    // A Quick Tunnel that carries OAuth also takes managed tokens granted the remote connection.
+    let own_quick = f.oauth_ingress.as_deref() == Some("quick");
+    let supported = if own_quick {
+        &["oauth", "bearer"][..]
+    } else {
+        &["oauth"][..]
+    };
+    let mut own = route("oauth", p.oauth && oauth_elsewhere, supported);
     let access = f.named.as_ref().is_some_and(|(_, mode)| mode == "access");
     if access {
         named.access = true;
@@ -184,6 +191,9 @@ fn routes(f: &Facts, p: Policy) -> Vec<Route> {
         if own.configured {
             let running = !f.oauth_enabled || f.oauth_host.is_some() || !f.oauth_automatic;
             own.method("oauth", true, (!running).then_some("oauth_not_running"));
+            if own_quick {
+                own.method("bearer", p.bearer, grant(f.remote_grant));
+            }
         }
     }
     vec![local, named, quick, own]

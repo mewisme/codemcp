@@ -339,7 +339,6 @@ function quick(st: UiState): Block[] {
     ...(running ? [{ id: "quick-address", icon: "globe", title: t("presentation.connections_page.temporary_address"), text: url ?? f.status,
       button: { label: t("presentation.connections_page.stop_tunnel"), icon: "debug-stop", action: "cloudflare.stopQuick" as const, danger: true } }] : []),
     { id: "quick-auth", icon: "shield", title: t("presentation.connections_page.authentication"), text: acceptedText(st, "quick"), button: { label: t("presentation.connections_page.manage_tokens"), route: "authentication", link: true } },
-    { id: "quick-limit", icon: "lock", title: t("presentation.connections_page.access_limit"), text: t("presentation.connections_page.the_quick_bearer_route_is_limited"), aside: t("presentation.connections_page.read_only") },
   ] });
   const oauthQuick = oauthQuickRow(st);
   if (oauthQuick) blocks.push(

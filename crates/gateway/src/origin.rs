@@ -8,8 +8,7 @@
 
 use crate::endpoint::tokens_equal;
 use crate::http::{
-    Credential, Principal, credential, dispatch, hdr, insufficient_scope, invalid_request,
-    json_error, unauthenticated,
+    Credential, Principal, credential, dispatch, hdr, invalid_request, json_error, unauthenticated,
 };
 use crate::hub::Hub;
 use crate::tokens::{Connection, QUICK_PRINCIPAL, SECRET_PREFIX, TokenStore};
@@ -33,11 +32,13 @@ pub enum OriginAuth {
         /// Public hostname routed to this origin.
         hostname: String,
     },
-    /// Quick Tunnel: a per-run bearer token; `hostname` is the `*.trycloudflare.com` name the tunnel was assigned
+    /// Quick Tunnel: managed tokens allowed on remote connections and, on the bearer Quick Tunnel, a per-run
+    /// system token; `hostname` is the `*.trycloudflare.com` name the tunnel was assigned
     /// (set once provisioning returns; requests arriving before that are refused).
     QuickToken {
-        /// Per-run bearer token (the system token, refused once the owner switches it off).
-        token: String,
+        /// Per-run bearer token (the system token, refused once the owner switches it off). The OAuth Quick Tunnel
+        /// has none.
+        token: Option<String>,
         /// Managed tokens allowed on remote connections.
         tokens: Arc<TokenStore>,
         /// The assigned public name, filled in after provisioning.
@@ -116,7 +117,7 @@ async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) 
     if !origin_ok(&st.cfg, &headers, host) {
         return json_error(StatusCode::FORBIDDEN, -32600, "forbidden origin");
     }
-    // A managed token is narrowed to what both it and this origin allow.
+    // A managed token carries its own scopes; every other caller gets the origin's.
     let mut managed_scopes = None;
     let principal = match &st.cfg.auth {
         OriginAuth::Access { verifier, .. } => {
@@ -142,17 +143,16 @@ async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) 
             ..
         } => match credential(&headers) {
             Credential::Bearer(p) if p.starts_with(SECRET_PREFIX) => {
-                let Some(mut grant) = tokens.authenticate(p, Connection::Remote) else {
+                let Some(grant) = tokens.authenticate(p, Connection::Remote) else {
                     return unauthenticated(Some("invalid_token"), None);
                 };
-                grant.scopes.retain(|c| st.cfg.scopes.contains(c));
-                if grant.scopes.is_empty() {
-                    return insufficient_scope();
-                }
                 managed_scopes = Some(grant.scopes);
                 grant.principal
             }
-            Credential::Bearer(p) if tokens_equal(p, expected) && tokens.legacy_accepted() => {
+            Credential::Bearer(p)
+                if expected.as_deref().is_some_and(|t| tokens_equal(p, t))
+                    && tokens.legacy_accepted() =>
+            {
                 tokens.legacy_used();
                 QUICK_PRINCIPAL.to_owned()
             }
@@ -171,13 +171,9 @@ async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) 
             let metadata = metadata.as_deref();
             match credential(&headers) {
                 Credential::Bearer(p) => {
-                    let Some(mut grant) = tokens.authenticate(p, Connection::Named) else {
+                    let Some(grant) = tokens.authenticate(p, Connection::Named) else {
                         return unauthenticated(Some("invalid_token"), metadata);
                     };
-                    grant.scopes.retain(|c| st.cfg.scopes.contains(c));
-                    if grant.scopes.is_empty() {
-                        return insufficient_scope();
-                    }
                     managed_scopes = Some(grant.scopes);
                     grant.principal
                 }

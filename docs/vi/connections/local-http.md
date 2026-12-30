@@ -24,7 +24,7 @@ Tạo token không bao giờ đổi công tắc này.
   chép. Chỉ lưu mã băm nên không đọc lại được. Tối đa 64 bản ghi.
 * **Quyền qua Named Tunnel cấp riêng.** Token chỉ vào được Named Tunnel khi được chọn **Cloudflare Named Tunnel**: quyền
   Quick Tunnel không kéo theo, token tạo trước đó không tự có, và system token không bao giờ dùng được ở đó.
-* **Token làm được gì.** Quyền còn bị giới hạn bởi kết nối (Quick Tunnel từ xa chỉ cho `read`) và bởi chế độ quyền của
+* **Token làm được gì.** Quyền như nhau trên mọi kết nối token được chọn, và bị giới hạn bởi chế độ quyền của
   workspace; vẫn phải qua phê duyệt. Danh sách cho biết quyền đang có hiệu lực, và token không có quyền nào thì không tạo
   được.
 * **Sửa.** Đổi tên, hoặc đổi quyền, kết nối và thời hạn. Việc thu hẹp áp dụng ngay cho phiên đang mở. Thêm quyền hoặc kết

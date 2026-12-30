@@ -595,7 +595,7 @@ async fn quick_tunnel_needs_the_bearer_token_and_its_assigned_host() {
     assert_eq!(clients[0]["label"], "Cloudflare Quick Tunnel", "{clients}");
     let clients = mode("direct").await.payload["clients"].clone();
     assert_eq!(clients, json!([]));
-    // Read only by construction.
+    // The per-run token has every scope: the workspace policy decides, not the route.
     let denied: Value = rpc(
         &edge,
         host,
@@ -609,7 +609,7 @@ async fn quick_tunnel_needs_the_bearer_token_and_its_assigned_host() {
     .unwrap();
     assert_eq!(
         denied["result"]["structuredContent"]["error"]["code"],
-        "Forbidden"
+        "ApprovalDenied"
     );
     // Stopping ends the tunnel.
     let stopped = w

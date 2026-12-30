@@ -316,10 +316,6 @@ async fn invalid_requests_are_refused() {
             json!({"name": "a", "expiry": {"preset": "1y"}}),
             "invalid_expiry",
         ),
-        (
-            json!({"name": "a", "scopes": ["write"], "connections": ["remote"]}),
-            "no_effective_scope",
-        ),
     ] {
         s.refused("tokens.create", payload, slug).await;
     }
@@ -610,11 +606,16 @@ async fn each_connection_admits_only_tokens_made_for_it() {
     let tokens = &s.g.hub.tokens;
     assert!(tokens.authenticate(&local, Connection::Remote).is_none());
     let grant = tokens.authenticate(&remote, Connection::Remote).unwrap();
-    // The remote origin is read-only whatever the token says.
-    assert_eq!(grant.scopes, [Category::Read]);
-    assert_eq!(
+    // The remote origin gives what the token was granted, and nothing more.
+    assert_eq!(grant.scopes, [Category::Read, Category::Write]);
+    assert!(
         tokens
             .authorize(&grant.principal, "cloudflare-quick", Category::Write)
+            .is_ok()
+    );
+    assert_eq!(
+        tokens
+            .authorize(&grant.principal, "cloudflare-quick", Category::Execute)
             .unwrap_err()
             .code,
         ErrorCode::ApprovalDenied

@@ -32,8 +32,7 @@ Creating a token never changes that switch.
   once, in a dialog where you can copy it. Only a hash is stored, so it cannot be read again. At most 64 records.
 * **Named Tunnel access is its own grant.** A token reaches the Named Tunnel only if **Cloudflare Named Tunnel** is ticked
   on it: Quick Tunnel access never implies it, tokens made earlier do not get it, and the system token never works there.
-* **What a token may do.** Its permissions are limited again by the connection (the remote Quick Tunnel allows `read` only)
-  and by the workspace's permission mode; approvals still apply. The list shows what is effective now, and a token that
+* **What a token may do.** Its permissions are the same over every connection it names, limited by the workspace's permission mode; approvals still apply. The list shows what is effective now, and a token that
   would get nothing is not created.
 * **Edit.** Rename it, or change permissions, connections and expiry. Reducing them applies at once to open sessions.
   Adding a permission or connection, or moving the expiry later (also reviving an expired token), asks you to confirm.

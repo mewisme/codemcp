@@ -16,7 +16,6 @@ const token = (over: Record<string, unknown> = {}): Record<string, unknown> => (
 });
 const list = (tokens: unknown[] = [token()], over: Record<string, unknown> = {}): TokenList => parseTokenList({
   tokens, nowUnixMs: NOW, scopes: ["read", "write", "execute", "network", "control"],
-  limits: { local: ["read", "write", "execute", "network", "control"], remote: ["read"], named: ["read"] },
   workspace: { active: true, mode: "ask", denied: [], ask: ["execute"] }, localHttp: { enabled: true, url: "http://127.0.0.1:1/mcp", auth: "bearer" },
   legacy: { accepted: true, lastUsedAtUnixMs: null }, storageError: null, ...over,
 })!;

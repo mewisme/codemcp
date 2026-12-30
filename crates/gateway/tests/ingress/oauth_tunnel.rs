@@ -553,6 +553,22 @@ async fn without_a_named_tunnel_oauth_starts_a_quick_tunnel_and_serves_oauth_on_
     .await;
     assert_eq!(other.status, 403, "only the assigned name is served");
 
+    // Like a Named Tunnel, the address also takes a managed token granted the remote connection, and only such one.
+    let secret = |v: Value| v["secret"].as_str().unwrap().to_owned();
+    let made = e.w.request(
+        "tokens.create",
+        json!({"name": "app", "scopes": ["read", "write"], "connections": ["remote"]}),
+    );
+    let remote = secret(made.await.payload);
+    let made = e.w.request("tokens.create", json!({"name": "here"}));
+    let local_only = secret(made.await.payload);
+    let r = send(&e, mcp_call(host, Some(&remote), "tools/list", json!({}))).await;
+    assert_eq!(r.status, 200, "{r:?}");
+    for refused in [local_only.as_str(), "cmcp_unknown"] {
+        let r = send(&e, mcp_call(host, Some(refused), "tools/list", json!({}))).await;
+        assert_eq!(r.status, 401, "{r:?}");
+    }
+
     // Asking again keeps the same address (nothing restarts).
     let again = e.w.request("oauth.ensure", json!({})).await.payload;
     assert_eq!(again["issuer"], format!("https://{host}"));
