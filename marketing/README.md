@@ -5,9 +5,9 @@ uses none of them.
 
 | Folder | Package | What |
 |---|---|---|
-| [`launch/revision-01/`](launch/revision-01/README.md) | `codemcp-film-revision-01` | "Keep the keys", the 75-second launch film. Published: <https://youtu.be/bZFc7Q0v4Qk> |
-| [`launch/revision-02/`](launch/revision-02/README.md) | `codemcp-film-revision-02` | "Once", a 75.6-second film: Blender world, live interface, recorded instruments. Not published |
-| [`getting-started/`](getting-started/README.md) | `codemcp-getting-started` | "From chat to a working feature", the tutorial of about eight and a half minutes, rendered with music only and with a voice-over. Not published |
+| [`launch/revision-01/`](launch/revision-01/README.md) | `codemcp-film-revision-01` | "Keep the keys", the 75-second launch film. Published earlier: <https://youtu.be/bZFc7Q0v4Qk> |
+| [`launch/revision-02/`](launch/revision-02/README.md) | `codemcp-film-revision-02` | "Once", a 75.6-second film: Blender world, live interface, recorded instruments. Published: <https://youtu.be/71zWcGyt2Cw> (the video the READMEs link) |
+| [`getting-started/`](getting-started/README.md) | `codemcp-getting-started` | "From chat to a working feature", the tutorial of about eight and a half minutes, rendered with music only and with a voice-over. Published: <https://youtu.be/dvyUQpAX8Hc> |
 | `shared/` | none | `qa.mts`, the technical check of a rendered film |
 
 ## Rendering

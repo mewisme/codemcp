@@ -1,5 +1,7 @@
 # Getting started: "From chat to a working feature"
 
+Published video: <https://youtu.be/dvyUQpAX8Hc>
+
 An English tutorial film for people who want to vibe code with the AI chat they already use. 1920 x 1080, native 60 fps, about eight and a half minutes.
 The main version has no voice: picture, on-screen type, music and effects tell everything, and it works muted. A second, narrated version
 puts an English voice-over (Kokoro-82M, Apache-2.0) over the same picture and music. It loads no screenshots: every window in it is

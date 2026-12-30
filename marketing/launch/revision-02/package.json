@@ -10,6 +10,7 @@
     "render:preview": "node scripts/render.ts --preview",
     "render:master": "node scripts/render.ts --master",
     "thumbnail": "remotion still src/thumbnail.tsx thumbnail docs/thumbnail.jpg --image-format=jpeg --jpeg-quality=92",
+    "render:readme-cover": "remotion still src/thumbnail.tsx readme-cover ../../../docs/images/codemcp-once-cover.jpg --image-format=jpeg --jpeg-quality=90",
     "render:shot": "node scripts/render.ts --shot",
     "stills": "node scripts/render.ts --stills",
     "contact-sheet": "node scripts/render.ts --contact-sheet",

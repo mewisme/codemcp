@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../getting-started/quick-start.md) · **Tiếng Việt**.
 
-Hướng dẫn từ cài đặt mới đến lúc MCP client kết nối thành công.
+Hướng dẫn từ cài đặt mới đến lúc MCP client kết nối thành công. Thích xem hơn đọc? [Video Getting Started](https://youtu.be/dvyUQpAX8Hc) (8 phút 40 giây, tiếng Anh) đi qua đúng các bước này rồi dựng một tính năng.
 
 ## Chuẩn bị
 

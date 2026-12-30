@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/getting-started/quick-start.md).
 
-This page takes a fresh install to a connected MCP client.
+This page takes a fresh install to a connected MCP client. Prefer to watch? The [Getting Started tutorial](https://youtu.be/dvyUQpAX8Hc) (8:40) walks through the same path and builds a feature.
 
 ## Before you begin
 

@@ -1,5 +1,7 @@
 # Revision 02: "Once"
 
+Published video: <https://youtu.be/71zWcGyt2Cw>
+
 75.6 s, 16:9, native 60 fps. Blender renders the world, Remotion draws the interface and the type on it, Python performs the
 score. `timeline.json` is the one clock of all three.
 
@@ -18,6 +20,7 @@ Run in `marketing/revision-02`, after `pnpm install` at the repository root. `bl
 ```sh
 node demo/run.mjs                                   # the real bug, fix, tests and commit shown on screen
 pnpm thumbnail                                      # docs/thumbnail.jpg, the YouTube cover
+pnpm render:readme-cover                            # ../../../docs/images/codemcp-once-cover.jpg, with a play button
 python audio/fetch_samples.py                       # CC0 instrument samples, then
 python audio/render.py && python audio/analyse.py   # score, effects, stems, mix and their measurements
 
